@@ -53,6 +53,7 @@ import {
   ingestExistingStrategyAction,
   recordInlineTaskEdit,
   runTrendAndCompetitorRadarAction,
+  type LearnedInsightProposal,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
 import { createBelief } from '@/actions/beliefs'
@@ -412,30 +413,55 @@ function StudioInner() {
       ],
       pillars: [
         {
-          title: 'Proof Over Trust',
-          ratio: '40%',
-          summary: 'Expose silent AI summary errors vs. Gist source links',
-          buckets: [
-            { name: 'Hallucination Autopsies', cadence: '3x / month', formats: ['Carousel'], angle: 'Real AI summary error vs. Gist exact sentence jump' },
-            { name: 'Number-Check Receipts', cadence: '2x / month', formats: ['Static'], angle: 'Auto number verification catching a wrong stat' },
-          ],
-        },
-        {
-          title: 'Death To Copy-Paste Tax',
+          title: 'Source-Verified Proof',
           ratio: '35%',
-          summary: 'Show Double-Shift speed across messy real workflows',
+          summary: 'Show real AI summary errors side-by-side with Gist exact source-sentence links',
+          selected: true,
           buckets: [
-            { name: '3-Second Workflow Crops', cadence: '3x / month', formats: ['Carousel', 'Reel'], angle: 'Double-Shift inside PDFs, Notion, and Slack' },
-            { name: 'Tab-Tax Math', cadence: '2x / month', formats: ['Static'], angle: 'Minutes saved per week for senior analysts' },
+            { name: 'AI Accuracy Breakdowns', cadence: '3x / month', formats: ['Screen Recording', 'Carousel'], angle: 'Real summary error vs. Gist clickable source link', selected: true },
+            { name: 'Number-Check Proof Cards', cadence: '2x / month', formats: ['Static Proof Card'], angle: 'Auto number verification catching a wrong stat before a meeting', selected: true },
+            { name: 'Public Benchmark Notes', cadence: '2x / month', formats: ['Text Post', 'Thread'], angle: 'Monthly accuracy test results including misses', selected: false },
           ],
         },
         {
-          title: 'Quiet Craft',
-          ratio: '25%',
-          summary: 'Founder engineering notes on number verification',
+          title: 'Faster Reading Workflows',
+          ratio: '35%',
+          summary: 'Show Double-Shift working inside real PDFs, Slack threads, and Mac apps without tab-switching',
+          selected: true,
           buckets: [
-            { name: 'Constraint Engineering', cadence: '2x / month', formats: ['Text'], angle: 'Why we enforce a hard 30-word cap' },
-            { name: 'Local-First Privacy Notes', cadence: '2x / month', formats: ['Text', 'Static'], angle: 'Zero training retention for enterprise readers' },
+            { name: '15-Second Workflow Screen Recordings', cadence: '3x / month', formats: ['Screen Recording', 'Short Video'], angle: 'Double-Shift inside PDFs, Notion, and Slack', selected: true },
+            { name: 'Time-Saved Breakdowns', cadence: '2x / month', formats: ['Carousel', 'Static Proof Card'], angle: 'Daily copy-paste friction for analysts and PMs', selected: true },
+            { name: 'Shortcut Tip Cards', cadence: '2x / month', formats: ['Static Proof Card'], angle: 'Mac power-user workflows', selected: false },
+          ],
+        },
+        {
+          title: 'Product & Engineering Notes',
+          ratio: '30%',
+          summary: 'Plain founder notes on why Gist enforces a 30-word cap and protects client confidentiality',
+          selected: true,
+          buckets: [
+            { name: 'Design Decision Notes', cadence: '2x / month', formats: ['Text Post', 'Thread'], angle: 'Why a hard 30-word cap beats 400-word summaries', selected: true },
+            { name: 'Privacy & Compliance Explainers', cadence: '2x / month', formats: ['Carousel', 'Text Post'], angle: 'How analysts verify confidential documents safely', selected: true },
+          ],
+        },
+        {
+          title: 'Customer Stories & Use Cases',
+          ratio: 'Optional',
+          summary: 'Real workflows from consultants, lawyers, and product managers using Gist before high-stakes calls',
+          selected: false,
+          buckets: [
+            { name: 'Before-The-Meeting Workflows', cadence: '2x / month', formats: ['Carousel', 'Text Post'], angle: 'How an analyst preps a 60-page report in 4 minutes', selected: true },
+            { name: 'Founder / User Clips', cadence: '2x / month', formats: ['Short Video'], angle: '20-second unscripted user quote on what Gist caught', selected: true },
+          ],
+        },
+        {
+          title: 'Reading & Research Habits',
+          ratio: 'Optional',
+          summary: 'Practical ways heavy readers process 20+ articles and PDFs a week without skimming past key facts',
+          selected: false,
+          buckets: [
+            { name: 'Analyst Reading Playbooks', cadence: '2x / month', formats: ['Thread', 'Carousel'], angle: 'Concrete workflow for reading earnings calls or specs faster', selected: true },
+            { name: 'Myth vs. Reality Notes', cadence: '2x / month', formats: ['Text Post'], angle: 'Why skimming summaries without citations backfires', selected: true },
           ],
         },
       ],
@@ -1088,6 +1114,23 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
+  const handleProposedInsight = (insight: LearnedInsightProposal, sourceLabel: string) => {
+    const cleanStmt = stripLongDashes(insight.statement)
+    const alreadyExists = approvals.some((a) => !a.resolved && a.statement === cleanStmt)
+    if (alreadyExists) return
+    const nextItem: PendingApproval = {
+      id: `app_learn_${Date.now()}`,
+      kind: `Learned From ${sourceLabel}`,
+      title: `Confirm Brand Brain rule: ${cleanStmt}`,
+      detail: `BLANC distilled this reusable preference from your recent feedback (${insight.polarity.toUpperCase()} / ${insight.kind}). Confirm to wire it permanently into your 3D Brand Brain.`,
+      actionType: 'belief',
+      statement: cleanStmt,
+      resolved: false,
+    }
+    setApprovals([nextItem, ...approvals])
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
   const handleApproveInboxItem = (id: string) => {
     const target = approvals.find((a) => a.id === id)
     if (!target) return
@@ -1231,6 +1274,9 @@ function StudioInner() {
               data.changeSummary || 'BLANC updated your Strategy Presentation'
             )
           }
+        }
+        if (data.proposedBelief) {
+          handleProposedInsight(data.proposedBelief, 'BLANC Chat')
         }
         appendNiksMessage({
           id: `b_${Date.now()}`,
@@ -1505,6 +1551,7 @@ function StudioInner() {
               onGenerateVisual={(t) => void handleGenerateVisual(t)}
               onSaveEdit={(t, f, b, a) => void handleSavePostEdit(t, f, b, a)}
               onAddComment={handleAddPostComment}
+              onProposedInsight={handleProposedInsight}
               onAskBlanc={(t) => openChatWithScope(t.title)}
               onApproveAndNext={handleApprovePost}
             />
@@ -1532,6 +1579,7 @@ function StudioInner() {
                   hasCalendar={postTasks.length > 0}
                   isBuildingCalendar={false}
                   onUpdateDeck={handleUpdateDeck}
+                  onProposedInsight={handleProposedInsight}
                   onDiscussSlide={(slide) => openChatWithScope(slide)}
                   onApproveAndContinue={() => {
                     setStrategyApproved(true)

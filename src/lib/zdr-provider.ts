@@ -17,7 +17,7 @@
 import OpenAI from 'openai'
 
 const NO_DASH_SYSTEM_RULE =
-  'STRICT PUNCTUATION RULE: NEVER use em-dashes or en-dashes anywhere in your output. Use commas, colons, periods, or parentheses instead.'
+  'STRICT WRITING RULES: (1) NEVER use em-dashes or en-dashes anywhere. Use commas, colons, periods, or parentheses. (2) ZERO AI slop cadence: avoid negative parallelisms ("Not X. Y."), antithetical aphorisms ("X is the floor, Y is the ceiling"), rule-of-three slogans ("One X, two Y, zero Z"), and hype buzzwords (elevate, seamless, supercharge, unleash, game-changer, delve). Write plain, specific, human English. (3) Never invent unverified product features.'
 
 function stripLongDashes(text: string): string {
   if (!text || !/[\u2014\u2013]/.test(text)) return text

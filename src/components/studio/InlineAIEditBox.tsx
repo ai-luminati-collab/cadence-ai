@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react'
 import { Sparkles, Check, RotateCcw, X, Loader2, HelpCircle } from 'lucide-react'
-import { editSectionWithAIAction } from '@/actions/agencySuite'
+import { editSectionWithAIAction, type LearnedInsightProposal } from '@/actions/agencySuite'
 
 interface InlineAIEditBoxProps {
   brandId: string
@@ -12,6 +12,7 @@ interface InlineAIEditBoxProps {
   currentContent: string
   contextSummary?: string
   onApply: (newContent: string) => void
+  onProposedInsight?: (insight: LearnedInsightProposal, sourceLabel: string) => void
   onClose: () => void
 }
 
@@ -23,6 +24,7 @@ export function InlineAIEditBox({
   currentContent,
   contextSummary,
   onApply,
+  onProposedInsight,
   onClose,
 }: InlineAIEditBoxProps) {
   const [suggestion, setSuggestion] = useState('')
@@ -32,6 +34,7 @@ export function InlineAIEditBox({
     proposedContent: string
     explanation: string
     clarifyingQuestion: string | null
+    learnedInsight?: LearnedInsightProposal | null
   } | null>(null)
 
   const handleGenerate = async (e?: React.FormEvent) => {
@@ -122,10 +125,13 @@ export function InlineAIEditBox({
               type="button"
               onClick={() => {
                 onApply(preview.proposedContent)
+                if (preview.learnedInsight && onProposedInsight) {
+                  onProposedInsight(preview.learnedInsight, sectionLabel)
+                }
                 onClose()
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
               <Check className="w-3.5 h-3.5" /> Apply This Revision
             </button>
@@ -157,8 +163,8 @@ export function InlineAIEditBox({
         <button
           type="submit"
           disabled={loading || !suggestion.trim()}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium disabled:opacity-45 shrink-0"
-          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-45 shrink-0"
+          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
           {loading ? 'Drafting...' : preview ? 'Refine Further' : 'Preview Rewrite'}

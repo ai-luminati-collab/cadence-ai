@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { BrandVisualKit, PostComment } from '@/stores/brand'
+import type { LearnedInsightProposal } from '@/actions/agencySuite'
 import { InlineAIEditBox } from './InlineAIEditBox'
 
 interface StudioPostWorkbenchProps {
@@ -36,6 +37,7 @@ interface StudioPostWorkbenchProps {
   onGenerateVisual: (task: AgencyTask) => void
   onSaveEdit: (task: AgencyTask, field: string, before: string, after: string) => void
   onAddComment: (task: AgencyTask, severity: 'minor' | 'major', text: string) => void
+  onProposedInsight?: (insight: LearnedInsightProposal, sourceLabel: string) => void
   onAskBlanc: (task: AgencyTask) => void
   onApproveAndNext: (task: AgencyTask) => void
 }
@@ -59,6 +61,7 @@ export function StudioPostWorkbench({
   onGenerateVisual,
   onSaveEdit,
   onAddComment,
+  onProposedInsight,
   onAskBlanc,
   onApproveAndNext,
 }: StudioPostWorkbenchProps) {
@@ -293,8 +296,36 @@ export function StudioPostWorkbench({
           </div>
         </div>
 
-        {/* Right: Full Readable Post Cards + Drop Comment (Minor -> Team / Major -> BLANC) */}
+        {/* Right: Strategic Execution Brief + Full Readable Post Cards + Drop Comment */}
         <div className="lg:col-span-7 space-y-4">
+          {(str(p.psychTrigger) || str(p.usageStory)) && (
+            <div
+              className="rounded-2xl border p-4 space-y-1.5 text-xs"
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold uppercase tracking-wider text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Strategic Brief &amp; Execution Plan
+                </span>
+                {str(p.bucketName) && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                    Bucket: {str(p.bucketName)}
+                  </span>
+                )}
+              </div>
+              {str(p.psychTrigger) && (
+                <p className="leading-relaxed">
+                  <strong>Target Trigger:</strong> {str(p.psychTrigger)}
+                </p>
+              )}
+              {str(p.usageStory) && (
+                <p className="leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                  <strong>Execution Plan:</strong> {str(p.usageStory)}
+                </p>
+              )}
+            </div>
+          )}
+
           {task.qcReport && (
             <div
               className="rounded-2xl border p-4 space-y-2 text-xs"
@@ -433,6 +464,7 @@ export function StudioPostWorkbench({
                     currentContent={sec.value || task.title}
                     contextSummary={`Topic: ${task.title}. Trigger: ${str(p.psychTrigger)}`}
                     onApply={(newVal) => onSaveEdit(task, sec.key, sec.value, newVal)}
+                    onProposedInsight={onProposedInsight}
                     onClose={() => setAiEditingField(null)}
                   />
                 )}

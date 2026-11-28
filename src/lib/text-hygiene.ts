@@ -1,13 +1,24 @@
 /**
- * Global Text Hygiene Engine
+ * Global Text Hygiene & Anti-AI-Slop Writing Constitution
  *
- * Non-negotiable product rule: Cadence NEVER emits em-dashes or en-dashes
- * anywhere in UI copy, prompts, research dossiers, strategy decks, calendars,
- * captions, or chat replies.
+ * Enforces two non-negotiable product standards across every LLM call and UI surface:
+ * 1. ZERO em-dashes or en-dashes anywhere.
+ * 2. Plainspoken, concrete human writing with ZERO AI copywriting cadence tells.
  */
 
 export const NO_DASH_SYSTEM_RULE =
   'STRICT PUNCTUATION RULE: NEVER use em-dashes or en-dashes anywhere in your output. Use commas, colons, periods, or parentheses instead.'
+
+export const ANTI_SLOP_CONSTITUTION = `ANTI-AI-SLOP WRITING RULES (STRICT):
+1. Write like a grounded founder or senior strategist talking to a smart peer. Plain English, concrete facts, zero theater.
+2. NEVER use AI copywriting cadence tells:
+   - NO negative parallelisms ("Not X. Y.", "It is not about X, it is about Y.", "Not just a...", "More than just...").
+   - NO antithetical aphorism pairs ("X is the floor. Y is the ceiling.", "Speed is free. Proof is the product.").
+   - NO rule-of-three slogan sign-offs ("One line, two ICPs, zero compromise.", "Three incumbents, three different lies.").
+   - NO melodramatic agency jargon ("caught in the act", "weaponize", "supercharge", "elevate", "seamless", "game-changer", "unleash", "delve", "unlock", "10x", "tapestry", "testament").
+3. NEVER invent unverified features, product capabilities, pricing, or stats not provided by the user or verified research.
+4. Keep presentation slide copy tight and scannable (2 to 3 crisp sentences max per narrative block, never a 150-word wall of text).
+5. ZERO em-dashes or en-dashes anywhere.`
 
 export function hasLongDash(text: string): boolean {
   return /[\u2014\u2013]/.test(text)

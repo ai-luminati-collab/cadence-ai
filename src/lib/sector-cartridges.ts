@@ -322,31 +322,76 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
 }
 
 /**
- * Deterministically select the best-matching Sector Cartridge from industry & summary text.
+ * Deterministically select the best-matching Sector Cartridge using weighted
+ * keyword scoring. Explicit `industry` matches carry 5x weight over `summary`
+ * matches so an AI/SaaS app whose copy mentions "morning coffee" is never
+ * misclassified as D2C Food & Beverage.
  */
 export function detectSectorCartridge(industry?: string, summary?: string): SectorCartridge {
-  const hay = `${industry || ''} ${summary || ''}`.toLowerCase()
+  const ind = (industry || '').toLowerCase()
+  const sum = (summary || '').toLowerCase()
 
-  if (/\b(real estate|property|housing|hotel|hospitality|travel|interior|architecture|resort)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.real_estate_local
-  }
-  if (/\b(coffee|tea|food|beverage|f&b|horeca|restaurant|cafe|bakery|snack|drink|kitchen|brew|chocolate|fmcg)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.d2c_fnb
-  }
-  if (/\b(fintech|finance|bank|payment|upi|credit|insurance|wealth|bfsi|invest|loan|tax)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.fintech_bfsi
-  }
-  if (/\b(saas|b2b|software|developer|devtools|ai|app|productivity|summaries|cloud|analytics|crm|cyber|tech|agency)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.b2b_saas
-  }
-  if (/\b(health|fitness|wellness|supplement|protein|gym|nutrition|clinic|medical|ayurveda|pharma)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.health_wellness
-  }
-  if (/\b(beauty|skincare|cosmetic|fashion|apparel|clothing|jewel|sneaker|personal care|makeup|fragrance|luxury)\b/.test(hay)) {
-    return SECTOR_CARTRIDGES.d2c_beauty_fashion
+  const rules: Array<{ key: SectorKey; patterns: RegExp[] }> = [
+    {
+      key: 'b2b_saas',
+      patterns: [
+        /\b(saas|b2b|software|developer|devtools|ai|artificial intelligence|mac app|desktop app|mobile app|productivity|summariz\w*|summaries|cloud|analytics|crm|cyber|tech|technology|workflow|workspace|copilot|agent|chrome extension|extension|browser tool|knowledge work)\b/g,
+      ],
+    },
+    {
+      key: 'fintech_bfsi',
+      patterns: [
+        /\b(fintech|finance|financial|banking|bank|payments?|upi|credit card|insurance|wealth|bfsi|investing|investment|loan|tax|accounting|payroll)\b/g,
+      ],
+    },
+    {
+      key: 'd2c_fnb',
+      patterns: [
+        /\b(food|beverage|f&b|horeca|restaurant|cafe|bakery|snack|cold brew|coffee roaster|coffee brand|tea brand|packaged food|kitchenware|chocolate|fmcg|qsr|cloud kitchen|d2c coffee|d2c food)\b/g,
+        /\b(coffee|tea|drink|brew|kitchen)\b/g,
+      ],
+    },
+    {
+      key: 'd2c_beauty_fashion',
+      patterns: [
+        /\b(beauty|skincare|cosmetics?|fashion|apparel|clothing|jewel\w*|sneakers?|personal care|makeup|fragrance|streetwear|athleisure|eyewear)\b/g,
+      ],
+    },
+    {
+      key: 'health_wellness',
+      patterns: [
+        /\b(health|fitness|wellness|supplements?|protein|gym|nutrition|clinic|medical|ayurveda|pharma|healthcare|diagnostics)\b/g,
+      ],
+    },
+    {
+      key: 'real_estate_local',
+      patterns: [
+        /\b(real estate|property|housing|hotel|hospitality|travel|interior design|architecture|resort|co-living|coworking)\b/g,
+      ],
+    },
+  ]
+
+  let bestKey: SectorKey = 'dynamic_general'
+  let bestScore = 0
+
+  for (const rule of rules) {
+    let score = 0
+    for (let i = 0; i < rule.patterns.length; i++) {
+      const pat = rule.patterns[i]
+      // Secondary looser F&B words (like bare "coffee") only count strongly in industry, not casually in summary
+      const indMultiplier = i === 0 ? 6 : 4
+      const sumMultiplier = i === 0 ? 2 : 0.5
+      const indHits = (ind.match(pat) || []).length
+      const sumHits = (sum.match(pat) || []).length
+      score += indHits * indMultiplier + sumHits * sumMultiplier
+    }
+    if (score > bestScore) {
+      bestScore = score
+      bestKey = rule.key
+    }
   }
 
-  return SECTOR_CARTRIDGES.dynamic_general
+  return bestScore >= 1.5 ? SECTOR_CARTRIDGES[bestKey] : SECTOR_CARTRIDGES.dynamic_general
 }
 
 /**

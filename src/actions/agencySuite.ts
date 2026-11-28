@@ -19,7 +19,7 @@ import { runFullQCGate, shouldAutoRetryQC, type QCReport } from '@/lib/qc-gate'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
-import { NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import { ANTI_SLOP_CONSTITUTION, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
 import type { BrandResearch } from '@/actions/research'
 
@@ -99,6 +99,15 @@ export interface StrategyBucket {
   cadence: string
   formats: string[]
   angle: string
+  selected?: boolean
+}
+
+export interface StrategyPillarOption {
+  title: string
+  ratio: string
+  summary: string
+  selected?: boolean
+  buckets?: StrategyBucket[]
 }
 
 export interface StrategySlideDeck {
@@ -116,7 +125,7 @@ export interface StrategySlideDeck {
   sampleBadLine: string
   bannedWords: string[]
   platforms: Array<{ name: string; role: string; cadence: string; formats: string[] }>
-  pillars: Array<{ title: string; ratio: string; summary: string; buckets?: StrategyBucket[] }>
+  pillars: StrategyPillarOption[]
 }
 
 /**
@@ -141,10 +150,16 @@ export async function commitVerifiedResearch(
   }
 }
 
+export interface LearnedInsightProposal {
+  kind: 'fact' | 'lesson' | 'audience_trait' | 'user_preference' | 'plan_rationale' | 'rule' | 'constitution'
+  polarity: 'do' | 'avoid' | 'neutral'
+  statement: string
+}
+
 /**
  * Inline "Edit with AI" action for ANY section (Research cards, Strategic North Star,
  * Strategy slides, Calendar posts, Hooks, Captions, Art Direction).
- * Returns a preview + explanation + optional clarifying question without blindly overwriting.
+ * Returns a preview + explanation + optional learnedInsight for Brand Brain confirmation.
  */
 export async function editSectionWithAIAction(params: {
   brandId: string
@@ -160,6 +175,7 @@ export async function editSectionWithAIAction(params: {
     proposedContent: string
     explanation: string
     clarifyingQuestion: string | null
+    learnedInsight: LearnedInsightProposal | null
   }
   error?: string
 }> {
@@ -169,7 +185,7 @@ export async function editSectionWithAIAction(params: {
     const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
 
     const prompt = `You are BLANC, a senior Creative Director refining one specific section for "${params.brandName}" (${params.industry}).
-${NO_DASH_SYSTEM_RULE}
+${ANTI_SLOP_CONSTITUTION}
 
 SECTION BEING EDITED: ${params.sectionLabel}
 BRAND CONTEXT: ${params.contextSummary || params.industry}
@@ -186,15 +202,18 @@ ${params.userSuggestion}
 """
 
 INSTRUCTIONS:
-1. Rewrite ONLY this section incorporating the founder's suggestion cleanly, sharply, and with zero AI slop and zero long dashes.
-2. Keep the length appropriate for this exact section.
-3. If the suggestion leaves a meaningful ambiguity, include one concise "clarifyingQuestion" so the founder can refine further if they want; otherwise set "clarifyingQuestion" to null.
+1. Rewrite ONLY this section incorporating the founder's suggestion cleanly, plainly, and with ZERO AI slop cadence and ZERO long dashes.
+2. NEVER invent unverified features, stats, or roadmap items that the founder did not mention.
+3. Keep the length tight and appropriate for this exact section.
+4. Set "clarifyingQuestion" to null in almost all cases. NEVER ask pedantic questions about omitted things (e.g. never ask whether to explicitly mention something the user left out) and NEVER question or second-guess claims you just wrote in "proposedContent". Only include a question if the user's request is genuinely contradictory.
+5. SELF-LEARNING INSIGHT: Extract ONE reusable brand taste, audience, or positioning insight implied by the founder's feedback (if any) into "learnedInsight" so BLANC can ask the founder to confirm and save it to the 3D Brand Brain. If the feedback is purely a tiny typo fix with no lasting rule, set "learnedInsight" to null.
 
 Return ONLY raw JSON:
 {
   "proposedContent": "The improved text ready to preview and apply",
-  "explanation": "1 crisp sentence explaining what you sharpened",
-  "clarifyingQuestion": "Optional 1-line clarifying question, or null"
+  "explanation": "1 crisp sentence explaining what changed",
+  "clarifyingQuestion": null,
+  "learnedInsight": { "kind": "user_preference" | "rule" | "audience_trait" | "fact" | "lesson", "polarity": "do" | "avoid" | "neutral", "statement": "1 plain reusable rule learned from this feedback" } or null
 }`
 
     const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
@@ -216,9 +235,199 @@ Return ONLY raw JSON:
         ? stripLongDashes(parsed.clarifyingQuestion.trim())
         : null
 
+    const rawIns = parsed?.learnedInsight
+    const learnedInsight: LearnedInsightProposal | null =
+      rawIns && typeof rawIns === 'object' && typeof rawIns.statement === 'string' && rawIns.statement.trim().length > 6
+        ? {
+            kind: (['fact', 'lesson', 'audience_trait', 'user_preference', 'plan_rationale', 'rule', 'constitution'].includes(rawIns.kind)
+              ? rawIns.kind
+              : 'user_preference') as LearnedInsightProposal['kind'],
+            polarity: (['do', 'avoid', 'neutral'].includes(rawIns.polarity) ? rawIns.polarity : 'do') as LearnedInsightProposal['polarity'],
+            statement: stripLongDashes(rawIns.statement.trim()),
+          }
+        : null
+
+    if (learnedInsight) {
+      await createBelief(params.brandId, {
+        kind: learnedInsight.kind,
+        polarity: learnedInsight.polarity,
+        statement: learnedInsight.statement,
+        status: 'proposed',
+        origin: 'blanc',
+        confidence: 0.78,
+        evidence: [{ sourceType: 'conversation', note: `Learned from founder edit on ${params.sectionLabel}` }],
+      }).catch(() => {})
+    }
+
     return {
       success: true,
-      data: { proposedContent, explanation, clarifyingQuestion },
+      data: { proposedContent, explanation, clarifyingQuestion, learnedInsight },
+    }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Full structured slide-level AI editor for the Strategy Presentation.
+ * Allows editing any part of a slide naturally (e.g. expanding from 2 to 3 ICPs
+ * on Slide 02, or updating Core Narrative + What Competitors Do + How Brand Wins
+ * in lockstep on Slide 03). Never invents unverified features and never emits
+ * pedantic self-questioning prompts.
+ */
+export async function editStrategySlideWithAIAction(params: {
+  brandId: string
+  brandName: string
+  industry: string
+  slideIdx: number
+  deck: StrategySlideDeck
+  userSuggestion: string
+}): Promise<{
+  success: boolean
+  data?: {
+    updatedDeck: StrategySlideDeck
+    explanation: string
+    previewHighlights: string[]
+    learnedInsight: LearnedInsightProposal | null
+  }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
+
+    const slideSpec: Record<number, { name: string; keys: string[]; rule: string }> = {
+      0: {
+        name: 'Slide 01: Positioning & North Star',
+        keys: ['brandTagline', 'northStar', 'missionVision', 'coreProducts'],
+        rule: 'Keep northStar to 1 crisp sentence and missionVision to 2 plain sentences. Only keep verified coreProducts.',
+      },
+      1: {
+        name: 'Slide 02: Target ICPs & Buying Triggers',
+        keys: ['coreIcps', 'testIcp'],
+        rule: 'You have full freedom to add, remove, split, or rewrite items in coreIcps (e.g. if the founder asks for 3 ICPs, return 3 complete objects in coreIcps; if they ask for 4, return 4). Keep every pain and trigger concrete and specific.',
+      },
+      2: {
+        name: 'Slide 03: Narrative & Market Edge',
+        keys: ['narrativeAngle', 'competitorsDo', 'weDo'],
+        rule: 'CRITICAL: Whenever narrativeAngle or category positioning changes, you MUST update BOTH competitorsDo (3 bullets) AND weDo (3 bullets) in lockstep so the entire slide stays 100% consistent. Keep narrativeAngle concise (max 2 to 3 crisp sentences, under 60 words). NEVER write a bloated wall of text.',
+      },
+      3: {
+        name: 'Slide 04: Voice & Anti-Slop Guardrails',
+        keys: ['toneTraits', 'sampleGoodLine', 'sampleBadLine', 'bannedWords'],
+        rule: 'Make sampleGoodLine sound genuinely human and plainspoken with zero AI copywriting cadence tells.',
+      },
+      4: {
+        name: 'Slide 05: Channels, Content Pillars & Content Buckets',
+        keys: ['platforms', 'pillars'],
+        rule: 'Return 5 to 6 curated pillar options (mark the recommended 3 to 4 with "selected": true and extras with "selected": false), each with 2 to 3 concrete content buckets including crisp format tags like "Screen Recording", "Carousel", "Text Post", "Thread", "Static Proof Card", "Short Video".',
+      },
+      5: {
+        name: 'Slide 06: Executive Summary & Sign-Off',
+        keys: ['brandTagline', 'northStar'],
+        rule: 'Keep tagline and northStar razor-sharp and plainspoken.',
+      },
+    }
+
+    const spec = slideSpec[params.slideIdx] || slideSpec[0]
+    const currentSlideData: Record<string, unknown> = {}
+    for (const k of spec.keys) {
+      currentSlideData[k] = params.deck[k as keyof StrategySlideDeck]
+    }
+
+    const prompt = `You are BLANC editing "${spec.name}" for "${params.brandName}" (${params.industry}).
+${ANTI_SLOP_CONSTITUTION}
+
+VERIFIED PRODUCTS (never invent features outside this + what the founder explicitly states):
+${(params.deck.coreProducts || []).join(', ') || params.brandName}
+
+BRAND CONTEXT:
+- North Star: ${params.deck.northStar}
+${brainPrompt}
+
+CURRENT SLIDE JSON:
+${JSON.stringify(currentSlideData, null, 2)}
+
+FOUNDER'S EXACT INSTRUCTION:
+"""
+${params.userSuggestion}
+"""
+
+SLIDE-SPECIFIC RULE:
+${spec.rule}
+
+SELF-LEARNING INSIGHT:
+Also extract ONE reusable strategic preference, audience rule, or tone guardrail implied by the founder's instruction into "learnedInsight" so BLANC can propose it in Today & Approvals for confirmation into the 3D Brand Brain (or null if purely cosmetic).
+
+Return ONLY raw JSON containing the complete updated slide fields inside "slidePatch", a 1-sentence "explanation", 2 to 4 short bullet strings in "previewHighlights", and "learnedInsight":
+{
+  "explanation": "1 plain sentence stating what you updated",
+  "previewHighlights": ["Bullet 1", "Bullet 2"],
+  "learnedInsight": { "kind": "user_preference" | "rule" | "audience_trait" | "fact" | "lesson", "polarity": "do" | "avoid" | "neutral", "statement": "1 plain reusable rule learned from this feedback" } or null,
+  "slidePatch": { ${spec.keys.map((k) => `"${k}": ...`).join(', ')} }
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('BLANC could not update this slide right now.')
+
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const rawPatch = (parsed?.slidePatch && typeof parsed.slidePatch === 'object' ? parsed.slidePatch : {}) as Partial<StrategySlideDeck>
+
+    // Merge ONLY the allowed keys for this slide so other slides are never corrupted
+    const merged: StrategySlideDeck = { ...params.deck }
+    for (const k of spec.keys) {
+      const val = rawPatch[k as keyof StrategySlideDeck]
+      if (val !== undefined && val !== null) {
+        ;(merged as unknown as Record<string, unknown>)[k] = val
+      }
+    }
+
+    const cleanDeck = sanitizeObjectNoDashes(merged)
+    const explanation = stripLongDashes(
+      typeof parsed?.explanation === 'string' && parsed.explanation.trim()
+        ? parsed.explanation.trim()
+        : `Updated ${spec.name} per your instruction.`
+    )
+    const previewHighlights = Array.isArray(parsed?.previewHighlights)
+      ? parsed.previewHighlights
+          .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x: string) => stripLongDashes(x.trim()))
+          .slice(0, 5)
+      : [explanation]
+
+    const rawIns = parsed?.learnedInsight
+    const learnedInsight: LearnedInsightProposal | null =
+      rawIns && typeof rawIns === 'object' && typeof rawIns.statement === 'string' && rawIns.statement.trim().length > 6
+        ? {
+            kind: (['fact', 'lesson', 'audience_trait', 'user_preference', 'plan_rationale', 'rule', 'constitution'].includes(rawIns.kind)
+              ? rawIns.kind
+              : 'user_preference') as LearnedInsightProposal['kind'],
+            polarity: (['do', 'avoid', 'neutral'].includes(rawIns.polarity) ? rawIns.polarity : 'do') as LearnedInsightProposal['polarity'],
+            statement: stripLongDashes(rawIns.statement.trim()),
+          }
+        : null
+
+    if (learnedInsight) {
+      await createBelief(params.brandId, {
+        kind: learnedInsight.kind,
+        polarity: learnedInsight.polarity,
+        statement: learnedInsight.statement,
+        status: 'proposed',
+        origin: 'blanc',
+        confidence: 0.8,
+        evidence: [{ sourceType: 'conversation', note: `Learned from founder feedback on ${spec.name}` }],
+      }).catch(() => {})
+    }
+
+    return {
+      success: true,
+      data: {
+        updatedDeck: cleanDeck,
+        explanation,
+        previewHighlights,
+        learnedInsight,
+      },
     }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
@@ -245,8 +454,8 @@ export async function generatePresentationStrategyAction(
     const cartridge = detectSectorCartridge(brandInfo.industry, research?.summary || brandInfo.usp)
     const sectorPrompt = buildSectorContextPrompt(cartridge)
 
-    const prompt = `You are BLANC, a 25-year Creative Director building a sharp, presentation-ready Social Content Strategy Deck for "${brandInfo.name}" (${brandInfo.industry}).
-${NO_DASH_SYSTEM_RULE}
+    const prompt = `You are BLANC, a senior Creative Director building a sharp, plainspoken 6-slide Social Content Strategy Presentation for "${brandInfo.name}" (${brandInfo.industry}).
+${ANTI_SLOP_CONSTITUTION}
 
 BRAND & VERIFIED RESEARCH:
 - Name: ${brandInfo.name}
@@ -259,61 +468,50 @@ BRAND & VERIFIED RESEARCH:
 - Competitors: ${research?.competitorAnalysis || brandInfo.competitors || 'N/A'}
 - Visual Direction: ${research?.visualDirective || brandInfo.visualDirective || 'Editorial, clean, high-trust'}
 - Goals: ${(brandInfo.primaryGoals || research?.discoveredGoals || []).join(', ')}
-- Platforms: ${(brandInfo.platforms || research?.suggestedPlatforms || ['Instagram', 'LinkedIn']).join(', ')}
+- Platforms: ${(brandInfo.platforms || research?.suggestedPlatforms || ['LinkedIn', 'Instagram']).join(', ')}
 
 ${brainPrompt}
 ${sectorPrompt}
 
-Design a crisp, high-impact 6-slide presentation JSON. Every string must be short, scannable, specific to "${brandInfo.name}", zero AI slop, and ZERO long dashes.
+CONTENT PILLARS & BUCKETS RULES (INDUSTRY BEST PRACTICE):
+- Ideal active count: 3 to 5 Content Pillars (strategic themes) and 4 to 8 Content Buckets (repeatable formats & angles).
+- Give the founder CHOICE without making them write from scratch: return 6 distinct, plain-English Content Pillar options in "pillars" (mark the top 3 recommended pillars with "selected": true and the remaining 3 extra options with "selected": false so the founder can toggle them on/off!).
+- Inside EACH pillar, include 3 concrete Content Bucket options (mark the top 2 with "selected": true and the 3rd with "selected": false).
+- Use real practical format tags inside each bucket's "formats" array: "Screen Recording", "Carousel", "Text Post", "Thread", "Static Proof Card", "Short Video".
+- Use plain, clear names for pillars and buckets (NO cheesy ad-agency names like "Caught in the act" or "Shift in the wild").
 
 Return ONLY valid JSON:
 {
-  "brandTagline": "Punchy 5-10 word deck subtitle",
-  "northStar": "One crystal-clear strategic thesis sentence",
-  "missionVision": "2 crisp sentences on why this brand exists and what it stands for",
+  "brandTagline": "Clear 5-9 word subtitle (zero hype)",
+  "northStar": "One plain, concrete positioning thesis sentence",
+  "missionVision": "2 plain sentences on what ${brandInfo.name} does and why it matters",
   "coreProducts": ["Exact verified product 1", "Product 2"],
   "coreIcps": [
-    { "name": "Specific Segment Name", "pain": "Concrete daily pain point", "trigger": "What makes them stop scrolling and buy" },
+    { "name": "Specific Segment Name", "pain": "Concrete daily pain point", "trigger": "What makes them stop scrolling and try ${brandInfo.name}" },
     { "name": "Second Segment Name", "pain": "Concrete pain", "trigger": "Buying trigger" }
   ],
-  "testIcp": { "name": "1 high-upside experimental segment (25% of sprint)", "hypothesis": "Why testing this segment in Weeks 1-2 is smart" },
-  "narrativeAngle": "The core story and enemy we attack in 2 sharp sentences",
-  "competitorsDo": ["3 specific cliches competitors do"],
-  "weDo": ["3 sharp contrasting moves ${brandInfo.name} makes"],
+  "testIcp": { "name": "1 adjacent experimental segment", "hypothesis": "Why testing this segment in Week 2 makes sense" },
+  "narrativeAngle": "2 to 3 plain, sharp sentences (under 55 words) explaining the real gap in the market and how ${brandInfo.name} solves it",
+  "competitorsDo": ["3 specific habits competitors fall into"],
+  "weDo": ["3 concrete, verifiable things ${brandInfo.name} does instead"],
   "toneTraits": ["3 to 4 crisp voice traits"],
-  "sampleGoodLine": "One actual example opening hook that sounds unmistakably like ${brandInfo.name}",
+  "sampleGoodLine": "One grounded, human opening hook that sounds like a smart founder",
   "sampleBadLine": "One example generic AI line we strictly reject",
-  "bannedWords": ["6 to 8 specific cliche words banned for this brand"],
+  "bannedWords": ["6 to 8 cliche words banned for this brand"],
   "platforms": [
-    { "name": "Instagram", "role": "Channel job in 1 short sentence", "cadence": "3x per week", "formats": ["Carousel", "Static", "Reel Script"] },
-    { "name": "LinkedIn", "role": "Channel job in 1 short sentence", "cadence": "2x per week", "formats": ["Text", "Carousel"] }
+    { "name": "LinkedIn", "role": "Channel job in 1 short sentence", "cadence": "3x per week", "formats": ["Text Post", "Carousel", "Screen Recording"] },
+    { "name": "Instagram", "role": "Channel job in 1 short sentence", "cadence": "3x per week", "formats": ["Carousel", "Static Proof Card", "Short Video"] }
   ],
   "pillars": [
     {
-      "title": "Pillar 1",
-      "ratio": "40%",
-      "summary": "What this pillar proves",
-      "buckets": [
-        { "name": "Repeatable Bucket 1A", "cadence": "3x / month", "formats": ["Carousel", "Static"], "angle": "Exact repeatable execution angle" },
-        { "name": "Repeatable Bucket 1B", "cadence": "3x / month", "formats": ["Text", "Carousel"], "angle": "Exact repeatable execution angle" }
-      ]
-    },
-    {
-      "title": "Pillar 2",
+      "title": "Plain Pillar Option 1",
       "ratio": "35%",
-      "summary": "What this pillar proves",
+      "summary": "1 plain sentence explaining what this theme covers",
+      "selected": true,
       "buckets": [
-        { "name": "Repeatable Bucket 2A", "cadence": "3x / month", "formats": ["Static", "Carousel"], "angle": "Exact repeatable execution angle" },
-        { "name": "Repeatable Bucket 2B", "cadence": "2x / month", "formats": ["Text"], "angle": "Exact repeatable execution angle" }
-      ]
-    },
-    {
-      "title": "Pillar 3",
-      "ratio": "25%",
-      "summary": "What this pillar proves",
-      "buckets": [
-        { "name": "Repeatable Bucket 3A", "cadence": "2x / month", "formats": ["Text", "Thread"], "angle": "Exact repeatable execution angle" },
-        { "name": "Repeatable Bucket 3B (Test ICP)", "cadence": "2x / month", "formats": ["Carousel"], "angle": "Experimental Test ICP angle" }
+        { "name": "Plain Bucket 1A", "cadence": "3x / month", "formats": ["Screen Recording", "Carousel"], "angle": "Concrete repeatable execution angle", "selected": true },
+        { "name": "Plain Bucket 1B", "cadence": "2x / month", "formats": ["Static Proof Card", "Text Post"], "angle": "Concrete repeatable execution angle", "selected": true },
+        { "name": "Plain Bucket 1C (Optional)", "cadence": "2x / month", "formats": ["Thread"], "angle": "Extra selectable angle", "selected": false }
       ]
     }
   ]
@@ -412,24 +610,39 @@ export async function generateTwoWeekSprintCalendarAction(
         ? brandInfo.platforms.slice(0, 2)
         : ['Instagram', 'LinkedIn']
 
-    const prompt = `You are the Planner inside BLANC's agency team building the first 2-Week Social Sprint (exactly 8 posts) for "${brandInfo.name}" (${brandInfo.industry}).
-${NO_DASH_SYSTEM_RULE}
+    const selectedPillars = (deck?.pillars || []).filter((p) => p.selected !== false)
+    const pillarsToUse = selectedPillars.length > 0 ? selectedPillars : deck?.pillars || []
+    const bucketGuide = pillarsToUse
+      .map((p) => {
+        const activeBuckets = (p.buckets || []).filter((b) => b.selected !== false)
+        const bText = activeBuckets.map((b) => `${b.name} [${b.formats.join('/')}] (${b.angle})`).join('; ')
+        return `${p.title}: ${bText || p.summary}`
+      })
+      .join('\n')
+    const icpGuide = (deck?.coreIcps || []).map((i) => `${i.name} (Pain: ${i.pain})`).join(' | ')
+
+    const prompt = `You are the Planner inside BLANC's agency team building a deeply thought-through 2-Week Social Sprint (exactly 8 posts) for "${brandInfo.name}" (${brandInfo.industry}).
+${ANTI_SLOP_CONSTITUTION}
 
 STRATEGY NORTH STAR: ${strategy.oneLineStrategy || ''}
-AUDIENCE: ${strategy.targetAudience}
+TARGET ICPS: ${icpGuide || strategy.targetAudience}
 VOICE: ${strategy.persona}
-PILLARS: ${deck?.pillars?.map((p) => `${p.title} (${p.ratio})`).join(', ') || strategy.coreNarratives}
+SELECTED CONTENT PILLARS & BUCKETS (ONLY use these selected themes and formats):
+${bucketGuide || strategy.coreNarratives}
 PLATFORMS TO USE: ${platformNames.join(', ')}
 VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
 EXACT DATES TO FILL (8 posts): ${dates.join(', ')}
 
 ${brainPrompt}
 
-RULES:
-- Exactly 8 posts matching those 8 dates in chronological order.
+DEPTH RULES (NO SURFACE-LEVEL TITLES):
+- Exactly 8 posts matching those 8 dates in chronological order, balanced across the selected Content Pillars & Buckets.
 - Formats allowed ONLY: "Carousel", "Static", "Text", "Thread", "Reel".
-- Every topic must be sharp, concrete, zero AI slop, and ZERO long dashes.
-- Mix Week 1 (establish enemy + proof) and Week 2 (ritual, founder craft, test ICP, conversion).
+- Every post MUST include:
+  1. "bucketName": exact name of the selected Content Bucket it belongs to.
+  2. "topic": sharp, plain-English concept title (specific scenario, zero generic advice).
+  3. "psychTrigger": name the exact Target ICP and the concrete daily moment/friction this post addresses.
+  4. "usageStory": a fleshed-out, step-by-step execution brief (opening hook line + what exact screen recording / visual proof / slide-by-slide flow Copywriter and Art Director should build so it feels genuinely deep and save-worthy).
 
 Return ONLY raw JSON:
 {
@@ -438,10 +651,11 @@ Return ONLY raw JSON:
       "date": "${dates[0]}",
       "platform": "${platformNames[0]}",
       "format": "Carousel",
-      "pillar": "Pillar name",
-      "topic": "Sharp 6-12 word post concept title",
-      "psychTrigger": "Exact emotional or logical trigger pulled",
-      "usageStory": "Concrete context or angle for Copywriter and Art Director"
+      "pillar": "Selected Pillar name",
+      "bucketName": "Selected Content Bucket name",
+      "topic": "Concrete post concept title",
+      "psychTrigger": "ICP: [Segment] | Friction: [Specific daily situation]",
+      "usageStory": "Hook: [Plain opening line] | Proof/Flow: [Exact slide-by-slide or 15s screen-recording sequence and artifact to show]"
     }
   ]
 }`
@@ -462,6 +676,7 @@ Return ONLY raw JSON:
         platform: typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length],
         format: fmt as CalendarPost['format'],
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : cartridge.label,
+        bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
         topic: typeof item.topic === 'string' && item.topic ? item.topic : `Post Concept ${idx + 1}`,
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
@@ -844,19 +1059,29 @@ export async function generateFullMonthCalendarAction(
         ? brandInfo.platforms.slice(0, 3)
         : ['LinkedIn', 'Instagram', 'X']
 
-    const bucketList = (deck?.pillars || [])
-      .flatMap((p) => (p.buckets || []).map((b) => `${p.title} > ${b.name} (${b.cadence})`))
-      .join('; ')
+    const activePillars = (deck?.pillars || []).filter((p) => p.selected !== false)
+    const bucketList = (activePillars.length > 0 ? activePillars : deck?.pillars || [])
+      .flatMap((p) =>
+        (p.buckets || [])
+          .filter((b) => b.selected !== false)
+          .map((b) => `${p.title} > ${b.name} [${b.formats.join('/')}] (${b.cadence}): ${b.angle}`)
+      )
+      .join('\n')
 
-    const prompt = `You are the Planner inside BLANC's team building a complete FULL-MONTH Social Calendar (exactly 14 posts) for "${brandInfo.name}" (${brandInfo.industry}).
-${NO_DASH_SYSTEM_RULE}
+    const prompt = `You are the Planner inside BLANC's team building a deeply thought-through FULL-MONTH Social Calendar (exactly 14 posts) for "${brandInfo.name}" (${brandInfo.industry}).
+${ANTI_SLOP_CONSTITUTION}
 
 NORTH STAR: ${strategy.oneLineStrategy || ''}
-CONTENT PILLARS & BUCKETS: ${bucketList || strategy.coreNarratives}
+SELECTED CONTENT PILLARS & BUCKETS:
+${bucketList || strategy.coreNarratives}
 PLATFORMS: ${platformNames.join(', ')}
 VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
 EXACT 14 DATES: ${dates.join(', ')}
 ${brainPrompt}
+
+DEPTH RULES:
+- Every slot must feel genuinely strategic, specific, and non-repetitive across the month.
+- Map each post to a real selected Pillar, Content Bucket, Target ICP friction, and concrete step-by-step execution flow (Hook + exact proof/screen-recording/carousel breakdown).
 
 Return ONLY raw JSON (zero long dashes, zero AI slop):
 {
@@ -865,11 +1090,11 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
       "date": "${dates[0]}",
       "platform": "${platformNames[0]}",
       "format": "Carousel",
-      "pillar": "Pillar name",
-      "bucketName": "Exact Content Bucket name",
-      "topic": "Sharp 6-12 word post concept title",
-      "psychTrigger": "Concrete buyer trigger",
-      "usageStory": "Specific angle for Copywriter and Art Director"
+      "pillar": "Selected Pillar name",
+      "bucketName": "Exact Selected Content Bucket name",
+      "topic": "Specific, plain-English post concept",
+      "psychTrigger": "ICP: [Segment] | Friction: [Real daily situation]",
+      "usageStory": "Hook: [Plain opening line] | Flow: [Concrete slide-by-slide or screen-recording sequence]"
     }
   ]
 }`

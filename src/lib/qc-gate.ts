@@ -75,6 +75,17 @@ export const DEFAULT_SLOP_PHRASES: string[] = [
   'paradigm shift',
   'more than just a',
   'not just a',
+  'zero compromise',
+  'caught in the act',
+  'is the floor',
+  'is the ceiling',
+]
+
+export const SLOP_CADENCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'AI negative parallelism ("Not a X. The Y.")', regex: /\bnot a [^.\n]{2,35}\.\s+(?:the|a)\s+[^.\n]{2,45}\./i },
+  { label: 'AI slogan contrast ("It is not about X, it is about Y")', regex: /\bit(?:'s| is) not about [^,.\n]{2,40}[,.]\s*it(?:'s| is) about\b/i },
+  { label: 'AI tricolon punchline ("Three X, three Y")', regex: /\b(?:three|two|four)\s+\w+,\s*(?:three|two|four)\s+(?:different\s+)?\w+/i },
+  { label: 'AI bro-etry ending ("Agree? Thoughts?")', regex: /\b(?:agree\?|thoughts\?|drop a .{1,15} below)\s*$/i },
 ]
 
 export interface DeterministicQCInput {
@@ -132,6 +143,12 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
     if (phrase.length < 3) continue
     if (lower.includes(phrase)) {
       slopHits.push(phrase)
+    }
+  }
+
+  for (const pat of SLOP_CADENCE_PATTERNS) {
+    if (pat.regex.test(combined)) {
+      slopHits.push(pat.label)
     }
   }
 

@@ -87,6 +87,11 @@ test('detectSectorCartridge routes industries accurately and injects live sector
   assert.equal(detectSectorCartridge('Luxury Real Estate').key, 'real_estate_local')
   assert.equal(detectSectorCartridge('Protein & Wellness').key, 'health_wellness')
   assert.equal(detectSectorCartridge('Custom Industrial Ceramics').key, 'dynamic_general')
+  // Regression: AI/SaaS app mentioning "morning coffee" in summary must NOT be classified as F&B!
+  assert.equal(
+    detectSectorCartridge('AI Productivity Software', 'Read reports over your morning coffee with source-linked summaries').key,
+    'b2b_saas'
+  )
 
   const prompt = buildSectorContextPrompt(detectSectorCartridge('D2C Cold Brew Coffee'), {
     sectorKey: 'd2c_fnb',
@@ -240,6 +245,16 @@ test('text-hygiene removes all long dashes and QC Gate blocks any long dash', ()
   })
   assert.equal(qc.passed, false)
   assert.ok(qc.issues.some((i) => i.code === 'long_dash'))
+
+  // Regression: QC Gate catches AI copywriting cadence slop (not just single banned words)
+  const cadenceSlop = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Text',
+    hook: 'Three incumbents, three different lies.',
+    caption: 'Not a link to a PDF. The sentence, verified. Receipts are the floor. Memory is the ceiling. One line, two ICPs, zero compromise.',
+  })
+  assert.equal(cadenceSlop.passed, false)
+  assert.ok(cadenceSlop.slopHits.length >= 3)
 })
 
 test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode across all active V2 files', () => {

@@ -18,9 +18,17 @@ import {
   FileText,
   Presentation,
   ArrowRight,
+  Plus,
+  Trash2,
+  Loader2,
+  Check,
+  RotateCcw,
 } from 'lucide-react'
-import type { StrategySlideDeck } from '@/actions/agencySuite'
-import { InlineAIEditBox } from './InlineAIEditBox'
+import {
+  editStrategySlideWithAIAction,
+  type LearnedInsightProposal,
+  type StrategySlideDeck,
+} from '@/actions/agencySuite'
 
 interface StrategyDeckPresenterProps {
   brandId: string
@@ -32,6 +40,7 @@ interface StrategyDeckPresenterProps {
   hasCalendar: boolean
   isBuildingCalendar: boolean
   onUpdateDeck: (nextDeck: StrategySlideDeck, summary: string) => void
+  onProposedInsight?: (insight: LearnedInsightProposal, sourceLabel: string) => void
   onDiscussSlide: (slideTitle: string) => void
   onApproveAndContinue: () => void
   onOpenCalendar: () => void
@@ -56,6 +65,7 @@ export function StrategyDeckPresenter({
   hasCalendar,
   isBuildingCalendar,
   onUpdateDeck,
+  onProposedInsight,
   onDiscussSlide,
   onApproveAndContinue,
   onOpenCalendar,
@@ -64,7 +74,18 @@ export function StrategyDeckPresenter({
   const [slideIdx, setSlideIdx] = useState(0)
   const [editing, setEditing] = useState(false)
   const [draftDeck, setDraftDeck] = useState<StrategySlideDeck>(deck)
+
+  // Structured full-slide AI editor state
   const [aiSlideOpen, setAiSlideOpen] = useState(false)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [aiPreview, setAiPreview] = useState<{
+    updatedDeck: StrategySlideDeck
+    explanation: string
+    previewHighlights: string[]
+    learnedInsight: LearnedInsightProposal | null
+  } | null>(null)
 
   const currentSlide = SLIDES[slideIdx]
 
@@ -78,60 +99,76 @@ export function StrategyDeckPresenter({
     setEditing(false)
   }
 
-  // Every single slide (01 to 06) maps cleanly to a structured AI refinement target
-  const getSlideAIContext = (idx: number): { label: string; current: string; apply: (v: string) => void } => {
-    switch (idx) {
-      case 0:
-        return {
-          label: 'Slide 01: Strategic North Star',
-          current: deck.northStar,
-          apply: (v) => onUpdateDeck({ ...deck, northStar: v }, 'Refined Slide 01 North Star with AI'),
-        }
-      case 1:
-        return {
-          label: 'Slide 02: Target ICPs & Test Bet',
-          current: deck.coreIcps.map((c) => `${c.name}: Pain = ${c.pain}. Trigger = ${c.trigger}`).join('\n'),
-          apply: (v) => {
-            const updatedIcps = deck.coreIcps.map((icp, i) => (i === 0 ? { ...icp, trigger: v } : icp))
-            onUpdateDeck({ ...deck, coreIcps: updatedIcps }, 'Refined Slide 02 ICP Trigger with AI')
-          },
-        }
-      case 2:
-        return {
-          label: 'Slide 03: Core Narrative & Competitive Edge',
-          current: deck.narrativeAngle,
-          apply: (v) => onUpdateDeck({ ...deck, narrativeAngle: v }, 'Refined Slide 03 Narrative with AI'),
-        }
-      case 3:
-        return {
-          label: 'Slide 04: Brand Voice & Sample Hook',
-          current: deck.sampleGoodLine,
-          apply: (v) => onUpdateDeck({ ...deck, sampleGoodLine: v }, 'Refined Slide 04 Brand Voice with AI'),
-        }
-      case 4:
-        return {
-          label: 'Slide 05: Content Pillars & Content Buckets',
-          current: deck.pillars
-            .map(
-              (p) =>
-                `${p.title} (${p.ratio}): ${p.summary}. Buckets: ${(p.buckets || []).map((b) => b.name).join(', ')}`
-            )
-            .join('\n'),
-          apply: (v) => {
-            const nextPillars = deck.pillars.map((p, i) => (i === 0 ? { ...p, summary: v } : p))
-            onUpdateDeck({ ...deck, pillars: nextPillars }, 'Refined Slide 05 Pillars & Buckets with AI')
-          },
-        }
-      default:
-        return {
-          label: 'Slide 06: Executive Brand Tagline & Launch Brief',
-          current: deck.brandTagline,
-          apply: (v) => onUpdateDeck({ ...deck, brandTagline: v }, 'Refined Slide 06 Launch Summary with AI'),
-        }
+  const handleRunSlideAI = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!aiPrompt.trim() || aiLoading) return
+    setAiLoading(true)
+    setAiError(null)
+    try {
+      const res = await editStrategySlideWithAIAction({
+        brandId,
+        brandName,
+        industry,
+        slideIdx,
+        deck: aiPreview?.updatedDeck || deck,
+        userSuggestion: aiPrompt.trim(),
+      })
+      if (res.success && res.data) {
+        setAiPreview(res.data)
+        setAiPrompt('')
+      } else {
+        setAiError(res.error || 'Could not update this slide right now.')
+      }
+    } catch {
+      setAiError('Could not reach BLANC right now. Please try again.')
+    } finally {
+      setAiLoading(false)
     }
   }
 
-  const aiTarget = getSlideAIContext(slideIdx)
+  const handleApplySlideAI = () => {
+    if (!aiPreview) return
+    onUpdateDeck(
+      aiPreview.updatedDeck,
+      `Refined Slide ${currentSlide.num} (${currentSlide.title}) with AI: ${aiPreview.explanation}`
+    )
+    if (aiPreview.learnedInsight && onProposedInsight) {
+      onProposedInsight(aiPreview.learnedInsight, `Slide ${currentSlide.num}: ${currentSlide.title}`)
+    }
+    setAiPreview(null)
+    setAiSlideOpen(false)
+  }
+
+  // Interactive Slide 05 Pillar & Bucket toggle handlers (zero typing needed!)
+  const togglePillarSelected = (pillarIndex: number) => {
+    const nextPillars = deck.pillars.map((p, idx) =>
+      idx === pillarIndex ? { ...p, selected: p.selected === false ? true : false } : p
+    )
+    onUpdateDeck({ ...deck, pillars: nextPillars }, 'Updated selected Content Pillars')
+  }
+
+  const toggleBucketSelected = (pillarIndex: number, bucketIndex: number) => {
+    const nextPillars = deck.pillars.map((p, pIdx) => {
+      if (pIdx !== pillarIndex) return p
+      const buckets = (p.buckets || []).map((b, bIdx) =>
+        bIdx === bucketIndex ? { ...b, selected: b.selected === false ? true : false } : b
+      )
+      return { ...p, buckets }
+    })
+    onUpdateDeck({ ...deck, pillars: nextPillars }, 'Updated selected Content Buckets')
+  }
+
+  const selectedPillarCount = deck.pillars.filter((p) => p.selected !== false).length
+  const selectedBucketCount = deck.pillars
+    .filter((p) => p.selected !== false)
+    .reduce((acc, p) => acc + (p.buckets || []).filter((b) => b.selected !== false).length, 0)
+
+  const switchSlide = (nextIdx: number) => {
+    setSlideIdx(nextIdx)
+    setAiSlideOpen(false)
+    setAiPreview(null)
+    setAiError(null)
+  }
 
   return (
     <div className="max-w-5xl mx-auto py-6 px-5 sm:px-8 space-y-5">
@@ -233,7 +270,7 @@ export function StrategyDeckPresenter({
 
           <section className="space-y-3 pb-6 border-b" style={{ borderColor: 'var(--studio-border)' }}>
             <div className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-              02. Target ICPs &amp; Buying Triggers
+              02. Target ICPs &amp; Buying Triggers ({deck.coreIcps.length} Core ICPs)
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {deck.coreIcps.map((icp, i) => (
@@ -281,39 +318,43 @@ export function StrategyDeckPresenter({
 
           <section className="space-y-3">
             <div className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-              05. Content Pillars &amp; Content Buckets
+              05. Active Content Pillars ({selectedPillarCount}) &amp; Content Buckets ({selectedBucketCount})
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {deck.pillars.map((p, i) => (
-                <div
-                  key={i}
-                  className="rounded-xl border p-4 space-y-2.5"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                >
-                  <div className="flex justify-between text-xs font-semibold">
-                    <span>{p.title}</span>
-                    <span className="font-mono">{p.ratio}</span>
-                  </div>
-                  <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {p.summary}
-                  </p>
-                  {p.buckets && p.buckets.length > 0 && (
-                    <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
-                      <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                        Content Buckets
-                      </div>
-                      {p.buckets.map((b, bi) => (
-                        <div key={bi} className="text-xs">
-                          <span className="font-semibold">{b.name}</span>{' '}
-                          <span className="font-mono text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                            ({b.cadence})
-                          </span>
-                        </div>
-                      ))}
+              {deck.pillars
+                .filter((p) => p.selected !== false)
+                .map((p, i) => (
+                  <div
+                    key={i}
+                    className="rounded-xl border p-4 space-y-2.5"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                  >
+                    <div className="flex justify-between text-xs font-semibold">
+                      <span>{p.title}</span>
+                      <span className="font-mono">{p.ratio}</span>
                     </div>
-                  )}
-                </div>
-              ))}
+                    <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {p.summary}
+                    </p>
+                    {(p.buckets || []).filter((b) => b.selected !== false).length > 0 && (
+                      <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
+                        <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                          Active Buckets
+                        </div>
+                        {(p.buckets || [])
+                          .filter((b) => b.selected !== false)
+                          .map((b, bi) => (
+                            <div key={bi} className="text-xs">
+                              <span className="font-semibold">{b.name}</span>{' '}
+                              <span className="font-mono text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                                ({b.formats.join(', ')})
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
             </div>
           </section>
         </div>
@@ -327,10 +368,7 @@ export function StrategyDeckPresenter({
                 <button
                   key={s.id}
                   type="button"
-                  onClick={() => {
-                    setSlideIdx(s.id)
-                    setAiSlideOpen(false)
-                  }}
+                  onClick={() => switchSlide(s.id)}
                   className="text-left px-3 py-2.5 rounded-xl border transition-all"
                   style={{
                     backgroundColor: active ? 'var(--studio-surface)' : 'transparent',
@@ -351,7 +389,7 @@ export function StrategyDeckPresenter({
             className="rounded-3xl border p-7 sm:p-10 min-h-[460px] flex flex-col justify-between"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
           >
-            {/* Unified Slide Header: Edit This Slide with AI present on ALL 6 slides */}
+            {/* Unified Slide Header: Structured Full-Slide AI Edit on ALL 6 slides */}
             <div
               className="flex flex-wrap items-center justify-between gap-2 pb-5 border-b"
               style={{ borderColor: 'var(--studio-border)' }}
@@ -366,7 +404,10 @@ export function StrategyDeckPresenter({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setAiSlideOpen((v) => !v)}
+                  onClick={() => {
+                    setAiSlideOpen((v) => !v)
+                    setAiError(null)
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:opacity-85"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
                 >
@@ -383,21 +424,98 @@ export function StrategyDeckPresenter({
               </div>
             </div>
 
+            {/* FULL-SLIDE STRUCTURED AI EDITOR (No pedantic questions; updates whole slide!) */}
             {aiSlideOpen && (
-              <div className="pt-4">
-                <InlineAIEditBox
-                  brandId={brandId}
-                  brandName={brandName}
-                  industry={industry}
-                  sectionLabel={aiTarget.label}
-                  currentContent={aiTarget.current}
-                  contextSummary={deck.missionVision}
-                  onApply={(val) => {
-                    aiTarget.apply(val)
-                    setAiSlideOpen(false)
-                  }}
-                  onClose={() => setAiSlideOpen(false)}
-                />
+              <div
+                className="mt-4 rounded-2xl border p-4 space-y-3"
+                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Edit Slide {currentSlide.num}: {currentSlide.title}</span>
+                  </div>
+                  <button type="button" onClick={() => setAiSlideOpen(false)} aria-label="Close AI slide editor">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {aiPreview && (
+                  <div
+                    className="rounded-xl border p-3.5 space-y-2.5"
+                    style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-emerald-500">
+                      Proposed Full-Slide Update
+                    </div>
+                    <p className="text-xs font-medium leading-relaxed">{aiPreview.explanation}</p>
+                    <ul className="space-y-1 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {aiPreview.previewHighlights.map((h, idx) => (
+                        <li key={idx}>• {h}</li>
+                      ))}
+                    </ul>
+                    {aiPreview.learnedInsight && (
+                      <div
+                        className="rounded-lg border px-3 py-2 text-[11px]"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+                      >
+                        <strong style={{ color: 'var(--studio-ink)' }}>Brand Brain Insight Queued:</strong>{' '}
+                        {aiPreview.learnedInsight.statement} (confirm in Today &amp; Approvals)
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setAiPreview(null)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-medium"
+                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        <RotateCcw className="w-3 h-3" /> Discard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplySlideAI}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Check className="w-3.5 h-3.5" /> Apply To Slide
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {aiError && (
+                  <div className="text-xs px-3 py-2 rounded-lg border border-red-500/40 bg-red-500/10 text-red-400">
+                    {aiError}
+                  </div>
+                )}
+
+                <form onSubmit={(e) => void handleRunSlideAI(e)} className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder={
+                      slideIdx === 1
+                        ? 'e.g. Make 3 ICPs instead of 2: add enterprise legal teams...'
+                        : slideIdx === 2
+                          ? 'e.g. Shift our narrative to focus on privacy and update Competitors Do + How We Win...'
+                          : 'Tell BLANC how to edit this entire slide...'
+                    }
+                    className="flex-1 rounded-xl border px-3.5 py-2 text-xs focus:outline-none"
+                    style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    disabled={aiLoading || !aiPrompt.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-45 shrink-0"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                  >
+                    {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    {aiLoading ? 'Updating Slide...' : aiPreview ? 'Refine Further' : 'Preview Slide Update'}
+                  </button>
+                </form>
               </div>
             )}
 
@@ -438,7 +556,7 @@ export function StrategyDeckPresenter({
 
               {slideIdx === 1 && (
                 <div className="space-y-5">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className={`grid grid-cols-1 ${deck.coreIcps.length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-4`}>
                     {deck.coreIcps.map((icp, i) => (
                       <div
                         key={i}
@@ -448,7 +566,7 @@ export function StrategyDeckPresenter({
                         <div className="text-xs font-mono uppercase" style={{ color: 'var(--studio-ink-muted)' }}>
                           Core ICP 0{i + 1}
                         </div>
-                        <h3 className="text-lg font-semibold">{icp.name}</h3>
+                        <h3 className="text-base font-semibold">{icp.name}</h3>
                         <div className="space-y-2 text-xs leading-relaxed">
                           <div>
                             <span className="font-semibold">Daily Pain: </span>
@@ -480,7 +598,7 @@ export function StrategyDeckPresenter({
                 <div className="space-y-6">
                   <div className="space-y-2">
                     <div className="text-xs uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Core Narrative &amp; Category Enemy
+                      Core Narrative &amp; Market Edge
                     </div>
                     <p className="text-lg sm:text-xl font-medium leading-relaxed">{deck.narrativeAngle}</p>
                   </div>
@@ -565,7 +683,7 @@ export function StrategyDeckPresenter({
 
                   <div className="space-y-2">
                     <div className="text-xs font-medium uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--studio-ink-muted)' }}>
-                      <ShieldCheck className="w-3.5 h-3.5" /> Hard-Banned Words (+ Zero Long Dashes)
+                      <ShieldCheck className="w-3.5 h-3.5" /> Hard-Banned Words &amp; AI Cadence Tells (+ Zero Long Dashes)
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {deck.bannedWords.map((w) => (
@@ -582,14 +700,14 @@ export function StrategyDeckPresenter({
                 </div>
               )}
 
-              {/* SLIDE 5: CONTENT PILLARS AND CONTENT BUCKETS */}
+              {/* SLIDE 5: INTERACTIVE PILLARS & CONTENT BUCKETS PICKER */}
               {slideIdx === 4 && (
                 <div className="space-y-5">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {deck.platforms.map((pl, i) => (
                       <div
                         key={i}
-                        className="rounded-2xl border p-4 space-y-2"
+                        className="rounded-2xl border p-4 space-y-1.5"
                         style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                       >
                         <div className="flex items-center justify-between">
@@ -605,82 +723,140 @@ export function StrategyDeckPresenter({
                     ))}
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Content Pillars (Strategic Themes) -&gt; Repeatable Content Buckets (Monthly Formats)
+                  {/* Interactive Curated Picker Header */}
+                  <div
+                    className="rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-2"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    <div className="text-xs">
+                      <span className="font-semibold">Pick Your Content Pillars &amp; Content Buckets:</span>{' '}
+                      <span style={{ color: 'var(--studio-ink-muted)' }}>
+                        Click any pillar or bucket below to toggle it ON/OFF. Only active selections go into your calendar.
+                      </span>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {deck.pillars.map((p, i) => {
-                        const buckets =
-                          p.buckets && p.buckets.length > 0
-                            ? p.buckets
-                            : [
-                                {
-                                  name: `${p.title} Teardowns`,
-                                  cadence: '3x / month',
-                                  formats: ['Carousel', 'Text'],
-                                  angle: p.summary,
-                                },
-                                {
-                                  name: `${p.title} Proof Cards`,
-                                  cadence: '2x / month',
-                                  formats: ['Static'],
-                                  angle: `Visual proof tied directly to ${brandName}.`,
-                                },
-                              ]
-                        return (
-                          <div
-                            key={i}
-                            className="rounded-2xl border p-4 space-y-3"
-                            style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                          >
+                    <span className="text-[11px] font-mono px-2.5 py-1 rounded-full border" style={{ borderColor: 'var(--studio-ink)' }}>
+                      {selectedPillarCount} Pillars (Ideal: 3 to 5) · {selectedBucketCount} Buckets (Ideal: 4 to 8)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {deck.pillars.map((p, i) => {
+                      const isPillarOn = p.selected !== false
+                      const buckets =
+                        p.buckets && p.buckets.length > 0
+                          ? p.buckets
+                          : [
+                              {
+                                name: `${p.title} Walkthroughs`,
+                                cadence: '3x / month',
+                                formats: ['Screen Recording', 'Carousel'],
+                                angle: p.summary,
+                                selected: true,
+                              },
+                              {
+                                name: `${p.title} Proof Cards`,
+                                cadence: '2x / month',
+                                formats: ['Static Proof Card', 'Text Post'],
+                                angle: `Real example tied directly to ${brandName}.`,
+                                selected: true,
+                              },
+                            ]
+                      return (
+                        <div
+                          key={i}
+                          className="rounded-2xl border p-4 space-y-3 transition-all"
+                          style={{
+                            backgroundColor: 'var(--studio-bg)',
+                            borderColor: isPillarOn ? 'var(--studio-ink)' : 'var(--studio-border)',
+                            opacity: isPillarOn ? 1 : 0.62,
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
                             <div className="space-y-1">
-                              <div className="flex items-center justify-between text-xs font-semibold">
-                                <span>Pillar 0{i + 1}: {p.title}</span>
-                                <span className="font-mono">{p.ratio}</span>
+                              <div className="flex items-center gap-2 text-xs font-semibold">
+                                <span>{p.title}</span>
+                                <span className="font-mono text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                                  {p.ratio}
+                                </span>
                               </div>
                               <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
                                 {p.summary}
                               </p>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => togglePillarSelected(i)}
+                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold"
+                              style={
+                                isPillarOn
+                                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                                  : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }
+                              }
+                            >
+                              {isPillarOn ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                              {isPillarOn ? 'Active' : 'Select'}
+                            </button>
+                          </div>
 
+                          {isPillarOn && (
                             <div className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--studio-border)' }}>
                               <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                                Content Buckets
+                                Content Buckets (Click To Toggle)
                               </div>
-                              {buckets.map((b, bi) => (
-                                <div
-                                  key={bi}
-                                  className="rounded-xl border p-2.5 space-y-1"
-                                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                                >
-                                  <div className="flex items-center justify-between gap-1 text-xs font-semibold">
-                                    <span>{b.name}</span>
-                                    <span className="text-[10px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                                      {b.cadence}
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                                    {b.angle}
-                                  </p>
-                                  <div className="flex flex-wrap gap-1 pt-0.5">
-                                    {b.formats.map((f) => (
-                                      <span
-                                        key={f}
-                                        className="text-[10px] px-1.5 py-0.5 rounded border"
-                                        style={{ borderColor: 'var(--studio-border)' }}
-                                      >
-                                        {f}
+                              {buckets.map((b, bi) => {
+                                const isBucketOn = b.selected !== false
+                                return (
+                                  <button
+                                    key={bi}
+                                    type="button"
+                                    onClick={() => toggleBucketSelected(i, bi)}
+                                    className="w-full text-left rounded-xl border p-2.5 space-y-1.5 transition-all"
+                                    style={{
+                                      backgroundColor: 'var(--studio-surface)',
+                                      borderColor: isBucketOn ? 'var(--studio-border-strong)' : 'var(--studio-border)',
+                                      opacity: isBucketOn ? 1 : 0.5,
+                                    }}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <span
+                                          className="w-3.5 h-3.5 rounded border inline-flex items-center justify-center shrink-0"
+                                          style={
+                                            isBucketOn
+                                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                                              : { borderColor: 'var(--studio-border-strong)' }
+                                          }
+                                        >
+                                          {isBucketOn && <Check className="w-2.5 h-2.5" />}
+                                        </span>
+                                        {b.name}
                                       </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              ))}
+                                      <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--studio-ink-muted)' }}>
+                                        {b.cadence}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                                      {b.angle}
+                                    </p>
+                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                      {b.formats.map((f) => (
+                                        <span
+                                          key={f}
+                                          className="text-[10px] px-1.5 py-0.5 rounded border font-mono"
+                                          style={{ borderColor: 'var(--studio-border-strong)' }}
+                                        >
+                                          {f}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </button>
+                                )
+                              })}
                             </div>
-                          </div>
-                        )
-                      })}
-                    </div>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               )}
@@ -735,10 +911,7 @@ export function StrategyDeckPresenter({
             >
               <button
                 type="button"
-                onClick={() => {
-                  setSlideIdx((i) => Math.max(0, i - 1))
-                  setAiSlideOpen(false)
-                }}
+                onClick={() => switchSlide(Math.max(0, slideIdx - 1))}
                 disabled={slideIdx === 0}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium disabled:opacity-35"
                 style={{ borderColor: 'var(--studio-border-strong)' }}
@@ -751,10 +924,7 @@ export function StrategyDeckPresenter({
                   <button
                     key={s.id}
                     type="button"
-                    onClick={() => {
-                      setSlideIdx(s.id)
-                      setAiSlideOpen(false)
-                    }}
+                    onClick={() => switchSlide(s.id)}
                     aria-label={`Slide ${s.num}`}
                     className="h-2 rounded-full transition-all"
                     style={{
@@ -768,10 +938,7 @@ export function StrategyDeckPresenter({
               {slideIdx < SLIDES.length - 1 ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSlideIdx((i) => Math.min(SLIDES.length - 1, i + 1))
-                    setAiSlideOpen(false)
-                  }}
+                  onClick={() => switchSlide(Math.min(SLIDES.length - 1, slideIdx + 1))}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                   style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                 >
@@ -793,7 +960,7 @@ export function StrategyDeckPresenter({
         </>
       )}
 
-      {/* Manual Slide Editor Modal */}
+      {/* Manual Slide Editor Modal (Full freedom: add/remove ICPs, edit Competitors/Wins, etc.) */}
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div
@@ -846,6 +1013,25 @@ export function StrategyDeckPresenter({
               <div className="space-y-3">
                 {draftDeck.coreIcps.map((icp, i) => (
                   <div key={i} className="space-y-2 p-3 rounded-xl border" style={{ borderColor: 'var(--studio-border)' }}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono uppercase" style={{ color: 'var(--studio-ink-muted)' }}>
+                        Core ICP 0{i + 1}
+                      </span>
+                      {draftDeck.coreIcps.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftDeck({
+                              ...draftDeck,
+                              coreIcps: draftDeck.coreIcps.filter((_, idx) => idx !== i),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] text-rose-500"
+                        >
+                          <Trash2 className="w-3 h-3" /> Remove
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={icp.name}
@@ -854,6 +1040,7 @@ export function StrategyDeckPresenter({
                         next[i] = { ...next[i], name: e.target.value }
                         setDraftDeck({ ...draftDeck, coreIcps: next })
                       }}
+                      placeholder="ICP Name"
                       className="w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
                       style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                     />
@@ -865,6 +1052,7 @@ export function StrategyDeckPresenter({
                         next[i] = { ...next[i], pain: e.target.value }
                         setDraftDeck({ ...draftDeck, coreIcps: next })
                       }}
+                      placeholder="Daily Pain"
                       className="w-full rounded-lg border p-2 text-xs"
                       style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                     />
@@ -876,25 +1064,74 @@ export function StrategyDeckPresenter({
                         next[i] = { ...next[i], trigger: e.target.value }
                         setDraftDeck({ ...draftDeck, coreIcps: next })
                       }}
+                      placeholder="Scroll-Stop Trigger"
                       className="w-full rounded-lg border p-2 text-xs"
                       style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                     />
                   </div>
                 ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftDeck({
+                      ...draftDeck,
+                      coreIcps: [
+                        ...draftDeck.coreIcps,
+                        { name: 'New Target ICP', pain: 'Specific daily friction', trigger: 'Clear proof trigger' },
+                      ],
+                    })
+                  }
+                  className="w-full py-2 rounded-xl border border-dashed text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  style={{ borderColor: 'var(--studio-border-strong)' }}
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Another ICP
+                </button>
               </div>
             )}
 
             {slideIdx === 2 && (
-              <label className="block space-y-1 text-xs">
-                <span className="font-semibold">Core Narrative</span>
-                <textarea
-                  rows={4}
-                  value={draftDeck.narrativeAngle}
-                  onChange={(e) => setDraftDeck({ ...draftDeck, narrativeAngle: e.target.value })}
-                  className="w-full rounded-xl border p-3 text-xs"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                />
-              </label>
+              <div className="space-y-3">
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold">Core Narrative (Keep to 2 to 3 sentences)</span>
+                  <textarea
+                    rows={3}
+                    value={draftDeck.narrativeAngle}
+                    onChange={(e) => setDraftDeck({ ...draftDeck, narrativeAngle: e.target.value })}
+                    className="w-full rounded-xl border p-3 text-xs"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                </label>
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold">What Competitors Do (one per line)</span>
+                  <textarea
+                    rows={3}
+                    value={draftDeck.competitorsDo.join('\n')}
+                    onChange={(e) =>
+                      setDraftDeck({
+                        ...draftDeck,
+                        competitorsDo: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded-xl border p-3 text-xs"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                </label>
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold">How {brandName} Wins (one per line)</span>
+                  <textarea
+                    rows={3}
+                    value={draftDeck.weDo.join('\n')}
+                    onChange={(e) =>
+                      setDraftDeck({
+                        ...draftDeck,
+                        weDo: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded-xl border p-3 text-xs"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                </label>
+              </div>
             )}
 
             {slideIdx === 3 && (
