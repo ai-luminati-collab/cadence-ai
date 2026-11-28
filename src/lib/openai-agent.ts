@@ -377,11 +377,12 @@ CRITICAL: Return ONLY the final improved output. Same JSON format. No commentary
  * No worker draft — Claude 4.7 Opus generates from scratch with full context.
  */
 export async function askExpertAgentPremium(prompt: string, knowledgeOverride?: string | null) {
-  if (!process.env.ANTHROPIC_API_KEY) {
-     throw new Error("Missing ANTHROPIC_API_KEY.")
-  }
+  const zdr = getZdrConfig()
+  const useZdr = Boolean(zdr && (process.env.AI_PROVIDER === 'zdr' || !process.env.ANTHROPIC_API_KEY))
 
-  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  if (!useZdr && !process.env.ANTHROPIC_API_KEY) {
+     throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, or ANTHROPIC_API_KEY).")
+  }
 
   const knowledgeContext = knowledgeOverride !== undefined && knowledgeOverride !== null
     ? knowledgeOverride
@@ -415,6 +416,22 @@ QUALITY STANDARDS YOU ENFORCE ON YOURSELF:
 
 ${liveAlgoState}
 `
+
+  if (useZdr) {
+     try {
+        const res = await callZdrChat({
+           system: systemInstructions,
+           user: prompt,
+           maxTokens: 16000,
+        })
+        return { success: true, data: res.text }
+     } catch (e: any) {
+        console.error("ZDR Premium Pipeline Failed:", e)
+        throw new Error(sanitizeAIError(e))
+     }
+  }
+
+  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
   try {
      console.log("🧠 Running Brand OS Brain with Claude 4.7 Opus (TIER 1)...")
