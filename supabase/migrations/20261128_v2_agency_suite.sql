@@ -121,7 +121,8 @@ begin
    );
   get diagnostics n = row_count;
   return n;
-end $$;
+end;
+$$;
 
 revoke all on function public.task_ws(uuid) from public, anon;
 revoke all on function public.mark_tasks_for_belief(uuid, text) from public, anon;
