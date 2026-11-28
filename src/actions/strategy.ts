@@ -4,7 +4,7 @@ import { guardAI } from '@/lib/auth/session'
 import Anthropic from '@anthropic-ai/sdk'
 import { requireParseJSON, withRetry } from '@/lib/ai-resilience'
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
-import { hasAnyTextAIKey } from '@/lib/zdr-provider'
+import { hasAnyTextAIKey, getZdrConfig } from '@/lib/zdr-provider'
 import { BrandInfo } from '@/stores/brand'
 import { buildProductContext } from '@/lib/product-context'
 import { getStrategicPatternLibrary, getCompilationSources } from '@/lib/knowledge-loader'
@@ -370,7 +370,10 @@ export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefre
   try {
     let res: { success: boolean; data: string }
 
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (getZdrConfig()) {
+      console.log('🔒 Marketing Strategy via Scaleway/ZDR primary (OpenAI secondary fallback)...')
+      res = await withRetry(() => askExpertAgentPremium(prompt))
+    } else if (process.env.ANTHROPIC_API_KEY) {
       try {
         console.log('🧠 Marketing Strategy via structured Claude Opus...')
         const structured = await withRetry(() => askClaudeStructured(prompt, MARKETING_STRATEGY_SCHEMA))
@@ -518,7 +521,10 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
   try {
     let res: { success: boolean; data: string }
 
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (getZdrConfig()) {
+      console.log('🔒 Marketing Strategy via Scaleway/ZDR primary (OpenAI secondary fallback)...')
+      res = await withRetry(() => askExpertAgentPremium(prompt))
+    } else if (process.env.ANTHROPIC_API_KEY) {
       try {
         console.log('🧠 Social Strategy via structured Claude Opus...')
         const structured = await withRetry(() => askClaudeStructured(prompt, SOCIAL_STRATEGY_SCHEMA))

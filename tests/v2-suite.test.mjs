@@ -201,17 +201,16 @@ test('zdr-provider strips reasoning <think> blocks cleanly and detects Prem/Scal
   const origPrem = process.env.PREM_API_KEY
   const origScw = process.env.SCALEWAY_API_KEY
   try {
+    process.env.SCALEWAY_API_KEY = 'scw_test_key'
     process.env.PREM_API_KEY = 'prem_test_key'
+    const scwCfg = getZdrConfig()
+    assert.equal(scwCfg?.provider, 'scaleway')
+    assert.equal(scwCfg?.baseURL, 'https://api.scaleway.ai/v1')
+
     delete process.env.SCALEWAY_API_KEY
     const premCfg = getZdrConfig()
     assert.equal(premCfg?.provider, 'prem')
     assert.equal(premCfg?.baseURL, 'https://gateway.prem.io/openai')
-
-    delete process.env.PREM_API_KEY
-    process.env.SCALEWAY_API_KEY = 'scw_test_key'
-    const scwCfg = getZdrConfig()
-    assert.equal(scwCfg?.provider, 'scaleway')
-    assert.equal(scwCfg?.baseURL, 'https://api.scaleway.ai/v1')
   } finally {
     if (origPrem === undefined) delete process.env.PREM_API_KEY
     else process.env.PREM_API_KEY = origPrem

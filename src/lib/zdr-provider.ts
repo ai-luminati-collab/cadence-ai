@@ -27,16 +27,7 @@ const DEFAULT_PREM_BASE_URL = 'https://gateway.prem.io/openai'
 const DEFAULT_SCALEWAY_BASE_URL = 'https://api.scaleway.ai/v1'
 
 export function getZdrConfig(): ZdrProviderConfig | null {
-  const premKey = process.env.PREM_API_KEY?.trim()
-  if (premKey) {
-    return {
-      provider: 'prem',
-      apiKey: premKey,
-      baseURL: (process.env.PREM_ZDR_BASE_URL || DEFAULT_PREM_BASE_URL).replace(/\/+$/, ''),
-      preferredModel: process.env.PREM_MODEL?.trim() || undefined,
-    }
-  }
-
+  // Primary: Scaleway Generative APIs
   const scwKey = process.env.SCALEWAY_API_KEY?.trim()
   if (scwKey) {
     return {
@@ -44,6 +35,17 @@ export function getZdrConfig(): ZdrProviderConfig | null {
       apiKey: scwKey,
       baseURL: (process.env.SCALEWAY_BASE_URL || DEFAULT_SCALEWAY_BASE_URL).replace(/\/+$/, ''),
       preferredModel: process.env.SCALEWAY_MODEL?.trim() || undefined,
+    }
+  }
+
+  // Secondary ZDR: Prem ZDR Gateway
+  const premKey = process.env.PREM_API_KEY?.trim()
+  if (premKey) {
+    return {
+      provider: 'prem',
+      apiKey: premKey,
+      baseURL: (process.env.PREM_ZDR_BASE_URL || DEFAULT_PREM_BASE_URL).replace(/\/+$/, ''),
+      preferredModel: process.env.PREM_MODEL?.trim() || undefined,
     }
   }
 

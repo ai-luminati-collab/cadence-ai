@@ -232,10 +232,9 @@ async function getLiveAlgorithmState(): Promise<string> {
  */
 export async function askExpertAgent(prompt: string, skipReview = false, knowledgeOverride?: string | null) {
   const zdr = getZdrConfig()
-  const preferZdr = Boolean(zdr && (process.env.AI_PROVIDER === 'zdr' || !process.env.OPENAI_API_KEY))
 
-  if (!preferZdr && !process.env.OPENAI_API_KEY) {
-     throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, or OPENAI_API_KEY).")
+  if (!zdr && !process.env.OPENAI_API_KEY) {
+     throw new Error("Missing AI API key (set SCALEWAY_API_KEY, PREM_API_KEY, or OPENAI_API_KEY).")
   }
 
   // If knowledgeOverride is explicitly provided (even ''), use it instead of loading the full KB.
@@ -260,7 +259,8 @@ ${knowledgeContext}
 ${liveAlgoState}
 `
 
-  if (preferZdr) {
+  // Primary: Scaleway / ZDR first — automatically falls back to OpenAI if unavailable
+  if (zdr) {
      try {
         const res = await callZdrChat({
            system: systemInstructions,
@@ -269,8 +269,10 @@ ${liveAlgoState}
         })
         return { success: true, data: res.text }
      } catch (e: any) {
-        console.error("ZDR Agentic Pipeline Failed:", e)
-        throw new Error(sanitizeAIError(e))
+        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed, checking OpenAI secondary:`, e?.message || e)
+        if (!process.env.OPENAI_API_KEY) {
+           throw new Error(sanitizeAIError(e))
+        }
      }
   }
 
@@ -378,10 +380,9 @@ CRITICAL: Return ONLY the final improved output. Same JSON format. No commentary
  */
 export async function askExpertAgentPremium(prompt: string, knowledgeOverride?: string | null) {
   const zdr = getZdrConfig()
-  const useZdr = Boolean(zdr && (process.env.AI_PROVIDER === 'zdr' || !process.env.ANTHROPIC_API_KEY))
 
-  if (!useZdr && !process.env.ANTHROPIC_API_KEY) {
-     throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, or ANTHROPIC_API_KEY).")
+  if (!zdr && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) {
+     throw new Error("Missing AI API key (set SCALEWAY_API_KEY, PREM_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY).")
   }
 
   const knowledgeContext = knowledgeOverride !== undefined && knowledgeOverride !== null
@@ -417,7 +418,8 @@ QUALITY STANDARDS YOU ENFORCE ON YOURSELF:
 ${liveAlgoState}
 `
 
-  if (useZdr) {
+  // Primary: Scaleway / ZDR first — falls back to OpenAI secondary (or Anthropic) on error
+  if (zdr) {
      try {
         const res = await callZdrChat({
            system: systemInstructions,
@@ -426,7 +428,28 @@ ${liveAlgoState}
         })
         return { success: true, data: res.text }
      } catch (e: any) {
-        console.error("ZDR Premium Pipeline Failed:", e)
+        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Premium pipeline, trying secondary fallback:`, e?.message || e)
+        if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+           throw new Error(sanitizeAIError(e))
+        }
+     }
+  }
+
+  // Secondary: OpenAI fallback when Scaleway fails or is unset
+  if (!process.env.ANTHROPIC_API_KEY && process.env.OPENAI_API_KEY) {
+     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+     try {
+        const resp = await openai.chat.completions.create({
+           model: 'gpt-5.4',
+           messages: [
+              { role: 'system', content: systemInstructions },
+              { role: 'user', content: prompt },
+           ],
+        })
+        const content = resp.choices[0]?.message?.content
+        if (content) return { success: true, data: content }
+     } catch (e: any) {
+        console.error("OpenAI Secondary Pipeline Failed:", e)
         throw new Error(sanitizeAIError(e))
      }
   }

@@ -29,6 +29,7 @@ import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
+import { getZdrConfig } from '@/lib/zdr-provider'
 import { extractWebsiteContent, extractWebsiteDeep } from '@/lib/jina'
 import { extractWebsiteContentWithApify } from '@/lib/apify-scraper'
 import { startDeepResearch, checkDeepResearchStatus } from '@/lib/deep-research'
@@ -176,7 +177,10 @@ Make EVERY field specific to "${brandName}" — reference their actual products,
     // hyper-specific, grounded insights instead of generic marketing fluff.
     let res: { success: boolean; data: string }
 
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (getZdrConfig()) {
+      console.log('🔒 Synthesizing via Scaleway/ZDR primary (OpenAI secondary fallback)...')
+      res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    } else if (process.env.ANTHROPIC_API_KEY) {
       try {
         console.log('🧠 Synthesizing via Claude Opus (Premium Brain Boss)...')
         res = await withRetry(() => askExpertAgentPremium(prompt, ''))
@@ -296,7 +300,10 @@ Be specific, not generic. Output must be 100% valid JSON.`
   try {
     let res: { success: boolean; data: string }
 
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (getZdrConfig()) {
+      console.log('🔒 Synthesizing via Scaleway/ZDR primary (OpenAI secondary fallback)...')
+      res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    } else if (process.env.ANTHROPIC_API_KEY) {
       try {
         console.log('🧠 Quick Research via Claude Opus (Premium)...')
         res = await withRetry(() => askExpertAgentPremium(prompt, ''))
