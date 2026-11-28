@@ -1,7 +1,7 @@
 /**
  * Automated Pre-Delivery QC Gate
  *
- * Single quality layer that inspects every specialist output before NIKS
+ * Single quality layer that inspects every specialist output before BLANC
  * showcases it to the user:
  *   1. Deterministic Layer (0ms, zero cost, 100% reliable):
  *      - AI-slop / banned cliché meter
@@ -18,6 +18,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
 
+const hasLongDash = (text: string): boolean => /[\u2014\u2013]/.test(text)
+
 export const MAX_QC_AUTO_RETRIES = 1
 
 export type QCSeverity = 'blocker' | 'warning'
@@ -25,6 +27,7 @@ export type QCSeverity = 'blocker' | 'warning'
 export interface QCIssue {
   code:
     | 'ai_slop'
+    | 'long_dash'
     | 'placeholder_leak'
     | 'length_violation'
     | 'hashtag_overload'
@@ -139,6 +142,16 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
       message: `Detected ${slopHits.length} banned AI-slop/cliché phrase(s): ${slopHits.slice(0, 5).join(', ')}`,
       snippet: slopHits[0],
       suggestedFix: 'Replace generic adjectives with a concrete visual, number, or customer tension.',
+    })
+  }
+
+  // 2b. Strict zero long-dash rule
+  if (hasLongDash(combined)) {
+    issues.push({
+      code: 'long_dash',
+      severity: 'blocker',
+      message: 'Long dash character detected. Cadence strictly prohibits em-dashes and en-dashes.',
+      suggestedFix: 'Replace long dashes with commas, colons, or crisp separate sentences.',
     })
   }
 

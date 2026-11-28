@@ -193,6 +193,9 @@ test('task revision, approval, inline edit learning, team status, and Blanc trig
 })
 
 import { stripReasoningTags, getZdrConfig } from '../src/lib/zdr-provider.ts'
+import { stripLongDashes, sanitizeObjectNoDashes, hasLongDash } from '../src/lib/text-hygiene.ts'
+import fs from 'node:fs'
+import path from 'node:path'
 
 test('zdr-provider strips reasoning <think> blocks cleanly and detects Prem/Scaleway config', () => {
   const cleaned = stripReasoningTags('<think>Let me analyze Gist...</think>\n{"summary": "Clean JSON"}')
@@ -216,5 +219,55 @@ test('zdr-provider strips reasoning <think> blocks cleanly and detects Prem/Scal
     else process.env.PREM_API_KEY = origPrem
     if (origScw === undefined) delete process.env.SCALEWAY_API_KEY
     else process.env.SCALEWAY_API_KEY = origScw
+  }
+})
+
+test('text-hygiene removes all long dashes and QC Gate blocks any long dash', () => {
+  const sample = 'Gist \u2014 the only AI summary \u2013 built for proof.'
+  assert.equal(hasLongDash(sample), true)
+  const cleaned = stripLongDashes(sample)
+  assert.equal(hasLongDash(cleaned), false)
+  assert.equal(cleaned, 'Gist, the only AI summary, built for proof.')
+
+  const nested = sanitizeObjectNoDashes({ title: sample, items: ['A \u2014 B'] })
+  assert.equal(hasLongDash(JSON.stringify(nested)), false)
+
+  const qc = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Text',
+    hook: 'Check every stat \u2014 never guess.',
+    caption: 'Real proof beats hype.',
+  })
+  assert.equal(qc.passed, false)
+  assert.ok(qc.issues.some((i) => i.code === 'long_dash'))
+})
+
+test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode across all active V2 files', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+  const files = [
+    'src/app/(dashboard)/studio/page.tsx',
+    'src/app/(dashboard)/onboarding/v2/page.tsx',
+    'src/app/(dashboard)/dashboard/page.tsx',
+    'src/components/studio/BrandBrainWorkspace.tsx',
+    'src/components/studio/InlineAIEditBox.tsx',
+    'src/components/studio/StrategyDeckPresenter.tsx',
+    'src/components/studio/StudioCalendarView.tsx',
+    'src/components/studio/StudioPerformanceView.tsx',
+    'src/components/studio/StudioPostWorkbench.tsx',
+    'src/components/studio/StudioSettingsView.tsx',
+    'src/components/studio/TeamBriefingStage.tsx',
+    'src/actions/agencySuite.ts',
+    'src/lib/text-hygiene.ts',
+    'src/lib/sector-cartridges.ts',
+    'src/lib/task-lifecycle.ts',
+    'src/lib/belief-compiler.ts',
+    'src/lib/qc-gate.ts',
+  ]
+
+  for (const rel of files) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8')
+    assert.equal(/[\u2014\u2013]/.test(content), false, `Long dash found in ${rel}`)
+    assert.equal(/\bNIKS\b/.test(content), false, `Legacy "NIKS" label found in ${rel}`)
+    assert.equal(/Blanc Mode/i.test(content), false, `Legacy "Blanc Mode" label found in ${rel}`)
   }
 })

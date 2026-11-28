@@ -1,17 +1,10 @@
 /**
- * Brand sync: the server is the source of truth for brand state; the browser's
- * IndexedDB copy is only a cache for when the server can't be reached.
+ * Brand sync: server + local IndexedDB cache with zero-data-loss merging.
  *
- *  - On load: accept invites / create a first workspace, fetch every brand the
- *    user can see, and move any brand that so far lived only in this browser
- *    up to the server (once), including its old rule lists → the brain.
- *  - On change: debounce, then save each changed brand with optimistic
- *    concurrency. If a teammate saved in between, merge field by field
- *    (their fields + our changed fields) and save again.
- *  - Removed brands are archived, never hard-deleted.
- *
- * Sync only switches on after a successful load, so an empty store during
- * start-up can never archive real brands.
+ * - On load: fetch all server brands and preserve any local-only unsynced brands
+ *   (uploading them to server, never silently discarding them if a network call fails).
+ * - On change: debounce saves, plus expose flushBrandSync() for immediate persistence
+ *   after critical milestones (brand creation, research approval, strategy approval).
  */
 
 import { ensureWorkspace, listBrands, createBrandRecord, saveBrandState, archiveBrand } from '@/actions/workspace'
@@ -28,7 +21,7 @@ let latest: BrandMap | null = null
 let saving: Promise<void> | null = null
 let applyRemote: ((id: string, data: BrandData) => void) | null = null
 
-const SAVE_DELAY_MS = 1500
+const SAVE_DELAY_MS = 1200
 const stable = (v: unknown) => JSON.stringify(v ?? null)
 
 /** The store registers how to apply a merged copy that came back from the server. */
@@ -41,9 +34,8 @@ export function isServerSyncEnabled() {
 }
 
 /**
- * Load brands from the server, migrating local-only brands up.
- * Returns null when the server is unavailable (not signed in, offline,
- * migration not run yet): the caller then keeps using the local cache.
+ * Load brands from the server, migrating local-only brands up without ever
+ * discarding a newly created local brand on transient failure.
  */
 export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | null> {
   try {
@@ -59,16 +51,23 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
       synced.set(b.id, { version: b.version, json: stable(data), data })
     }
 
-    // One-time move of brands that only exist in this browser.
+    // Migrate brands that only exist locally in this browser.
+    // Never drop a local brand silently if createBrandRecord hits a transient error.
     for (const [id, brand] of Object.entries(localBrands || {})) {
       if (result[id] || !brand) continue
       const created = await createBrandRecord(id, brand, { imported: true })
-      if (!created.ok) continue // e.g. archived on the server, or no edit rights
-      result[id] = brand
-      synced.set(id, { version: created.data.version, json: stable(brand), data: brand })
-      const info = brand.brandInfo
-      if (info?.aiKnowledgeBase?.length || info?.knowledgeRules?.length) {
-        await importLegacyRules(id, info.aiKnowledgeBase || [], info.knowledgeRules || [])
+      if (created.ok) {
+        result[id] = brand
+        synced.set(id, { version: created.data.version, json: stable(brand), data: brand })
+        const info = brand.brandInfo
+        if (info?.aiKnowledgeBase?.length || info?.knowledgeRules?.length) {
+          await importLegacyRules(id, info.aiKnowledgeBase || [], info.knowledgeRules || []).catch(() => {})
+        }
+      } else {
+        const isArchived = typeof created.error === 'string' && /archived/i.test(created.error)
+        if (!isArchived) {
+          result[id] = brand
+        }
       }
     }
 
@@ -80,17 +79,24 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
     }
     return result
   } catch (e) {
-    console.warn('Brand sync unavailable, using this browser’s copy:', e)
+    console.warn('Brand sync unavailable, keeping local copy:', e)
     return null
   }
 }
 
 /** Called on every store write. Debounced. */
 export function scheduleSave(brands: BrandMap) {
-  if (!enabled) return
   latest = brands
+  if (!enabled) return
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_DELAY_MS)
+}
+
+/** Force an immediate sync after key milestones (brand creation, approvals). */
+export async function flushBrandSync(brands?: BrandMap): Promise<void> {
+  if (brands) latest = brands
+  if (!enabled) return
+  await flush()
 }
 
 async function flush(): Promise<void> {
@@ -137,7 +143,6 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
     return
   }
 
-  // A teammate saved first. Keep their fields, re-apply only the fields we changed.
   const server = { ...(res.server.data as BrandData), id }
   const merged: Record<string, unknown> = { ...server }
   const baseData = base.data as unknown as Record<string, unknown>

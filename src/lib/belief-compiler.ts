@@ -3,7 +3,7 @@
  *
  * Single adapter that converts active Reasons Graph beliefs into a compact,
  * priority-ordered Ground Truth prompt block injected into EVERY specialist
- * (NIKS, Planner, Copywriter, Art Director, QC Gate).
+ * (BLANC, Planner, Copywriter, Art Director, QC Gate).
  *
  * Also converts a human-verified Research Dossier into idempotent seed beliefs
  * so verified research flows directly into the Reasons Graph.
@@ -112,7 +112,7 @@ export function compileActiveBeliefsPrompt(
   }
 
   const sections: string[] = [
-    '=== LIVING BRAND BRAIN (REASONS GRAPH — SINGLE SOURCE OF TRUTH) ===',
+    '=== LIVING BRAND BRAIN (REASONS GRAPH: SINGLE SOURCE OF TRUTH) ===',
     'Every specialist and QC check MUST obey these active verified beliefs:',
   ]
 

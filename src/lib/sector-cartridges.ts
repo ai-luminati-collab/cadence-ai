@@ -1,12 +1,8 @@
 /**
  * Composable Sector Cartridges
  *
- * Instead of maintaining 50 brittle hardcoded niche bots, Cadence pairs its
- * 4 core craft specialists (NIKS, Planner, Copywriter, Art Director) with a
- * Sector Cartridge + optional Weekly Sector Pulse.
- *
- * Gives genuine vertical fluency (buying psychology, clichés to ban, visual
- * grammar, India + Global cultural overlays) with zero agent bloat.
+ * Pairs Cadence's core creative team (BLANC, Planner, Copywriter, Art Director)
+ * with a Sector Cartridge + optional Weekly Sector Pulse.
  */
 
 export type SectorKey =
@@ -49,15 +45,15 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'd2c_fnb',
     label: 'D2C Food & Beverage',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (F&B)',
-      planner: 'Planner · D2C Social Calendar',
-      copywriter: 'Copywriter · Consumer F&B',
-      artDirector: 'Art Director · Packaging & Taste',
+      niks: 'BLANC (F&B Creative Director)',
+      planner: 'Planner (D2C Social Calendar)',
+      copywriter: 'Copywriter (Consumer F&B)',
+      artDirector: 'Art Director (Packaging & Taste)',
     },
     buyingPsychology: [
       'Sensory craving + convenience guilt-relief (tastes indulgent, fits daily routine)',
       'Ingredient honesty beats vague "healthy/natural" claims',
-      'Price-per-serving comparisons against delivery apps (Swiggy/Zomato/cafés) trigger immediate saves',
+      'Price-per-serving comparisons against delivery apps (Swiggy/Zomato/cafes) trigger immediate saves',
     ],
     categoryClichesToBan: [
       'guilt-free indulgence',
@@ -75,13 +71,13 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     ],
     visualGrammar: [
       'Warm directional daylight, tactile surfaces (wood, ceramic, stainless, kraft)',
-      'Real condensation, crumbs, steam, and unretouched texture — never plastic AI gloss',
+      'Real condensation, crumbs, steam, and unretouched texture, never plastic AI gloss',
       'Packaging label must remain crisp, legible, and physically accurate',
     ],
     indiaCulturalOverlay: [
-      'Anchor value in realistic ₹ per serving vs. café/delivery orders',
+      'Anchor value in realistic INR per serving vs. cafe/delivery orders',
       'Tap into real urban routines: 8:30 AM rush, 4 PM chai/slump, monsoon cravings, late-night work sprints',
-      'Use crisp Indian English or natural Hinglish only when brand tone supports it — never forced slang',
+      'Use crisp Indian English or natural Hinglish only when brand tone supports it, never forced slang',
     ],
     qcDomainChecks: [
       'Never invent unverified menu items, flavors, macros, or health claims',
@@ -93,14 +89,14 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'd2c_beauty_fashion',
     label: 'Beauty, Skincare & Apparel',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (Beauty & Culture)',
-      planner: 'Planner · Drop & Aesthetic Calendar',
-      copywriter: 'Copywriter · Editorial Consumer',
-      artDirector: 'Art Director · Visual Identity & Lookbook',
+      niks: 'BLANC (Beauty & Culture CD)',
+      planner: 'Planner (Drop & Aesthetic Calendar)',
+      copywriter: 'Copywriter (Editorial Consumer)',
+      artDirector: 'Art Director (Visual Identity)',
     },
     buyingPsychology: [
       'Identity signaling + visible proof over clinical buzzword dumps',
-      'Skepticism of over-promised miracle claims — specific actives/fabrics & honest timelines win trust',
+      'Skepticism of over-promised miracle claims: specific actives/fabrics and honest timelines win trust',
       'Real skin texture & relatable styling contexts outperform sterile studio perfection',
     ],
     categoryClichesToBan: [
@@ -119,12 +115,12 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     ],
     visualGrammar: [
       'Editorial fashion lighting, real skin grain, intentional negative space',
-      'Consistent color grading across grid — zero harsh AI airbrushing',
+      'Consistent color grading across grid with zero harsh AI airbrushing',
       'Clean typography never covering faces or product silhouette',
     ],
     indiaCulturalOverlay: [
       'Account for Indian climate realities (humidity, heat, pollution, skin tones) authentically',
-      'Festive/wedding & office-to-dinner versatility without stereotypical clichés',
+      'Festive/wedding & office-to-dinner versatility without stereotypical cliches',
     ],
     qcDomainChecks: [
       'No unsubstantiated dermatological/medical cure claims',
@@ -136,10 +132,10 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'b2b_saas',
     label: 'B2B SaaS & Tech',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (B2B GTM)',
-      planner: 'Planner · LinkedIn & X Demand',
-      copywriter: 'Copywriter · Operator & Founder Voice',
-      artDirector: 'Art Director · Editorial Diagrams & UI',
+      niks: 'BLANC (B2B Tech Creative Director)',
+      planner: 'Planner (LinkedIn & X Demand)',
+      copywriter: 'Copywriter (Operator & Founder Voice)',
+      artDirector: 'Art Director (Editorial Diagrams & UI)',
     },
     buyingPsychology: [
       'Buyers ignore feature lists and stop for painfully specific operational problems they lived this week',
@@ -151,7 +147,7 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
       'game-changing AI-powered platform',
       'unlock 10x productivity',
       'empowering teams to scale',
-      'in today’s fast-paced digital landscape',
+      "in today's fast-paced digital landscape",
       'delve into',
       'supercharge your growth',
     ],
@@ -163,15 +159,15 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     ],
     visualGrammar: [
       'Swiss-grid diagrams, crisp monospace annotations, generous whitespace',
-      'Dark or warm-paper editorial cards — zero cheesy stock-photo handshakes or glowing blue AI brains',
+      'Dark or warm-paper editorial cards, zero cheesy stock-photo handshakes or glowing blue AI brains',
     ],
     indiaCulturalOverlay: [
       'Speak globally for US/EU SaaS buyers while respecting pragmatic founder frugality and execution speed',
-      'Avoid stiff corporate Indian LinkedIn bro-etry ("Agree? Thoughts? 👇")',
+      'Avoid stiff corporate LinkedIn bro-etry ("Agree? Thoughts?")',
     ],
     qcDomainChecks: [
-      'Ban engagement-bait endings ("Agree?", "Drop a 🔥")',
-      'Verify every product capability/integration against uploaded docs — zero vaporware claims',
+      'Ban engagement-bait endings ("Agree?", "Drop a fire emoji")',
+      'Verify every product capability/integration against uploaded docs, zero vaporware claims',
     ],
   },
 
@@ -179,10 +175,10 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'fintech_bfsi',
     label: 'Fintech & Financial Services',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (Fintech)',
-      planner: 'Planner · Trust & Education Calendar',
-      copywriter: 'Copywriter · Sharp Financial Clarity',
-      artDirector: 'Art Director · Data Visuals & Trust',
+      niks: 'BLANC (Fintech Creative Director)',
+      planner: 'Planner (Trust & Education Calendar)',
+      copywriter: 'Copywriter (Financial Clarity)',
+      artDirector: 'Art Director (Data Visuals & Trust)',
     },
     buyingPsychology: [
       'Trust, clarity, and fear-of-hidden-fees dominate every purchase decision',
@@ -196,7 +192,7 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
       'seamless banking experience',
     ],
     winningFormats: [
-      'Concrete ₹/$ math comparison cards',
+      'Concrete INR/USD math comparison cards',
       'Hidden-fee & fine-print explainer carousels',
       'Myth-busting tax/credit/savings threads',
     ],
@@ -205,7 +201,7 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     ],
     indiaCulturalOverlay: [
       'Ground examples in real Indian rails: UPI, SIPs, credit card rewards, GST, Indian salary brackets',
-      'Respect SEBI/RBI-conscious phrasing — never promise guaranteed returns',
+      'Respect SEBI/RBI-conscious phrasing and never promise guaranteed returns',
     ],
     qcDomainChecks: [
       'Flag any unverified yield/return promise or regulatory risk language',
@@ -217,10 +213,10 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'real_estate_local',
     label: 'Real Estate, Hospitality & Local',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (Spaces & Local)',
-      planner: 'Planner · Local Discovery Calendar',
-      copywriter: 'Copywriter · Place & Lifestyle',
-      artDirector: 'Art Director · Architectural Visuals',
+      niks: 'BLANC (Spaces & Local CD)',
+      planner: 'Planner (Local Discovery Calendar)',
+      copywriter: 'Copywriter (Place & Lifestyle)',
+      artDirector: 'Art Director (Architectural Visuals)',
     },
     buyingPsychology: [
       'Specific neighborhood truth, light, commute reality, and trust beat brochure superlatives',
@@ -253,13 +249,13 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'health_wellness',
     label: 'Health, Fitness & Supplements',
     specialistTitles: {
-      niks: 'NIKS · Creative Director (Wellness)',
-      planner: 'Planner · Habit & Proof Calendar',
-      copywriter: 'Copywriter · Evidence-First Wellness',
-      artDirector: 'Art Director · Clean Clinical Editorial',
+      niks: 'BLANC (Wellness Creative Director)',
+      planner: 'Planner (Habit & Proof Calendar)',
+      copywriter: 'Copywriter (Evidence-First Wellness)',
+      artDirector: 'Art Director (Clean Clinical Editorial)',
     },
     buyingPsychology: [
-      'Consumers are exhausted by wellness hype — transparent dosing, real routines, and anti-BS framing win',
+      'Consumers are exhausted by wellness hype: transparent dosing, real routines, and honest framing win',
       'Consistency beats extreme transformations',
     ],
     categoryClichesToBan: [
@@ -289,10 +285,10 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
     key: 'dynamic_general',
     label: 'General Brand & Creative',
     specialistTitles: {
-      niks: 'NIKS · Creative Director',
-      planner: 'Planner · Social Calendar',
-      copywriter: 'Copywriter · Brand Voice',
-      artDirector: 'Art Director · Brand Visuals',
+      niks: 'BLANC (Creative Director)',
+      planner: 'Planner (Social Calendar)',
+      copywriter: 'Copywriter (Brand Voice)',
+      artDirector: 'Art Director (Brand Visuals)',
     },
     buyingPsychology: [
       'Specificity beats cleverness; concrete customer tension beats feature summaries',
@@ -305,7 +301,7 @@ export const SECTOR_CARTRIDGES: Record<SectorKey, SectorCartridge> = {
       'unleash',
       'cutting-edge',
       'best-in-class',
-      'in today’s fast-paced world',
+      "in today's fast-paced world",
       'delve into',
     ],
     winningFormats: [
@@ -360,7 +356,7 @@ export function buildSectorContextPrompt(cartridge: SectorCartridge, pulse?: Sec
   const lines: string[] = [
     `=== SECTOR CARTRIDGE: ${cartridge.label.toUpperCase()} ===`,
     `Buying Psychology:\n${cartridge.buyingPsychology.map((x) => `- ${x}`).join('\n')}`,
-    `Category Clichés (STRICTLY BANNED):\n- ${cartridge.categoryClichesToBan.join(', ')}`,
+    `Category Cliches (STRICTLY BANNED):\n- ${cartridge.categoryClichesToBan.join(', ')}`,
     `High-Signal Formats:\n${cartridge.winningFormats.map((x) => `- ${x}`).join('\n')}`,
     `Visual Grammar:\n${cartridge.visualGrammar.map((x) => `- ${x}`).join('\n')}`,
     `Regional & Cultural Nuance:\n${cartridge.indiaCulturalOverlay.map((x) => `- ${x}`).join('\n')}`,
@@ -368,7 +364,7 @@ export function buildSectorContextPrompt(cartridge: SectorCartridge, pulse?: Sec
 
   if (pulse && pulse.summary) {
     lines.push(
-      `\n[LIVE WEEKLY SECTOR PULSE — Updated ${pulse.updatedAt}]`,
+      `\n[LIVE WEEKLY SECTOR PULSE: Updated ${pulse.updatedAt}]`,
       `Summary: ${pulse.summary}`,
       pulse.risingFormats?.length ? `Rising Formats: ${pulse.risingFormats.join('; ')}` : '',
       pulse.saturatedAngles?.length ? `Saturated Angles to Avoid: ${pulse.saturatedAngles.join('; ')}` : '',

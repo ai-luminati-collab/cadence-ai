@@ -1,10 +1,11 @@
 'use server'
 
 /**
- * Unified NIKS Agency Suite Server Actions
+ * Unified BLANC Agency Suite Server Actions
  *
- * Single-point-of-contact Creative Director (NIKS) + Integrated Blanc Mode +
- * Sector-Tuned Specialists + Automated QC Gate + Closed-Loop Reasons Graph.
+ * Single point of contact Creative Director (BLANC) + Sector-Tuned
+ * Specialists (Planner, Copywriter, Art Director) + Automated QC Gate +
+ * Closed-Loop Reasons Graph + Strict Zero-Long-Dash Guarantee.
  */
 
 import { z } from 'zod'
@@ -18,20 +19,32 @@ import { runFullQCGate, shouldAutoRetryQC, type QCReport } from '@/lib/qc-gate'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
-import type { BrandInfo, Strategy } from '@/stores/brand'
+import { NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
 import type { BrandResearch } from '@/actions/research'
 
 function sanitizeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (/credit|billing|insufficient/i.test(msg)) return 'AI service temporarily unavailable.'
   if (/rate.?limit|overloaded|too many/i.test(msg)) return 'AI engine is busy. Please try again in a moment.'
-  if (/api.?key|auth|permission/i.test(msg)) return 'AI service configuration error.'
+  if (/api.?key|auth|permission/i.test(msg)) return 'AI service configuration error. Check your API key.'
   if (/timeout|ETIMEDOUT/i.test(msg)) return 'Request timed out. Please try again.'
-  if (!msg || msg.length > 200 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
-  return msg
+  if (!msg || msg.length > 220 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
+  return stripLongDashes(msg)
 }
 
-const NiksChatInputSchema = z.object({
+function extractJsonBlock(raw: string): string {
+  const clean = raw.replace(/```json/gi, '').replace(/```/g, '').trim()
+  const firstObj = clean.indexOf('{')
+  const firstArr = clean.indexOf('[')
+  const start =
+    firstObj !== -1 && (firstArr === -1 || firstObj < firstArr) ? firstObj : firstArr
+  if (start === -1) return clean
+  const end = clean[start] === '{' ? clean.lastIndexOf('}') : clean.lastIndexOf(']')
+  return end > start ? clean.slice(start, end + 1) : clean
+}
+
+const BlancChatInputSchema = z.object({
   brandId: z.string().min(1),
   mode: z.enum(['normal', 'blanc']).default('normal'),
   userMessage: z.string().min(1).max(6000),
@@ -45,10 +58,11 @@ const NiksChatInputSchema = z.object({
     .default([]),
 })
 
-const NiksResponseSchema = z.object({
+const BlancResponseSchema = z.object({
   reply: z.string().min(1),
-  deskLabel: z.string().default('NIKS · Creative Director'),
+  deskLabel: z.string().default('BLANC'),
   delegatedTo: z.enum(['niks', 'planner', 'copywriter', 'art_director', 'qc_gate']).default('niks'),
+  needsClarification: z.boolean().optional().default(false),
   updatedPayload: z.record(z.string(), z.unknown()).nullable().optional(),
   changeSummary: z.string().nullable().optional(),
   proposedBelief: z
@@ -67,6 +81,7 @@ export type NiksActionResult = {
     reply: string
     deskLabel: string
     delegatedTo: SpecialistRole
+    needsClarification?: boolean
     updatedPayload?: Record<string, unknown> | null
     changeSummary?: string | null
     qcReport?: QCReport | null
@@ -79,9 +94,26 @@ export type NiksActionResult = {
   error?: string
 }
 
+export interface StrategySlideDeck {
+  brandTagline: string
+  northStar: string
+  missionVision: string
+  coreProducts: string[]
+  coreIcps: Array<{ name: string; pain: string; trigger: string }>
+  testIcp: { name: string; hypothesis: string }
+  narrativeAngle: string
+  competitorsDo: string[]
+  weDo: string[]
+  toneTraits: string[]
+  sampleGoodLine: string
+  sampleBadLine: string
+  bannedWords: string[]
+  platforms: Array<{ name: string; role: string; cadence: string; formats: string[] }>
+  pillars: Array<{ title: string; ratio: string; summary: string }>
+}
+
 /**
- * Commit human-verified (and optionally edited) Research Dossier facts into
- * the Reasons Graph so Loop 1 is closed from Day 1.
+ * Commit human-verified Research Dossier facts into the Reasons Graph (Loop 1).
  */
 export async function commitVerifiedResearch(
   brandId: string,
@@ -89,7 +121,8 @@ export async function commitVerifiedResearch(
 ): Promise<{ success: boolean; createdCount: number; error?: string }> {
   await guardAI()
   try {
-    const seeds = buildResearchSeedBeliefs(research)
+    const cleanResearch = sanitizeObjectNoDashes(research)
+    const seeds = buildResearchSeedBeliefs(cleanResearch)
     let createdCount = 0
     for (const seed of seeds) {
       const res = await createBelief(brandId, seed)
@@ -102,119 +135,530 @@ export async function commitVerifiedResearch(
 }
 
 /**
- * Single-point-of-contact NIKS Creative Director action.
- * Handles normal delegation (research edit, strategy debate, copy/visual feedback)
- * AND Blanc Mode (deep Brand Brain diagnosis & surgery) in one unified thread.
+ * Inline "Edit with AI" action for ANY section (Research cards, Strategic North Star,
+ * Strategy slides, Calendar posts, Hooks, Captions, Art Direction).
+ * Returns a preview + explanation + optional clarifying question without blindly overwriting.
+ */
+export async function editSectionWithAIAction(params: {
+  brandId: string
+  brandName: string
+  industry: string
+  sectionLabel: string
+  currentContent: string
+  userSuggestion: string
+  contextSummary?: string
+}): Promise<{
+  success: boolean
+  data?: {
+    proposedContent: string
+    explanation: string
+    clarifyingQuestion: string | null
+  }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
+
+    const prompt = `You are BLANC, a senior Creative Director refining one specific section for "${params.brandName}" (${params.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+SECTION BEING EDITED: ${params.sectionLabel}
+BRAND CONTEXT: ${params.contextSummary || params.industry}
+${brainPrompt}
+
+CURRENT CONTENT:
+"""
+${params.currentContent}
+"""
+
+FOUNDER'S SUGGESTION:
+"""
+${params.userSuggestion}
+"""
+
+INSTRUCTIONS:
+1. Rewrite ONLY this section incorporating the founder's suggestion cleanly, sharply, and with zero AI slop and zero long dashes.
+2. Keep the length appropriate for this exact section.
+3. If the suggestion leaves a meaningful ambiguity, include one concise "clarifyingQuestion" so the founder can refine further if they want; otherwise set "clarifyingQuestion" to null.
+
+Return ONLY raw JSON:
+{
+  "proposedContent": "The improved text ready to preview and apply",
+  "explanation": "1 crisp sentence explaining what you sharpened",
+  "clarifyingQuestion": "Optional 1-line clarifying question, or null"
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('BLANC could not draft a revision right now.')
+
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const proposedContent = stripLongDashes(
+      typeof parsed?.proposedContent === 'string' && parsed.proposedContent.trim()
+        ? parsed.proposedContent.trim()
+        : params.currentContent
+    )
+    const explanation = stripLongDashes(
+      typeof parsed?.explanation === 'string' && parsed.explanation.trim()
+        ? parsed.explanation.trim()
+        : 'Refined based on your direction.'
+    )
+    const clarifyingQuestion =
+      typeof parsed?.clarifyingQuestion === 'string' && parsed.clarifyingQuestion.trim()
+        ? stripLongDashes(parsed.clarifyingQuestion.trim())
+        : null
+
+    return {
+      success: true,
+      data: { proposedContent, explanation, clarifyingQuestion },
+    }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Generate a designed, structured 6-Slide Social Content Strategy Presentation
+ * in ONE reliable pass.
+ */
+export async function generatePresentationStrategyAction(
+  brandId: string,
+  brandInfo: BrandInfo,
+  research?: BrandResearch | null
+): Promise<{
+  success: boolean
+  data?: { deck: StrategySlideDeck; strategy: Strategy }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
+    const cartridge = detectSectorCartridge(brandInfo.industry, research?.summary || brandInfo.usp)
+    const sectorPrompt = buildSectorContextPrompt(cartridge)
+
+    const prompt = `You are BLANC, a 25-year Creative Director building a sharp, presentation-ready Social Content Strategy Deck for "${brandInfo.name}" (${brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+BRAND & VERIFIED RESEARCH:
+- Name: ${brandInfo.name}
+- Industry: ${brandInfo.industry}
+- Website: ${brandInfo.website || 'N/A'}
+- Verified Summary: ${research?.summary || brandInfo.usp || 'N/A'}
+- Differentiator: ${research?.uspHypothesis || brandInfo.usp || 'N/A'}
+- Verified Products: ${(brandInfo.coreProducts || research?.coreProducts || []).join(', ') || brandInfo.name}
+- Audience Insight: ${research?.audienceInsight || brandInfo.primaryAudiences?.join(', ') || 'N/A'}
+- Competitors: ${research?.competitorAnalysis || brandInfo.competitors || 'N/A'}
+- Visual Direction: ${research?.visualDirective || brandInfo.visualDirective || 'Editorial, clean, high-trust'}
+- Goals: ${(brandInfo.primaryGoals || research?.discoveredGoals || []).join(', ')}
+- Platforms: ${(brandInfo.platforms || research?.suggestedPlatforms || ['Instagram', 'LinkedIn']).join(', ')}
+
+${brainPrompt}
+${sectorPrompt}
+
+Design a crisp, high-impact 6-slide presentation JSON. Every string must be short, scannable, specific to "${brandInfo.name}", zero AI slop, and ZERO long dashes.
+
+Return ONLY valid JSON:
+{
+  "brandTagline": "Punchy 5-10 word deck subtitle",
+  "northStar": "One crystal-clear strategic thesis sentence",
+  "missionVision": "2 crisp sentences on why this brand exists and what it stands for",
+  "coreProducts": ["Exact verified product 1", "Product 2"],
+  "coreIcps": [
+    { "name": "Specific Segment Name", "pain": "Concrete daily pain point", "trigger": "What makes them stop scrolling and buy" },
+    { "name": "Second Segment Name", "pain": "Concrete pain", "trigger": "Buying trigger" }
+  ],
+  "testIcp": { "name": "1 high-upside experimental segment (25% of sprint)", "hypothesis": "Why testing this segment in Weeks 1-2 is smart" },
+  "narrativeAngle": "The core story and enemy we attack in 2 sharp sentences",
+  "competitorsDo": ["3 specific cliches competitors do"],
+  "weDo": ["3 sharp contrasting moves ${brandInfo.name} makes"],
+  "toneTraits": ["3 to 4 crisp voice traits"],
+  "sampleGoodLine": "One actual example opening hook that sounds unmistakably like ${brandInfo.name}",
+  "sampleBadLine": "One example generic AI line we strictly reject",
+  "bannedWords": ["6 to 8 specific cliche words banned for this brand"],
+  "platforms": [
+    { "name": "Instagram", "role": "Channel job in 1 short sentence", "cadence": "3x per week", "formats": ["Carousel", "Static", "Reel Script"] },
+    { "name": "LinkedIn", "role": "Channel job in 1 short sentence", "cadence": "2x per week", "formats": ["Text", "Carousel"] }
+  ],
+  "pillars": [
+    { "title": "Pillar 1", "ratio": "40%", "summary": "What this pillar proves" },
+    { "title": "Pillar 2", "ratio": "35%", "summary": "What this pillar proves" },
+    { "title": "Pillar 3", "ratio": "25%", "summary": "What this pillar proves" }
+  ]
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('Could not generate Strategy Presentation.')
+
+    const parsedRaw = requireParseJSON(extractJsonBlock(res.data))
+    const deck = sanitizeObjectNoDashes<StrategySlideDeck>({
+      brandTagline: parsedRaw.brandTagline || `${brandInfo.name} Social Growth Playbook`,
+      northStar: parsedRaw.northStar || research?.uspHypothesis || `Position ${brandInfo.name} as the sharpest choice in ${brandInfo.industry}.`,
+      missionVision: parsedRaw.missionVision || research?.summary || '',
+      coreProducts: Array.isArray(parsedRaw.coreProducts) && parsedRaw.coreProducts.length
+        ? parsedRaw.coreProducts
+        : brandInfo.coreProducts || research?.coreProducts || [brandInfo.name],
+      coreIcps: Array.isArray(parsedRaw.coreIcps) && parsedRaw.coreIcps.length
+        ? parsedRaw.coreIcps
+        : [{ name: 'Primary Buyer', pain: research?.audienceInsight || 'Generic alternatives', trigger: 'Clear proof over hype' }],
+      testIcp: parsedRaw.testIcp || { name: 'Adjacent Early Adopters', hypothesis: 'Test 2 posts in Week 2 for organic share signal.' },
+      narrativeAngle: parsedRaw.narrativeAngle || research?.uspHypothesis || '',
+      competitorsDo: Array.isArray(parsedRaw.competitorsDo) ? parsedRaw.competitorsDo : ['Generic feature claims', 'Stock visuals'],
+      weDo: Array.isArray(parsedRaw.weDo) ? parsedRaw.weDo : ['Specific proof', 'Human operator voice'],
+      toneTraits: Array.isArray(parsedRaw.toneTraits) ? parsedRaw.toneTraits : ['Direct', 'Credible', 'Observant'],
+      sampleGoodLine: parsedRaw.sampleGoodLine || `Stop guessing. See exact proof inside ${brandInfo.name}.`,
+      sampleBadLine: parsedRaw.sampleBadLine || 'Elevate your workflow with our seamless game-changing platform.',
+      bannedWords: Array.isArray(parsedRaw.bannedWords) ? parsedRaw.bannedWords : cartridge.categoryClichesToBan,
+      platforms: Array.isArray(parsedRaw.platforms) && parsedRaw.platforms.length
+        ? parsedRaw.platforms
+        : [
+            { name: 'Instagram', role: 'Visual proof and repeatable carousels', cadence: '3x per week', formats: ['Carousel', 'Static'] },
+            { name: 'LinkedIn', role: 'Founder POV and category teardowns', cadence: '2x per week', formats: ['Text', 'Carousel'] },
+          ],
+      pillars: Array.isArray(parsedRaw.pillars) && parsedRaw.pillars.length
+        ? parsedRaw.pillars
+        : [
+            { title: 'Category Truth', ratio: '40%', summary: 'Call out broken habits in the market' },
+            { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples' },
+            { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and honesty' },
+          ],
+    })
+
+    const platformPlaybooks: Strategy['platformPlaybooks'] = {}
+    for (const pl of deck.platforms) {
+      platformPlaybooks[pl.name] = {
+        role: pl.role,
+        mechanics: `Focus on ${pl.formats.join(', ')}.`,
+        toneModifier: deck.toneTraits.join(', '),
+        cadence: pl.cadence,
+      }
+    }
+
+    const strategy: Strategy = sanitizeObjectNoDashes({
+      oneLineStrategy: deck.northStar,
+      targetAudience: deck.coreIcps.map((i) => `${i.name}: ${i.pain} (Trigger: ${i.trigger})`).join(' | '),
+      persona: `${deck.toneTraits.join(', ')}. Example: "${deck.sampleGoodLine}". Avoid: ${deck.bannedWords.join(', ')}.`,
+      coreNarratives: `${deck.narrativeAngle} Pillars: ${deck.pillars.map((p) => `${p.title} (${p.ratio}): ${p.summary}`).join(' | ')}`,
+      competitorAnalysis: `Competitors do: ${deck.competitorsDo.join('; ')}. We do: ${deck.weDo.join('; ')}.`,
+      psychographicTriggers: deck.coreIcps.map((i) => i.trigger).join('; '),
+      pillars: deck.pillars.map((p) => ({ title: p.title, val: p.ratio })),
+      platformPlaybooks,
+      lastRefreshed: new Date().toISOString(),
+    })
+
+    return { success: true, data: { deck, strategy } }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Generate a crisp, reliable 2-Week Social Calendar (8 posts) in ONE fast pass.
+ */
+export async function generateTwoWeekSprintCalendarAction(
+  brandId: string,
+  brandInfo: BrandInfo,
+  strategy: Strategy,
+  deck?: StrategySlideDeck | null
+): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
+    const cartridge = detectSectorCartridge(brandInfo.industry, strategy.oneLineStrategy || brandInfo.usp)
+
+    const today = new Date()
+    const offsets = [1, 3, 5, 6, 8, 10, 12, 13]
+    const dates = offsets.map((d) => {
+      const dt = new Date(today.getTime() + d * 86400000)
+      return dt.toISOString().split('T')[0]
+    })
+
+    const platformNames = deck?.platforms?.length
+      ? deck.platforms.map((p) => p.name)
+      : brandInfo.platforms?.length
+        ? brandInfo.platforms.slice(0, 2)
+        : ['Instagram', 'LinkedIn']
+
+    const prompt = `You are the Planner inside BLANC's agency team building the first 2-Week Social Sprint (exactly 8 posts) for "${brandInfo.name}" (${brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+STRATEGY NORTH STAR: ${strategy.oneLineStrategy || ''}
+AUDIENCE: ${strategy.targetAudience}
+VOICE: ${strategy.persona}
+PILLARS: ${deck?.pillars?.map((p) => `${p.title} (${p.ratio})`).join(', ') || strategy.coreNarratives}
+PLATFORMS TO USE: ${platformNames.join(', ')}
+VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
+EXACT DATES TO FILL (8 posts): ${dates.join(', ')}
+
+${brainPrompt}
+
+RULES:
+- Exactly 8 posts matching those 8 dates in chronological order.
+- Formats allowed ONLY: "Carousel", "Static", "Text", "Thread", "Reel".
+- Every topic must be sharp, concrete, zero AI slop, and ZERO long dashes.
+- Mix Week 1 (establish enemy + proof) and Week 2 (ritual, founder craft, test ICP, conversion).
+
+Return ONLY raw JSON:
+{
+  "posts": [
+    {
+      "date": "${dates[0]}",
+      "platform": "${platformNames[0]}",
+      "format": "Carousel",
+      "pillar": "Pillar name",
+      "topic": "Sharp 6-12 word post concept title",
+      "psychTrigger": "Exact emotional or logical trigger pulled",
+      "usageStory": "Concrete context or angle for Copywriter and Art Director"
+    }
+  ]
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('Planner could not generate the 2-week calendar.')
+
+    const rawParsed = requireParseJSON(extractJsonBlock(res.data))
+    const rawList = Array.isArray(rawParsed) ? rawParsed : Array.isArray(rawParsed?.posts) ? rawParsed.posts : []
+    if (rawList.length === 0) throw new Error('Planner returned an empty calendar. Please retry.')
+
+    const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
+    const posts: CalendarPost[] = rawList.slice(0, 8).map((item: Record<string, unknown>, idx: number) => {
+      const fmt = typeof item.format === 'string' && validFormats.has(item.format) ? item.format : 'Carousel'
+      return sanitizeObjectNoDashes({
+        id: `post_${Date.now()}_${idx + 1}`,
+        date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
+        platform: typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length],
+        format: fmt as CalendarPost['format'],
+        pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : cartridge.label,
+        topic: typeof item.topic === 'string' && item.topic ? item.topic : `Post Concept ${idx + 1}`,
+        psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
+        usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
+      })
+    })
+
+    return { success: true, data: posts }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Fast, reliable post copy + art direction generator with automatic QC Gate
+ * (max 1 retry) for the Post Studio.
+ */
+export async function generateStudioPostDraftAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  post: {
+    platform: string
+    format: string
+    pillar: string
+    topic: string
+    psychTrigger?: string
+    usageStory?: string
+  }
+}): Promise<{
+  success: boolean
+  data?: {
+    hook: string
+    caption: string
+    hashtags: string
+    visualDirective: string
+    qcReport: QCReport
+  }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [], {
+      platform: params.post.platform,
+      format: params.post.format,
+    })
+    const cartridge = detectSectorCartridge(params.brandInfo.industry, params.strategy?.oneLineStrategy || params.brandInfo.usp)
+    const sectorPrompt = buildSectorContextPrompt(cartridge)
+    const visualPlaybook = getVisualArtDirectionPlaybook().slice(0, 1400)
+
+    const basePrompt = `You are the Copywriter and Art Director inside BLANC's team drafting a complete, publish-ready ${params.post.platform} ${params.post.format} post for "${params.brandInfo.name}" (${params.brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+POST BRIEF:
+- Topic: ${params.post.topic}
+- Pillar: ${params.post.pillar}
+- Psychological Trigger: ${params.post.psychTrigger || 'Specific real-world tension'}
+- Angle / Story: ${params.post.usageStory || 'Show concrete proof'}
+- Verified Products: ${(params.brandInfo.coreProducts || []).join(', ') || params.brandInfo.name}
+- Strategy Voice: ${params.strategy?.persona || 'Direct, human, specific'}
+
+${brainPrompt}
+${sectorPrompt}
+${visualPlaybook ? `=== ART DIRECTION ===\n${visualPlaybook}` : ''}
+
+Return ONLY raw JSON (zero long dashes, zero AI slop, max 6 hashtags):
+{
+  "hook": "Scroll-stopping opening line (1 crisp sentence)",
+  "caption": "Full ready-to-publish body copy formatted with natural line breaks",
+  "hashtags": "#TagOne #TagTwo #TagThree #TagFour",
+  "visualDirective": "Concrete art direction brief describing composition, typography, lighting, and focal subject"
+}`
+
+    const runDraft = async (prompt: string) => {
+      const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+      if (!res.success || !res.data) throw new Error('Copywriter could not draft this post right now.')
+      const parsed = requireParseJSON(extractJsonBlock(res.data))
+      return sanitizeObjectNoDashes({
+        hook: typeof parsed?.hook === 'string' ? parsed.hook : params.post.topic,
+        caption: typeof parsed?.caption === 'string' ? parsed.caption : '',
+        hashtags: typeof parsed?.hashtags === 'string' ? parsed.hashtags : '',
+        visualDirective: typeof parsed?.visualDirective === 'string' ? parsed.visualDirective : '',
+      })
+    }
+
+    let draft = await runDraft(basePrompt)
+    let qcReport = await runFullQCGate({
+      platform: params.post.platform,
+      format: params.post.format,
+      hook: draft.hook,
+      caption: draft.caption,
+      hashtags: draft.hashtags,
+      extraBannedPhrases: [
+        ...cartridge.categoryClichesToBan,
+        ...(params.strategy?.compiledBrandOS?.qualityRules?.bannedWords || []),
+      ],
+      coreProducts: params.brandInfo.coreProducts,
+      autoRetryCount: 0,
+    })
+
+    if (shouldAutoRetryQC(qcReport)) {
+      const retryPrompt = `${basePrompt}\n\nQC GATE BLOCKED YOUR DRAFT. Fix these issues now (Retry 1 of 1):\n${qcReport.issues.map((i) => `- [${i.severity}] ${i.message}`).join('\n')}`
+      draft = await runDraft(retryPrompt)
+      qcReport = await runFullQCGate({
+        platform: params.post.platform,
+        format: params.post.format,
+        hook: draft.hook,
+        caption: draft.caption,
+        hashtags: draft.hashtags,
+        extraBannedPhrases: [
+          ...cartridge.categoryClichesToBan,
+          ...(params.strategy?.compiledBrandOS?.qualityRules?.bannedWords || []),
+        ],
+        coreProducts: params.brandInfo.coreProducts,
+        autoRetryCount: 1,
+      })
+    }
+
+    return {
+      success: true,
+      data: { ...draft, qcReport },
+    }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Single point of contact BLANC Creative Director chat action.
  */
 export async function chatWithNiks(
-  rawInput: z.input<typeof NiksChatInputSchema>,
+  rawInput: z.input<typeof BlancChatInputSchema>,
   brandInfo: BrandInfo,
   strategy?: Strategy | null
 ): Promise<NiksActionResult> {
   await guardAI()
 
-  const parsedInput = NiksChatInputSchema.safeParse(rawInput)
+  const parsedInput = BlancChatInputSchema.safeParse(rawInput)
   if (!parsedInput.success) {
     return { success: false, error: 'Invalid chat input.' }
   }
   const input = parsedInput.data
 
   try {
-    // 1. Pull active Reasons Graph beliefs (Loop 1 Ground Truth)
     const beliefRes = await listBeliefs(input.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
     const activeBeliefs = beliefRes.ok ? beliefRes.data : []
     const brainPrompt = compileActiveBeliefsPrompt(activeBeliefs)
 
-    // 2. Load Sector Cartridge + Visual/Cultural Playbooks
     const cartridge = detectSectorCartridge(brandInfo.industry, strategy?.oneLineStrategy || brandInfo.usp)
     const sectorPrompt = buildSectorContextPrompt(cartridge)
     const compiledOS = buildBrandOSContext(strategy?.compiledBrandOS)
     const visualPlaybook = input.activeTaskStage === 'visual' || input.activeTaskStage === 'copy'
-      ? getVisualArtDirectionPlaybook().slice(0, 2200)
+      ? getVisualArtDirectionPlaybook().slice(0, 2000)
       : ''
-    const indiaPlaybook = getIndiaCulturalPlaybook().slice(0, 1800)
+    const indiaPlaybook = getIndiaCulturalPlaybook().slice(0, 1600)
 
     const historyBlock = input.recentHistory
       .slice(-8)
-      .map((m) => `${m.role === 'user' ? 'FOUNDER' : m.role === 'niks' ? 'NIKS' : 'SYSTEM'}: ${m.content}`)
+      .map((m) => `${m.role === 'user' ? 'FOUNDER' : m.role === 'niks' ? 'BLANC' : 'SYSTEM'}: ${m.content}`)
       .join('\n')
 
-    const modeInstruction =
-      input.mode === 'blanc'
-        ? `MODE: BLANC MODE (DIAGNOSTIC & BRAIN SURGERY).
-Production is paused. You are diagnosing why recent outputs or positioning feel off.
-Ask sharp, direct questions, identify the broken root belief in the Brand Brain, and propose a crisp, permanent "proposedBelief" to fix the machine.`
-        : `MODE: NORMAL AGENCY LEAD.
-You are the founder's single point of contact. You coordinate Planner, Copywriter, Art Director, and QC behind the scenes.
-- If the founder's current content/deck/research is already sharp, SAY SO explicitly and keep it untouched — never force edits just to look busy.
-- If the founder asks to edit the active task (research, strategy slide, calendar, hook, caption, or visual brief), apply the exact change inside "updatedPayload" while keeping all unchanged fields intact.
-- Zero AI slop, zero corporate fluff, zero "Great question!" or "I'd be happy to help!". Sound like a real 25-year Creative Director speaking peer-to-peer.`
+    const prompt = `You are BLANC (${cartridge.specialistTitles.niks}), a 25-year veteran Creative Director leading Planner, Copywriter, Art Director, and QC Gate.
+${NO_DASH_SYSTEM_RULE}
 
-    const prompt = `You are NIKS (${cartridge.specialistTitles.niks}), a 25-year veteran Creative Director who has built iconic consumer and B2B brands from zero.
-
-${modeInstruction}
+RULES:
+- Never use em-dashes or en-dashes anywhere.
+- Zero AI slop, zero corporate fluff, zero "Great question!". Speak peer-to-peer like a sharp senior Creative Director.
+- Read the active deliverable carefully. If the founder's request is ambiguous, set "needsClarification": true and ask 1 or 2 sharp clarifying questions BEFORE editing.
+- If the founder's instruction is clear, apply the exact edit to "updatedPayload" (keeping all untouched keys intact), summarize what you changed, and pass it cleanly through the right specialist.
+- If what the user already has is sharp, say so explicitly and keep it untouched.
 
 BRAND SNAPSHOT:
 - Name: ${brandInfo.name}
 - Industry: ${brandInfo.industry}
-- Products/Services: ${(brandInfo.coreProducts || []).join(', ') || 'See research/strategy'}
-- Tone: ${(brandInfo.tone || []).join(', ') || 'Calibrating'}
-- One-line Strategy: ${strategy?.oneLineStrategy || 'In progress'}
+- Products: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
+- Strategy North Star: ${strategy?.oneLineStrategy || 'In progress'}
 
 ${brainPrompt}
-
 ${sectorPrompt}
-
 ${compiledOS}
-
 ${indiaPlaybook ? `=== CULTURAL NUANCE ===\n${indiaPlaybook}` : ''}
 ${visualPlaybook ? `=== ART DIRECTION STANDARDS ===\n${visualPlaybook}` : ''}
 
-ACTIVE REVIEW ITEM ON SCREEN:
+ACTIVE DELIVERABLE ON SCREEN:
 - Stage: ${input.activeTaskStage || 'general'}
-- Title: ${input.activeTaskTitle || 'None selected'}
-- Current Payload JSON:
+- Title: ${input.activeTaskTitle || 'Workspace'}
+- Payload JSON:
 ${input.activeTaskPayload ? JSON.stringify(input.activeTaskPayload, null, 2).slice(0, 6000) : 'null'}
 
 RECENT CONVERSATION:
-${historyBlock || '(New conversation)'}
+${historyBlock || '(New session)'}
 
 FOUNDER JUST SAID:
 "${input.userMessage}"
 
-Return STRICTLY raw JSON (no markdown fences):
+Return STRICTLY raw JSON (no markdown fences, zero long dashes):
 {
-  "reply": "2-4 crisp, human sentences directly answering the founder. If you rewrote a hook/line, show the sharper line.",
-  "deskLabel": "e.g. 'NIKS · Creative Director' or 'Copywriter · via NIKS' or 'Blanc Mode · Brain Diagnosis'",
+  "reply": "2-4 crisp human sentences directly answering the founder (or asking 1-2 sharp clarifying questions if needed).",
+  "deskLabel": "BLANC",
   "delegatedTo": "niks" | "planner" | "copywriter" | "art_director" | "qc_gate",
-  "updatedPayload": { ...full updated payload object if active task should update, otherwise null },
+  "needsClarification": false,
+  "updatedPayload": { ...full updated payload object if active item should change, otherwise null },
   "changeSummary": "1-line summary of what changed, or null",
-  "proposedBelief": { "kind": "rule"|"fact"|"audience_trait"|"lesson"|"constitution"|"user_preference"|"plan_rationale", "polarity": "do"|"avoid"|"neutral", "statement": "Specific permanent rule/fact" } or null
+  "proposedBelief": { "kind": "rule"|"fact"|"audience_trait"|"lesson"|"constitution"|"user_preference"|"plan_rationale", "polarity": "do"|"avoid"|"neutral", "statement": "Specific permanent rule or fact" } or null
 }`
 
     const callModel = async (p: string) => {
       const res = await withRetry(() => askExpertAgentPremium(p, ''))
-      if (!res.success || !res.data) throw new Error('NIKS is temporarily unavailable.')
-      const cleaned = res.data.replace(/```json|```/g, '').trim()
-      const rawJson = requireParseJSON(cleaned)
-      const validated = NiksResponseSchema.safeParse(rawJson)
+      if (!res.success || !res.data) throw new Error('BLANC is temporarily unavailable.')
+      const rawJson = requireParseJSON(extractJsonBlock(res.data))
+      const validated = BlancResponseSchema.safeParse(rawJson)
       if (!validated.success) {
-        return {
-          reply: typeof rawJson?.reply === 'string' ? rawJson.reply : cleaned.slice(0, 1200),
-          deskLabel: input.mode === 'blanc' ? 'Blanc Mode · NIKS' : cartridge.specialistTitles.niks,
+        return sanitizeObjectNoDashes({
+          reply: typeof rawJson?.reply === 'string' ? rawJson.reply : res.data.slice(0, 1200),
+          deskLabel: 'BLANC',
           delegatedTo: 'niks' as SpecialistRole,
+          needsClarification: false,
           updatedPayload: null,
           changeSummary: null,
           proposedBelief: null,
-        }
+        })
       }
-      return validated.data
+      return sanitizeObjectNoDashes(validated.data)
     }
 
     let output = await callModel(prompt)
     let qcReport: QCReport | null = null
 
-    // 3. Automated Pre-Delivery QC Gate (with strict max-1-retry cap!)
     if (output.updatedPayload && (input.activeTaskStage === 'copy' || input.activeTaskStage === 'visual')) {
       const p = output.updatedPayload
       qcReport = await runFullQCGate({
@@ -232,11 +676,7 @@ Return STRICTLY raw JSON (no markdown fences):
       })
 
       if (shouldAutoRetryQC(qcReport)) {
-        const retryPrompt = `${prompt}
-
-QC GATE BLOCKED YOUR PREVIOUS DRAFT. Fix these exact issues right now (Retry 1 of 1):
-${qcReport.issues.map((i) => `- [${i.severity}] ${i.message} → ${i.suggestedFix || ''}`).join('\n')}`
-
+        const retryPrompt = `${prompt}\n\nQC GATE BLOCKED YOUR DRAFT. Fix these issues now (Retry 1 of 1):\n${qcReport.issues.map((i) => `- [${i.severity}] ${i.message}`).join('\n')}`
         output = await callModel(retryPrompt)
         if (output.updatedPayload) {
           const p2 = output.updatedPayload
@@ -257,27 +697,27 @@ ${qcReport.issues.map((i) => `- [${i.severity}] ${i.message} → ${i.suggestedFi
       }
     }
 
-    // 4. Persist proposed belief directly as a 'proposed' node in Reasons Graph if present
     if (output.proposedBelief) {
       await createBelief(input.brandId, {
         kind: output.proposedBelief.kind,
         polarity: output.proposedBelief.polarity,
-        statement: output.proposedBelief.statement,
+        statement: stripLongDashes(output.proposedBelief.statement),
         status: 'proposed',
-        origin: input.mode === 'blanc' ? 'blanc' : 'ai',
-        confidence: input.mode === 'blanc' ? 0.85 : 0.72,
-        evidence: [{ sourceType: 'conversation', note: `Proposed during ${input.mode} NIKS session` }],
+        origin: 'blanc',
+        confidence: 0.82,
+        evidence: [{ sourceType: 'conversation', note: 'Proposed during BLANC session' }],
       }).catch(() => {})
     }
 
     return {
       success: true,
       data: {
-        reply: output.reply,
-        deskLabel: output.deskLabel,
+        reply: stripLongDashes(output.reply),
+        deskLabel: stripLongDashes(output.deskLabel || 'BLANC'),
         delegatedTo: output.delegatedTo,
-        updatedPayload: output.updatedPayload ?? null,
-        changeSummary: output.changeSummary ?? null,
+        needsClarification: output.needsClarification ?? false,
+        updatedPayload: output.updatedPayload ? sanitizeObjectNoDashes(output.updatedPayload) : null,
+        changeSummary: output.changeSummary ? stripLongDashes(output.changeSummary) : null,
         qcReport,
         proposedBelief: output.proposedBelief ?? null,
       },
@@ -287,10 +727,6 @@ ${qcReport.issues.map((i) => `- [${i.severity}] ${i.message} → ${i.suggestedFi
   }
 }
 
-/**
- * Record a direct inline edit from a Review Panel card and close Loop 2
- * by proposing a belief when a substantial edit pattern is detected.
- */
 export async function recordInlineTaskEdit(params: {
   brandId: string
   taskId: string
@@ -304,13 +740,13 @@ export async function recordInlineTaskEdit(params: {
   candidateRuleHint: string | null
 }> {
   await guardAI()
-  const signal = analyzeInlineEdit(params.field, params.before, params.after)
+  const signal = analyzeInlineEdit(params.field, stripLongDashes(params.before), stripLongDashes(params.after))
 
   if (signal.isSubstantialEdit && signal.candidateRuleHint) {
     await createBelief(params.brandId, {
       kind: 'lesson',
       polarity: 'do',
-      statement: signal.candidateRuleHint,
+      statement: stripLongDashes(signal.candidateRuleHint),
       status: 'proposed',
       origin: 'edit_pattern',
       confidence: 0.65,
@@ -322,13 +758,10 @@ export async function recordInlineTaskEdit(params: {
     success: true,
     retentionScore: signal.retentionScore,
     isSubstantialEdit: signal.isSubstantialEdit,
-    candidateRuleHint: signal.candidateRuleHint,
+    candidateRuleHint: signal.candidateRuleHint ? stripLongDashes(signal.candidateRuleHint) : null,
   }
 }
 
-/**
- * Run fast deterministic + optional Vision QC on any task on demand.
- */
 export async function runTaskQCGate(
   task: Pick<AgencyTask, 'payload'>,
   brandInfo: BrandInfo,

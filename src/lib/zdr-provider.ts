@@ -5,16 +5,30 @@
  *   1. Prem ZDR API (https://docs.prem.io/zdr)
  *      - PREM_API_KEY
  *      - PREM_ZDR_BASE_URL (default: https://gateway.prem.io/openai)
- *      - PREM_MODEL (optional — auto-discovered from GET /models if unset)
+ *      - PREM_MODEL (optional, auto-discovered from GET /models if unset)
  *   2. Scaleway Generative APIs
  *      - SCALEWAY_API_KEY
  *      - SCALEWAY_BASE_URL (default: https://api.scaleway.ai/v1)
- *      - SCALEWAY_MODEL (optional — auto-discovered from GET /models if unset)
+ *      - SCALEWAY_MODEL (optional, auto-discovered from GET /models if unset)
  *   3. Generic OpenAI-Compatible ZDR Endpoint
  *      - ZDR_API_KEY + ZDR_BASE_URL + ZDR_MODEL
  */
 
 import OpenAI from 'openai'
+
+const NO_DASH_SYSTEM_RULE =
+  'STRICT PUNCTUATION RULE: NEVER use em-dashes or en-dashes anywhere in your output. Use commas, colons, periods, or parentheses instead.'
+
+function stripLongDashes(text: string): string {
+  if (!text || !/[\u2014\u2013]/.test(text)) return text
+  return text
+    .replace(/\s*[\u2014\u2013]\s*/g, ', ')
+    .replace(/([.,:;!?])\s*,\s*/g, '$1 ')
+    .replace(/\(\s*,\s*/g, '(')
+    .replace(/\s+([.,:;!?])/g, '$1')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+}
 
 export interface ZdrProviderConfig {
   provider: 'prem' | 'scaleway' | 'custom_zdr'
@@ -144,13 +158,13 @@ export async function callZdrChat(params: {
     max_tokens: params.maxTokens ?? 8192,
     temperature: params.temperature ?? 0.65,
     messages: [
-      { role: 'system', content: params.system },
+      { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
       { role: 'user', content: params.user },
     ],
   })
 
   const raw = response.choices[0]?.message?.content || ''
-  const cleaned = stripReasoningTags(raw)
+  const cleaned = stripLongDashes(stripReasoningTags(raw))
   if (!cleaned) {
     throw new Error(`ZDR (${cfg.provider}/${model}) returned empty content`)
   }

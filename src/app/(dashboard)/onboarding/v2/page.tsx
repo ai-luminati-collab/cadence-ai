@@ -10,9 +10,11 @@ import {
   FileText,
   Sparkles,
   Clock,
-  Send,
+  Pencil,
+  ArrowLeft,
 } from 'lucide-react'
 import { useBrandStore, type BrandInfo } from '@/stores/brand'
+import { flushBrandSync } from '@/lib/sync/brandSync'
 import {
   startBrandDeepResearch,
   pollDeepResearch,
@@ -21,20 +23,40 @@ import {
   type BrandResearch,
 } from '@/actions/research'
 import { extractFromMultipleSources } from '@/actions/productExtractor'
-import { commitVerifiedResearch, chatWithNiks } from '@/actions/agencySuite'
+import { commitVerifiedResearch } from '@/actions/agencySuite'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
+import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import { InlineAIEditBox } from '@/components/studio/InlineAIEditBox'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 
 type OnboardingStep = 'preflight' | 'drop' | 'researching' | 'review'
+
+const RESEARCH_SECTIONS: Array<{
+  key: keyof Pick<
+    BrandResearch,
+    'summary' | 'uspHypothesis' | 'audienceInsight' | 'competitorAnalysis' | 'psychographicTriggers' | 'visualDirective'
+  >
+  label: string
+  rows: number
+}> = [
+  { key: 'summary', label: 'Brand Summary & Market Position', rows: 4 },
+  { key: 'uspHypothesis', label: 'Core Differentiator (USP Hypothesis)', rows: 3 },
+  { key: 'audienceInsight', label: 'Target ICP & Buying Psychology', rows: 4 },
+  { key: 'competitorAnalysis', label: 'Competitive Landscape', rows: 4 },
+  { key: 'psychographicTriggers', label: 'Psychographic Triggers', rows: 3 },
+  { key: 'visualDirective', label: 'Visual Art Direction', rows: 3 },
+]
 
 export default function GuidedOnboardingV2Page() {
   const router = useRouter()
   const {
     createBrand,
+    setBrandInfo,
     setResearchData,
     setResearchVerified,
+    setStrategyApproved,
+    setStrategyDeck,
     setAgencyTasks,
-    appendNiksMessage,
     completeOnboarding,
   } = useBrandStore()
 
@@ -55,15 +77,10 @@ export default function GuidedOnboardingV2Page() {
   const [createdBrandId, setCreatedBrandId] = useState<string | null>(null)
   const [committing, setCommitting] = useState(false)
 
-  // Research-review chat with NIKS
-  const [reviewChat, setReviewChat] = useState<{ role: 'user' | 'niks'; text: string }[]>([
-    {
-      role: 'niks',
-      text: "Here's what I uncovered about your brand, products, competitors, and audience. Fix anything directly in the cards on the right — or just tell me here what's wrong before we lock it into the Brand Brain.",
-    },
-  ])
-  const [chatInput, setChatInput] = useState('')
-  const [chatLoading, setChatLoading] = useState(false)
+  // Clean display cards with on-demand Edit or Edit with AI (NO BLANC chat panel at this stage!)
+  const [editingKey, setEditingKey] = useState<string | null>(null)
+  const [aiKey, setAiKey] = useState<string | null>(null)
+  const [draftVal, setDraftVal] = useState('')
 
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const cancelledRef = useRef(false)
@@ -97,7 +114,6 @@ export default function GuidedOnboardingV2Page() {
     }, 1000)
 
     try {
-      // 1. Parse uploaded brand deck / docs if provided
       let extractedDeckContext = ''
       let extractedProducts: string[] = []
       if (deckFiles.length > 0) {
@@ -123,7 +139,6 @@ export default function GuidedOnboardingV2Page() {
 
       setProgressStage(1)
 
-      // 2. Launch non-negotiable Deep Research (with graceful fast fallback if o3-deep-research unavailable)
       const combinedBrief = [
         goal ? `Founder goal: ${goal}` : '',
         instagramHandle ? `Instagram: ${instagramHandle}` : '',
@@ -142,7 +157,6 @@ export default function GuidedOnboardingV2Page() {
 
       if (started.success && started.interactionId) {
         setProgressStage(2)
-        // Poll up to ~4 minutes
         for (let attempt = 0; attempt < 48; attempt++) {
           if (cancelledRef.current) return
           await new Promise((r) => setTimeout(r, 5000))
@@ -163,7 +177,6 @@ export default function GuidedOnboardingV2Page() {
         }
       }
 
-      // Resilient fallback to fast multi-page researchBrand() (works with Prem ZDR / Scaleway / Claude / OpenAI!)
       if (!finalResearch) {
         setProgressStage(2)
         const quick = await researchBrand(
@@ -182,97 +195,80 @@ export default function GuidedOnboardingV2Page() {
         throw new Error(reason)
       }
 
-      // Merge any deck-extracted products so nothing is lost
       if (extractedProducts.length > 0) {
         finalResearch.coreProducts = Array.from(new Set([...(finalResearch.coreProducts || []), ...extractedProducts]))
       }
 
-      // Create brand immediately so user can chat with NIKS about the research
+      const cleanResearch = sanitizeObjectNoDashes(finalResearch)
+
       const brandId = `brand_${Date.now()}`
-      const info: BrandInfo = {
-        name: finalResearch.brandName || brandName.trim() || 'Untitled Brand',
-        industry: finalResearch.industry || industry.trim() || 'General',
+      const info: BrandInfo = sanitizeObjectNoDashes({
+        name: cleanResearch.brandName || brandName.trim() || 'Untitled Brand',
+        industry: cleanResearch.industry || industry.trim() || 'General',
         website: website.trim() || undefined,
         aiResearchMode: true,
-        primaryAudiences: finalResearch.discoveredAudiences || [],
-        primaryGoals: goal ? [goal, ...(finalResearch.discoveredGoals || [])] : finalResearch.discoveredGoals || [],
-        tone: finalResearch.suggestedTone || [],
-        communicationStyle: finalResearch.communicationStyle || 'Short & Punchy',
-        platforms: finalResearch.suggestedPlatforms?.length
-          ? finalResearch.suggestedPlatforms
-          : ['Meta (Instagram & Facebook)', 'LinkedIn'],
-        usp: finalResearch.uspHypothesis,
-        competitors: finalResearch.competitorAnalysis,
-        coreProducts: finalResearch.coreProducts || [],
-        visualDirective: finalResearch.visualDirective,
+        primaryAudiences: cleanResearch.discoveredAudiences || [],
+        primaryGoals: goal ? [goal, ...(cleanResearch.discoveredGoals || [])] : cleanResearch.discoveredGoals || [],
+        tone: cleanResearch.suggestedTone || [],
+        communicationStyle: cleanResearch.communicationStyle || 'Short & Punchy',
+        platforms: cleanResearch.suggestedPlatforms?.length
+          ? cleanResearch.suggestedPlatforms
+          : ['Instagram', 'LinkedIn'],
+        usp: cleanResearch.uspHypothesis,
+        competitors: cleanResearch.competitorAnalysis,
+        coreProducts: cleanResearch.coreProducts || [],
+        visualDirective: cleanResearch.visualDirective,
         referenceUrls: [],
         platformHandles: instagramHandle ? { instagram: instagramHandle.replace(/^@/, '') } : undefined,
         extraNotes: deckNotes || undefined,
-      }
+      })
 
       createBrand(brandId, info)
-      setResearchData(finalResearch)
+      setResearchData(cleanResearch)
+      setStrategyApproved(false)
+      setStrategyDeck(null)
       setCreatedBrandId(brandId)
-      setDossier(finalResearch)
+      setDossier(cleanResearch)
       setProgressStage(4)
       setStep('review')
+
+      // Persist immediately so navigating away never loses the brand
+      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Research failed.')
+      setError(stripLongDashes(err instanceof Error ? err.message : 'Research failed.'))
       setStep('drop')
     } finally {
       if (timerRef.current) clearInterval(timerRef.current)
     }
   }
 
-  const handleResearchChat = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!chatInput.trim() || !dossier || !createdBrandId || chatLoading) return
-    const text = chatInput.trim()
-    setChatInput('')
-    setReviewChat((prev) => [...prev, { role: 'user', text }])
-    setChatLoading(true)
-
-    try {
-      const storeBrand = useBrandStore.getState().brands[createdBrandId]
-      if (!storeBrand?.brandInfo) return
-
-      const res = await chatWithNiks(
-        {
-          brandId: createdBrandId,
-          mode: 'normal',
-          userMessage: text,
-          activeTaskId: 'task_research',
-          activeTaskTitle: 'Research Dossier',
-          activeTaskStage: 'research',
-          activeTaskPayload: dossier as unknown as Record<string, unknown>,
-          recentHistory: reviewChat.map((m) => ({ role: m.role, content: m.text })),
-        },
-        storeBrand.brandInfo,
-        null
-      )
-
-      if (res.success && res.data) {
-        if (res.data.updatedPayload) {
-          const next = { ...dossier, ...(res.data.updatedPayload as Partial<BrandResearch>) }
-          setDossier(next)
-          setResearchData(next)
-        }
-        setReviewChat((prev) => [...prev, { role: 'niks', text: res.data!.reply }])
-      } else {
-        setReviewChat((prev) => [...prev, { role: 'niks', text: res.error || 'Could not update dossier right now.' }])
-      }
-    } finally {
-      setChatLoading(false)
+  const updateDossierField = (key: keyof BrandResearch, val: string | string[]) => {
+    if (!dossier) return
+    const next = sanitizeObjectNoDashes({ ...dossier, [key]: val })
+    setDossier(next)
+    setResearchData(next)
+    const active = createdBrandId ? useBrandStore.getState().brands[createdBrandId] : null
+    if (active?.brandInfo) {
+      setBrandInfo({
+        ...active.brandInfo,
+        usp: next.uspHypothesis || active.brandInfo.usp,
+        competitors: next.competitorAnalysis || active.brandInfo.competitors,
+        visualDirective: next.visualDirective || active.brandInfo.visualDirective,
+        coreProducts: next.coreProducts || active.brandInfo.coreProducts,
+      })
     }
   }
 
-  const handleApproveResearchAndEnterStudio = async () => {
+  const handleApproveResearchAndBriefTeam = async () => {
     if (!dossier || !createdBrandId) return
     setCommitting(true)
     try {
-      setResearchData(dossier)
-      await commitVerifiedResearch(createdBrandId, dossier).catch(() => {})
+      const cleanDossier = sanitizeObjectNoDashes(dossier)
+      setResearchData(cleanDossier)
+      await commitVerifiedResearch(createdBrandId, cleanDossier).catch(() => {})
       setResearchVerified(true)
+      setStrategyApproved(false)
+      setStrategyDeck(null)
       completeOnboarding()
 
       const now = new Date().toISOString()
@@ -281,26 +277,28 @@ export default function GuidedOnboardingV2Page() {
         brandId: createdBrandId,
         stage: 'research',
         assignedRole: 'niks',
-        title: `${dossier.brandName || brandName} — Brand Research Dossier`,
-        subtitle: 'Verified by founder · Seeded into Brand Brain',
+        title: `${cleanDossier.brandName || brandName}: Brand Research Dossier`,
+        subtitle: 'Verified by founder and seeded into Brand Brain',
         status: 'approved',
         currentVersion: 1,
-        payload: dossier as unknown as Record<string, unknown>,
-        versions: [{ version: 1, payload: dossier as unknown as Record<string, unknown>, changeSummary: 'Founder verified research', authorRole: 'user', createdAt: now }],
+        payload: cleanDossier as unknown as Record<string, unknown>,
+        versions: [
+          {
+            version: 1,
+            payload: cleanDossier as unknown as Record<string, unknown>,
+            changeSummary: 'Founder verified research',
+            authorRole: 'user',
+            createdAt: now,
+          },
+        ],
         updatedAt: now,
       }
       setAgencyTasks([researchTask])
-      appendNiksMessage({
-        id: `niks_start_${Date.now()}`,
-        mode: 'normal',
-        role: 'niks',
-        deskLabel: cartridge.specialistTitles.niks,
-        content: `Verified research is locked into your Brand Brain. Click "Approve Research → Strategy" on the right — or tell me any last positioning nuance — and I'll pitch your Social Content Strategy Deck.`,
-        linkedTaskId: researchTask.id,
-        createdAt: now,
-      })
 
-      router.push('/studio')
+      // Flush to Supabase before transitioning so nothing is lost on refresh
+      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+
+      router.push('/studio?kickoff=briefing')
     } finally {
       setCommitting(false)
     }
@@ -311,69 +309,79 @@ export default function GuidedOnboardingV2Page() {
       className="min-h-screen flex flex-col"
       style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
     >
-      {/* Quiet Top Bar */}
+      {/* Quiet Editorial Top Bar */}
       <header
         className="px-6 py-4 border-b flex items-center justify-between"
         style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
       >
-        <div className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
-          <span>Cadence</span>
-          <span style={{ color: 'var(--studio-ink-muted)' }}>/</span>
-          <span className="font-normal text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-            Guided Brand Kickoff
-          </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard')}
+            className="inline-flex items-center gap-1 text-xs hover:opacity-75"
+            style={{ color: 'var(--studio-ink-muted)' }}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Brands
+          </button>
+          <span style={{ color: 'var(--studio-border-strong)' }}>/</span>
+          <span className="text-sm font-semibold tracking-tight">Guided Brand Kickoff</span>
         </div>
 
-        <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-          {(['preflight', 'drop', 'researching', 'review'] as OnboardingStep[]).map((s, i) => (
+        <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+          {([
+            ['preflight', '01 Overview'],
+            ['drop', '02 Brand Links'],
+            ['researching', '03 Research'],
+            ['review', '04 Verify'],
+          ] as const).map(([key, label]) => (
             <span
-              key={s}
-              className="px-2.5 py-1 rounded-full border"
+              key={key}
+              className="px-2.5 py-1 rounded-full border hidden sm:inline-block"
               style={
-                step === s
-                  ? { borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)', fontWeight: 500 }
+                step === key
+                  ? { borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)', fontWeight: 600, backgroundColor: 'var(--studio-bg)' }
                   : { borderColor: 'var(--studio-border)' }
               }
             >
-              0{i + 1}
+              {label}
             </span>
           ))}
         </div>
       </header>
 
-      {/* STEP 0: PRE-FLIGHT EXPECTATIONS */}
+      {/* STEP 1: PRE-FLIGHT EXPECTATIONS */}
       {step === 'preflight' && (
         <main className="flex-1 flex items-center justify-center p-6">
           <div
-            className="max-w-xl w-full rounded-2xl border p-8 space-y-6"
+            className="max-w-xl w-full rounded-3xl border p-8 space-y-6 shadow-sm"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
           >
-            <div className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border)' }}>
-              <Clock className="w-3.5 h-3.5" /> Set aside ~10 minutes — or come back when ready
+            <div className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border)' }}>
+              <Clock className="w-3.5 h-3.5" /> Guided Brand Kickoff (takes 5 to 10 minutes)
             </div>
 
             <div className="space-y-2">
               <h1 className="text-2xl font-semibold tracking-tight">
-                Treat this like your first kickoff with a senior agency Creative Director.
+                Start like a real kickoff with a senior Creative Director.
               </h1>
               <p className="text-sm leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                We don&apos;t skip research or dump generic captions. Here is exactly what happens next:
+                We never skip research or dump generic captions. Here is the exact sequence:
               </p>
             </div>
 
             <div className="space-y-3">
               {[
-                ['01 · Brand Drop', 'Share your website URL, handles, and any existing brand/strategy deck.'],
-                ['02 · Non-Negotiable Deep Research', 'Our analyst studies your product, competitors, and buyers — then you edit or correct anything before we proceed.'],
-                ['03 · Strategy → 2-Week Social Sprint', 'NIKS pitches your content strategy (leaving what already works untouched), then appoints your sector-tuned team to deliver QC-checked posts.'],
+                ['01. Brand Drop', 'Share your website URL, handles, and any existing brand or strategy deck.'],
+                ['02. Non-Negotiable Deep Research', 'We study your product, competitors, and buyers, then show you a clean summary to verify or edit before anything else runs.'],
+                ['03. BLANC Briefs Your Team', 'Once you approve the research, BLANC briefs Planner, Copywriter, Art Director, and QC Gate to present your Strategy Presentation and 2-Week Calendar.'],
               ].map(([title, desc]) => (
                 <div
                   key={title}
-                  className="p-3.5 rounded-xl border"
+                  className="p-4 rounded-2xl border"
                   style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)' }}
                 >
                   <div className="text-xs font-semibold">{title}</div>
-                  <div className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                  <div className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
                     {desc}
                   </div>
                 </div>
@@ -382,13 +390,15 @@ export default function GuidedOnboardingV2Page() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <button
+                type="button"
                 onClick={() => router.push('/dashboard')}
                 className="px-4 py-2.5 rounded-xl border text-xs font-medium"
                 style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
               >
-                I&apos;ll come back later
+                Back to Brands
               </button>
               <button
+                type="button"
                 onClick={() => setStep('drop')}
                 className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2"
                 style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
@@ -400,29 +410,25 @@ export default function GuidedOnboardingV2Page() {
         </main>
       )}
 
-      {/* STEP 1: MINIMAL BRAND DROP */}
+      {/* STEP 2: MINIMAL BRAND DROP */}
       {step === 'drop' && (
         <main className="flex-1 flex items-center justify-center p-6">
           <form
             onSubmit={handleStartResearch}
-            className="max-w-xl w-full rounded-2xl border p-8 space-y-5"
+            className="max-w-xl w-full rounded-3xl border p-8 space-y-5 shadow-sm"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
           >
             <div>
-              <h1 className="text-xl font-semibold tracking-tight">Drop your brand links & deck</h1>
+              <h1 className="text-xl font-semibold tracking-tight">Drop your brand links and deck</h1>
               <p className="text-xs mt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                If you already have a brand or strategy deck, upload it — NIKS will respect what&apos;s already sharp.
+                Upload any existing brand or strategy deck so BLANC respects what is already sharp.
               </p>
             </div>
 
             {error && (
               <div
                 className="p-3.5 rounded-xl border text-xs font-medium"
-                style={{
-                  backgroundColor: '#FEF2F2',
-                  borderColor: '#FCA5A5',
-                  color: '#991B1B',
-                }}
+                style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', color: '#991B1B' }}
               >
                 {error}
               </div>
@@ -435,8 +441,8 @@ export default function GuidedOnboardingV2Page() {
                   type="text"
                   value={brandName}
                   onChange={(e) => setBrandName(e.target.value)}
-                  placeholder="e.g. Kōji Coffee Co."
-                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  placeholder="e.g. Gist, Koji Coffee Co."
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                 />
               </div>
@@ -447,7 +453,7 @@ export default function GuidedOnboardingV2Page() {
                   value={website}
                   onChange={(e) => setWebsite(e.target.value)}
                   placeholder="https://yourbrand.com"
-                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                 />
               </div>
@@ -461,7 +467,7 @@ export default function GuidedOnboardingV2Page() {
                   value={industry}
                   onChange={(e) => setIndustry(e.target.value)}
                   placeholder="e.g. D2C Cold Brew, B2B SaaS"
-                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                 />
               </div>
@@ -472,27 +478,26 @@ export default function GuidedOnboardingV2Page() {
                   value={instagramHandle}
                   onChange={(e) => setInstagramHandle(e.target.value)}
                   placeholder="@yourbrand"
-                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-medium">What are you trying to achieve right now? (1 line)</label>
+              <label className="text-xs font-medium">Primary goal right now (1 line)</label>
               <input
                 type="text"
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder="e.g. Drive repeat D2C orders on Instagram without sounding like every other coffee brand"
-                className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                placeholder="e.g. Build high-trust demand on LinkedIn and Instagram without sounding like generic AI"
+                className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
                 style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
               />
             </div>
 
-            {/* Optional Existing Strategy/Brand Deck Upload */}
             <div
-              className="rounded-xl border border-dashed p-4 space-y-2"
+              className="rounded-2xl border border-dashed p-4 space-y-2"
               style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
             >
               <label className="flex items-center justify-between cursor-pointer text-xs">
@@ -513,7 +518,7 @@ export default function GuidedOnboardingV2Page() {
                   {deckFiles.map((f) => (
                     <span
                       key={f.name}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px]"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-[11px]"
                       style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
                     >
                       <FileText className="w-3 h-3" /> {f.name}
@@ -523,10 +528,9 @@ export default function GuidedOnboardingV2Page() {
               )}
             </div>
 
-            {/* Live Detected Sector Cartridge */}
-            <div className="flex items-center justify-between text-xs pt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-              <span>
-                Detected Sector Team: <strong style={{ color: 'var(--studio-ink)' }}>{cartridge.label}</strong>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                Sector Calibration: <strong style={{ color: 'var(--studio-ink)' }}>{cartridge.label}</strong>
               </span>
               <button
                 type="submit"
@@ -540,16 +544,16 @@ export default function GuidedOnboardingV2Page() {
         </main>
       )}
 
-      {/* STEP 2: NON-NEGOTIABLE DEEP RESEARCH PROGRESS */}
+      {/* STEP 3: NON-NEGOTIABLE DEEP RESEARCH PROGRESS */}
       {step === 'researching' && (
         <main className="flex-1 flex items-center justify-center p-6">
           <div
-            className="max-w-lg w-full rounded-2xl border p-8 space-y-6"
+            className="max-w-lg w-full rounded-3xl border p-8 space-y-6 shadow-sm"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
           >
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-2 text-xs font-medium">
-                <Loader2 className="w-4 h-4 animate-spin" /> Running Deep Brand Research…
+                <Loader2 className="w-4 h-4 animate-spin" /> Running Deep Brand Research...
               </div>
               <span className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
                 {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}
@@ -557,22 +561,22 @@ export default function GuidedOnboardingV2Page() {
             </div>
 
             <h2 className="text-lg font-semibold tracking-tight">
-              Studying {brandName || website} &amp; calibrating your {cartridge.label} team
+              Studying {brandName || website} and calibrating your {cartridge.label} team
             </h2>
 
             <div className="space-y-2.5 text-xs">
               {[
-                'Reading website pages & uploaded brand deck',
-                'Investigating direct competitors, customer sentiment & market positioning',
-                'Mapping core products, ICP psychographics & category clichés to ban',
-                'Synthesizing editable Research Dossier for your verification',
+                'Reading website pages and uploaded brand deck',
+                'Investigating direct competitors, customer sentiment, and market position',
+                'Mapping core products, ICP buying triggers, and category cliches to ban',
+                'Preparing clean Research Summary for your verification',
               ].map((label, idx) => {
                 const done = progressStage > idx
                 const active = progressStage === idx
                 return (
                   <div
                     key={label}
-                    className="flex items-center gap-2.5 p-3 rounded-xl border"
+                    className="flex items-center gap-2.5 p-3.5 rounded-xl border"
                     style={{
                       borderColor: active ? 'var(--studio-ink)' : 'var(--studio-border)',
                       backgroundColor: 'var(--studio-bg)',
@@ -595,138 +599,230 @@ export default function GuidedOnboardingV2Page() {
         </main>
       )}
 
-      {/* STEP 3: EDITABLE RESEARCH REVIEW (SPLIT: NIKS CHAT + INLINE EDITABLE DOSSIER) */}
-      {step === 'review' && dossier && (
-        <main className="flex-1 flex flex-col lg:flex-row min-h-0">
-          {/* Left: NIKS Chat for correcting research conversationally */}
-          <section
-            className="w-full lg:w-[40%] border-r flex flex-col"
-            style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
-          >
-            <div className="px-5 py-3.5 border-b" style={{ borderColor: 'var(--studio-border)' }}>
-              <div className="text-xs font-semibold">{cartridge.specialistTitles.niks}</div>
-              <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                Verify Research · Edit inline on the right or tell me here
+      {/* STEP 4: CLEAN BRAND SUMMARY & MARKET POSITION VERIFICATION (NO BLANC CHAT YET!) */}
+      {step === 'review' && dossier && createdBrandId && (
+        <main className="flex-1 max-w-4xl mx-auto w-full py-8 px-5 sm:px-8 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--studio-border)' }}>
+            <div className="space-y-1">
+              <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
+                Research Complete: Verify Brand Summary &amp; Market Position
               </div>
+              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+                {dossier.brandName || brandName}
+              </h1>
+              <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                Edit any section directly or refine it with AI. Once you approve, BLANC will brief your team and build your Strategy Presentation.
+              </p>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {reviewChat.map((m, i) => (
-                <div key={i} className={m.role === 'user' ? 'flex justify-end' : 'space-y-1'}>
-                  <div
-                    className="max-w-[88%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed"
-                    style={
-                      m.role === 'user'
-                        ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }
-                        : { backgroundColor: 'var(--studio-bg)', border: '1px solid var(--studio-border)' }
-                    }
+            <button
+              type="button"
+              onClick={handleApproveResearchAndBriefTeam}
+              disabled={committing}
+              className="px-5 py-3 rounded-xl text-xs font-medium inline-flex items-center gap-2 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+            >
+              {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {RESEARCH_SECTIONS.map((field) => {
+              const val = String(dossier[field.key] || '')
+              const isEditing = editingKey === field.key
+              const isAi = aiKey === field.key
+
+              return (
+                <div
+                  key={field.key}
+                  className="rounded-2xl border p-6 space-y-2.5"
+                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {field.label}
+                    </span>
+                    {!isEditing && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingKey(null)
+                            setAiKey(isAi ? null : field.key)
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-80"
+                          style={{ borderColor: 'var(--studio-ink)', backgroundColor: 'var(--studio-bg)' }}
+                        >
+                          <Sparkles className="w-3 h-3" /> Edit with AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiKey(null)
+                            setEditingKey(field.key)
+                            setDraftVal(val)
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-80"
+                          style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {isEditing ? (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={field.rows}
+                        value={draftVal}
+                        onChange={(e) => setDraftVal(e.target.value)}
+                        autoFocus
+                        className="w-full rounded-xl border p-3 text-sm leading-relaxed focus:outline-none"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingKey(null)}
+                          className="px-3 py-1.5 rounded-lg border text-xs"
+                          style={{ borderColor: 'var(--studio-border)' }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateDossierField(field.key, draftVal)
+                            setEditingKey(null)
+                          }}
+                          className="px-4 py-1.5 rounded-lg text-xs font-medium"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                        >
+                          Save Section
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                      {val || 'Not captured yet. Click Edit to add details.'}
+                    </p>
+                  )}
+
+                  {isAi && (
+                    <InlineAIEditBox
+                      brandId={createdBrandId}
+                      brandName={dossier.brandName || brandName}
+                      industry={dossier.industry || industry || 'General'}
+                      sectionLabel={field.label}
+                      currentContent={val}
+                      contextSummary={dossier.summary}
+                      onApply={(nextVal) => updateDossierField(field.key, nextVal)}
+                      onClose={() => setAiKey(null)}
+                    />
+                  )}
+                </div>
+              )
+            })}
+
+            {/* Verified Products Anchor Card */}
+            <div
+              className="rounded-2xl border p-6 space-y-3"
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Verified Products / Services (Locked Against Hallucination)
+                </span>
+                {editingKey !== 'coreProducts' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiKey(null)
+                      setEditingKey('coreProducts')
+                      setDraftVal((dossier.coreProducts || []).join(', '))
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
+                    style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
                   >
-                    {m.text}
+                    <Pencil className="w-3 h-3" /> Edit List
+                  </button>
+                )}
+              </div>
+
+              {editingKey === 'coreProducts' ? (
+                <div className="space-y-2">
+                  <textarea
+                    rows={2}
+                    value={draftVal}
+                    onChange={(e) => setDraftVal(e.target.value)}
+                    placeholder="Comma or newline separated exact product names..."
+                    className="w-full rounded-xl border p-3 text-sm focus:outline-none"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingKey(null)}
+                      className="px-3 py-1.5 rounded-lg border text-xs"
+                      style={{ borderColor: 'var(--studio-border)' }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateDossierField(
+                          'coreProducts',
+                          draftVal
+                            .split(/[\n,]/)
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                        )
+                        setEditingKey(null)
+                      }}
+                      className="px-4 py-1.5 rounded-lg text-xs font-medium"
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                    >
+                      Save Products
+                    </button>
                   </div>
                 </div>
-              ))}
-              {chatLoading && (
-                <div className="text-xs inline-flex items-center gap-2" style={{ color: 'var(--studio-ink-muted)' }}>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Updating research dossier…
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(dossier.coreProducts || []).length > 0 ? (
+                    (dossier.coreProducts || []).map((prod) => (
+                      <span
+                        key={prod}
+                        className="px-3 py-1.5 rounded-full border text-xs font-medium"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        {prod}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                      No products listed yet. Click Edit List to add your exact products.
+                    </span>
+                  )}
                 </div>
               )}
             </div>
+          </div>
 
-            <form onSubmit={handleResearchChat} className="p-4 border-t flex gap-2" style={{ borderColor: 'var(--studio-border)' }}>
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="e.g. Swap Competitor B for Brand X, or fix our flagship SKU…"
-                className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
-                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-              />
-              <button
-                type="submit"
-                disabled={chatLoading || !chatInput.trim()}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          </section>
-
-          {/* Right: Inline Editable Research Dossier */}
-          <section className="flex-1 overflow-y-auto p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Verified Research Dossier · Every field is editable
-                </div>
-                <h1 className="text-xl font-semibold tracking-tight mt-0.5">
-                  {dossier.brandName || brandName}
-                </h1>
-              </div>
-
-              <button
-                onClick={handleApproveResearchAndEnterStudio}
-                disabled={committing}
-                className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 disabled:opacity-50"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-              >
-                {committing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                Approve Research → Enter NIKS Studio
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4">
-              {[
-                { key: 'summary' as const, label: 'Brand Summary & Market Position', rows: 3 },
-                { key: 'uspHypothesis' as const, label: 'Core Differentiator (USP Hypothesis)', rows: 2 },
-                { key: 'audienceInsight' as const, label: 'Target ICP & Buying Psychology', rows: 3 },
-                { key: 'competitorAnalysis' as const, label: 'Competitive Landscape', rows: 3 },
-                { key: 'psychographicTriggers' as const, label: 'Psychographic Triggers', rows: 2 },
-                { key: 'visualDirective' as const, label: 'Visual Art Direction', rows: 2 },
-              ].map((field) => (
-                <div
-                  key={field.key}
-                  className="rounded-xl border p-4 space-y-1.5"
-                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                >
-                  <label className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {field.label}
-                  </label>
-                  <textarea
-                    rows={field.rows}
-                    value={String(dossier[field.key] || '')}
-                    onChange={(e) => setDossier({ ...dossier, [field.key]: e.target.value })}
-                    className="w-full rounded-lg border p-2.5 text-xs leading-relaxed focus:outline-none"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                  />
-                </div>
-              ))}
-
-              <div
-                className="rounded-xl border p-4 space-y-1.5"
-                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              >
-                <label className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Exact Verified Products / Services (comma or newline separated — anti-hallucination anchor)
-                </label>
-                <textarea
-                  rows={2}
-                  value={(dossier.coreProducts || []).join(', ')}
-                  onChange={(e) =>
-                    setDossier({
-                      ...dossier,
-                      coreProducts: e.target.value
-                        .split(/[\n,]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  className="w-full rounded-lg border p-2.5 text-xs leading-relaxed focus:outline-none"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                />
-              </div>
-            </div>
-          </section>
+          <div className="flex justify-end pt-2 pb-8">
+            <button
+              type="button"
+              onClick={handleApproveResearchAndBriefTeam}
+              disabled={committing}
+              className="px-6 py-3 rounded-xl text-sm font-medium inline-flex items-center gap-2 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+            >
+              {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
+            </button>
+          </div>
         </main>
       )}
     </div>

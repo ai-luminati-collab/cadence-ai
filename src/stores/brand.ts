@@ -386,8 +386,10 @@ export interface BrandData {
   generationEvents: GenerationEvent[] // AI evolution: tracks every generation + user action
   editEvents: EditEventRecord[]       // Pattern detection: tracks every content edit
   dismissedPatterns: string[]          // Pattern keys the user dismissed (don't nag again)
-  // V2 NIKS Agency Suite state
+  // V2 BLANC Agency Suite state
   researchVerified?: boolean
+  strategyApproved?: boolean
+  strategyDeck?: import('@/actions/agencySuite').StrategySlideDeck | null
   blancModeActive?: boolean
   agencyTasks?: import('@/lib/task-lifecycle').AgencyTask[]
   niksMessages?: NiksChatMessage[]
@@ -458,8 +460,10 @@ interface BrandState {
   removeCompetitor: (competitorId: string) => void
   updateCompetitorScrapedAt: (competitorId: string, date: string) => void
 
-  // V2 NIKS Agency Suite
+  // V2 BLANC Agency Suite
   setResearchVerified: (verified: boolean) => void
+  setStrategyApproved: (approved: boolean) => void
+  setStrategyDeck: (deck: import('@/actions/agencySuite').StrategySlideDeck | null) => void
   setBlancModeActive: (active: boolean) => void
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -989,6 +993,32 @@ export const useBrandStore = create<BrandState>()(
         }
       }),
 
+      setStrategyApproved: (approved) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: {
+              ...brand,
+              strategyApproved: approved,
+              socialStrategyGenerated: approved ? true : brand.socialStrategyGenerated,
+            }
+          }
+        }
+      }),
+
+      setStrategyDeck: (deck) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, strategyDeck: deck }
+          }
+        }
+      }),
+
       setBlancModeActive: (active) => set((state) => {
         if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
         const brand = state.brands[state.activeBrandId]
@@ -1097,21 +1127,31 @@ export const useBrandStore = create<BrandState>()(
 )
 
 /**
- * Replace the locally cached brands with the server's copy (moving any
- * local-only brands up first). Falls back to the local cache when the server
- * isn't reachable.
+ * Merge server brands with local brands without ever losing a freshly created
+ * in-memory brand created while async hydration was in flight.
  */
-async function withServerState(local: any) {
+async function withServerState(local: any): Promise<any> {
   const localBrands = local?.state?.brands || {}
   const serverBrands = await loadFromServer(localBrands)
   if (!serverBrands) return local
-  const active = local?.state?.activeBrandId
+
+  // Also preserve any brand created in memory before hydration resolved
+  const liveState: BrandState | null = typeof useBrandStore !== 'undefined' ? useBrandStore.getState() : null
+  const mergedBrands: Record<string, BrandData> = {
+    ...serverBrands,
+    ...(liveState?.brands || {}),
+  }
+
+  const candidateActive: string | null = liveState?.activeBrandId || local?.state?.activeBrandId || null
+  const firstId: string | null = Object.keys(mergedBrands)[0] || null
+  const activeBrandId: string | null = candidateActive && mergedBrands[candidateActive] ? candidateActive : firstId
+
   return {
     version: local?.version ?? 0,
     state: {
       ...(local?.state || {}),
-      brands: serverBrands,
-      activeBrandId: active && serverBrands[active] ? active : null,
+      brands: mergedBrands,
+      activeBrandId,
     },
   }
 }

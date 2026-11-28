@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import { createClient } from '@supabase/supabase-js'
 import { getZdrConfig, callZdrChat } from './zdr-provider'
+import { NO_DASH_SYSTEM_RULE, stripLongDashes } from './text-hygiene'
 
 // ═══════════════════════════════════════════════════════════════
 // ERROR SANITIZATION — Never leak raw API errors to users
@@ -91,11 +92,11 @@ async function callClaudeWithFallback(
       const stream = await anthropic.messages.stream({
         model,
         max_tokens: params.max_tokens,
-        system: params.system,
+        system: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}`,
         messages: params.messages,
       })
       const response = await stream.finalMessage()
-      const text = response.content[0]?.type === 'text' ? response.content[0].text : null
+      const text = response.content[0]?.type === 'text' ? stripLongDashes(response.content[0].text) : null
       if (text) {
         console.log(`✅ Claude responded via model: ${model}`)
         return text
@@ -288,12 +289,13 @@ ${liveAlgoState}
      const workerResponse = await openai.chat.completions.create({
         model: "gpt-5.5",
         messages: [
-           { role: "system", content: systemInstructions },
+           { role: "system", content: `${systemInstructions}\n\n${NO_DASH_SYSTEM_RULE}` },
            { role: "user", content: prompt }
         ]
      })
 
-     const draft = workerResponse.choices[0]?.message?.content
+     const rawDraft = workerResponse.choices[0]?.message?.content
+     const draft = rawDraft ? stripLongDashes(rawDraft) : rawDraft
      const workerTime = ((Date.now() - startWorker) / 1000).toFixed(1)
      console.log(`✅ Stage 1 complete in ${workerTime}s`)
 

@@ -1,14 +1,14 @@
 /**
  * Agency Task Lifecycle & Closed-Loop Signal Engine
  *
- * Pure, deterministic state transitions for the unified NIKS Agency Suite:
- *   research → strategy → calendar → copy → visual
+ * Pure, deterministic state transitions for the unified BLANC Agency Suite:
+ *   research -> strategy -> calendar -> copy -> visual
  *
  * Handles:
  *   - Strict Zod validation for Task payloads & versions
- *   - Versioned revision transitions (v1 → feedback → v2 → approved)
+ *   - Versioned revision transitions (v1 -> feedback -> v2 -> approved)
  *   - Edit-distance computation for inline edits (feeds Loop 2: Edit Learning)
- *   - Convergence check triggering Blanc Mode (Loop 3)
+ *   - Convergence check triggering BLANC recalibration (Loop 3)
  *   - Automatic downstream task spawning when Calendar is approved
  */
 
@@ -157,13 +157,13 @@ export function analyzeInlineEdit(
     const beforeLen = before.trim().split(/\s+/).length
     const afterLen = after.trim().split(/\s+/).length
     if (afterLen < beforeLen * 0.65) {
-      candidateRuleHint = `User tightened ${field} by ${Math.round((1 - afterLen / Math.max(1, beforeLen)) * 100)}% — prefer shorter, punchier phrasing.`
+      candidateRuleHint = `User tightened ${field} by ${Math.round((1 - afterLen / Math.max(1, beforeLen)) * 100)}%: prefer shorter, punchier phrasing.`
     } else if (before.includes('!') && !after.includes('!')) {
-      candidateRuleHint = `User stripped exclamation marks from ${field} — avoid hyped punctuation.`
+      candidateRuleHint = `User stripped exclamation marks from ${field}: avoid hyped punctuation.`
     } else if (/\?$/.test(before.trim()) && !/\?$/.test(after.trim())) {
       candidateRuleHint = `User replaced question opener in ${field} with a direct statement.`
     } else {
-      candidateRuleHint = `User substantially rewrote ${field} (retention ${Math.round(retentionScore * 100)}%) — inspect phrasing shift.`
+      candidateRuleHint = `User substantially rewrote ${field} (retention ${Math.round(retentionScore * 100)}%): inspect phrasing shift.`
     }
   }
 
