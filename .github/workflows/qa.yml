@@ -1,0 +1,28 @@
+name: Cadence QA Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: ESLint check (Studio, Actions & API routes)
+        run: npx eslint src/app/(dashboard)/studio/page.tsx src/app/(dashboard)/onboarding/v2/page.tsx src/components/studio src/actions/agencySuite.ts src/app/api/mcp/route.ts src/app/api/webhooks/slack/route.ts src/app/api/cron/trend-competitor-radar/route.ts
+      - name: Database RLS & Migration Tests
+        run: npm run test:db
+      - name: V2 Logic & Hygiene Gate Tests
+        run: npm run test:v2
+      - name: Production Build
+        run: npm run build

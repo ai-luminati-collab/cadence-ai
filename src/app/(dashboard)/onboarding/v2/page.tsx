@@ -56,6 +56,7 @@ export default function GuidedOnboardingV2Page() {
     setResearchVerified,
     setStrategyApproved,
     setStrategyDeck,
+    setOnboardingStage,
     setAgencyTasks,
     completeOnboarding,
   } = useBrandStore()
@@ -269,6 +270,7 @@ export default function GuidedOnboardingV2Page() {
       setResearchVerified(true)
       setStrategyApproved(false)
       setStrategyDeck(null)
+      setOnboardingStage('fork')
       completeOnboarding()
 
       const now = new Date().toISOString()
@@ -298,7 +300,7 @@ export default function GuidedOnboardingV2Page() {
       // Flush to Supabase before transitioning so nothing is lost on refresh
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
 
-      router.push('/studio?kickoff=briefing')
+      router.push('/studio?kickoff=fork')
     } finally {
       setCommitting(false)
     }

@@ -94,6 +94,13 @@ export type NiksActionResult = {
   error?: string
 }
 
+export interface StrategyBucket {
+  name: string
+  cadence: string
+  formats: string[]
+  angle: string
+}
+
 export interface StrategySlideDeck {
   brandTagline: string
   northStar: string
@@ -109,7 +116,7 @@ export interface StrategySlideDeck {
   sampleBadLine: string
   bannedWords: string[]
   platforms: Array<{ name: string; role: string; cadence: string; formats: string[] }>
-  pillars: Array<{ title: string; ratio: string; summary: string }>
+  pillars: Array<{ title: string; ratio: string; summary: string; buckets?: StrategyBucket[] }>
 }
 
 /**
@@ -282,9 +289,33 @@ Return ONLY valid JSON:
     { "name": "LinkedIn", "role": "Channel job in 1 short sentence", "cadence": "2x per week", "formats": ["Text", "Carousel"] }
   ],
   "pillars": [
-    { "title": "Pillar 1", "ratio": "40%", "summary": "What this pillar proves" },
-    { "title": "Pillar 2", "ratio": "35%", "summary": "What this pillar proves" },
-    { "title": "Pillar 3", "ratio": "25%", "summary": "What this pillar proves" }
+    {
+      "title": "Pillar 1",
+      "ratio": "40%",
+      "summary": "What this pillar proves",
+      "buckets": [
+        { "name": "Repeatable Bucket 1A", "cadence": "3x / month", "formats": ["Carousel", "Static"], "angle": "Exact repeatable execution angle" },
+        { "name": "Repeatable Bucket 1B", "cadence": "3x / month", "formats": ["Text", "Carousel"], "angle": "Exact repeatable execution angle" }
+      ]
+    },
+    {
+      "title": "Pillar 2",
+      "ratio": "35%",
+      "summary": "What this pillar proves",
+      "buckets": [
+        { "name": "Repeatable Bucket 2A", "cadence": "3x / month", "formats": ["Static", "Carousel"], "angle": "Exact repeatable execution angle" },
+        { "name": "Repeatable Bucket 2B", "cadence": "2x / month", "formats": ["Text"], "angle": "Exact repeatable execution angle" }
+      ]
+    },
+    {
+      "title": "Pillar 3",
+      "ratio": "25%",
+      "summary": "What this pillar proves",
+      "buckets": [
+        { "name": "Repeatable Bucket 3A", "cadence": "2x / month", "formats": ["Text", "Thread"], "angle": "Exact repeatable execution angle" },
+        { "name": "Repeatable Bucket 3B (Test ICP)", "cadence": "2x / month", "formats": ["Carousel"], "angle": "Experimental Test ICP angle" }
+      ]
+    }
   ]
 }`
 
@@ -788,4 +819,238 @@ export async function runTaskQCGate(
     visualDirective: typeof p.visualDirective === 'string' ? p.visualDirective : undefined,
     brandName: brandInfo.name,
   })
+}
+
+/**
+ * Expand a 2-week calibration calendar into a full 30-day month (14 posts across
+ * all Content Pillars & Content Buckets).
+ */
+export async function generateFullMonthCalendarAction(
+  brandId: string,
+  brandInfo: BrandInfo,
+  strategy: Strategy,
+  deck?: StrategySlideDeck | null
+): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
+    const today = new Date()
+    const offsets = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 26, 28]
+    const dates = offsets.map((d) => new Date(today.getTime() + d * 86400000).toISOString().split('T')[0])
+    const platformNames = deck?.platforms?.length
+      ? deck.platforms.map((p) => p.name)
+      : brandInfo.platforms?.length
+        ? brandInfo.platforms.slice(0, 3)
+        : ['LinkedIn', 'Instagram', 'X']
+
+    const bucketList = (deck?.pillars || [])
+      .flatMap((p) => (p.buckets || []).map((b) => `${p.title} > ${b.name} (${b.cadence})`))
+      .join('; ')
+
+    const prompt = `You are the Planner inside BLANC's team building a complete FULL-MONTH Social Calendar (exactly 14 posts) for "${brandInfo.name}" (${brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+NORTH STAR: ${strategy.oneLineStrategy || ''}
+CONTENT PILLARS & BUCKETS: ${bucketList || strategy.coreNarratives}
+PLATFORMS: ${platformNames.join(', ')}
+VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
+EXACT 14 DATES: ${dates.join(', ')}
+${brainPrompt}
+
+Return ONLY raw JSON (zero long dashes, zero AI slop):
+{
+  "posts": [
+    {
+      "date": "${dates[0]}",
+      "platform": "${platformNames[0]}",
+      "format": "Carousel",
+      "pillar": "Pillar name",
+      "bucketName": "Exact Content Bucket name",
+      "topic": "Sharp 6-12 word post concept title",
+      "psychTrigger": "Concrete buyer trigger",
+      "usageStory": "Specific angle for Copywriter and Art Director"
+    }
+  ]
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('Planner could not build the full-month calendar.')
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.posts) ? parsed.posts : []
+    if (rawList.length === 0) throw new Error('Planner returned an empty month calendar.')
+
+    const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
+    const posts: CalendarPost[] = rawList.slice(0, 14).map((item: Record<string, unknown>, idx: number) =>
+      sanitizeObjectNoDashes({
+        id: `post_m_${Date.now()}_${idx + 1}`,
+        date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
+        platform: typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length],
+        format: (typeof item.format === 'string' && validFormats.has(item.format) ? item.format : 'Carousel') as CalendarPost['format'],
+        pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : 'Core Narrative',
+        bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
+        topic: typeof item.topic === 'string' && item.topic ? item.topic : `Monthly Slot ${idx + 1}`,
+        psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
+        usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
+      })
+    )
+    return { success: true, data: posts }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Run 3-Day Automated Industry, Trend & Competitor Study on demand.
+ */
+export async function runTrendAndCompetitorRadarAction(
+  brandId: string,
+  brandInfo: BrandInfo,
+  strategy?: Strategy | null
+): Promise<{
+  success: boolean
+  data?: Array<{ id: string; source: string; tag: string; headline: string; brandAngle: string }>
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const cartridge = detectSectorCartridge(brandInfo.industry, strategy?.oneLineStrategy || brandInfo.usp)
+    const prompt = `You are Cadence's 3-Day Trend & Competitor Researcher scanning X, LinkedIn, Meta/Instagram, Reddit, and industry news for "${brandInfo.name}" (${brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+BRAND NORTH STAR: ${strategy?.oneLineStrategy || brandInfo.usp || brandInfo.industry}
+COMPETITORS: ${brandInfo.competitors || cartridge.label}
+VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
+
+Return ONLY raw JSON with 3 sharp, timely, non-generic angles (zero long dashes):
+{
+  "items": [
+    {
+      "id": "tr_1",
+      "source": "X + Reddit",
+      "tag": "Working Format",
+      "headline": "Specific trend, industry launch, or competitor shift",
+      "brandAngle": "Exact counter-move or post angle tailored to ${brandInfo.name}"
+    }
+  ]
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('Could not complete 3-day trend scan.')
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const rawItems = Array.isArray(parsed?.items) ? parsed.items : []
+    const items = rawItems.slice(0, 3).map((it: Record<string, unknown>, idx: number) =>
+      sanitizeObjectNoDashes({
+        id: `tr_${Date.now()}_${idx + 1}`,
+        source: typeof it.source === 'string' ? it.source : 'X + LinkedIn',
+        tag: typeof it.tag === 'string' ? it.tag : '3-Day Signal',
+        headline: typeof it.headline === 'string' ? it.headline : 'Sector trend detected',
+        brandAngle: typeof it.brandAngle === 'string' ? it.brandAngle : `Leverage this moment for ${brandInfo.name}.`,
+      })
+    )
+    return { success: true, data: items }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Ingest a user's existing Content Strategy (Path A of Strategy Fork).
+ * Either locks verbatim without altering their direction OR produces structured
+ * feedback for a conversation with BLANC.
+ */
+export async function ingestExistingStrategyAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  rawStrategyText: string
+  mode: 'exact' | 'discuss'
+}): Promise<{
+  success: boolean
+  data?: { deck: StrategySlideDeck; strategy: Strategy; blancNote: string }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const prompt = `You are BLANC structuring the founder's EXISTING content strategy for "${params.brandInfo.name}" (${params.brandInfo.industry}).
+${NO_DASH_SYSTEM_RULE}
+
+MODE: ${params.mode === 'exact' ? 'LOCK EXACTLY AS GIVEN (preserve their exact positioning, pillars, buckets, and tone without rewriting their vision)' : 'STRUCTURAL REVIEW & DISCUSSION (preserve what is sharp and give 2 surgical improvement notes in blancNote)'}
+
+FOUNDER'S STRATEGY:
+"""
+${params.rawStrategyText.slice(0, 8000)}
+"""
+
+Return ONLY raw JSON:
+{
+  "blancNote": "2 crisp sentences acknowledging what is already sharp and (if discuss mode) 1-2 surgical suggestions",
+  "deck": {
+    "brandTagline": "Short tagline",
+    "northStar": "Founder's core thesis",
+    "missionVision": "2 crisp sentences",
+    "coreProducts": ["Verified product"],
+    "coreIcps": [{ "name": "ICP", "pain": "Pain", "trigger": "Trigger" }],
+    "testIcp": { "name": "Test ICP", "hypothesis": "Hypothesis" },
+    "narrativeAngle": "Core narrative",
+    "competitorsDo": ["Competitor cliche 1"],
+    "weDo": ["Our move 1"],
+    "toneTraits": ["Trait 1", "Trait 2"],
+    "sampleGoodLine": "On-brand hook",
+    "sampleBadLine": "Generic AI slop line",
+    "bannedWords": ["elevate", "seamless"],
+    "platforms": [{ "name": "LinkedIn", "role": "Role", "cadence": "3x / week", "formats": ["Carousel", "Text"] }],
+    "pillars": [
+      {
+        "title": "Pillar 1",
+        "ratio": "50%",
+        "summary": "Summary",
+        "buckets": [{ "name": "Bucket 1", "cadence": "3x / month", "formats": ["Carousel"], "angle": "Angle" }]
+      }
+    ]
+  }
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) throw new Error('Could not process your uploaded strategy.')
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const rawDeck = parsed?.deck || {}
+    const deck = sanitizeObjectNoDashes<StrategySlideDeck>({
+      brandTagline: rawDeck.brandTagline || `${params.brandInfo.name} Founder Strategy`,
+      northStar: rawDeck.northStar || params.rawStrategyText.slice(0, 180),
+      missionVision: rawDeck.missionVision || '',
+      coreProducts: Array.isArray(rawDeck.coreProducts) && rawDeck.coreProducts.length ? rawDeck.coreProducts : params.brandInfo.coreProducts || [params.brandInfo.name],
+      coreIcps: Array.isArray(rawDeck.coreIcps) && rawDeck.coreIcps.length ? rawDeck.coreIcps : [{ name: 'Core Audience', pain: 'Defined in uploaded strategy', trigger: 'Direct value' }],
+      testIcp: rawDeck.testIcp || { name: 'Adjacent Segment', hypothesis: 'Test 2 posts in Week 2' },
+      narrativeAngle: rawDeck.narrativeAngle || params.rawStrategyText.slice(0, 260),
+      competitorsDo: Array.isArray(rawDeck.competitorsDo) ? rawDeck.competitorsDo : ['Generic claims'],
+      weDo: Array.isArray(rawDeck.weDo) ? rawDeck.weDo : ['Founder-defined edge'],
+      toneTraits: Array.isArray(rawDeck.toneTraits) ? rawDeck.toneTraits : ['Direct', 'Authentic'],
+      sampleGoodLine: rawDeck.sampleGoodLine || `Built around ${params.brandInfo.name}'s verified positioning.`,
+      sampleBadLine: rawDeck.sampleBadLine || 'Elevate your workflow with our seamless platform.',
+      bannedWords: Array.isArray(rawDeck.bannedWords) ? rawDeck.bannedWords : ['elevate', 'seamless', 'game-changer'],
+      platforms: Array.isArray(rawDeck.platforms) && rawDeck.platforms.length ? rawDeck.platforms : [{ name: 'LinkedIn', role: 'Primary demand', cadence: '3x / week', formats: ['Carousel', 'Text'] }],
+      pillars: Array.isArray(rawDeck.pillars) && rawDeck.pillars.length ? rawDeck.pillars : [{ title: 'Core Pillar', ratio: '100%', summary: 'Founder strategy', buckets: [{ name: 'Primary Series', cadence: '4x / month', formats: ['Carousel'], angle: 'Core value' }] }],
+    })
+
+    const strategy: Strategy = sanitizeObjectNoDashes({
+      oneLineStrategy: deck.northStar,
+      targetAudience: deck.coreIcps.map((i) => `${i.name}: ${i.pain}`).join(' | '),
+      persona: deck.toneTraits.join(', '),
+      coreNarratives: deck.narrativeAngle,
+      pillars: deck.pillars.map((p) => ({ title: p.title, val: p.ratio })),
+      lastRefreshed: new Date().toISOString(),
+    })
+
+    const blancNote = stripLongDashes(
+      typeof parsed?.blancNote === 'string' && parsed.blancNote
+        ? parsed.blancNote
+        : params.mode === 'exact'
+          ? 'Locked your exact strategy verbatim into your 3D Brand Brain.'
+          : 'I read your strategy and kept what is sharp intact. Tell me which angle you want to refine together.'
+    )
+
+    return { success: true, data: { deck, strategy, blancNote } }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
 }

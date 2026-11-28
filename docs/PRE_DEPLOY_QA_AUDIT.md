@@ -1,10 +1,10 @@
-# Cadence (BLANC Studio) Pre-Deploy QA Audit & Button-by-Button Route Map
+# Cadence (BLANC Autonomous Marketing OS) Pre-Deploy QA Audit & Route Map
 
-**Mandatory Release Rule:** Before EVERY deployment to production (`main` / Vercel), every route, button, state transition, and automated gate listed below MUST be verified. No broken links, no legacy blue UI leaks, no infinite re-approval loops, no em-dashes or en-dashes, and no silent API failures.
+**Mandatory Release Rule:** Before EVERY deployment to production (`main` / Vercel), every route, button, state transition, API endpoint, and automated gate listed below MUST be verified. Zero beige, zero em-dashes or en-dashes, zero "NIKS" or "Blanc Mode", zero auto-approved posts, and zero silent failures.
 
 ---
 
-## 1. Automated Pre-Deploy Gate (Run Before Every Push)
+## 1. Automated Pre-Deploy Gate (Run Locally & Enforced by `.github/workflows/qa.yml`)
 
 Run:
 
@@ -12,150 +12,65 @@ Run:
 npm run qa:check
 ```
 
-This enforces:
+Enforces:
 1. `npx tsc --noEmit` (zero TypeScript errors)
-2. `npm run test:db` (44/44 Supabase RLS & persistence tests passing)
-3. `npm run test:v2` (Belief compiler, Sector cartridges, QC gate, Task lifecycle, Scaleway/ZDR routing, Zero-Long-Dash engine, and Repo Hygiene Gate banning em-dashes, en-dashes, "NIKS", and "Blanc Mode")
-4. `npx next build --webpack` (clean production bundle across all routes)
+2. `npx eslint` across Studio pages, components, actions, and API routes (zero errors)
+3. `npm run test:db` (44/44 Supabase RLS & persistence tests passing)
+4. `npm run test:v2` (Belief compiler, Sector cartridges, QC gate, Task lifecycle, Scaleway/ZDR routing, Zero-Long-Dash engine, and Repo Hygiene Gate across all 26 active V2 files)
+5. `npx next build --webpack` (clean production build across all pages & API routes)
 
 ---
 
-## 2. Root Cause Log (What Was Broken & How It Was Closed)
+## 2. Production Architecture & Verified Surfaces
 
-| Bug Found in Live App | Root Cause | Permanent Fix |
-|---|---|---|
-| Clicking Calendar, Performance, or Settings jumped back to old blue UI ("Social Strategy Required", hardcoded "Yash" settings) | Left rail linked directly to legacy `/calendar`, `/performance`, `/settings` pages, and `socialStrategyGenerated` was never set by V2 strategy | All tabs (`BLANC`, `Strategy Deck`, `2-Week Calendar`, `Brand Brain`, `Performance`, `Team & Settings`) now render natively inside `/studio`. Legacy routes (`/calendar`, `/strategy`, `/performance`, `/settings`, `/workspace`, `/analytics`, `/trends`, `/onboarding`) permanently redirect into `/studio?tab=...` or `/onboarding/v2`. |
-| Brand disappeared after completing Research & returning from home screen | `withServerState()` in `src/stores/brand.ts` replaced all brands with `serverBrands` and dropped unsynced local brands when `createBrandRecord` failed or hydration raced with `createBrand()` | Hardened `brandSync.ts` + `brand.ts` to merge live in-memory brands with server brands, preserve local brands on transient server failures, and call `flushBrandSync()` immediately on brand creation and stage approvals. |
-| Approved Research and Strategy kept re-appearing in To-Do / asking to re-approve | `studio/page.tsx` kept approved items inside `Queue (2)` and never tracked explicit `strategyApproved` + `strategyDeck` state; calendar failure left `Planner: Working now...` stuck forever | Added explicit `researchVerified`, `strategyApproved`, `strategyDeck` flags. Once approved, Strategy switches to green `Approved` badge + `Open 2-Week Calendar` CTA. Calendar generation shows explicit error + `Retry Now` button on failure and resets active role cleanly in `finally`. |
-| Strategy rendered as 5 stacked tiny scroll-box textareas with no inline AI edit | Old `ReviewPanel.tsx` rendered raw `<textarea>` fields | Replaced with `StrategyDeckPresenter.tsx` (6-slide interactive presentation + full executive Document view) + `InlineAIEditBox.tsx` ("Edit with AI" -> type suggestion -> preview AI revision -> Apply or Refine Further) on every major section including Strategic North Star. |
-| Calendar posts were unreadable and tapping cards did nothing | Old right-hand panel rendered truncated preview blocks with no full-post studio | Built full-width tabular `StudioCalendarView.tsx` (Table default + Card toggle). Clicking ANY row opens `StudioPostWorkbench.tsx` showing the entire readable Hook, Full Caption, Hashtags, Art Direction, Visual Preview, QC Gate, manual Edit, and inline Edit with AI. |
-| Em-dashes appeared across UI labels and LLM outputs | Prompts and UI strings contained long dashes | Added `src/lib/text-hygiene.ts` (`NO_DASH_SYSTEM_RULE`, `stripLongDashes`, `sanitizeObjectNoDashes`), blocked long dashes in `qc-gate.ts`, stripped dashes on all LLM outputs, and added an automated test failing if any V2 file contains a long dash. |
-| Black redacted badge next to NIKS in light mode | `dark:bg-zinc-800` pill collided with light mode surface | Removed old `TeamBanner.tsx` and rebuilt clean light-surface left rail using `--studio-*` CSS tokens only. |
+### A. Visual & Identity Guarantees
+- **Theme:** Default **Pitch Black (`#000000`)** with instant 1-click **Pure White (`#FFFFFF`)** toggle (`data-studio-theme="black" | "white"`). Zero beige or pastel AI gradients.
+- **Identity:** Single Creative Director identity `BLANC` everywhere.
+- **Typography Hygiene:** Automated regex gate blocking `\u2014` and `\u2013` across all UI, actions, prompts, and API responses.
+- **Brand Brain:** Finalized **3D Volumetric Cortical Brain** ONLY (`CorticalBrain3D.tsx`, 920-point rotating anatomical 2-hemisphere point cloud with drag-to-orbit and live 3D synaptic firing cascades, no option picker).
 
----
+### B. Linear Onboarding Flow (`/onboarding/v2` -> `/studio?kickoff=fork`)
+1. **Guided Brand Kickoff (`/onboarding/v2`):** Brand links + deck drop -> Thorough deep research -> Clean Research Verification (NO BLANC chat yet) -> `Approve Research & Brief Team` routes to `/studio?kickoff=fork`.
+2. **Strategy Fork (`StrategyForkStage.tsx`):**
+   - **Option A (Bring Your Own Strategy):** Paste existing strategy -> choose `Suggest & Discuss First` OR `Use Exactly As Given`.
+   - **Option B (Agency Pitch):** `Brief My Team & Build Presentation` -> launches `TeamBriefingStage.tsx` (2-column Live Agency War-Room Debrief + "While Your Team Works" panel) -> delivers 6-slide Strategy Presentation.
+3. **6-Slide Strategy Presentation (`StrategyDeckPresenter.tsx`):**
+   - `Edit This Slide with AI` present in header on ALL 6 slides (`01` through `06`).
+   - Slide 05 explicitly separates **Content Pillars** (strategic themes) AND **Repeatable Content Buckets** (monthly formats/cadence).
+   - `Approve & Set Up Logo + Visual Kit` routes directly to `VisualKitStage.tsx`.
+4. **Logo & Visual Kit (`VisualKitStage.tsx`):**
+   - Brand Logo upload + Product/UI shots + Sample Lookbook Calibration.
+   - Dual ChatGPT/Claude visual prompts:
+     - **Option 1:** IG/Pinterest/Behance Reference Hunt prompt + 2 to 4 Reference Screenshot drop.
+     - **Option 2:** Full 8-Part Creative Director Visual Bible prompt + optional 1 to 3 Reference Screenshots.
+   - Per-post reference overrides stay 100% optional.
+5. **Calendar Squares (`StudioCalendarView.tsx`):**
+   - Default real Mon-Sun **Calendar Squares** grid + `Table` toggle.
+   - `Complete Full-Month Calendar` button expands sprint to full 30-day calendar.
+   - **Zero auto-approved posts.** Explicit `Approve Calendar & Launch Workspace` collapses onboarding into the consolidated left-rail `Onboarding` archive.
 
-## 3. Complete Page & Button Audit Matrix
+### C. Consolidated Post-Onboarding Live Workspace (6-Item Left Rail)
 
-### A. Root & Auth Routes
+| Rail Item | Component | Verified Capabilities | Status |
+|---|---|---|---|
+| `BLANC` | `studio/page.tsx` | Full-screen BLANC command room + 3-Day Automated Trend & Competitor Radar (X, LinkedIn, Meta, Reddit) + inline Calendar Squares + `Complete Full-Month Calendar` + `Run 3-Day Trend Scan` + live chat composer | Verified |
+| `Today & Approvals` | `TodayApprovalsView.tsx` | Daily action inbox: posts awaiting sign-off, Brand Brain memory proposals, Slack `@cadence` briefs, and 3-day trend slots with 1-click approve or inspect | Verified |
+| `Schedules` | `SchedulesView.tsx` | 20th-of-month Calendar drop, 3-day Industry & Trend Research, 3-day Competitor Study, Weekly Brain Consolidation + `Run Now`, `Pause/Resume`, `Add Custom Schedule` | Verified |
+| `Brand Brain` | `BrandBrainWorkspace.tsx` + `CorticalBrain3D.tsx` | Finalized 3D Volumetric Cortical Brain + Belief Inspector + Teach New Memory (`DO Playbook` / `AVOID Guardrail` / `Verified Fact`) + search/filter ledger | Verified |
+| `Connectors & MCP` | `ConnectorsMcpView.tsx` | Meta Graph API, LinkedIn API, X API v2, Slack `@cadence` live simulator, and Native Cadence MCP Server copyable Claude Desktop JSON config | Verified |
+| `Onboarding` | Consolidated Archive | Re-open and edit Strategy Deck, Logo & Visual Kit, Strategy Fork, Calendar Grid, Performance, or Brand Settings anytime | Verified |
 
-| Route | Element / Button | Where It Went Before | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|---|---|
-| `/` | Auto redirect | `/dashboard` | `/dashboard` (middleware routes unauthenticated users to `/login`) | Opens Workspace Home | Verified |
-| `/login` | Sign In / Sign Up submit | Supabase Auth -> `/dashboard` | Supabase Auth -> `/dashboard` | Authenticates user and loads brands | Verified |
+### D. Post & Visual Studio (`StudioPostWorkbench.tsx`)
+- `Logo Auto-Applied` badge (brand kit inherited automatically; optional per-post reference override).
+- Image Model & Aspect Ratio selectors.
+- Full readable Hook, Caption, Hashtags, Art Direction + `Edit with AI` and manual `Edit`.
+- **Drop Comment Routing:** `Minor (Route To Specialist Team)` vs `Major (Escalate To BLANC)` with live routing feed.
+- Explicit `Approve This Post` -> `Schedule via API` (zero auto-approvals).
 
-### B. Workspace Home (`/dashboard`)
+### E. Live Production API Endpoints
 
-| Element / Button | Where It Went Before | Where It Goes Now | Expected Outcome & State Transition | Status |
+| Endpoint | Method | Auth / Security | Purpose | Status |
 |---|---|---|---|---|
-| `New Brand Kickoff` (Top bar) | `/onboarding/v2` | `clearActiveBrand()` -> `/onboarding/v2` | Starts clean Guided Brand Kickoff | Verified |
-| `Start Guided Brand Kickoff` (Empty state) | `/onboarding/v2` | `clearActiveBrand()` -> `/onboarding/v2` | Starts clean Guided Brand Kickoff | Verified |
-| Brand Card click | `/studio` (old broken UI) | `setActiveBrand(id)` -> `/studio` | Opens unified BLANC Studio for that brand | Verified |
-| Trash icon -> `Delete` | Not available | `deleteBrand(id)` with inline confirmation | Archives brand cleanly without navigating | Verified |
-
-### C. Guided Brand Kickoff (`/onboarding/v2`)
-
-| Step | Element / Button | Where It Went Before | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|---|---|
-| Header | `Brands` back link | Not present | `/dashboard` | Returns to Workspace Home | Verified |
-| Step 1 | `Back to Brands` | `/dashboard` | `/dashboard` | Returns to Workspace Home | Verified |
-| Step 1 | `Start Kickoff` | Step 2 | Step 2 (`drop`) | Opens Brand Links & Deck Drop form | Verified |
-| Step 2 | `Upload Existing Brand / Strategy Deck` | File picker | File picker (`.pdf,.ppt,.pptx,.doc,.docx,.txt`) | Attaches files and displays file pills | Verified |
-| Step 2 | `Run Deep Research` | Deep research -> Step 4 with NIKS chat | Deep research (Scaleway primary / OpenAI fallback) -> Step 4 (Clean summary, NO BLANC chat yet) | Creates brand, flushes to Supabase immediately, opens Research Verification | Verified |
-| Step 4 | `Edit` (on every research card) | Always-open raw textareas | Opens inline textarea + `Save Section` / `Cancel` | Saves directly to dossier & brand store | Verified |
-| Step 4 | `Edit with AI` (on every research card) | Did not exist | Opens `InlineAIEditBox` -> `Preview Rewrite` -> `Apply This Revision` or `Refine Further` | Previews AI rewrite before applying; never blindly overwrites | Verified |
-| Step 4 | `Edit List` (Verified Products) | Raw textarea | Inline editor -> `Save Products` | Updates anti-hallucination product anchor chips | Verified |
-| Step 4 | `Approve Research & Brief Team` (top & bottom) | `/studio` (asked to re-approve research!) | Commits beliefs to Brand Brain, sets `researchVerified = true`, flushes to Supabase, routes to `/studio?kickoff=briefing` | Immediately launches `TeamBriefingStage` ("BLANC is briefing your team") and builds Strategy Presentation | Verified |
-
-### D. Unified BLANC Studio (`/studio`)
-
-#### Left Rail Navigation (Always Visible, Zero Legacy Leaks)
-
-| Element / Button | Where It Went Before | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|---|
-| `All Brands` | `/dashboard` | `/dashboard` | Returns to Workspace Home | Verified |
-| `BLANC` | Always-on narrow middle column | Native `blanc` tab (`/studio?tab=blanc`) | Shows Deliverable Artifact Cards (Strategy + inline Tabular Calendar) + full BLANC conversation stream | Verified |
-| `Strategy Deck` | Cramped right textarea panel | Native `strategy` tab (`/studio?tab=strategy`) | Opens 6-slide Strategy Presentation + Document View | Verified |
-| `2-Week Calendar` | Legacy blue `/calendar` ("Social Strategy Required") | Native `calendar` tab (`/studio?tab=calendar`) | Opens full-width Tabular 2-Week Calendar (+ Card toggle) | Verified |
-| `Brand Brain` | Narrow 440px drawer | Native `brain` tab (`/studio?tab=brain`) | Opens full-canvas 3-ring orbital Brand Brain + searchable ledger | Verified |
-| `Performance` | Legacy blue `/performance` | Native `performance` tab (`/studio?tab=performance`) | Opens native editorial Sprint Telemetry & Publishing Log | Verified |
-| `Team & Settings` | Legacy blue `/settings` (hardcoded "Yash") | Native `settings` tab (`/studio?tab=settings`) | Opens live editable Brand Identity, Handles, Team Roster, Archive Brand | Verified |
-
-#### Top Bar & Contextual BLANC Chat Drawer
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| `Talk to BLANC` / `Close BLANC Chat` | Toggles contextual right slide-over BLANC drawer from any tab | Sends active Strategy / Calendar / Post payload to BLANC; asks clarifying questions if vague or applies edits live | Verified |
-| `Send` (in BLANC chat / drawer) | Calls `chatWithNiks` with active deliverable payload | Applies returned `updatedPayload` directly to Strategy or active Post, logs reply, flushes sync | Verified |
-
-#### Team Briefing Stage (`TeamBriefingStage`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| Automated Briefing Sequence | Animates `Planner`, `Copywriter`, `Art Director`, `QC Gate` while generation runs | Transitions automatically to Strategy Deck (after research) or Tabular Calendar (after strategy approval) | Verified |
-| `Retry Now` (if API error) | Re-runs `runStrategyBriefing()` or `runCalendarBriefing()` | Recovers cleanly with zero silent hangs | Verified |
-
-#### Strategy Presentation & Document (`StrategyDeckPresenter`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| `Deck` / `Document` toggle | Switches between 6-slide Presentation and scrollable Document | Both views support inline editing and Edit with AI | Verified |
-| Slide Pills (`01` to `06`), `Previous`, `Next Slide`, Dots | Navigates across all 6 slides | Clean state reset of open AI boxes | Verified |
-| `Edit North Star with AI`, `Edit Mission with AI`, `Edit Narrative with AI`, `Edit Sample Hook with AI` | Opens `InlineAIEditBox` right inside the card | User enters suggestion -> sees Proposed Revision + BLANC clarifying question -> clicks `Apply This Revision` or `Refine Further` | Verified |
-| `Edit Slide Manually` | Opens clean focused edit modal for current slide | Saves directly to `strategyDeck` + `strategy` + flushes sync | Verified |
-| `Ask BLANC` / `Discuss Changes with BLANC` | Opens BLANC drawer scoped to current slide | Lets user chat through multi-slide positioning changes | Verified |
-| `Approve Presentation & Build 2-Week Calendar` | Sets `strategyApproved = true`, `socialStrategyGenerated = true`, runs `TeamBriefingStage` (`calendar`) | Generates 8-post 2-week sprint and switches to Tabular Calendar; button becomes `Open 2-Week Calendar` so it NEVER asks to re-approve | Verified |
-
-#### 2-Week Calendar (`StudioCalendarView`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| `Table` / `Cards` toggle | Switches between default full-width Table and Card Grid | Both views show Date, Channel, Format, Concept, Angle, Status, QC | Verified |
-| Filter Pills (`All Posts`, `In Progress`, `Approved`) | Filters visible rows/cards | Instant client-side filtering | Verified |
-| Clicking ANY Table Row or `Open Post` | Calls `handleOpenPost(task.id)` -> switches to `Post Studio` | Opens full readable Post Studio immediately (zero dead clicks) | Verified |
-| `Ask BLANC` | Opens BLANC drawer scoped to `2-Week Content Calendar` | Discuss sprint balance or rework slots | Verified |
-| `Rebuild 2-Week Sprint` / `Generate 2-Week Calendar` | Runs `runCalendarBriefing()` | Generates fresh 8-post sprint with error recovery | Verified |
-
-#### Full Readable Post Studio (`StudioPostWorkbench`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| `Back to Calendar` | Returns to `/studio?tab=calendar` | Preserves all edits and approvals | Verified |
-| `Draft Copy` / `Redraft Copy` | Calls `generateStudioPostDraftAction` + automatic QC Gate (max 1 retry) | Populates full Hook, Caption, Hashtags, Art Direction, and QC score | Verified |
-| `Generate Visual` / `New Visual` | Calls `generateStaticVisual` | Renders visual preview directly in left mockup frame | Verified |
-| `Edit with AI` (on Hook, Caption, Hashtags, Art Direction) | Opens `InlineAIEditBox` | Previews rewrite -> Apply or Refine Further -> teaches Brand Brain | Verified |
-| `Edit` -> `Save & Teach Brain` (on every field) | Saves inline edit + calls `recordInlineTaskEdit` | Updates task version & feeds Loop 2 edit learning | Verified |
-| `Copy Post` | Copies Hook + Caption + Hashtags to clipboard | Visual `Copied` confirmation | Verified |
-| `QC Details` | Toggles full QC Gate report | Shows zero-slop, zero-long-dash, and format compliance checks | Verified |
-| `Discuss with BLANC` | Opens BLANC drawer scoped to this exact post | BLANC reads full post payload and can revise directly | Verified |
-| `Approve & Next` | Marks post `approved`, flushes sync, advances to next unapproved post (or returns to Calendar when all done) | Never stays stuck on already-approved posts | Verified |
-
-#### Brand Brain (`BrandBrainWorkspace`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| Orbital SVG nodes | Selects belief in detail inspector | Visualizes Constitution, Facts, Guardrails, and Learned Lessons | Verified |
-| Search & Filter Tabs (`All`, `Active`, `Proposed`, `Needs Review`) | Filters belief ledger | Instant filtering | Verified |
-| `Add to Brand Brain` form | Calls `createBelief` | Persists new rule to Supabase Reasons Graph | Verified |
-| `Approve`, `Retire`, `Keep As-Is` | Updates belief status via `updateBelief` / `resolveReview` | Keeps Reasons Graph clean and accurate | Verified |
-
-#### Performance (`StudioPerformanceView`) & Team Settings (`StudioSettingsView`)
-
-| Element / Button | Where It Goes Now | Expected Outcome & State Transition | Status |
-|---|---|---|---|
-| Post Title link in Publishing Log | Opens that post in Post Studio | Direct jump to edit/review | Verified |
-| `Mark Published` (with optional live URL) | Calls `updateCalendarPost` + `flushBrandSync` | Tracks live published status & link | Verified |
-| `Save Brand Settings` | Calls `setBrandInfo` + `flushBrandSync` | Saves brand name, industry, website, handles, and verified products | Verified |
-| `Archive Brand` -> `Confirm Archive` | Calls `deleteBrand` -> `/dashboard` | Safely removes brand with 2-step confirmation | Verified |
-
-### E. Legacy Route Redirects (Zero Dead Ends)
-
-| Legacy Route | Redirect Target | Status |
-|---|---|---|
-| `/calendar` | `/studio?tab=calendar` | Verified |
-| `/strategy` | `/studio?tab=strategy` | Verified |
-| `/performance` | `/studio?tab=performance` | Verified |
-| `/analytics` | `/studio?tab=performance` | Verified |
-| `/settings` | `/studio?tab=settings` | Verified |
-| `/workspace` | `/studio?tab=blanc` | Verified |
-| `/trends` | `/studio?tab=blanc` | Verified |
-| `/onboarding` | `/onboarding/v2` | Verified |
+| `/api/mcp` | `GET`, `POST` | Bearer `CADENCE_MCP_TOKEN` (exempted from cookie auth in `middleware.ts`) | Real JSON-RPC 2.0 Streamable HTTP MCP Server (`list_brands`, `read_brand_brain`, `add_brand_belief`, `get_calendar`, `comment_on_post`, `approve_post`) | Verified |
+| `/api/webhooks/slack` | `POST` | HMAC-SHA256 `SLACK_SIGNING_SECRET` + 5-min replay guard + `event_id` deduplication | Captures `@cadence` mentions into Brand Brain proposals & next-month campaign briefs | Verified |
+| `/api/cron/trend-competitor-radar` | `GET` | Bearer `CRON_SECRET` (`vercel.json` schedule `0 8 */3 * *`) | Runs automated 3-day industry, trend, and competitor scans across active brands | Verified |

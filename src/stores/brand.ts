@@ -369,6 +369,65 @@ export interface NiksChatMessage {
   createdAt: string
 }
 
+export interface BrandVisualKit {
+  logoName?: string
+  logoDataUrl?: string
+  logoPlacement?: string
+  productShots: Array<{ id: string; name: string; dataUrl?: string }>
+  styleScreenshots: Array<{ id: string; name: string; dataUrl?: string }>
+  directionMode: 'hunt' | 'prompt'
+  externalBrief?: string
+  sampleVisualApproved?: boolean
+}
+
+export interface AgencySchedule {
+  id: string
+  name: string
+  cadence: string
+  owner: string
+  nextRun: string
+  active: boolean
+  pipeline: string
+  lastOutput: string
+}
+
+export interface PendingApproval {
+  id: string
+  kind: string
+  title: string
+  detail: string
+  actionType: 'post' | 'belief' | 'trend_slot'
+  refId?: string
+  statement?: string
+  resolved: boolean
+}
+
+export interface TrendRadarItem {
+  id: string
+  source: string
+  tag: string
+  headline: string
+  brandAngle: string
+  added?: boolean
+}
+
+export interface PostComment {
+  id: string
+  author: string
+  severity: 'minor' | 'major'
+  text: string
+  routedTo: string
+  createdAt: string
+}
+
+export interface WorkspaceConnector {
+  id: string
+  name: string
+  category: string
+  connected: boolean
+  detail: string
+}
+
 export interface BrandData {
   id: string
   hasOnboarded: boolean
@@ -390,6 +449,14 @@ export interface BrandData {
   researchVerified?: boolean
   strategyApproved?: boolean
   strategyDeck?: import('@/actions/agencySuite').StrategySlideDeck | null
+  onboardingStage?: 'research' | 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'live'
+  visualKit?: BrandVisualKit
+  schedules?: AgencySchedule[]
+  approvals?: PendingApproval[]
+  trendRadar?: TrendRadarItem[]
+  postComments?: Record<string, PostComment[]>
+  connectors?: WorkspaceConnector[]
+  calendarExpandedToMonth?: boolean
   blancModeActive?: boolean
   agencyTasks?: import('@/lib/task-lifecycle').AgencyTask[]
   niksMessages?: NiksChatMessage[]
@@ -464,6 +531,14 @@ interface BrandState {
   setResearchVerified: (verified: boolean) => void
   setStrategyApproved: (approved: boolean) => void
   setStrategyDeck: (deck: import('@/actions/agencySuite').StrategySlideDeck | null) => void
+  setOnboardingStage: (stage: BrandData['onboardingStage']) => void
+  setVisualKit: (kit: BrandVisualKit) => void
+  setSchedules: (schedules: AgencySchedule[]) => void
+  setApprovals: (approvals: PendingApproval[]) => void
+  setTrendRadar: (items: TrendRadarItem[]) => void
+  setConnectors: (connectors: WorkspaceConnector[]) => void
+  addPostComment: (postId: string, comment: PostComment) => void
+  setCalendarExpandedToMonth: (expanded: boolean) => void
   setBlancModeActive: (active: boolean) => void
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -1017,6 +1092,64 @@ export const useBrandStore = create<BrandState>()(
             [state.activeBrandId]: { ...brand, strategyDeck: deck }
           }
         }
+      }),
+
+      setOnboardingStage: (stage) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, onboardingStage: stage } } }
+      }),
+
+      setVisualKit: (kit) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, visualKit: kit } } }
+      }),
+
+      setSchedules: (schedules) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, schedules } } }
+      }),
+
+      setApprovals: (approvals) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, approvals } } }
+      }),
+
+      setTrendRadar: (items) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, trendRadar: items } } }
+      }),
+
+      setConnectors: (connectors) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, connectors } } }
+      }),
+
+      addPostComment: (postId, comment) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        const prevMap = brand.postComments || {}
+        const prevList = prevMap[postId] || []
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: {
+              ...brand,
+              postComments: { ...prevMap, [postId]: [...prevList, comment] }
+            }
+          }
+        }
+      }),
+
+      setCalendarExpandedToMonth: (expanded) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, calendarExpandedToMonth: expanded } } }
       }),
 
       setBlancModeActive: (active) => set((state) => {

@@ -65,36 +65,39 @@
   }
 }
 
-/* ── Light Mode (default — OpenAI × Anthropic × Gemini warm editorial tokens) ── */
-:root {
-  color-scheme: light;
-  --studio-bg: #FAF9F6;
-  --studio-surface: #FFFFFF;
-  --studio-rail: #F4F3EF;
-  --studio-border: #E7E5DF;
-  --studio-border-strong: #D6D3CB;
-  --studio-ink: #18181B;
-  --studio-ink-muted: #63636B;
-  --studio-accent: #18181B;
-  --studio-accent-soft: #EFECE6;
-  --studio-blanc: #B45309;
-  --studio-blanc-bg: #FEF3C7;
+/* Pure Architectural Monochrome Tokens: Pitch Black (#000000) Default OR Pure White (#FFFFFF). Zero Beige. */
+:root,
+:root[data-studio-theme='black'] {
+  color-scheme: dark;
+  --studio-bg: #000000;
+  --studio-surface: #0A0A0A;
+  --studio-rail: #070707;
+  --studio-border: #202020;
+  --studio-border-strong: #383838;
+  --studio-ink: #FFFFFF;
+  --studio-ink-muted: #9A9A9A;
+  --studio-accent: #FFFFFF;
+  --studio-accent-soft: #141414;
+  --studio-blanc: #FFFFFF;
+  --studio-blanc-bg: #141414;
 }
 
-/* ── Dark Mode ── */
+:root[data-studio-theme='white'] {
+  color-scheme: light;
+  --studio-bg: #FFFFFF;
+  --studio-surface: #FFFFFF;
+  --studio-rail: #F6F6F6;
+  --studio-border: #E5E5E5;
+  --studio-border-strong: #C4C4C4;
+  --studio-ink: #000000;
+  --studio-ink-muted: #666666;
+  --studio-accent: #000000;
+  --studio-accent-soft: #F4F4F4;
+  --studio-blanc: #000000;
+  --studio-blanc-bg: #F4F4F4;
+}
+
 :root.dark {
-  color-scheme: dark;
-  --studio-bg: #111113;
-  --studio-surface: #18181B;
-  --studio-rail: #141417;
-  --studio-border: #27272A;
-  --studio-border-strong: #3F3F46;
-  --studio-ink: #F4F4F5;
-  --studio-ink-muted: #A1A1AA;
-  --studio-accent: #F4F4F5;
-  --studio-accent-soft: #27272A;
-  --studio-blanc: #FBBF24;
-  --studio-blanc-bg: rgba(245, 158, 11, 0.14);
   --color-bg-base: #0B1120;
   --color-bg-surface: #111827;
   --color-bg-elevated: #1E293B;

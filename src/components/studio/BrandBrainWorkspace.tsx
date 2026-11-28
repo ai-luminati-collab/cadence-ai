@@ -1,30 +1,36 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { Check, Plus, RotateCcw, AlertTriangle, Sparkles, Search } from 'lucide-react'
+import { Plus, Search, RotateCcw, Check } from 'lucide-react'
 import { listBeliefs, createBelief, updateBelief, resolveReview, type Belief, type BeliefKind } from '@/actions/beliefs'
+import { stripLongDashes } from '@/lib/text-hygiene'
+import { CorticalBrain3D, type BrainNeuronItem } from './CorticalBrain3D'
 
 interface BrandBrainWorkspaceProps {
   brandId: string
   brandName: string
+  theme?: 'black' | 'white'
   fallbackRules?: string[]
+  onAddLocalRule?: (statement: string) => void
   onBeliefMutated?: (flagged: number) => void
 }
 
-const KIND_META: Record<BeliefKind, { label: string; ring: number }> = {
-  constitution: { label: 'Constitution', ring: 1 },
-  fact: { label: 'Verified Fact', ring: 1 },
-  audience_trait: { label: 'ICP & Psych', ring: 2 },
-  plan_rationale: { label: 'Strategy', ring: 2 },
-  rule: { label: 'Guardrail', ring: 2 },
-  lesson: { label: 'Learned', ring: 3 },
-  user_preference: { label: 'Preference', ring: 3 },
+const KIND_LABELS: Record<BeliefKind, string> = {
+  constitution: 'Constitution',
+  fact: 'Verified Fact',
+  audience_trait: 'ICP & Psych',
+  plan_rationale: 'Strategy',
+  rule: 'Guardrail',
+  lesson: 'Learned',
+  user_preference: 'Preference',
 }
 
 export function BrandBrainWorkspace({
   brandId,
   brandName,
+  theme = 'black',
   fallbackRules = [],
+  onAddLocalRule,
   onBeliefMutated,
 }: BrandBrainWorkspaceProps) {
   const [beliefs, setBeliefs] = useState<Belief[]>([])
@@ -64,9 +70,9 @@ export function BrandBrainWorkspace({
       brandId,
       kind: 'rule' as const,
       polarity: /never|avoid|ban|don't/i.test(r) ? 'avoid' : 'do',
-      statement: r,
+      statement: stripLongDashes(r),
       scope: {},
-      confidence: 0.9,
+      confidence: 0.92,
       status: 'active' as const,
       needsReview: false,
       reviewReason: null,
@@ -92,21 +98,19 @@ export function BrandBrainWorkspace({
 
   const selected = visibleBeliefs.find((b) => b.id === selectedId) || visibleBeliefs[0] || null
 
-  // Architectural orbital layout (3 concentric rings by belief depth)
-  const graphNodes = useMemo(() => {
-    const capped = allBeliefs.slice(0, 14)
-    const cx = 220
-    const cy = 185
-    return capped.map((b, i) => {
-      const ring = KIND_META[b.kind]?.ring || 2
-      const r = ring === 1 ? 68 : ring === 2 ? 116 : 154
-      const angle = (Math.PI * 2 * i) / Math.max(1, capped.length) - Math.PI / 2
-      return {
-        belief: b,
-        x: Math.round(cx + r * Math.cos(angle)),
-        y: Math.round(cy + r * Math.sin(angle)),
-      }
-    })
+  const neuronItems = useMemo<BrainNeuronItem[]>(() => {
+    const base = allBeliefs.slice(0, 10).map((b) => ({
+      id: b.id,
+      label: KIND_LABELS[b.kind] || 'Memory',
+      polarity: b.polarity,
+    }))
+    if (base.length > 0) return base
+    return [
+      { id: 'seed_1', label: 'Core Truth', polarity: 'neutral' },
+      { id: 'seed_2', label: 'Do Playbook', polarity: 'do' },
+      { id: 'seed_3', label: 'Hard Bans', polarity: 'avoid' },
+      { id: 'seed_4', label: '3-Day Radar', polarity: 'trend' },
+    ]
   }, [allBeliefs])
 
   const handleAdd = async (e: React.FormEvent) => {
@@ -114,53 +118,47 @@ export function BrandBrainWorkspace({
     if (!newStatement.trim()) return
     setSaving(true)
     try {
+      const clean = stripLongDashes(newStatement.trim())
       const res = await createBelief(brandId, {
         kind: newKind,
         polarity: newPolarity,
-        statement: newStatement.trim(),
-        confidence: 0.95,
+        statement: clean,
         status: 'active',
         origin: 'user',
-        evidence: [{ sourceType: 'user', note: 'Added in Brand Brain workspace' }],
+        confidence: 1.0,
       })
       if (res.ok) {
         setNewStatement('')
-        setNotice('Saved to Brand Brain. Every specialist will obey this rule immediately.')
+        setNotice('Wired into 3D Brand Brain.')
         await load()
         onBeliefMutated?.(0)
+      } else if (onAddLocalRule) {
+        onAddLocalRule(clean)
+        setNewStatement('')
+        setNotice('Wired into 3D Brand Brain.')
+      } else {
+        setNotice(res.error || 'Could not save belief right now.')
       }
     } finally {
       setSaving(false)
     }
   }
 
-  const handleApprove = async (b: Belief) => {
-    if (b.id.startsWith('local_')) return
-    const res = await updateBelief(b.id, { status: 'active', confidence: 0.92 }, 'Approved by founder')
+  const handleStatusChange = async (belief: Belief, status: 'active' | 'retired') => {
+    const res = await updateBelief(
+      belief.id,
+      { status },
+      status === 'active' ? 'Approved by founder in 3D Brand Brain' : 'Retired by founder in 3D Brand Brain'
+    )
     if (res.ok) {
-      setNotice('Belief activated.')
+      setNotice(status === 'active' ? 'Approved into 3D Brand Brain.' : 'Retired from active memory.')
       await load()
-      onBeliefMutated?.(res.data.flagged)
+      onBeliefMutated?.(res.data.flagged || 0)
     }
   }
 
-  const handleRetire = async (b: Belief) => {
-    if (b.id.startsWith('local_')) return
-    const res = await updateBelief(b.id, { status: 'retired' }, 'Retired by founder')
-    if (res.ok) {
-      setNotice(
-        res.data.flagged > 0
-          ? `Belief retired. ${res.data.flagged} dependent item(s) flagged for re-check.`
-          : 'Belief retired.'
-      )
-      await load()
-      onBeliefMutated?.(res.data.flagged)
-    }
-  }
-
-  const handleConfirmValid = async (b: Belief) => {
-    if (b.id.startsWith('local_')) return
-    const res = await resolveReview(b.id, 'Confirmed valid')
+  const handleResolve = async (belief: Belief) => {
+    const res = await resolveReview(belief.id)
     if (res.ok) {
       setNotice('Marked verified.')
       await load()
@@ -169,261 +167,228 @@ export function BrandBrainWorkspace({
 
   return (
     <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--studio-border)' }}>
         <div>
-          <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            Living Brand Brain (Reasons Graph)
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
+            Finalized 3D Volumetric Cortical Brand Brain
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight mt-0.5">{brandName} Knowledge Map</h1>
+          <h1 className="text-2xl font-semibold tracking-tight mt-0.5">{brandName} Brand Brain</h1>
           <p className="text-xs mt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-            Every fact, rule, and learned edit lives here. Changing any core belief automatically flags affected posts.
+            Drag to orbit in 3D. Click any memory anchor to fire its live cortical cascade across your specialists, Slack, and MCP.
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs">
-          {(['all', 'active', 'proposed', 'review'] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setFilter(tab)}
-              className="px-3 py-1.5 rounded-full border capitalize font-medium"
-              style={
-                filter === tab
-                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)', borderColor: 'var(--studio-accent)' }
-                  : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
-              }
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
+        <span className="text-xs font-mono px-3 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+          {allBeliefs.length} Active Memories
+        </span>
       </div>
 
       {notice && (
         <div
-          className="rounded-xl border px-4 py-2.5 text-xs flex items-center gap-2"
+          className="px-4 py-2.5 rounded-xl border text-xs flex items-center justify-between"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
         >
-          <Sparkles className="w-3.5 h-3.5 shrink-0" />
           <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="underline text-[11px]">
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Teach Brand Brain Bar */}
-      <form
-        onSubmit={handleAdd}
-        className="rounded-2xl border p-4 flex flex-wrap items-center gap-2.5"
-        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-      >
-        <select
-          value={newKind}
-          onChange={(e) => setNewKind(e.target.value as BeliefKind)}
-          className="text-xs px-3 py-2 rounded-xl border"
-          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-        >
-          <option value="rule">Guardrail</option>
-          <option value="fact">Verified Fact</option>
-          <option value="constitution">Constitution</option>
-          <option value="audience_trait">ICP Trait</option>
-          <option value="user_preference">Preference</option>
-        </select>
-        <select
-          value={newPolarity}
-          onChange={(e) => setNewPolarity(e.target.value as 'do' | 'avoid' | 'neutral')}
-          className="text-xs px-3 py-2 rounded-xl border"
-          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-        >
-          <option value="do">DO</option>
-          <option value="avoid">AVOID</option>
-          <option value="neutral">FACT</option>
-        </select>
-        <input
-          type="text"
-          value={newStatement}
-          onChange={(e) => setNewStatement(e.target.value)}
-          placeholder="Teach the Brand Brain a permanent rule or verified product fact..."
-          className="flex-1 min-w-[240px] text-xs px-3.5 py-2 rounded-xl border focus:outline-none"
-          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-        />
-        <button
-          type="submit"
-          disabled={saving || !newStatement.trim()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium disabled:opacity-45"
-          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Belief
-        </button>
-      </form>
-
-      {/* Main 2-Column Spacious Brain Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Architectural Orbital Constellation */}
-        <div
-          className="lg:col-span-6 rounded-3xl border p-6 space-y-4"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-        >
-          <div className="flex items-center justify-between text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-            <span>Click any node to inspect provenance & impact</span>
-            <span className="font-mono">{allBeliefs.length} beliefs</span>
-          </div>
-
-          <div className="rounded-2xl border p-3" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
-            <svg viewBox="0 0 440 370" className="w-full h-auto select-none">
-              <circle cx="220" cy="185" r="154" fill="none" stroke="var(--studio-border)" strokeDasharray="3 5" />
-              <circle cx="220" cy="185" r="116" fill="none" stroke="var(--studio-border)" strokeDasharray="3 5" />
-              <circle cx="220" cy="185" r="68" fill="none" stroke="var(--studio-border)" strokeDasharray="3 5" />
-
-              {/* Center Brand Core */}
-              <circle cx="220" cy="185" r="22" fill="var(--studio-surface)" stroke="var(--studio-ink)" strokeWidth="1.5" />
-              <text x="220" y="189" textAnchor="middle" fill="var(--studio-ink)" fontSize="11" fontWeight="600">
-                {brandName.slice(0, 6)}
-              </text>
-
-              {graphNodes.map((n) => {
-                const isSel = selected?.id === n.belief.id
-                return (
-                  <line
-                    key={`e_${n.belief.id}`}
-                    x1="220"
-                    y1="185"
-                    x2={n.x}
-                    y2={n.y}
-                    stroke={isSel ? 'var(--studio-ink)' : 'var(--studio-border-strong)'}
-                    strokeWidth={isSel ? 1.8 : 1}
-                    opacity={isSel ? 0.95 : 0.55}
-                  />
-                )
-              })}
-
-              {graphNodes.map((n) => {
-                const isSel = selected?.id === n.belief.id
-                const isProp = n.belief.status === 'proposed'
-                return (
-                  <g key={n.belief.id} onClick={() => setSelectedId(n.belief.id)} className="cursor-pointer">
-                    {isSel && <circle cx={n.x} cy={n.y} r="16" fill="var(--studio-ink)" opacity="0.1" />}
-                    <circle
-                      cx={n.x}
-                      cy={n.y}
-                      r={isSel ? 8 : 5.5}
-                      fill={isProp ? '#F59E0B' : isSel ? 'var(--studio-ink)' : 'var(--studio-surface)'}
-                      stroke={isProp ? '#D97706' : 'var(--studio-ink)'}
-                      strokeWidth="1.8"
-                    />
-                    <text
-                      x={n.x}
-                      y={n.y + 20}
-                      textAnchor="middle"
-                      fill={isSel ? 'var(--studio-ink)' : 'var(--studio-ink-muted)'}
-                      fontSize="10.5"
-                      fontWeight={isSel ? '600' : '400'}
-                    >
-                      {KIND_META[n.belief.kind]?.label}
-                    </text>
-                  </g>
-                )
-              })}
-            </svg>
-          </div>
+        {/* Left: Finalized 3D Volumetric Cortical Brain + Inspector */}
+        <div className="lg:col-span-7 space-y-4">
+          <CorticalBrain3D
+            items={neuronItems}
+            selectedId={selected?.id || null}
+            theme={theme}
+            onSelect={(id) => setSelectedId(id)}
+          />
 
           {selected && (
-            <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}>
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold uppercase tracking-wider">
-                  {KIND_META[selected.kind]?.label} / {selected.polarity.toUpperCase()}
-                </span>
-                <span className="font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                  v{selected.version} / {Math.round(selected.confidence * 100)}% confidence
-                </span>
-              </div>
-              <p className="text-sm leading-relaxed">{selected.statement}</p>
-              {selected.needsReview && (
-                <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                  <span>{selected.reviewReason || 'Upstream belief changed. Please verify.'}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--studio-border)' }}>
-                <span style={{ color: 'var(--studio-ink-muted)' }}>Source: {selected.origin}</span>
+            <div
+              className="rounded-2xl border p-5 space-y-3"
+              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
-                  {selected.status === 'proposed' && (
-                    <button onClick={() => handleApprove(selected)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium">
-                      <Check className="w-3 h-3" /> Activate
-                    </button>
-                  )}
-                  {selected.needsReview && (
-                    <button onClick={() => handleConfirmValid(selected)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border">
-                      <RotateCcw className="w-3 h-3" /> Keep Valid
-                    </button>
-                  )}
-                  {!selected.id.startsWith('local_') && (
-                    <button onClick={() => handleRetire(selected)} className="px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50">
-                      Retire
-                    </button>
-                  )}
+                  <span
+                    className="px-2.5 py-0.5 rounded-full border text-[11px] font-semibold uppercase"
+                    style={{
+                      borderColor:
+                        selected.polarity === 'avoid'
+                          ? '#ef4444'
+                          : selected.polarity === 'do'
+                            ? '#22c55e'
+                            : 'var(--studio-border-strong)',
+                    }}
+                  >
+                    {KIND_LABELS[selected.kind] || selected.kind}
+                  </span>
+                  <span className="font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                    {Math.round((selected.confidence || 0.9) * 100)}% confidence
+                  </span>
                 </div>
+
+                {!selected.id.startsWith('local_') && (
+                  <div className="flex items-center gap-2">
+                    {selected.status === 'proposed' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleStatusChange(selected, 'active')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Check className="w-3 h-3" /> Approve
+                      </button>
+                    )}
+                    {selected.needsReview && (
+                      <button
+                        type="button"
+                        onClick={() => void handleResolve(selected)}
+                        className="px-2.5 py-1 rounded-lg border text-xs"
+                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        Keep As-Is
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleStatusChange(selected, 'retired')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
+                      style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+                    >
+                      <RotateCcw className="w-3 h-3" /> Retire
+                    </button>
+                  </div>
+                )}
               </div>
+
+              <p className="text-sm font-medium leading-relaxed">{stripLongDashes(selected.statement)}</p>
             </div>
           )}
         </div>
 
-        {/* Right: Searchable Belief Ledger */}
-        <div className="lg:col-span-6 space-y-3">
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3.5 top-2.5" style={{ color: 'var(--studio-ink-muted)' }} />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search beliefs, product facts, tone rules..."
-              className="w-full rounded-xl border pl-10 pr-3.5 py-2 text-xs focus:outline-none"
-              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+        {/* Right: Teach Memory + Searchable Belief Ledger */}
+        <div className="lg:col-span-5 space-y-4">
+          <form
+            onSubmit={handleAdd}
+            className="rounded-2xl border p-5 space-y-3"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+          >
+            <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+              Teach New Memory
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={newPolarity}
+                onChange={(e) => setNewPolarity(e.target.value as 'do' | 'avoid' | 'neutral')}
+                className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+              >
+                <option value="do">DO Playbook</option>
+                <option value="avoid">AVOID Guardrail</option>
+                <option value="neutral">Verified Fact</option>
+              </select>
+              <select
+                value={newKind}
+                onChange={(e) => setNewKind(e.target.value as BeliefKind)}
+                className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+              >
+                <option value="rule">Guardrail</option>
+                <option value="fact">Verified Fact</option>
+                <option value="constitution">Constitution</option>
+                <option value="audience_trait">ICP &amp; Psych</option>
+                <option value="lesson">Learned Lesson</option>
+              </select>
+            </div>
+            <textarea
+              rows={2}
+              value={newStatement}
+              onChange={(e) => setNewStatement(e.target.value)}
+              placeholder="Add a permanent brand rule, product fact, or hard ban..."
+              className="w-full rounded-xl border p-2.5 text-xs focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
             />
-          </div>
+            <button
+              type="submit"
+              disabled={saving || !newStatement.trim()}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+            >
+              <Plus className="w-3.5 h-3.5" /> {saving ? 'Wiring...' : 'Wire Into 3D Brand Brain'}
+            </button>
+          </form>
 
-          {loading && visibleBeliefs.length === 0 ? (
-            <div className="text-xs py-12 text-center" style={{ color: 'var(--studio-ink-muted)' }}>
-              Loading Brand Brain...
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search Brand Brain..."
+                  className="w-full rounded-xl border pl-8 pr-3 py-2 text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                />
+              </div>
+              {(['all', 'active', 'proposed'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setFilter(f)}
+                  className="px-2.5 py-2 rounded-xl border text-[11px] capitalize"
+                  style={
+                    filter === f
+                      ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                      : { borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
+                  }
+                >
+                  {f}
+                </button>
+              ))}
             </div>
-          ) : visibleBeliefs.length === 0 ? (
-            <div className="rounded-2xl border border-dashed p-10 text-center text-xs" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}>
-              No matching beliefs yet.
-            </div>
-          ) : (
-            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
-              {visibleBeliefs.map((b) => {
-                const active = selected?.id === b.id
-                return (
-                  <div
+
+            {loading ? (
+              <div className="text-xs p-4 text-center" style={{ color: 'var(--studio-ink-muted)' }}>
+                Loading memories...
+              </div>
+            ) : visibleBeliefs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed p-6 text-center text-xs" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+                No matching memories yet. Add a rule above or approve Research.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                {visibleBeliefs.map((b) => (
+                  <button
                     key={b.id}
+                    type="button"
                     onClick={() => setSelectedId(b.id)}
-                    className="rounded-2xl border p-4 cursor-pointer transition-all space-y-2"
+                    className="w-full text-left rounded-xl border p-3.5 space-y-1 transition-colors"
                     style={{
-                      backgroundColor: 'var(--studio-surface)',
-                      borderColor: active ? 'var(--studio-ink)' : 'var(--studio-border)',
+                      backgroundColor: selected?.id === b.id ? 'var(--studio-rail)' : 'var(--studio-surface)',
+                      borderColor: selected?.id === b.id ? 'var(--studio-ink)' : 'var(--studio-border)',
                     }}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold">
-                        {KIND_META[b.kind]?.label} ({b.polarity.toUpperCase()})
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span
+                        className="uppercase font-semibold"
+                        style={{
+                          color: b.polarity === 'avoid' ? '#ef4444' : b.polarity === 'do' ? '#22c55e' : 'var(--studio-ink-muted)',
+                        }}
+                      >
+                        {KIND_LABELS[b.kind] || b.kind}
                       </span>
-                      <span className="font-mono text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                        {b.status === 'proposed' ? 'PROPOSED' : `${Math.round(b.confidence * 100)}%`}
-                      </span>
+                      <span style={{ color: 'var(--studio-ink-muted)' }}>{Math.round((b.confidence || 0.9) * 100)}%</span>
                     </div>
-                    <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {b.statement}
-                    </p>
-                    <div className="w-full h-1 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--studio-bg)' }}>
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${Math.round(b.confidence * 100)}%`, backgroundColor: 'var(--studio-ink)' }}
-                      />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                    <div className="text-xs leading-relaxed">{stripLongDashes(b.statement)}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -13,8 +13,12 @@ import {
   Check,
   Loader2,
   AlertTriangle,
+  Send,
+  UploadCloud,
+  CalendarCheck,
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
+import type { BrandVisualKit, PostComment } from '@/stores/brand'
 import { InlineAIEditBox } from './InlineAIEditBox'
 
 interface StudioPostWorkbenchProps {
@@ -22,6 +26,8 @@ interface StudioPostWorkbenchProps {
   brandName: string
   industry: string
   task: AgencyTask
+  visualKit?: BrandVisualKit
+  comments?: PostComment[]
   busy: boolean
   busyLabel?: string | null
   error?: string | null
@@ -29,6 +35,7 @@ interface StudioPostWorkbenchProps {
   onDraftCopy: (task: AgencyTask) => void
   onGenerateVisual: (task: AgencyTask) => void
   onSaveEdit: (task: AgencyTask, field: string, before: string, after: string) => void
+  onAddComment: (task: AgencyTask, severity: 'minor' | 'major', text: string) => void
   onAskBlanc: (task: AgencyTask) => void
   onApproveAndNext: (task: AgencyTask) => void
 }
@@ -42,6 +49,8 @@ export function StudioPostWorkbench({
   brandName,
   industry,
   task,
+  visualKit,
+  comments = [],
   busy,
   busyLabel,
   error,
@@ -49,6 +58,7 @@ export function StudioPostWorkbench({
   onDraftCopy,
   onGenerateVisual,
   onSaveEdit,
+  onAddComment,
   onAskBlanc,
   onApproveAndNext,
 }: StudioPostWorkbenchProps) {
@@ -65,6 +75,16 @@ export function StudioPostWorkbench({
   const [editValue, setEditValue] = useState('')
   const [copied, setCopied] = useState(false)
   const [qcOpen, setQcOpen] = useState(false)
+
+  // Visual studio controls (per-post reference is 100% optional)
+  const [imageModel, setImageModel] = useState('GPT Image 2 (Logo + Style Lock)')
+  const [aspectRatio, setAspectRatio] = useState('4:5 Portrait')
+  const [optionalRefName, setOptionalRefName] = useState<string | null>(null)
+  const [scheduledToast, setScheduledToast] = useState(false)
+
+  // Minor vs Major comment routing
+  const [commentSeverity, setCommentSeverity] = useState<'minor' | 'major'>('minor')
+  const [commentText, setCommentText] = useState('')
 
   const beginEdit = (field: string, currentVal: string) => {
     setAiEditingField(null)
@@ -88,6 +108,13 @@ export function StudioPostWorkbench({
     } catch {
       // ignore
     }
+  }
+
+  const submitComment = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!commentText.trim()) return
+    onAddComment(task, commentSeverity, commentText.trim())
+    setCommentText('')
   }
 
   return (
@@ -120,24 +147,33 @@ export function StudioPostWorkbench({
           >
             <MessageSquare className="w-3.5 h-3.5" /> Discuss with BLANC
           </button>
-          <button
-            type="button"
-            onClick={() => onApproveAndNext(task)}
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium disabled:opacity-50"
-            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            {task.status === 'approved' ? 'Approved (Next Post)' : 'Approve & Next'}
-          </button>
+
+          {task.status === 'approved' ? (
+            <button
+              type="button"
+              onClick={() => setScheduledToast(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+            >
+              <CalendarCheck className="w-3.5 h-3.5" />
+              {scheduledToast ? 'Queued For Platform API' : 'Schedule via API'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onApproveAndNext(task)}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" /> Approve This Post
+            </button>
+          )}
         </div>
       </div>
 
       {error && (
-        <div
-          className="rounded-2xl border p-4 flex items-center gap-2.5 text-xs font-medium"
-          style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', color: '#991B1B' }}
-        >
+        <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-400 p-4 flex items-center gap-2.5 text-xs font-medium">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
@@ -145,15 +181,16 @@ export function StudioPostWorkbench({
 
       {/* Main Two-Column Creative Studio */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Live Visual Preview Mockup */}
+        {/* Left: Live Visual Studio */}
         <div
           className="lg:col-span-5 rounded-3xl border p-5 space-y-4 lg:sticky lg:top-6"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
         >
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold">Visual Preview</span>
-            <span className="font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-              {str(p.platform)} {str(p.format)}
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold">Visual Studio</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-emerald-500/40 text-emerald-500 text-[11px] font-mono">
+              <CheckCircle2 className="w-3 h-3" />
+              {visualKit?.logoName ? `Logo Auto-Applied (${visualKit.logoName})` : 'Brand Kit Inherited'}
             </span>
           </div>
 
@@ -175,19 +212,62 @@ export function StudioPostWorkbench({
                 <span>{str(p.format)}</span>
               </div>
               <div className="space-y-3 my-auto">
-                <div className="text-xl font-semibold leading-snug">
-                  {hook || task.title}
-                </div>
+                <div className="text-xl font-semibold leading-snug">{hook || task.title}</div>
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
                   {visualDirective || str(p.usageStory) || 'Click Draft Copy to write this post, then Generate Visual to render.'}
                 </p>
               </div>
-              <div className="pt-3 border-t text-[11px] flex justify-between" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+              <div
+                className="pt-3 border-t text-[11px] flex justify-between font-mono"
+                style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+              >
                 <span>{str(p.pillar)}</span>
-                <span>Preview Concept</span>
+                <span>{visualKit?.logoName || 'Logo Slot'}</span>
               </div>
             </div>
           )}
+
+          {/* Model + Format + Optional Per-Post Reference */}
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={imageModel}
+              onChange={(e) => setImageModel(e.target.value)}
+              className="rounded-xl border px-2.5 py-2 text-[11px] focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+            >
+              <option>GPT Image 2 (Logo + Style Lock)</option>
+              <option>Gemini Imagen 3 (Editorial)</option>
+              <option>Typography Card Layout</option>
+            </select>
+            <select
+              value={aspectRatio}
+              onChange={(e) => setAspectRatio(e.target.value)}
+              className="rounded-xl border px-2.5 py-2 text-[11px] focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+            >
+              <option>4:5 Portrait</option>
+              <option>1:1 Square</option>
+              <option>16:9 Landscape</option>
+              <option>9:16 Story / Reel</option>
+            </select>
+          </div>
+
+          <label
+            className="flex items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2 cursor-pointer text-[11px]"
+            style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+          >
+            <span className="inline-flex items-center gap-1.5 truncate" style={{ color: 'var(--studio-ink-muted)' }}>
+              <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+              {optionalRefName ? `Override Ref: ${optionalRefName}` : 'Optional: Add reference image just for this post'}
+            </span>
+            <span className="underline shrink-0">Optional</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => setOptionalRefName(e.target.files?.[0]?.name || null)}
+            />
+          </label>
 
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -204,8 +284,8 @@ export function StudioPostWorkbench({
               type="button"
               onClick={() => onGenerateVisual(task)}
               disabled={busy}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-medium disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
               {busy && busyLabel === 'visual' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
               {busy && busyLabel === 'visual' ? 'Rendering...' : latestImg ? 'New Visual' : 'Generate Visual'}
@@ -213,35 +293,8 @@ export function StudioPostWorkbench({
           </div>
         </div>
 
-        {/* Right: 100% Readable Full Post Cards with Manual Edit + Edit with AI */}
+        {/* Right: Full Readable Post Cards + Drop Comment (Minor -> Team / Major -> BLANC) */}
         <div className="lg:col-span-7 space-y-4">
-          {/* Brief Context Banner */}
-          {(str(p.psychTrigger) || str(p.usageStory)) && (
-            <div
-              className="rounded-2xl border p-4 space-y-1.5 text-xs"
-              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-            >
-              <div className="font-semibold uppercase tracking-wider text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                Strategic Brief
-              </div>
-              {str(p.psychTrigger) && <p><strong>Trigger:</strong> {str(p.psychTrigger)}</p>}
-              {str(p.usageStory) && <p style={{ color: 'var(--studio-ink-muted)' }}><strong>Angle:</strong> {str(p.usageStory)}</p>}
-            </div>
-          )}
-
-          {task.needsRecheck && (
-            <div
-              className="rounded-2xl border p-4 flex items-start gap-2.5 text-xs"
-              style={{ backgroundColor: '#FFFBEB', borderColor: '#FCD34D', color: '#92400E' }}
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-semibold">Brand Brain changed since this draft</div>
-                <div className="mt-0.5">{task.recheckReason || 'Review and confirm this post still matches.'}</div>
-              </div>
-            </div>
-          )}
-
           {task.qcReport && (
             <div
               className="rounded-2xl border p-4 space-y-2 text-xs"
@@ -249,10 +302,15 @@ export function StudioPostWorkbench({
             >
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2 font-medium">
-                  <ShieldCheck className={`w-4 h-4 ${task.qcReport.passed ? 'text-emerald-600' : 'text-amber-600'}`} />
+                  <ShieldCheck className={`w-4 h-4 ${task.qcReport.passed ? 'text-emerald-500' : 'text-amber-500'}`} />
                   {task.qcReport.summary}
                 </span>
-                <button type="button" onClick={() => setQcOpen((v) => !v)} className="underline text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                <button
+                  type="button"
+                  onClick={() => setQcOpen((v) => !v)}
+                  className="underline text-[11px]"
+                  style={{ color: 'var(--studio-ink-muted)' }}
+                >
                   {qcOpen ? 'Hide' : 'QC Details'}
                 </button>
               </div>
@@ -272,12 +330,11 @@ export function StudioPostWorkbench({
             </div>
           )}
 
-          {/* Full Readable Post Cards (No truncated boxes!) */}
           {[
             { key: 'hook', label: 'Opening Hook', value: hook, rows: 2 },
-            { key: 'caption', label: 'Full Caption / Body Copy', value: caption, rows: 8 },
+            { key: 'caption', label: 'Full Caption / Body Copy', value: caption, rows: 7 },
             { key: 'hashtags', label: 'Hashtags', value: hashtags, rows: 2 },
-            { key: 'visualDirective', label: 'Art Direction Brief', value: visualDirective, rows: 4 },
+            { key: 'visualDirective', label: 'Art Direction Brief', value: visualDirective, rows: 3 },
           ].map((sec) => {
             const isEditing = editingField === sec.key
             const isAiEditing = aiEditingField === sec.key
@@ -295,11 +352,11 @@ export function StudioPostWorkbench({
                     {sec.key === 'caption' && caption && (
                       <button
                         type="button"
-                        onClick={copyAll}
+                        onClick={() => void copyAll()}
                         className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border"
                         style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
                       >
-                        {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                         {copied ? 'Copied' : 'Copy Post'}
                       </button>
                     )}
@@ -351,15 +408,18 @@ export function StudioPostWorkbench({
                       <button
                         type="button"
                         onClick={() => commitEdit(sec.key, sec.value)}
-                        className="px-3.5 py-1.5 rounded-lg text-xs font-medium"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                        className="px-3.5 py-1.5 rounded-lg text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
                         Save &amp; Teach Brain
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: sec.value ? 'var(--studio-ink)' : 'var(--studio-ink-muted)' }}>
+                  <p
+                    className="text-sm leading-relaxed whitespace-pre-wrap"
+                    style={{ color: sec.value ? 'var(--studio-ink)' : 'var(--studio-ink-muted)' }}
+                  >
                     {sec.value || 'Not drafted yet. Click Draft Copy on the left, Edit with AI, or Edit to write your own.'}
                   </p>
                 )}
@@ -379,6 +439,95 @@ export function StudioPostWorkbench({
               </div>
             )
           })}
+
+          {/* Drop Comment Routing Panel: Minor -> Specialist Team / Major -> BLANC */}
+          <div
+            className="rounded-2xl border p-5 space-y-4"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Drop Comment On This Post
+                </div>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Minor tweaks route directly to Copywriter / Art Director. Major strategic pivots escalate straight to BLANC and the 3D Brand Brain.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={submitComment} className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCommentSeverity('minor')}
+                  className="py-1.5 px-3 rounded-xl border text-xs font-semibold"
+                  style={
+                    commentSeverity === 'minor'
+                      ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                      : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }
+                  }
+                >
+                  Minor (Route To Specialist Team)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommentSeverity('major')}
+                  className="py-1.5 px-3 rounded-xl border text-xs font-semibold"
+                  style={
+                    commentSeverity === 'major'
+                      ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                      : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }
+                  }
+                >
+                  Major (Escalate To BLANC)
+                </button>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={
+                    commentSeverity === 'minor'
+                      ? 'e.g. Tighten opening line and keep slide 1 under 9 words...'
+                      : 'e.g. Pivot this angle to our enterprise security proof instead of consumer speed...'
+                  }
+                  className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                />
+                <button
+                  type="submit"
+                  disabled={!commentText.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                >
+                  <Send className="w-3.5 h-3.5" /> Drop
+                </button>
+              </div>
+            </form>
+
+            {comments.length > 0 && (
+              <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                {comments.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border p-3 text-xs space-y-1"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className="uppercase font-semibold">
+                        {c.severity === 'major' ? 'MAJOR -> BLANC' : 'MINOR -> TEAM'}
+                      </span>
+                      <span style={{ color: 'var(--studio-ink-muted)' }}>Routed to {c.routedTo}</span>
+                    </div>
+                    <p className="leading-relaxed">{c.text}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

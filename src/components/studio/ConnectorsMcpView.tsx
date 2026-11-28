@@ -1,0 +1,259 @@
+'use client'
+
+import React, { useState } from 'react'
+import { Check, Copy, Plug, Send, Terminal, ShieldCheck } from 'lucide-react'
+import type { WorkspaceConnector } from '@/stores/brand'
+
+interface ConnectorsMcpViewProps {
+  brandId: string
+  brandName: string
+  connectors: WorkspaceConnector[]
+  onToggleConnector: (id: string) => void
+  onSimulateSlackMention: (channel: string, message: string) => void
+}
+
+export function ConnectorsMcpView({
+  brandId,
+  brandName,
+  connectors,
+  onToggleConnector,
+  onSimulateSlackMention,
+}: ConnectorsMcpViewProps) {
+  const [copiedMcp, setCopiedMcp] = useState(false)
+  const [slackChannel, setSlackChannel] = useState('#marketing-launch')
+  const [slackText, setSlackText] = useState(
+    `@cadence add this to your brand brain and plan a brief for a small launch campaign in next month's calendar: enterprise teams keep asking for local-only privacy proof.`
+  )
+  const [slackNotice, setSlackNotice] = useState<string | null>(null)
+
+  const mcpEndpoint =
+    typeof window !== 'undefined' && window.location.origin.startsWith('http')
+      ? `${window.location.origin}/api/mcp`
+      : 'https://cadence-ai-one.vercel.app/api/mcp'
+
+  const mcpConfigJson = JSON.stringify(
+    {
+      mcpServers: {
+        cadence: {
+          url: mcpEndpoint,
+          headers: {
+            Authorization: 'Bearer <YOUR_CADENCE_MCP_TOKEN>',
+          },
+          defaultBrandId: brandId,
+        },
+      },
+    },
+    null,
+    2
+  )
+
+  const handleCopyMcp = async () => {
+    try {
+      await navigator.clipboard.writeText(mcpConfigJson)
+      setCopiedMcp(true)
+      setTimeout(() => setCopiedMcp(false), 1800)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleTriggerSlack = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!slackText.trim()) return
+    onSimulateSlackMention(slackChannel.trim() || '#marketing', slackText.trim())
+    setSlackNotice(
+      `Captured @cadence mention from ${slackChannel}. Added a pending Brand Brain proposal in Today & Approvals and posted the campaign brief inside BLANC.`
+    )
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto py-6 px-5 sm:px-8 space-y-6">
+      <div
+        className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b"
+        style={{ borderColor: 'var(--studio-border)' }}
+      >
+        <div className="space-y-1">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
+            Publishing APIs, Slack Listener &amp; Native MCP Server
+          </div>
+          <h1 className="text-2xl font-semibold tracking-tight">Connectors &amp; MCP</h1>
+          <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
+            Connect Meta Graph API, LinkedIn, X, and Slack for {brandName}, or plug Claude directly into Cadence&apos;s live Streamable HTTP MCP Server.
+          </p>
+        </div>
+
+        <span
+          className="inline-flex items-center gap-1.5 text-xs font-mono px-3 py-1 rounded-full border"
+          style={{ borderColor: 'var(--studio-border-strong)' }}
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+          /api/mcp Live Endpoint
+        </span>
+      </div>
+
+      {/* Platform Connectors Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {connectors.map((c) => (
+          <div
+            key={c.id}
+            className="rounded-2xl border p-5 flex flex-col justify-between space-y-4"
+            style={{
+              backgroundColor: 'var(--studio-surface)',
+              borderColor: c.connected ? 'var(--studio-ink)' : 'var(--studio-border)',
+            }}
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  {c.category}
+                </span>
+                <span
+                  className="text-[11px] font-mono px-2 py-0.5 rounded-full border"
+                  style={{
+                    borderColor: c.connected ? '#22c55e' : 'var(--studio-border)',
+                    color: c.connected ? '#22c55e' : 'var(--studio-ink-muted)',
+                  }}
+                >
+                  {c.connected ? 'Connected' : 'Not Connected'}
+                </span>
+              </div>
+              <div className="text-sm font-semibold">{c.name}</div>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                {c.detail}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onToggleConnector(c.id)}
+              className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+              style={
+                c.connected
+                  ? { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
+                  : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+              }
+            >
+              <Plug className="w-3.5 h-3.5" />
+              {c.connected ? 'Disconnect' : 'Connect'}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {/* Live Slack @cadence Listener Simulator */}
+      <div
+        className="rounded-2xl border p-6 space-y-4"
+        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+              Slack Events Webhook (/api/webhooks/slack)
+            </div>
+            <h2 className="text-base font-semibold mt-0.5">
+              Mention @cadence in any Slack channel to teach the Brand Brain &amp; plan next month&apos;s brief
+            </h2>
+          </div>
+        </div>
+
+        <form onSubmit={handleTriggerSlack} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <input
+              type="text"
+              value={slackChannel}
+              onChange={(e) => setSlackChannel(e.target.value)}
+              placeholder="#channel"
+              className="rounded-xl border px-3 py-2 text-xs font-mono focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+            />
+            <input
+              type="text"
+              value={slackText}
+              onChange={(e) => setSlackText(e.target.value)}
+              placeholder="@cadence add this to your brand brain and plan a brief..."
+              className="sm:col-span-3 rounded-xl border px-3 py-2 text-xs focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+              Test the end-to-end Slack capture loop locally before linking your Slack App signing secret.
+            </span>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+            >
+              <Send className="w-3.5 h-3.5" /> Simulate @cadence Mention
+            </button>
+          </div>
+        </form>
+
+        {slackNotice && (
+          <div
+            className="rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2"
+            style={{ backgroundColor: 'var(--studio-bg)', borderColor: '#22c55e' }}
+          >
+            <span>{slackNotice}</span>
+            <button type="button" onClick={() => setSlackNotice(null)} className="underline text-[11px]">
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Native Cadence MCP Server Card */}
+      <div
+        className="rounded-2xl border p-6 space-y-4"
+        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+              <Terminal className="w-3.5 h-3.5" /> Native Cadence MCP Server (JSON-RPC 2.0 Streamable HTTP)
+            </div>
+            <h2 className="text-base font-semibold mt-0.5">
+              Connect Claude Desktop or any MCP client directly to your Brand Brain &amp; Calendar
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyMcp()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
+            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+          >
+            {copiedMcp ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedMcp ? 'Copied Claude Config' : 'Copy Claude MCP Config'}
+          </button>
+        </div>
+
+        <pre
+          className="rounded-xl border p-4 text-xs font-mono overflow-x-auto leading-relaxed"
+          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+        >
+          {mcpConfigJson}
+        </pre>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] font-mono">
+          {[
+            'list_brands',
+            'read_brand_brain',
+            'add_brand_belief',
+            'get_calendar',
+            'comment_on_post',
+            'approve_post',
+          ].map((tool) => (
+            <div
+              key={tool}
+              className="rounded-lg border px-3 py-1.5"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+            >
+              tool: {tool}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

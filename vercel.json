@@ -1,12 +1,12 @@
 {
   "crons": [
     {
-      "path": "/api/cron/algo-scout",
-      "schedule": "0 3 * * 0"
+      "path": "/api/cron/sector-pulse",
+      "schedule": "0 6 * * 1"
     },
     {
-      "path": "/api/cron/sector-pulse",
-      "schedule": "0 4 * * 1"
+      "path": "/api/cron/trend-competitor-radar",
+      "schedule": "0 8 */3 * *"
     }
   ]
 }

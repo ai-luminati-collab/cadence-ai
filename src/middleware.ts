@@ -19,6 +19,6 @@ export const config = {
      * they are called by Vercel Cron / Apify servers (no cookies) and
      * protect themselves with shared secrets instead.
      */
-    '/((?!_next/static|_next/image|favicon.ico|api/cron|api/apify/webhook|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/cron|api/apify/webhook|api/mcp|api/webhooks/slack|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 }

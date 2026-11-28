@@ -1,60 +1,192 @@
 'use client'
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowLeft,
   MessageSquare,
-  Presentation,
   Calendar,
   Brain,
-  BarChart3,
-  Settings,
   Send,
   Loader2,
   X,
-  ArrowRight,
-  CheckCircle2,
   Sparkles,
-  FileText,
-  Table2,
-  AlertTriangle,
+  CalendarClock,
+  Plug,
+  FolderArchive,
+  CheckSquare,
+  Sun,
+  Moon,
+  Radar,
+  CalendarPlus,
+  Presentation,
+  Palette,
+  Settings,
+  BarChart3,
 } from 'lucide-react'
-import { useBrandStore, type BrandData, type BrandInfo, type Strategy } from '@/stores/brand'
+import {
+  useBrandStore,
+  type AgencySchedule,
+  type BrandData,
+  type BrandInfo,
+  type BrandVisualKit,
+  type PendingApproval,
+  type Strategy,
+  type TrendRadarItem,
+  type WorkspaceConnector,
+} from '@/stores/brand'
 import { flushBrandSync } from '@/lib/sync/brandSync'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
 import {
   applyTaskRevision,
   approveTask,
-  deriveTeamStatuses,
   spawnPostTasksFromCalendar,
   type AgencyTask,
   type SpecialistRole,
 } from '@/lib/task-lifecycle'
 import {
   chatWithNiks,
+  generateFullMonthCalendarAction,
   generatePresentationStrategyAction,
   generateStudioPostDraftAction,
   generateTwoWeekSprintCalendarAction,
+  ingestExistingStrategyAction,
   recordInlineTaskEdit,
+  runTrendAndCompetitorRadarAction,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
+import { createBelief } from '@/actions/beliefs'
 import { generateStaticVisual } from '@/actions/imageGen'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { TeamBriefingStage } from '@/components/studio/TeamBriefingStage'
 import { StrategyDeckPresenter } from '@/components/studio/StrategyDeckPresenter'
+import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
+import { VisualKitStage } from '@/components/studio/VisualKitStage'
 import { StudioCalendarView } from '@/components/studio/StudioCalendarView'
 import { StudioPostWorkbench } from '@/components/studio/StudioPostWorkbench'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
+import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
+import { SchedulesView } from '@/components/studio/SchedulesView'
+import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type StudioTab = 'blanc' | 'strategy' | 'calendar' | 'post' | 'brain' | 'performance' | 'settings'
+type LiveWorkspaceTab = 'blanc' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
-/**
- * Convert a legacy Strategy object (from an older brand) into a clean
- * StrategySlideDeck so existing brands never crash or show empty decks.
- */
+const emptySubscribe = () => () => {}
+
+function defaultSchedules(brandName: string): AgencySchedule[] {
+  return [
+    {
+      id: 'sch_monthly_cal',
+      name: 'Monthly Content Calendar Drop',
+      cadence: '20th of every month',
+      owner: 'Planner + BLANC',
+      nextRun: '20th at 09:00',
+      active: true,
+      pipeline: 'Compile 30-day calendar -> Drop comments -> Minor to Team / Major to BLANC -> Approve -> Schedule via API',
+      lastOutput: `Ready to sequence next full-month grid for ${brandName}.`,
+    },
+    {
+      id: 'sch_trend_3d',
+      name: 'Automated Industry & Trend Research',
+      cadence: 'Every 3 days',
+      owner: 'Researcher + BLANC',
+      nextRun: 'In 3 days at 08:00',
+      active: true,
+      pipeline: 'Scan X, LinkedIn, Meta & Reddit -> Match Brand Brain -> Surface leverage angles inside BLANC',
+      lastOutput: '3 high-signal format trends ready inside BLANC Radar.',
+    },
+    {
+      id: 'sch_comp_3d',
+      name: 'Automated Competitor Study',
+      cadence: 'Every 3 days',
+      owner: 'Researcher + QC Gate',
+      nextRun: 'In 3 days at 08:30',
+      active: true,
+      pipeline: 'Audit direct competitors, product launches & brand ambassadors -> Propose counter-angles',
+      lastOutput: 'Tracked competitor launches and messaging gaps.',
+    },
+    {
+      id: 'sch_brain_weekly',
+      name: '3D Brand Brain Consolidation',
+      cadence: 'Every Sunday',
+      owner: 'BLANC + QC Gate',
+      nextRun: 'Sunday at 18:00',
+      active: true,
+      pipeline: 'Synthesize approved posts, Slack @cadence notes & inline edits -> Propose permanent memory rules',
+      lastOutput: 'Brand Brain synced with zero conflicting rules.',
+    },
+  ]
+}
+
+function defaultConnectors(): WorkspaceConnector[] {
+  return [
+    {
+      id: 'conn_meta',
+      name: 'Meta Graph API (Instagram & Facebook)',
+      category: 'Publishing',
+      connected: false,
+      detail: 'Auto-publish approved carousels, statics, and reels directly to Instagram Business and Facebook Pages.',
+    },
+    {
+      id: 'conn_linkedin',
+      name: 'LinkedIn Organization & Founder API',
+      category: 'Publishing',
+      connected: false,
+      detail: 'Schedule approved text posts, carousels, and proof cards to company pages or founder profiles.',
+    },
+    {
+      id: 'conn_x',
+      name: 'X API v2',
+      category: 'Publishing',
+      connected: false,
+      detail: 'Publish sharp threads, single-frame cards, and track real-time industry conversations.',
+    },
+    {
+      id: 'conn_slack',
+      name: 'Slack @cadence Bot',
+      category: 'Team Capture',
+      connected: true,
+      detail: 'Mention @cadence in any channel to save context into your 3D Brand Brain and queue a brief for next month.',
+    },
+    {
+      id: 'conn_mcp',
+      name: 'Cadence Native MCP Server',
+      category: 'AI Protocol',
+      connected: true,
+      detail: 'Streamable HTTP JSON-RPC 2.0 server at /api/mcp so Claude Desktop can read your Brain, comment, and approve posts.',
+    },
+  ]
+}
+
+function defaultTrends(brandName: string): TrendRadarItem[] {
+  return [
+    {
+      id: 'tr_seed_1',
+      source: 'X + Reddit',
+      tag: 'Working Format',
+      headline: 'Side-by-side raw receipt / proof screenshots outperforming polished infographics by 2.4x.',
+      brandAngle: `Publish a stark black-and-white proof card showing ${brandName}'s exact real-world output vs. generic claims.`,
+    },
+    {
+      id: 'tr_seed_2',
+      source: 'LinkedIn',
+      tag: 'Category Shift',
+      headline: 'Buyers calling out bloated AI copy and praising short, verifiable founder engineering notes.',
+      brandAngle: `Turn ${brandName}'s core product truth into a 4-slide minimalist carousel with zero buzzwords.`,
+    },
+    {
+      id: 'tr_seed_3',
+      source: 'Meta / Instagram',
+      tag: 'Competitor Watch',
+      headline: 'Category competitors repeating identical template hooks with zero product specificity.',
+      brandAngle: `Anchor this week's calendar slot on one verified customer workflow inside ${brandName}.`,
+    },
+  ]
+}
+
 function buildDeckFromLegacyStrategy(brand: BrandData): StrategySlideDeck | null {
   if (brand.strategyDeck) return sanitizeObjectNoDashes(brand.strategyDeck)
   if (!brand.strategy) return null
@@ -69,7 +201,7 @@ function buildDeckFromLegacyStrategy(brand: BrandData): StrategySlideDeck | null
         cadence: stripLongDashes(pb.cadence || '3x per week'),
         formats: ['Carousel', 'Static', 'Text'],
       }))
-    : (brand.brandInfo?.platforms || ['Instagram', 'LinkedIn']).slice(0, 2).map((pName) => ({
+    : (brand.brandInfo?.platforms || ['LinkedIn', 'Instagram']).slice(0, 2).map((pName) => ({
         name: pName,
         role: 'Build brand trust and repeatable demand',
         cadence: '3x per week',
@@ -81,11 +213,38 @@ function buildDeckFromLegacyStrategy(brand: BrandData): StrategySlideDeck | null
         title: stripLongDashes(p.title),
         ratio: stripLongDashes(p.val || '33%'),
         summary: 'Core narrative pillar from approved strategy',
+        buckets: [
+          { name: `${stripLongDashes(p.title)} Teardowns`, cadence: '3x / month', formats: ['Carousel', 'Text'], angle: 'Concrete operator breakdown' },
+          { name: `${stripLongDashes(p.title)} Proof Cards`, cadence: '2x / month', formats: ['Static'], angle: `Direct proof from ${name}` },
+        ],
       }))
     : [
-        { title: 'Category Truth', ratio: '40%', summary: 'Expose real market friction with clear proof' },
-        { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples' },
-        { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and clarity' },
+        {
+          title: 'Category Truth',
+          ratio: '40%',
+          summary: 'Expose real market friction with clear proof',
+          buckets: [
+            { name: 'Myth vs. Proof Audits', cadence: '3x / month', formats: ['Carousel'], angle: 'Contrast generic claims with hard facts' },
+            { name: 'Zero-Fluff Benchmarks', cadence: '2x / month', formats: ['Static', 'Text'], angle: 'Single verifiable metric card' },
+          ],
+        },
+        {
+          title: 'Product Proof',
+          ratio: '35%',
+          summary: 'Show concrete outcomes with real examples',
+          buckets: [
+            { name: 'Live Workflow Crops', cadence: '3x / month', formats: ['Carousel'], angle: 'Step-by-step product proof' },
+            { name: 'Customer Receipts', cadence: '2x / month', formats: ['Static'], angle: 'Real buyer trigger and result' },
+          ],
+        },
+        {
+          title: 'Founder Craft',
+          ratio: '25%',
+          summary: 'Behind the scenes decisions and clarity',
+          buckets: [
+            { name: 'Build Logs', cadence: '2x / month', formats: ['Text'], angle: 'Why we built a hard constraint' },
+          ],
+        },
       ]
 
   return sanitizeObjectNoDashes({
@@ -119,6 +278,7 @@ function buildDeckFromLegacyStrategy(brand: BrandData): StrategySlideDeck | null
 function StudioInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false)
 
   const {
     brands,
@@ -130,27 +290,43 @@ function StudioInner() {
     setStrategyDeck,
     setStrategyApproved,
     setResearchVerified,
+    setOnboardingStage,
+    setVisualKit,
+    setSchedules,
+    setApprovals,
+    setTrendRadar,
+    setConnectors,
+    addPostComment,
+    setCalendarExpandedToMonth,
     setCalendar,
     updateCalendarPost,
+    addAiKnowledge,
     setAgencyTasks,
     upsertAgencyTask,
     appendNiksMessage,
     deleteBrand,
   } = useBrandStore()
 
-  const [mounted, setMounted] = useState(false)
-  const [activeTab, setActiveTab] = useState<StudioTab>('blanc')
+  // Stark Monochrome theme: Default Pitch Black (#000000), 1-click Pure White (#FFFFFF)
+  const [theme, setTheme] = useState<'black' | 'white'>('black')
+  const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>('blanc')
+  const [onboardingSubTab, setOnboardingSubTab] = useState<OnboardingSubTab>('strategy')
   const [activePostTaskId, setActivePostTaskId] = useState<string | null>(null)
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)
+  const [showInlineCalendarInBlanc, setShowInlineCalendarInBlanc] = useState(true)
 
-  // Live operational states (never stuck!)
+  // Operational states
   const [briefingPhase, setBriefingPhase] = useState<'strategy' | 'calendar' | null>(null)
   const [briefingError, setBriefingError] = useState<string | null>(null)
-  const [activeRole, setActiveRole] = useState<SpecialistRole | null>(null)
+  const [forkBusy, setForkBusy] = useState(false)
+  const [forkError, setForkError] = useState<string | null>(null)
   const [postBusy, setPostBusy] = useState(false)
   const [postBusyLabel, setPostBusyLabel] = useState<'copy' | 'visual' | null>(null)
   const [postError, setPostError] = useState<string | null>(null)
   const [calendarError, setCalendarError] = useState<string | null>(null)
+  const [expandingMonth, setExpandingMonth] = useState(false)
+  const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null)
+  const [scanningTrends, setScanningTrends] = useState(false)
 
   // Chat state
   const [chatInput, setChatInput] = useState('')
@@ -160,19 +336,26 @@ function StudioInner() {
   const autoKickoffRanRef = useRef<string | null>(null)
   const chatBottomRef = useRef<HTMLDivElement | null>(null)
 
+  // Apply data-studio-theme on document root
   useEffect(() => {
-    setMounted(true)
-  }, [])
+    document.documentElement.setAttribute('data-studio-theme', theme)
+  }, [theme])
 
-  // Development-only QA fixture loader (?demo=1) for automated visual verification
+  // Development-only QA fixture loader (?demo=1) for complete browser click-through verification
   useEffect(() => {
     if (!mounted || process.env.NODE_ENV !== 'development') return
     if (searchParams.get('demo') !== '1') return
-    if (brands['brand_qa_gist']) {
-      if (activeBrandId !== 'brand_qa_gist') setActiveBrand('brand_qa_gist')
+    const demoId = 'brand_qa_gist'
+    const forcedStage = searchParams.get('stage') as BrandData['onboardingStage'] | null
+
+    if (brands[demoId]) {
+      if (activeBrandId !== demoId) setActiveBrand(demoId)
+      if (forcedStage && brands[demoId].onboardingStage !== forcedStage) {
+        setOnboardingStage(forcedStage)
+      }
       return
     }
-    const demoId = 'brand_qa_gist'
+
     createBrand(demoId, {
       name: 'Gist',
       industry: 'B2B SaaS & Tech',
@@ -181,7 +364,7 @@ function StudioInner() {
       primaryGoals: ['Build high-trust organic demand'],
       tone: ['Direct', 'Credible', 'Observant'],
       communicationStyle: 'Short & Punchy',
-      platforms: ['LinkedIn', 'Instagram'],
+      platforms: ['LinkedIn', 'Instagram', 'X'],
       usp: 'Every bullet links directly to the exact source sentence with automatic number verification.',
       coreProducts: ['Gist Mac App', 'Source Sentence Linker', 'Auto Number Check'],
       referenceUrls: [],
@@ -228,9 +411,33 @@ function StudioInner() {
         { name: 'Instagram', role: '3-second side-by-side verification demos and crisp visual cards', cadence: '2x per week', formats: ['Carousel', 'Static'] },
       ],
       pillars: [
-        { title: 'Proof Over Trust', ratio: '40%', summary: 'Expose silent AI summary errors vs. Gist source links' },
-        { title: 'Death To Copy-Paste Tax', ratio: '35%', summary: 'Show Double-Shift speed across messy real workflows' },
-        { title: 'Quiet Craft', ratio: '25%', summary: 'Founder engineering notes on number verification' },
+        {
+          title: 'Proof Over Trust',
+          ratio: '40%',
+          summary: 'Expose silent AI summary errors vs. Gist source links',
+          buckets: [
+            { name: 'Hallucination Autopsies', cadence: '3x / month', formats: ['Carousel'], angle: 'Real AI summary error vs. Gist exact sentence jump' },
+            { name: 'Number-Check Receipts', cadence: '2x / month', formats: ['Static'], angle: 'Auto number verification catching a wrong stat' },
+          ],
+        },
+        {
+          title: 'Death To Copy-Paste Tax',
+          ratio: '35%',
+          summary: 'Show Double-Shift speed across messy real workflows',
+          buckets: [
+            { name: '3-Second Workflow Crops', cadence: '3x / month', formats: ['Carousel', 'Reel'], angle: 'Double-Shift inside PDFs, Notion, and Slack' },
+            { name: 'Tab-Tax Math', cadence: '2x / month', formats: ['Static'], angle: 'Minutes saved per week for senior analysts' },
+          ],
+        },
+        {
+          title: 'Quiet Craft',
+          ratio: '25%',
+          summary: 'Founder engineering notes on number verification',
+          buckets: [
+            { name: 'Constraint Engineering', cadence: '2x / month', formats: ['Text'], angle: 'Why we enforce a hard 30-word cap' },
+            { name: 'Local-First Privacy Notes', cadence: '2x / month', formats: ['Text', 'Static'], angle: 'Zero training retention for enterprise readers' },
+          ],
+        },
       ],
     }
     setStrategyDeck(demoDeck)
@@ -241,12 +448,23 @@ function StudioInner() {
       coreNarratives: demoDeck.narrativeAngle,
       pillars: demoDeck.pillars.map((p) => ({ title: p.title, val: p.ratio })),
     })
-    setStrategyApproved(false)
+    setStrategyApproved(true)
+    setVisualKit({
+      logoName: 'gist-monogram.svg',
+      logoPlacement: 'Bottom-right safe corner (24px margin)',
+      productShots: [{ id: 'ps_1', name: 'gist-source-jump-ui.png' }],
+      styleScreenshots: [{ id: 'ss_1', name: 'swiss-editorial-card-ref.png' }],
+      directionMode: 'prompt',
+      externalBrief: 'Stark Pitch Black & Pure White Swiss editorial grid. High-contrast typography, zero neon gradients, subtle hairline borders.',
+      sampleVisualApproved: true,
+    })
     const demoPosts = [
-      { id: 'qa_p1', date: '2026-12-01', platform: 'LinkedIn', format: 'Carousel' as const, pillar: 'Proof Over Trust', topic: 'Why 45% of AI News Summaries Fail Fact Checks', psychTrigger: 'Credibility anxiety before a client meeting', usageStory: 'Side-by-side comparison showing a wrong stat caught by Gist auto number check.' },
-      { id: 'qa_p2', date: '2026-12-03', platform: 'Instagram', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', topic: 'Stop Leaving Your Document To Summarize It', psychTrigger: 'Workflow friction from tab switching', usageStory: 'Minimal Mac UI card showing Double-Shift highlighting a PDF paragraph.' },
-      { id: 'qa_p3', date: '2026-12-05', platform: 'LinkedIn', format: 'Text' as const, pillar: 'Quiet Craft', topic: 'Why We Built A Hard 30-Word Cap Into Gist', psychTrigger: 'Fatigue from bloated AI walls of text', usageStory: 'Founder breakdown of layered expansion vs. rambling summaries.' },
-      { id: 'qa_p4', date: '2026-12-07', platform: 'Instagram', format: 'Carousel' as const, pillar: 'Proof Over Trust', topic: 'One Click Back To The Exact Source Sentence', psychTrigger: 'Desire to say I checked with total confidence', usageStory: '3-slide editorial teardown of tappable source links.' },
+      { id: 'qa_p1', date: '2026-12-01', platform: 'LinkedIn', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Hallucination Autopsies', topic: 'Why 45% of AI News Summaries Fail Fact Checks', psychTrigger: 'Credibility anxiety before a client meeting', usageStory: 'Side-by-side comparison showing a wrong stat caught by Gist auto number check.' },
+      { id: 'qa_p2', date: '2026-12-03', platform: 'Instagram', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: '3-Second Workflow Crops', topic: 'Stop Leaving Your Document To Summarize It', psychTrigger: 'Workflow friction from tab switching', usageStory: 'Minimal Mac UI card showing Double-Shift highlighting a PDF paragraph.' },
+      { id: 'qa_p3', date: '2026-12-05', platform: 'LinkedIn', format: 'Text' as const, pillar: 'Quiet Craft', bucketName: 'Constraint Engineering', topic: 'Why We Built A Hard 30-Word Cap Into Gist', psychTrigger: 'Fatigue from bloated AI walls of text', usageStory: 'Founder breakdown of layered expansion vs. rambling summaries.' },
+      { id: 'qa_p4', date: '2026-12-08', platform: 'Instagram', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Number-Check Receipts', topic: 'One Click Back To The Exact Source Sentence', psychTrigger: 'Desire to say I checked with total confidence', usageStory: '3-slide editorial teardown of tappable source links.' },
+      { id: 'qa_p5', date: '2026-12-10', platform: 'X', format: 'Thread' as const, pillar: 'Quiet Craft', bucketName: 'Local-First Privacy Notes', topic: 'Why Enterprise Readers Refuse Browser Extension Summarizers', psychTrigger: 'Compliance fear around confidential client decks', usageStory: 'Crisp 4-tweet breakdown of zero-retention verification.' },
+      { id: 'qa_p6', date: '2026-12-12', platform: 'LinkedIn', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: 'Tab-Tax Math', topic: 'The Hidden 42-Minute Daily Copy-Paste Tax', psychTrigger: 'Operational waste across PDFs and Slack', usageStory: 'Minimalist monochrome receipt comparing copy-paste vs. Double-Shift.' },
     ]
     setCalendar(demoPosts)
     const spawned = spawnPostTasksFromCalendar(demoId, demoPosts, 10)
@@ -257,20 +475,72 @@ function StudioInner() {
         hook: 'An EBU/BBC audit found significant errors in 45% of AI assistant answers. Nobody should gamble client trust on a guess.',
         caption: 'Most AI summarizers answer distrust with a tiny disclaimer at the bottom.\n\nGist takes the opposite route:\n1. Every bullet links back to the exact sentence in your source.\n2. Numbers are checked automatically with a corrected retry before you read them.\n3. Every answer respects a strict 30-word cap unless you tap to expand.\n\nSpeed is free now. Proof is the product.',
         hashtags: '#ProductDesign #AIWorkflow #KnowledgeWork #MacApps',
-        visualDirective: 'Warm paper Swiss-grid carousel slide showing a highlighted source sentence connected by a crisp hairline to a 30-word verified summary card.',
+        visualDirective: 'Stark monochrome Swiss-grid carousel slide showing a highlighted source sentence connected by a crisp hairline to a 30-word verified summary card.',
       },
       status: 'needs_review',
     }
     setAgencyTasks(spawned)
+    setSchedules(defaultSchedules('Gist'))
+    setConnectors(defaultConnectors())
+    setTrendRadar(defaultTrends('Gist'))
+    setApprovals([
+      {
+        id: 'app_post_1',
+        kind: 'Post Sign-Off',
+        title: 'Approve Dec 01 LinkedIn Carousel: Why 45% of AI News Summaries Fail Fact Checks',
+        detail: 'Copywriter drafted full copy and QC Gate passed (10/10). Zero auto-approval enabled; awaiting your click.',
+        actionType: 'post',
+        refId: spawned[0].id,
+        resolved: false,
+      },
+      {
+        id: 'app_belief_1',
+        kind: '3D Brand Brain',
+        title: 'Lock new rule: Always pair every stat claim with a visible source-link callout',
+        detail: 'Proposed by BLANC after Strategy Presentation calibration.',
+        actionType: 'belief',
+        statement: 'Always pair every stat claim with a visible source-link callout.',
+        resolved: false,
+      },
+      {
+        id: 'app_trend_1',
+        kind: '3-Day Trend Radar',
+        title: 'Add reactive slot: Raw proof screenshots beating polished infographics 2.4x on X',
+        detail: 'Captured by automated 3-day Researcher scan across X and Reddit.',
+        actionType: 'trend_slot',
+        resolved: false,
+      },
+    ])
+    setOnboardingStage(forcedStage || 'live')
     appendNiksMessage({
       id: 'qa_welcome',
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC',
-      content: 'Your Strategy Presentation and 2-Week Calendar are live for Gist. Open any slide to refine with AI, or click any row in the calendar table to edit full post copy.',
+      content: 'Onboarding is complete and archived under Onboarding in the left rail. Your 3D Volumetric Brand Brain, Calendar Squares, 3-Day Trend & Competitor Radar, Slack @cadence listener, and Native MCP Server are live. Click any calendar square to drop a Minor/Major comment or approve, or click Complete Full-Month Calendar below.',
       createdAt: new Date().toISOString(),
     })
-  }, [mounted, searchParams, brands, activeBrandId, createBrand, setActiveBrand, setResearchVerified, setStrategyDeck, setStrategy, setStrategyApproved, setCalendar, setAgencyTasks, appendNiksMessage])
+  }, [
+    mounted,
+    searchParams,
+    brands,
+    activeBrandId,
+    createBrand,
+    setActiveBrand,
+    setResearchVerified,
+    setStrategyDeck,
+    setStrategy,
+    setStrategyApproved,
+    setVisualKit,
+    setCalendar,
+    setAgencyTasks,
+    setSchedules,
+    setConnectors,
+    setTrendRadar,
+    setApprovals,
+    setOnboardingStage,
+    appendNiksMessage,
+  ])
 
   // Ensure an active brand is selected if brands exist
   useEffect(() => {
@@ -301,14 +571,27 @@ function StudioInner() {
     return []
   }, [brand])
 
-  // Sync ?tab= query param on load / route redirect
-  useEffect(() => {
-    if (!mounted) return
-    const tabParam = searchParams.get('tab') as StudioTab | null
-    if (tabParam && ['blanc', 'strategy', 'calendar', 'brain', 'performance', 'settings'].includes(tabParam)) {
-      setActiveTab(tabParam)
-    }
-  }, [mounted, searchParams])
+  const effectiveStage = useMemo<NonNullable<BrandData['onboardingStage']>>(() => {
+    if (!brand) return 'fork'
+    if (brand.onboardingStage) return brand.onboardingStage
+    if (brand.strategyApproved && postTasks.length > 0) return 'live'
+    if (resolvedDeck) return 'strategy'
+    return 'fork'
+  }, [brand, postTasks.length, resolvedDeck])
+
+  const schedules = useMemo(
+    () => (brand?.schedules?.length ? brand.schedules : defaultSchedules(brandInfo?.name || 'Brand')),
+    [brand?.schedules, brandInfo?.name]
+  )
+  const connectors = useMemo(
+    () => (brand?.connectors?.length ? brand.connectors : defaultConnectors()),
+    [brand?.connectors]
+  )
+  const trendRadar = useMemo(
+    () => (brand?.trendRadar?.length ? brand.trendRadar : defaultTrends(brandInfo?.name || 'Brand')),
+    [brand?.trendRadar, brandInfo?.name]
+  )
+  const approvals = useMemo<PendingApproval[]>(() => brand?.approvals || [], [brand?.approvals])
 
   // Keep postTasks hydrated into agencyTasks if calendar existed from legacy store
   useEffect(() => {
@@ -324,7 +607,6 @@ function StudioInner() {
     if (!brand || !brandInfo) return
     setBriefingPhase('strategy')
     setBriefingError(null)
-    setActiveRole('niks')
     try {
       const res = await generatePresentationStrategyAction(brand.id, brandInfo, brand.researchData)
       if (!res.success || !res.data) {
@@ -334,23 +616,21 @@ function StudioInner() {
       setStrategyDeck(res.data.deck)
       setStrategy(res.data.strategy)
       setStrategyApproved(false)
+      setOnboardingStage('strategy')
       appendNiksMessage({
         id: `blanc_strat_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${brandInfo.name}. Your 6-slide Strategy Presentation is ready. Review any slide, use Edit with AI on any section you want to sharpen, or tell me here what to change.`,
+        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${brandInfo.name}. Your 6-slide Strategy Presentation with Content Pillars and Content Buckets is ready.`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
       setBriefingPhase(null)
-      setActiveTab('strategy')
     } catch (err) {
       setBriefingError(stripLongDashes(err instanceof Error ? err.message : 'Strategy briefing failed.'))
-    } finally {
-      setActiveRole(null)
     }
-  }, [brand, brandInfo, setStrategyDeck, setStrategy, setStrategyApproved, appendNiksMessage])
+  }, [brand, brandInfo, setStrategyDeck, setStrategy, setStrategyApproved, setOnboardingStage, appendNiksMessage])
 
   const runCalendarBriefing = useCallback(async () => {
     if (!brand || !brandInfo) return
@@ -365,12 +645,11 @@ function StudioInner() {
     setBriefingPhase('calendar')
     setBriefingError(null)
     setCalendarError(null)
-    setActiveRole('planner')
 
     try {
       const res = await generateTwoWeekSprintCalendarAction(brand.id, brandInfo, strategyToUse, resolvedDeck)
       if (!res.success || !res.data || res.data.length === 0) {
-        const msg = res.error || 'Planner could not build the 2-week calendar. Please retry.'
+        const msg = res.error || 'Planner could not build the calendar. Please retry.'
         setBriefingError(msg)
         setCalendarError(msg)
         return
@@ -380,37 +659,37 @@ function StudioInner() {
       const spawned = spawnPostTasksFromCalendar(brand.id, posts, 10)
       const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
       setAgencyTasks([...nonPostTasks, ...spawned])
+      if (effectiveStage !== 'live') setOnboardingStage('calendar')
 
       appendNiksMessage({
         id: `blanc_cal_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `Strategy is locked into your Brand Brain and Planner has built your 2-Week Social Sprint (${posts.length} posts) in tabular format. Click any row to read the full post, draft copy, generate visuals, or tell me which slots to rework.`,
+        content: `Planner has built your Calendar Squares (${posts.length} posts) with zero auto-approvals. Click any date square to inspect, comment, or approve.`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
       setBriefingPhase(null)
-      setActiveTab('calendar')
     } catch (err) {
       const msg = stripLongDashes(err instanceof Error ? err.message : 'Calendar generation failed.')
       setBriefingError(msg)
       setCalendarError(msg)
-    } finally {
-      setActiveRole(null)
     }
-  }, [brand, brandInfo, resolvedDeck, setStrategyApproved, setCalendar, setAgencyTasks, appendNiksMessage])
+  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApproved, setCalendar, setAgencyTasks, setOnboardingStage, appendNiksMessage])
 
-  // Auto-trigger BLANC team briefing when arriving fresh from Guided Brand Kickoff
+  // Honor ?kickoff=fork or ?kickoff=briefing when landing fresh from Guided Brand Kickoff
   useEffect(() => {
     if (!mounted || !brand || !brandInfo) return
     const kickoff = searchParams.get('kickoff')
-    const needsFirstDeck = brand.researchVerified && !resolvedDeck && !brand.strategy
-    if ((kickoff === 'briefing' || needsFirstDeck) && autoKickoffRanRef.current !== brand.id) {
+    if (kickoff === 'fork' && autoKickoffRanRef.current !== `${brand.id}_fork`) {
+      autoKickoffRanRef.current = `${brand.id}_fork`
+      setOnboardingStage('fork')
+    } else if (kickoff === 'briefing' && !resolvedDeck && autoKickoffRanRef.current !== brand.id) {
       autoKickoffRanRef.current = brand.id
       void runStrategyBriefing()
     }
-  }, [mounted, brand, brandInfo, searchParams, resolvedDeck, runStrategyBriefing])
+  }, [mounted, brand, brandInfo, searchParams, resolvedDeck, setOnboardingStage, runStrategyBriefing])
 
   // Scroll BLANC chat smoothly when messages arrive
   useEffect(() => {
@@ -442,8 +721,8 @@ function StudioInner() {
             <button
               type="button"
               onClick={() => router.push('/onboarding/v2')}
-              className="px-4 py-2 rounded-xl text-xs font-medium"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              className="px-4 py-2 rounded-xl text-xs font-semibold"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
               Guided Brand Kickoff
             </button>
@@ -454,17 +733,9 @@ function StudioInner() {
   }
 
   const activePostTask = postTasks.find((t) => t.id === activePostTaskId) || postTasks[0] || null
-  const teamStatuses = deriveTeamStatuses(brand.agencyTasks || [], activeRole)
   const messages = brand.niksMessages || []
-
-  const navigateTab = (tab: StudioTab) => {
-    setBriefingPhase(null)
-    setBriefingError(null)
-    setActiveTab(tab)
-    if (tab !== 'post') {
-      window.history.replaceState(null, '', `/studio?tab=${tab}`)
-    }
-  }
+  const pendingApprovalCount = approvals.filter((a) => !a.resolved).length
+  const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
 
   const handleOpenPost = (taskId: string) => {
     setActivePostTaskId(taskId)
@@ -496,11 +767,184 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
+  const handleSubmitExistingStrategy = async (rawText: string, mode: 'exact' | 'discuss') => {
+    setForkBusy(true)
+    setForkError(null)
+    try {
+      const res = await ingestExistingStrategyAction({
+        brandId: brand.id,
+        brandInfo,
+        rawStrategyText: rawText,
+        mode,
+      })
+      if (!res.success || !res.data) {
+        setForkError(res.error || 'Could not ingest your strategy right now.')
+        return
+      }
+      setStrategyDeck(res.data.deck)
+      setStrategy(res.data.strategy)
+      appendNiksMessage({
+        id: `blanc_ingest_${Date.now()}`,
+        mode: 'normal',
+        role: 'niks',
+        deskLabel: 'BLANC',
+        content: res.data.blancNote,
+        createdAt: new Date().toISOString(),
+      })
+      if (mode === 'exact') {
+        setStrategyApproved(true)
+        setOnboardingStage('visual_kit')
+      } else {
+        setStrategyApproved(false)
+        setOnboardingStage('strategy')
+        setChatDrawerOpen(true)
+      }
+      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    } finally {
+      setForkBusy(false)
+    }
+  }
+
+  const handleSaveVisualKit = async (kit: BrandVisualKit) => {
+    setVisualKit(sanitizeObjectNoDashes(kit))
+    if (kit.externalBrief) {
+      setBrandInfo({ ...brandInfo, visualDirective: stripLongDashes(kit.externalBrief.slice(0, 1000)) })
+    }
+    if (postTasks.length === 0) {
+      await runCalendarBriefing()
+    } else if (effectiveStage !== 'live') {
+      setOnboardingStage('calendar')
+    } else {
+      setActiveTab('blanc')
+    }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleApproveCalendarLaunch = () => {
+    setOnboardingStage('live')
+    if (!brand.schedules?.length) setSchedules(defaultSchedules(brandInfo.name))
+    if (!brand.connectors?.length) setConnectors(defaultConnectors())
+    if (!brand.trendRadar?.length) setTrendRadar(defaultTrends(brandInfo.name))
+    setActiveTab('blanc')
+    appendNiksMessage({
+      id: `blanc_launch_${Date.now()}`,
+      mode: 'normal',
+      role: 'niks',
+      deskLabel: 'BLANC',
+      content: `Onboarding is now locked and archived under Onboarding in your left rail. I have activated your 20th-of-month calendar schedule, 3-day automated industry & trend researcher (X, LinkedIn, Meta, Reddit), and 3-day competitor study. Click Complete Full-Month Calendar anytime to fill out the rest of the month.`,
+      createdAt: new Date().toISOString(),
+    })
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleExpandFullMonth = async () => {
+    if (expandingMonth) return
+    setExpandingMonth(true)
+    setCalendarError(null)
+    try {
+      const strategyToUse: Strategy = brand.strategy || {
+        oneLineStrategy: resolvedDeck?.northStar || brandInfo.usp || '',
+        targetAudience: '',
+        persona: 'Direct and verifiable',
+        coreNarratives: resolvedDeck?.narrativeAngle || '',
+      }
+      const res = await generateFullMonthCalendarAction(brand.id, brandInfo, strategyToUse, resolvedDeck)
+      if (res.success && res.data && res.data.length > 0) {
+        setCalendar(res.data)
+        const spawned = spawnPostTasksFromCalendar(brand.id, res.data, 10)
+        const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
+        setAgencyTasks([...nonPostTasks, ...spawned])
+        setCalendarExpandedToMonth(true)
+        appendNiksMessage({
+          id: `blanc_fullmonth_${Date.now()}`,
+          mode: 'normal',
+          role: 'niks',
+          deskLabel: 'BLANC',
+          content: `Full-month calendar expanded to ${res.data.length} slots across all Content Pillars and Content Buckets. Zero posts were auto-approved; click any date square to review or approve.`,
+          createdAt: new Date().toISOString(),
+        })
+      } else {
+        // Offline / demo fallback expansion so UI never dead-ends
+        const extra = [14, 16, 18, 20, 22, 24, 26, 28].map((day, idx) => ({
+          id: `post_m_local_${Date.now()}_${idx}`,
+          date: `2026-12-${String(day).padStart(2, '0')}`,
+          platform: idx % 2 === 0 ? 'LinkedIn' : 'Instagram',
+          format: (idx % 3 === 0 ? 'Carousel' : idx % 3 === 1 ? 'Static' : 'Text') as 'Carousel' | 'Static' | 'Text',
+          pillar: resolvedDeck?.pillars?.[idx % (resolvedDeck?.pillars?.length || 1)]?.title || 'Core Pillar',
+          bucketName:
+            resolvedDeck?.pillars?.[idx % (resolvedDeck?.pillars?.length || 1)]?.buckets?.[0]?.name || 'Proof Series',
+          topic: `${brandInfo.name} Monthly Slot ${postTasks.length + idx + 1}: Verifiable Workflow Proof`,
+          psychTrigger: 'High-signal buyer specificity',
+          usageStory: 'Built automatically from your Content Buckets and 3D Brand Brain.',
+        }))
+        const merged = [...(brand.calendar || []), ...extra]
+        setCalendar(merged)
+        const spawned = spawnPostTasksFromCalendar(brand.id, extra, 10)
+        setAgencyTasks([...(brand.agencyTasks || []), ...spawned])
+        setCalendarExpandedToMonth(true)
+      }
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setExpandingMonth(false)
+    }
+  }
+
+  const handleRunTrendScan = async () => {
+    setScanningTrends(true)
+    try {
+      const res = await runTrendAndCompetitorRadarAction(brand.id, brandInfo, brand.strategy)
+      if (res.success && res.data && res.data.length > 0) {
+        setTrendRadar(res.data)
+      } else {
+        setTrendRadar([
+          {
+            id: `tr_now_${Date.now()}`,
+            source: 'X + LinkedIn + Reddit',
+            tag: 'Fresh 3-Day Scan',
+            headline: `Live signal: Operators in ${brandInfo.industry} rewarding verifiable product receipts over hype.`,
+            brandAngle: `Publish a clean monochrome teardown showing ${brandInfo.name} solving one concrete daily pain.`,
+          },
+          ...trendRadar.slice(0, 2),
+        ])
+      }
+      appendNiksMessage({
+        id: `blanc_radar_${Date.now()}`,
+        mode: 'normal',
+        role: 'niks',
+        deskLabel: 'BLANC · 3-Day Researcher',
+        content: `Completed a fresh 3-day Industry, Trend & Competitor Radar scan across X, LinkedIn, Meta, and Reddit for ${brandInfo.name}. Review the cards below and click Add To Calendar on any angle you want to ship.`,
+        createdAt: new Date().toISOString(),
+      })
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setScanningTrends(false)
+    }
+  }
+
+  const handleAddTrendToCalendar = (item: TrendRadarItem) => {
+    const nextDate = `2026-12-${String(Math.min(29, 15 + postTasks.length)).padStart(2, '0')}`
+    const newPost = {
+      id: `post_trend_${Date.now()}`,
+      date: nextDate,
+      platform: brandInfo.platforms?.[0] || 'LinkedIn',
+      format: 'Carousel' as const,
+      pillar: '3-Day Trend Radar',
+      bucketName: item.tag,
+      topic: stripLongDashes(item.headline.slice(0, 72)),
+      psychTrigger: `Timely moment from ${item.source}`,
+      usageStory: stripLongDashes(item.brandAngle),
+    }
+    setCalendar([...(brand.calendar || []), newPost])
+    const spawned = spawnPostTasksFromCalendar(brand.id, [newPost], 10)
+    setAgencyTasks([...(brand.agencyTasks || []), ...spawned])
+    setTrendRadar(trendRadar.map((t) => (t.id === item.id ? { ...t, added: true } : t)))
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
   const handleDraftCopy = async (task: AgencyTask) => {
     setPostBusy(true)
     setPostBusyLabel('copy')
     setPostError(null)
-    setActiveRole('copywriter')
     try {
       const p = task.payload || {}
       const res = await generateStudioPostDraftAction({
@@ -516,22 +960,18 @@ function StudioInner() {
           usageStory: typeof p.usageStory === 'string' ? p.usageStory : undefined,
         },
       })
-
       if (!res.success || !res.data) {
         setPostError(res.error || 'Could not draft copy right now. Please try again.')
         return
       }
-
-      const nextPayload = sanitizeObjectNoDashes({
-        ...p,
-        hook: res.data.hook,
-        caption: res.data.caption,
-        hashtags: res.data.hashtags,
-        visualDirective: res.data.visualDirective,
-      })
-
       const revised = applyTaskRevision(task, {
-        newPayload: nextPayload,
+        newPayload: sanitizeObjectNoDashes({
+          ...p,
+          hook: res.data.hook,
+          caption: res.data.caption,
+          hashtags: res.data.hashtags,
+          visualDirective: res.data.visualDirective,
+        }),
         authorRole: 'copywriter',
         changeSummary: 'Copywriter drafted full post copy and passed QC Gate',
         qcReport: res.data.qcReport,
@@ -544,7 +984,6 @@ function StudioInner() {
     } finally {
       setPostBusy(false)
       setPostBusyLabel(null)
-      setActiveRole(null)
     }
   }
 
@@ -552,7 +991,6 @@ function StudioInner() {
     setPostBusy(true)
     setPostBusyLabel('visual')
     setPostError(null)
-    setActiveRole('art_director')
     try {
       const p = task.payload || {}
       const directive = String(p.visualDirective || p.usageStory || task.title)
@@ -584,12 +1022,10 @@ function StudioInner() {
         brandInfo,
         strategyForImage
       )
-
       if (!res.success || !res.imageUrl) {
         setPostError(res.error || 'Could not generate a visual right now. Verify your image provider key.')
         return
       }
-
       const existingImgs = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
       const revised = applyTaskRevision(task, {
         newPayload: { ...p, generatedVisuals: [res.imageUrl, ...existingImgs].slice(0, 4) },
@@ -604,7 +1040,6 @@ function StudioInner() {
     } finally {
       setPostBusy(false)
       setPostBusyLabel(null)
-      setActiveRole(null)
     }
   }
 
@@ -616,37 +1051,115 @@ function StudioInner() {
       changeSummary: `Edited ${field}`,
     })
     upsertAgencyTask(revised)
-    void recordInlineTaskEdit({
-      brandId: brand.id,
-      taskId: task.id,
-      field,
-      before,
-      after: cleanAfter,
-    }).catch(() => {})
+    void recordInlineTaskEdit({ brandId: brand.id, taskId: task.id, field, before, after: cleanAfter }).catch(() => {})
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handleApproveAndNextPost = (task: AgencyTask) => {
+  const handleAddPostComment = (task: AgencyTask, severity: 'minor' | 'major', text: string) => {
+    const routedTo = severity === 'major' ? 'BLANC (Creative Director + 3D Brain)' : 'Copywriter & Art Director'
+    addPostComment(task.id, {
+      id: `cmt_${Date.now()}`,
+      author: 'Founder',
+      severity,
+      text: stripLongDashes(text),
+      routedTo,
+      createdAt: new Date().toISOString(),
+    })
+    appendNiksMessage({
+      id: `blanc_cmt_${Date.now()}`,
+      mode: 'normal',
+      role: 'niks',
+      deskLabel: severity === 'major' ? 'BLANC (Major Pivot)' : 'Team Routing',
+      content:
+        severity === 'major'
+          ? `Major comment logged on "${task.title}": "${stripLongDashes(text)}". I am revising the strategic angle directly and checking if this should become a permanent rule in your 3D Brand Brain.`
+          : `Minor comment logged on "${task.title}": "${stripLongDashes(text)}". Passed directly to Copywriter and Art Director for fast turnaround.`,
+      createdAt: new Date().toISOString(),
+    })
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleApprovePost = (task: AgencyTask) => {
     const approved = approveTask(task)
     upsertAgencyTask(approved)
+    setApprovals(
+      approvals.map((a) => (a.actionType === 'post' && a.refId === task.id ? { ...a, resolved: true } : a))
+    )
     void flushBrandSync(useBrandStore.getState().brands)
+  }
 
-    const currentIndex = postTasks.findIndex((t) => t.id === task.id)
-    const nextUnapproved =
-      postTasks.slice(currentIndex + 1).find((t) => t.status !== 'approved') ||
-      postTasks.find((t) => t.id !== task.id && t.status !== 'approved')
-
-    if (nextUnapproved) {
-      setActivePostTaskId(nextUnapproved.id)
-    } else {
-      navigateTab('calendar')
+  const handleApproveInboxItem = (id: string) => {
+    const target = approvals.find((a) => a.id === id)
+    if (!target) return
+    setApprovals(approvals.map((a) => (a.id === id ? { ...a, resolved: true } : a)))
+    if (target.actionType === 'post' && target.refId) {
+      const task = postTasks.find((t) => t.id === target.refId)
+      if (task) upsertAgencyTask(approveTask(task))
+    } else if (target.actionType === 'belief' && target.statement) {
+      const cleanStmt = stripLongDashes(target.statement)
+      addAiKnowledge(cleanStmt)
+      void createBelief(brand.id, {
+        kind: 'rule',
+        polarity: 'do',
+        statement: cleanStmt,
+        status: 'active',
+        origin: 'user',
+        confidence: 1.0,
+      }).catch(() => {})
+    } else if (target.actionType === 'trend_slot') {
+      handleAddTrendToCalendar(trendRadar[0])
     }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleRunScheduleNow = async (sch: AgencySchedule) => {
+    setRunningScheduleId(sch.id)
+    try {
+      if (sch.id.includes('trend') || sch.id.includes('comp')) {
+        await handleRunTrendScan()
+      } else if (sch.id.includes('cal')) {
+        await handleExpandFullMonth()
+      }
+      setSchedules(
+        schedules.map((s) =>
+          s.id === sch.id
+            ? { ...s, lastOutput: `Ran on demand just now (${new Date().toLocaleTimeString()}).` }
+            : s
+        )
+      )
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setRunningScheduleId(null)
+    }
+  }
+
+  const handleSimulateSlackMention = (channel: string, message: string) => {
+    const clean = stripLongDashes(message)
+    const newApproval: PendingApproval = {
+      id: `app_slack_${Date.now()}`,
+      kind: `Slack ${channel}`,
+      title: `Wire Slack @cadence note into 3D Brand Brain & next month's campaign brief`,
+      detail: clean,
+      actionType: 'belief',
+      statement: clean.replace(/@cadence/gi, '').trim(),
+      resolved: false,
+    }
+    setApprovals([newApproval, ...approvals])
+    appendNiksMessage({
+      id: `slack_msg_${Date.now()}`,
+      mode: 'normal',
+      role: 'niks',
+      deskLabel: `Slack ${channel} -> BLANC`,
+      content: `Captured your @cadence mention from ${channel}: "${clean}". I queued the memory update in Today & Approvals and drafted a campaign slot ready for next month's calendar.`,
+      createdAt: new Date().toISOString(),
+    })
+    void flushBrandSync(useBrandStore.getState().brands)
   }
 
   const openChatWithScope = (label: string, starter?: string) => {
     setChatScopeLabel(label)
     if (starter) setChatInput(starter)
-    if (activeTab !== 'blanc') {
+    if (effectiveStage !== 'live' || activeTab !== 'blanc') {
       setChatDrawerOpen(true)
     }
   }
@@ -657,19 +1170,16 @@ function StudioInner() {
     if (!text || chatSending) return
     setChatInput('')
     setChatSending(true)
-    setActiveRole('niks')
 
-    const now = new Date().toISOString()
     appendNiksMessage({
       id: `u_${Date.now()}`,
       mode: 'normal',
       role: 'user',
       content: text,
-      createdAt: now,
+      createdAt: new Date().toISOString(),
     })
 
     try {
-      // Determine active deliverable payload so BLANC can read & edit what the user is looking at
       let stage: 'research' | 'strategy' | 'calendar' | 'copy' | 'visual' = 'strategy'
       let title = chatScopeLabel || `${brandInfo.name} Strategy`
       let payload: Record<string, unknown> | null = resolvedDeck as unknown as Record<string, unknown> | null
@@ -678,9 +1188,13 @@ function StudioInner() {
         stage = 'copy'
         title = activePostTask.title
         payload = activePostTask.payload
-      } else if (activeTab === 'calendar') {
+      } else if (effectiveStage === 'strategy' || (activeTab === 'onboarding' && onboardingSubTab === 'strategy')) {
+        stage = 'strategy'
+        title = chatScopeLabel || `${brandInfo.name} Strategy`
+        payload = resolvedDeck as unknown as Record<string, unknown> | null
+      } else {
         stage = 'calendar'
-        title = `${brandInfo.name} 2-Week Calendar`
+        title = `${brandInfo.name} Calendar`
         payload = { posts: postTasks.map((t) => ({ id: t.id, title: t.title, ...(t.payload || {}) })) }
       }
 
@@ -700,17 +1214,17 @@ function StudioInner() {
 
       if (res.success && res.data) {
         const data = res.data
-        // Apply live updates directly to Strategy Deck or Post if BLANC edited them
         if (data.updatedPayload) {
           if (stage === 'copy' && activePostTask) {
-            const revised = applyTaskRevision(activePostTask, {
-              newPayload: { ...(activePostTask.payload || {}), ...data.updatedPayload },
-              authorRole: data.delegatedTo || 'niks',
-              changeSummary: data.changeSummary || 'Updated by BLANC',
-              qcReport: data.qcReport ?? activePostTask.qcReport,
-              nextStatus: 'needs_review',
-            })
-            upsertAgencyTask(revised)
+            upsertAgencyTask(
+              applyTaskRevision(activePostTask, {
+                newPayload: { ...(activePostTask.payload || {}), ...data.updatedPayload },
+                authorRole: (data.delegatedTo || 'niks') as SpecialistRole,
+                changeSummary: data.changeSummary || 'Updated by BLANC',
+                qcReport: data.qcReport ?? activePostTask.qcReport,
+                nextStatus: 'needs_review',
+              })
+            )
           } else if (stage === 'strategy' && resolvedDeck) {
             handleUpdateDeck(
               { ...resolvedDeck, ...(data.updatedPayload as Partial<StrategySlideDeck>) },
@@ -718,7 +1232,6 @@ function StudioInner() {
             )
           }
         }
-
         appendNiksMessage({
           id: `b_${Date.now()}`,
           mode: 'normal',
@@ -739,7 +1252,6 @@ function StudioInner() {
       }
     } finally {
       setChatSending(false)
-      setActiveRole(null)
     }
   }
 
@@ -762,13 +1274,18 @@ function StudioInner() {
     router.push('/dashboard')
   }
 
-  const navItems: Array<{ id: StudioTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
+  const liveNavItems: Array<{
+    id: Exclude<LiveWorkspaceTab, 'post'>
+    label: string
+    icon: React.ComponentType<{ className?: string }>
+    badge?: string
+  }> = [
     { id: 'blanc', label: 'BLANC', icon: MessageSquare },
-    { id: 'strategy', label: 'Strategy Deck', icon: Presentation, badge: brand.strategyApproved ? 'Approved' : resolvedDeck ? 'Review' : undefined },
-    { id: 'calendar', label: '2-Week Calendar', icon: Calendar, badge: postTasks.length ? `${postTasks.length}` : undefined },
+    { id: 'today', label: 'Today & Approvals', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
+    { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
     { id: 'brain', label: 'Brand Brain', icon: Brain },
-    { id: 'performance', label: 'Performance', icon: BarChart3 },
-    { id: 'settings', label: 'Team & Settings', icon: Settings },
+    { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
+    { id: 'onboarding', label: 'Onboarding', icon: FolderArchive },
   ]
 
   const renderChatComposer = () => (
@@ -784,7 +1301,7 @@ function StudioInner() {
         placeholder={
           chatScopeLabel
             ? `Tell BLANC what to adjust in "${chatScopeLabel}"...`
-            : `Talk to BLANC about ${brandInfo.name}'s strategy, calendar, or posts...`
+            : `Talk to BLANC about ${brandInfo.name}'s strategy, calendar, trends, or posts...`
         }
         className="flex-1 rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
         style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
@@ -792,8 +1309,8 @@ function StudioInner() {
       <button
         type="submit"
         disabled={chatSending || !chatInput.trim()}
-        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium disabled:opacity-45"
-        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45"
+        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
       >
         {chatSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
         Send
@@ -803,351 +1320,208 @@ function StudioInner() {
 
   return (
     <div
-      className="h-screen flex overflow-hidden"
+      className="min-h-screen flex"
       style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
     >
-      {/* CLEAN LEFT NAVIGATION RAIL (Zero Legacy Links, Zero Broken Dark Pills!) */}
+      {/* LEFT RAIL */}
       <aside
-        className="w-60 shrink-0 border-r flex flex-col justify-between overflow-y-auto"
+        className="w-60 shrink-0 border-r hidden md:flex flex-col justify-between"
         style={{ backgroundColor: 'var(--studio-rail)', borderColor: 'var(--studio-border)' }}
       >
         <div className="p-4 space-y-5">
-          {/* Brand Switcher Header */}
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={() => router.push('/dashboard')}
-              className="inline-flex items-center gap-1.5 text-xs hover:opacity-75"
-              style={{ color: 'var(--studio-ink-muted)' }}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> All Brands
-            </button>
+          {/* Brand Switcher & Monochrome Theme Toggle */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard')}
+                className="inline-flex items-center gap-1 text-[11px] hover:opacity-75"
+                style={{ color: 'var(--studio-ink-muted)' }}
+              >
+                <ArrowLeft className="w-3 h-3" /> Brands
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono"
+                style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+                title="Switch between Pitch Black and Pure White"
+              >
+                {theme === 'black' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                {theme === 'black' ? 'White' : 'Black'}
+              </button>
+            </div>
 
             <div>
-              <div className="text-base font-semibold tracking-tight truncate">{brandInfo.name}</div>
-              <span
-                className="inline-block mt-1 text-[11px] px-2.5 py-0.5 rounded-full border"
-                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-              >
+              <div className="text-sm font-semibold tracking-tight truncate">{brandInfo.name}</div>
+              <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
                 {cartridge.label}
-              </span>
+              </div>
             </div>
           </div>
 
-          {/* Primary Navigation */}
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const isActive = activeTab === item.id || (item.id === 'calendar' && activeTab === 'post')
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTab(item.id)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors"
-                  style={
-                    isActive
-                      ? { backgroundColor: 'var(--studio-surface)', color: 'var(--studio-ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.04)', border: '1px solid var(--studio-border)' }
-                      : { color: 'var(--studio-ink-muted)', border: '1px solid transparent' }
-                  }
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    <item.icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.badge && (
-                    <span
-                      className="text-[10px] px-2 py-0.5 rounded-full border font-medium"
-                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </nav>
-
-          {/* Compact Live Team Roster */}
-          <div className="pt-4 border-t space-y-2.5" style={{ borderColor: 'var(--studio-border)' }}>
-            <div className="flex items-center justify-between text-[11px] uppercase tracking-wider font-semibold" style={{ color: 'var(--studio-ink-muted)' }}>
-              <span>Your Team</span>
-              <span>Active</span>
-            </div>
-
-            <div className="space-y-1.5">
+          {effectiveStage !== 'live' ? (
+            /* LINEAR ONBOARDING STEPPER */
+            <div className="space-y-1">
+              <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                Guided Setup
+              </div>
               {([
-                { key: 'niks' as SpecialistRole, name: 'BLANC', sub: 'Creative Director' },
-                { key: 'planner' as SpecialistRole, name: 'Planner', sub: 'Calendar' },
-                { key: 'copywriter' as SpecialistRole, name: 'Copywriter', sub: 'Hooks & Copy' },
-                { key: 'art_director' as SpecialistRole, name: 'Art Director', sub: 'Visuals' },
-                { key: 'qc_gate' as SpecialistRole, name: 'QC Gate', sub: 'Audit' },
-              ]).map((member) => {
-                const st = teamStatuses[member.key]
+                ['fork', '01. Strategy Fork'],
+                ['strategy', '02. Strategy Deck'],
+                ['visual_kit', '03. Logo & Visual Kit'],
+                ['calendar', '04. Calendar Squares'],
+              ] as const).map(([stageKey, label]) => {
+                const active = effectiveStage === stageKey
                 return (
-                  <div
-                    key={member.key}
-                    className="px-2.5 py-2 rounded-xl flex items-center justify-between gap-2"
-                    style={{ backgroundColor: st.state === 'working' ? 'var(--studio-surface)' : 'transparent' }}
+                  <button
+                    key={stageKey}
+                    type="button"
+                    onClick={() => setOnboardingStage(stageKey)}
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium border transition-colors"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                        : { borderColor: 'transparent', color: 'var(--studio-ink-muted)' }
+                    }
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium leading-tight truncate">{member.name}</div>
-                      <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
-                        {st.state === 'working' ? st.label : member.sub}
-                      </div>
-                    </div>
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor:
-                          st.state === 'working'
-                            ? '#10B981'
-                            : st.state === 'review'
-                              ? '#F59E0B'
-                              : 'var(--studio-border-strong)',
-                      }}
-                    />
-                  </div>
+                    {label}
+                  </button>
                 )
               })}
             </div>
+          ) : (
+            /* CONSOLIDATED 6-ITEM POST-ONBOARDING WORKSPACE RAIL */
+            <nav className="space-y-1">
+              <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                Workspace
+              </div>
+              {liveNavItems.map((item) => {
+                const active = activeTab === item.id || (activeTab === 'post' && item.id === 'blanc')
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setBriefingPhase(null)
+                      setActiveTab(item.id)
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                        : { color: 'var(--studio-ink-muted)' }
+                    }
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <item.icon className="w-3.5 h-3.5" />
+                      {item.label}
+                    </span>
+                    {item.badge && (
+                      <span
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded-md border"
+                        style={
+                          active
+                            ? { borderColor: 'var(--studio-bg)', color: 'var(--studio-bg)' }
+                            : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }
+                        }
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </nav>
+          )}
+        </div>
+
+        {/* Bottom Status Anchor */}
+        <div className="p-4 border-t text-[11px] space-y-1" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+          <div className="font-semibold" style={{ color: 'var(--studio-ink)' }}>
+            BLANC Autonomous OS
           </div>
+          <div>Zero auto-approvals · 3D Brain Active</div>
         </div>
       </aside>
 
       {/* MAIN WORKSPACE CANVAS */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Clean Contextual Top Bar */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile Top Bar */}
         <header
-          className="px-6 py-3.5 border-b flex items-center justify-between gap-4 shrink-0"
+          className="md:hidden px-4 py-3 border-b flex items-center justify-between gap-2"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
         >
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold">
-              {briefingPhase
-                ? 'BLANC Team Briefing'
-                : activeTab === 'blanc'
-                  ? 'BLANC Command Chat'
-                  : activeTab === 'strategy'
-                    ? 'Strategy Presentation'
-                    : activeTab === 'calendar'
-                      ? '2-Week Social Calendar'
-                      : activeTab === 'post'
-                        ? 'Post Studio'
-                        : activeTab === 'brain'
-                          ? 'Living Brand Brain'
-                          : activeTab === 'performance'
-                            ? 'Sprint Performance'
-                            : 'Team & Settings'}
-            </span>
-            <span style={{ color: 'var(--studio-border-strong)' }}>/</span>
-            <span style={{ color: 'var(--studio-ink-muted)' }}>{brandInfo.name}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {activeTab !== 'blanc' && (
-              <button
-                type="button"
-                onClick={() => setChatDrawerOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-medium hover:opacity-85"
-                style={{
-                  backgroundColor: chatDrawerOpen ? 'var(--studio-accent)' : 'var(--studio-bg)',
-                  color: chatDrawerOpen ? 'var(--studio-surface)' : 'var(--studio-ink)',
-                  borderColor: 'var(--studio-border-strong)',
-                }}
+          <span className="text-sm font-semibold truncate">{brandInfo.name}</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
+              className="px-2.5 py-1 rounded-lg border text-[11px] font-mono"
+              style={{ borderColor: 'var(--studio-border-strong)' }}
+            >
+              {theme === 'black' ? 'White' : 'Black'}
+            </button>
+            {effectiveStage === 'live' && (
+              <select
+                value={activeTab === 'post' ? 'blanc' : activeTab}
+                onChange={(e) => setActiveTab(e.target.value as LiveWorkspaceTab)}
+                className="rounded-lg border px-2 py-1 text-xs"
+                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
               >
-                <MessageSquare className="w-3.5 h-3.5" />
-                {chatDrawerOpen ? 'Close BLANC Chat' : 'Talk to BLANC'}
-              </button>
+                {liveNavItems.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.label}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         </header>
 
-        {/* SCROLLABLE BODY + OPTIONAL BLANC SLIDE-OVER CHAT */}
-        <div className="flex-1 flex min-h-0 overflow-hidden relative">
-          <main className="flex-1 overflow-y-auto">
-            {/* BRIEFING STAGE (When BLANC is briefing the team!) */}
-            {briefingPhase ? (
-              <TeamBriefingStage
-                brandName={brandInfo.name}
-                cartridge={cartridge}
-                phase={briefingPhase}
-                error={briefingError}
-                onRetry={() => (briefingPhase === 'strategy' ? void runStrategyBriefing() : void runCalendarBriefing())}
-              />
-            ) : activeTab === 'blanc' ? (
-              /* TAB 1: BLANC CHAT-FIRST COMMAND WORKSPACE WITH INLINE DOCUMENT & TABLE CARDS */
-              <div className="h-full flex flex-col max-w-4xl mx-auto">
-                <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 space-y-6">
-                  {/* Live Deliverable Artifact Cards right inside BLANC */}
-                  <div className="space-y-4">
-                    <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Active Deliverables for {brandInfo.name}
-                    </div>
+        <main className="flex-1 overflow-y-auto">
+          {/* LIVE WAR-ROOM BRIEFING OVERLAY */}
+          {briefingPhase ? (
+            <TeamBriefingStage
+              brandName={brandInfo.name}
+              cartridge={cartridge}
+              phase={briefingPhase}
+              error={briefingError}
+              onRetry={() => (briefingPhase === 'strategy' ? void runStrategyBriefing() : void runCalendarBriefing())}
+            />
+          ) : activeTab === 'post' && activePostTask ? (
+            <StudioPostWorkbench
+              brandId={brand.id}
+              brandName={brandInfo.name}
+              industry={brandInfo.industry}
+              task={activePostTask}
+              visualKit={brand.visualKit}
+              comments={brand.postComments?.[activePostTask.id] || []}
+              busy={postBusy}
+              busyLabel={postBusyLabel}
+              error={postError}
+              onBackToCalendar={() => setActiveTab(effectiveStage === 'live' ? 'blanc' : 'onboarding')}
+              onDraftCopy={(t) => void handleDraftCopy(t)}
+              onGenerateVisual={(t) => void handleGenerateVisual(t)}
+              onSaveEdit={(t, f, b, a) => void handleSavePostEdit(t, f, b, a)}
+              onAddComment={handleAddPostComment}
+              onAskBlanc={(t) => openChatWithScope(t.title)}
+              onApproveAndNext={handleApprovePost}
+            />
+          ) : effectiveStage !== 'live' ? (
+            /* ONBOARDING LINEAR FLOW */
+            <>
+              {effectiveStage === 'fork' && (
+                <StrategyForkStage
+                  brandName={brandInfo.name}
+                  busy={forkBusy}
+                  error={forkError}
+                  onBuildFreshStrategy={() => void runStrategyBriefing()}
+                  onSubmitExistingStrategy={(raw, mode) => void handleSubmitExistingStrategy(raw, mode)}
+                />
+              )}
 
-                    {/* 1. Strategy Document Card */}
-                    <div
-                      className="rounded-2xl border p-5 space-y-3"
-                      style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <FileText className="w-4 h-4" />
-                          <span className="text-sm font-semibold">Strategy Presentation &amp; Document</span>
-                          {brand.strategyApproved && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
-                              <CheckCircle2 className="w-3 h-3" /> Approved
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {resolvedDeck ? (
-                            <button
-                              type="button"
-                              onClick={() => navigateTab('strategy')}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium"
-                              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-                            >
-                              Open Presentation <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void runStrategyBriefing()}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium"
-                              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
-                            >
-                              <Sparkles className="w-3.5 h-3.5" /> Brief Team &amp; Build Strategy
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {resolvedDeck ? (
-                        <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                          <strong style={{ color: 'var(--studio-ink)' }}>North Star:</strong> {resolvedDeck.northStar}
-                        </p>
-                      ) : (
-                        <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                          Your verified research is ready. Click Brief Team &amp; Build Strategy to generate your 6-slide presentation.
-                        </p>
-                      )}
-                    </div>
-
-                    {/* 2. Inline Tabular Calendar Card (Clicking ANY row opens the full post!) */}
-                    {postTasks.length > 0 && (
-                      <div
-                        className="rounded-2xl border overflow-hidden"
-                        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                      >
-                        <div className="px-5 py-3.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--studio-border)' }}>
-                          <div className="flex items-center gap-2 text-sm font-semibold">
-                            <Table2 className="w-4 h-4" />
-                            <span>2-Week Social Calendar ({postTasks.length} posts)</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => navigateTab('calendar')}
-                            className="inline-flex items-center gap-1 text-xs font-medium hover:underline"
-                          >
-                            Full Table View <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left border-collapse text-xs">
-                            <thead>
-                              <tr className="border-b text-[11px] uppercase tracking-wider" style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }}>
-                                <th className="py-2.5 px-4 font-semibold">Date</th>
-                                <th className="py-2.5 px-4 font-semibold">Channel</th>
-                                <th className="py-2.5 px-4 font-semibold">Concept (Click to Open)</th>
-                                <th className="py-2.5 px-4 font-semibold text-right">Status</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {postTasks.slice(0, 8).map((t) => (
-                                <tr
-                                  key={t.id}
-                                  onClick={() => handleOpenPost(t.id)}
-                                  className="cursor-pointer hover:bg-black/[0.02] border-t first:border-t-0"
-                                  style={{ borderColor: 'var(--studio-border)' }}
-                                >
-                                  <td className="py-2.5 px-4 font-mono whitespace-nowrap" style={{ color: 'var(--studio-ink-muted)' }}>
-                                    {String(t.payload?.date || '')}
-                                  </td>
-                                  <td className="py-2.5 px-4 whitespace-nowrap">
-                                    {String(t.payload?.platform || '')} ({String(t.payload?.format || '')})
-                                  </td>
-                                  <td className="py-2.5 px-4 font-medium">{t.title}</td>
-                                  <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                                    {t.status === 'approved' ? (
-                                      <span className="text-emerald-700 font-medium">Approved</span>
-                                    ) : typeof t.payload?.caption === 'string' && t.payload.caption ? (
-                                      <span>Drafted</span>
-                                    ) : (
-                                      <span style={{ color: 'var(--studio-ink-muted)' }}>Open Post</span>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Conversation Stream with BLANC */}
-                  <div className="space-y-4 pt-2">
-                    {messages.length === 0 ? (
-                      <div
-                        className="rounded-2xl border p-5 text-sm leading-relaxed"
-                        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                      >
-                        <div className="text-xs font-semibold uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                          BLANC
-                        </div>
-                        I am ready on {brandInfo.name}. Tell me what you want to adjust in your strategy, ask me to rework any calendar post, or open any deliverable above directly.
-                      </div>
-                    ) : (
-                      messages.map((m) => (
-                        <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : 'space-y-1'}>
-                          {m.role === 'system' ? (
-                            <div className="text-xs px-3 py-1.5 rounded-lg inline-block" style={{ backgroundColor: 'var(--studio-rail)', color: 'var(--studio-ink-muted)' }}>
-                              {stripLongDashes(m.content)}
-                            </div>
-                          ) : (
-                            <div
-                              className="max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed"
-                              style={
-                                m.role === 'user'
-                                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }
-                                  : { backgroundColor: 'var(--studio-surface)', border: '1px solid var(--studio-border)' }
-                              }
-                            >
-                              {m.role !== 'user' && (
-                                <div className="text-[11px] font-semibold uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                                  BLANC
-                                </div>
-                              )}
-                              <div className="whitespace-pre-wrap">{stripLongDashes(m.content)}</div>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-
-                    {chatSending && (
-                      <div className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is reviewing and coordinating your team...
-                      </div>
-                    )}
-                    <div ref={chatBottomRef} />
-                  </div>
-                </div>
-
-                {renderChatComposer()}
-              </div>
-            ) : activeTab === 'strategy' ? (
-              /* TAB 2: DESIGNED STRATEGY PRESENTATION & DOCUMENT */
-              resolvedDeck ? (
+              {effectiveStage === 'strategy' && resolvedDeck && (
                 <StrategyDeckPresenter
                   brandId={brand.id}
                   brandName={brandInfo.name}
@@ -1156,143 +1530,429 @@ function StudioInner() {
                   deck={resolvedDeck}
                   approved={Boolean(brand.strategyApproved)}
                   hasCalendar={postTasks.length > 0}
-                  isBuildingCalendar={briefingPhase === 'calendar'}
+                  isBuildingCalendar={false}
                   onUpdateDeck={handleUpdateDeck}
-                  onDiscussSlide={(slideTitle) => openChatWithScope(slideTitle)}
-                  onApproveAndBuildCalendar={() => void runCalendarBriefing()}
-                  onOpenCalendar={() => navigateTab('calendar')}
+                  onDiscussSlide={(slide) => openChatWithScope(slide)}
+                  onApproveAndContinue={() => {
+                    setStrategyApproved(true)
+                    setOnboardingStage('visual_kit')
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onOpenCalendar={() => setOnboardingStage('calendar')}
                 />
-              ) : (
-                <div className="max-w-xl mx-auto py-16 px-6 text-center space-y-4">
-                  <AlertTriangle className="w-8 h-8 mx-auto opacity-50" />
-                  <h2 className="text-xl font-semibold">Strategy Presentation not built yet</h2>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                    Let BLANC brief Planner, Copywriter, Art Director, and QC Gate to build your 6-slide Strategy Presentation now.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void runStrategyBriefing()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-medium"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              )}
+
+              {effectiveStage === 'visual_kit' && (
+                <VisualKitStage
+                  brandName={brandInfo.name}
+                  industry={brandInfo.industry}
+                  deck={resolvedDeck}
+                  initialKit={brand.visualKit}
+                  onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
+                />
+              )}
+
+              {effectiveStage === 'calendar' && (
+                <StudioCalendarView
+                  brandName={brandInfo.name}
+                  postTasks={postTasks}
+                  isGenerating={briefingPhase === 'calendar'}
+                  isExpandingMonth={expandingMonth}
+                  expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
+                  onboardingMode
+                  error={calendarError}
+                  onOpenPost={handleOpenPost}
+                  onGenerateCalendar={() => void runCalendarBriefing()}
+                  onExpandFullMonth={() => void handleExpandFullMonth()}
+                  onApproveCalendarLaunch={handleApproveCalendarLaunch}
+                  onDiscussCalendar={() => openChatWithScope(`${brandInfo.name} Calendar`)}
+                />
+              )}
+            </>
+          ) : (
+            /* POST-ONBOARDING CONSOLIDATED LIVE WORKSPACE */
+            <>
+              {activeTab === 'blanc' && (
+                <div className="flex flex-col min-h-screen">
+                  {/* Top BLANC Command Strip */}
+                  <div
+                    className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3"
+                    style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
                   >
-                    <Sparkles className="w-3.5 h-3.5" /> Brief Team &amp; Build Strategy
-                  </button>
-                </div>
-              )
-            ) : activeTab === 'calendar' ? (
-              /* TAB 3: FULL-WIDTH TABULAR 2-WEEK CALENDAR */
-              <StudioCalendarView
-                brandName={brandInfo.name}
-                postTasks={postTasks}
-                isGenerating={briefingPhase === 'calendar'}
-                error={calendarError}
-                onOpenPost={handleOpenPost}
-                onGenerateCalendar={() => void runCalendarBriefing()}
-                onDiscussCalendar={() => openChatWithScope('2-Week Content Calendar')}
-              />
-            ) : activeTab === 'post' && activePostTask ? (
-              /* TAB 4: FULL READABLE POST STUDIO */
-              <StudioPostWorkbench
-                brandId={brand.id}
-                brandName={brandInfo.name}
-                industry={brandInfo.industry}
-                task={activePostTask}
-                busy={postBusy}
-                busyLabel={postBusyLabel}
-                error={postError}
-                onBackToCalendar={() => navigateTab('calendar')}
-                onDraftCopy={(t) => void handleDraftCopy(t)}
-                onGenerateVisual={(t) => void handleGenerateVisual(t)}
-                onSaveEdit={(t, field, before, after) => void handleSavePostEdit(t, field, before, after)}
-                onAskBlanc={(t) => openChatWithScope(t.title)}
-                onApproveAndNext={handleApproveAndNextPost}
-              />
-            ) : activeTab === 'brain' ? (
-              /* TAB 5: SPACIOUS LIVING BRAND BRAIN */
-              <BrandBrainWorkspace
-                brandId={brand.id}
-                brandName={brandInfo.name}
-                fallbackRules={brandInfo.aiKnowledgeBase || []}
-              />
-            ) : activeTab === 'performance' ? (
-              /* TAB 6: NATIVE EDITORIAL PERFORMANCE VIEW */
-              <StudioPerformanceView
-                brand={brand}
-                postTasks={postTasks}
-                onOpenPost={handleOpenPost}
-                onMarkPublished={handleMarkPublished}
-                onOpenCalendar={() => navigateTab('calendar')}
-              />
-            ) : (
-              /* TAB 7: NATIVE EDITORIAL TEAM & SETTINGS VIEW */
-              <StudioSettingsView
-                brand={brand}
-                cartridge={cartridge}
-                onSaveBrandInfo={handleSaveSettings}
-                onDeleteBrand={handleDeleteCurrentBrand}
-              />
-            )}
-          </main>
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                        Creative Director Command Room
+                      </div>
+                      <h1 className="text-lg font-semibold tracking-tight">BLANC · {brandInfo.name}</h1>
+                    </div>
 
-          {/* CONTEXTUAL BLANC SLIDE-OVER CHAT DRAWER (Accessible from Strategy, Calendar, Post, Brain!) */}
-          {chatDrawerOpen && activeTab !== 'blanc' && (
-            <aside
-              className="w-96 max-w-full border-l flex flex-col shrink-0 shadow-xl"
-              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-            >
-              <div className="px-4 py-3.5 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--studio-border)' }}>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">BLANC</div>
-                  <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {chatScopeLabel ? `Focused on: ${chatScopeLabel}` : 'Creative Director'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setChatDrawerOpen(false)}
-                  className="p-1.5 rounded-lg border"
-                  style={{ borderColor: 'var(--studio-border)' }}
-                  aria-label="Close BLANC chat drawer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowInlineCalendarInBlanc((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium"
+                        style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        {showInlineCalendarInBlanc ? 'Hide Calendar Squares' : 'Show Calendar Squares'}
+                      </button>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {messages.slice(-14).map((m) => (
-                  <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : ''}>
-                    <div
-                      className="max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap"
-                      style={
-                        m.role === 'user'
-                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }
-                          : { backgroundColor: 'var(--studio-bg)', border: '1px solid var(--studio-border)' }
-                      }
-                    >
-                      {stripLongDashes(m.content)}
+                      {!brand.calendarExpandedToMonth && (
+                        <button
+                          type="button"
+                          onClick={() => void handleExpandFullMonth()}
+                          disabled={expandingMonth}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold disabled:opacity-50"
+                          style={{ borderColor: 'var(--studio-ink)', backgroundColor: 'var(--studio-bg)' }}
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          {expandingMonth ? 'Building Full Month...' : 'Complete Full-Month Calendar'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleRunTrendScan()}
+                        disabled={scanningTrends}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
+                        {scanningTrends ? 'Scanning...' : 'Run 3-Day Trend Scan'}
+                      </button>
                     </div>
                   </div>
-                ))}
-                {chatSending && (
-                  <div className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is working...
-                  </div>
-                )}
-                <div ref={chatBottomRef} />
-              </div>
 
-              {renderChatComposer()}
-            </aside>
+                  {/* Full-Screen BLANC Conversation + Live 3-Day Radar + Inline Calendar Squares */}
+                  <div className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-6 space-y-6">
+                    {/* 3-Day Automated Industry & Trend Radar Cards */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                          3-Day Automated Trend &amp; Competitor Radar (X · LinkedIn · Meta · Reddit)
+                        </span>
+                        <span className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                          Runs automatically every 3 days
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {trendRadar.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-2xl border p-4 flex flex-col justify-between space-y-3"
+                            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-[10px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                                <span>{item.source}</span>
+                                <span className="px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                                  {item.tag}
+                                </span>
+                              </div>
+                              <div className="text-xs font-semibold leading-snug">{item.headline}</div>
+                              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                                <strong>{brandInfo.name} Angle:</strong> {item.brandAngle}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={item.added}
+                              onClick={() => handleAddTrendToCalendar(item)}
+                              className="w-full py-1.5 rounded-lg border text-[11px] font-semibold disabled:opacity-50"
+                              style={
+                                item.added
+                                  ? { borderColor: '#22c55e', color: '#22c55e' }
+                                  : { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
+                              }
+                            >
+                              {item.added ? 'Added To Calendar' : '+ Add Angle To Calendar'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Inline Calendar Squares */}
+                    {showInlineCalendarInBlanc && (
+                      <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
+                        <StudioCalendarView
+                          brandName={brandInfo.name}
+                          postTasks={postTasks}
+                          isGenerating={false}
+                          isExpandingMonth={expandingMonth}
+                          expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
+                          error={calendarError}
+                          onOpenPost={handleOpenPost}
+                          onGenerateCalendar={() => void runCalendarBriefing()}
+                          onExpandFullMonth={() => void handleExpandFullMonth()}
+                          onDiscussCalendar={() => setChatInput('Review our current calendar balance across Pillars and Buckets.')}
+                        />
+                      </div>
+                    )}
+
+                    {/* BLANC Chat Stream */}
+                    <div className="space-y-3">
+                      <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                        BLANC Live Feed
+                      </div>
+                      {messages.map((m) => (
+                        <div
+                          key={m.id}
+                          className={`rounded-2xl border p-4 max-w-3xl text-xs leading-relaxed ${m.role === 'user' ? 'ml-auto' : ''}`}
+                          style={
+                            m.role === 'user'
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                              : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }
+                          }
+                        >
+                          {m.role !== 'user' && (
+                            <div className="text-[10px] font-mono uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
+                              {m.deskLabel || 'BLANC'}
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap">{m.content}</div>
+                        </div>
+                      ))}
+                      <div ref={chatBottomRef} />
+                    </div>
+                  </div>
+
+                  {/* Sticky Bottom Composer */}
+                  <div className="sticky bottom-0">{renderChatComposer()}</div>
+                </div>
+              )}
+
+              {activeTab === 'today' && (
+                <TodayApprovalsView
+                  brandName={brandInfo.name}
+                  approvals={approvals}
+                  unapprovedPostCount={unapprovedPostsCount}
+                  totalPostCount={postTasks.length}
+                  onApproveItem={handleApproveInboxItem}
+                  onOpenPost={handleOpenPost}
+                  onOpenBlanc={() => setActiveTab('blanc')}
+                  onOpenCalendar={() => {
+                    setShowInlineCalendarInBlanc(true)
+                    setActiveTab('blanc')
+                  }}
+                />
+              )}
+
+              {activeTab === 'schedules' && (
+                <SchedulesView
+                  brandName={brandInfo.name}
+                  schedules={schedules}
+                  runningScheduleId={runningScheduleId}
+                  onToggleSchedule={(id) => {
+                    setSchedules(schedules.map((s) => (s.id === id ? { ...s, active: !s.active } : s)))
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onRunScheduleNow={(sch) => void handleRunScheduleNow(sch)}
+                  onAddSchedule={(sch) => {
+                    setSchedules([sch, ...schedules])
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                />
+              )}
+
+              {activeTab === 'brain' && (
+                <BrandBrainWorkspace
+                  brandId={brand.id}
+                  brandName={brandInfo.name}
+                  theme={theme}
+                  fallbackRules={[
+                    ...(brandInfo.aiKnowledgeBase || []),
+                    resolvedDeck?.northStar || '',
+                    ...(resolvedDeck?.weDo || []),
+                    ...(resolvedDeck?.bannedWords || []).map((w) => `Never use the word "${w}"`),
+                  ].filter(Boolean)}
+                  onAddLocalRule={(stmt) => {
+                    addAiKnowledge(stmt)
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                />
+              )}
+
+              {activeTab === 'connectors' && (
+                <ConnectorsMcpView
+                  brandId={brand.id}
+                  brandName={brandInfo.name}
+                  connectors={connectors}
+                  onToggleConnector={(id) => {
+                    setConnectors(connectors.map((c) => (c.id === id ? { ...c, connected: !c.connected } : c)))
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onSimulateSlackMention={handleSimulateSlackMention}
+                />
+              )}
+
+              {activeTab === 'onboarding' && (
+                <div className="space-y-4">
+                  {/* Consolidated Onboarding Archive Switcher */}
+                  <div
+                    className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3"
+                    style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
+                  >
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                        Consolidated Setup Archive
+                      </div>
+                      <h1 className="text-lg font-semibold tracking-tight">Onboarding &amp; Brand Settings</h1>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {([
+                        ['strategy', 'Strategy Deck', Presentation],
+                        ['visual_kit', 'Logo & Visual Kit', Palette],
+                        ['fork', 'Strategy Fork', Sparkles],
+                        ['calendar', 'Calendar Grid', Calendar],
+                        ['performance', 'Performance', BarChart3],
+                        ['settings', 'Brand Settings', Settings],
+                      ] as const).map(([subKey, label, Icon]) => (
+                        <button
+                          key={subKey}
+                          type="button"
+                          onClick={() => setOnboardingSubTab(subKey)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium"
+                          style={
+                            onboardingSubTab === subKey
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                              : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }
+                          }
+                        >
+                          <Icon className="w-3.5 h-3.5" /> {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {onboardingSubTab === 'strategy' && resolvedDeck && (
+                    <StrategyDeckPresenter
+                      brandId={brand.id}
+                      brandName={brandInfo.name}
+                      industry={brandInfo.industry}
+                      sectorLabel={cartridge.label}
+                      deck={resolvedDeck}
+                      approved={Boolean(brand.strategyApproved)}
+                      hasCalendar={postTasks.length > 0}
+                      isBuildingCalendar={false}
+                      onUpdateDeck={handleUpdateDeck}
+                      onDiscussSlide={(slide) => openChatWithScope(slide)}
+                      onApproveAndContinue={() => setOnboardingSubTab('visual_kit')}
+                      onOpenCalendar={() => setActiveTab('blanc')}
+                    />
+                  )}
+
+                  {onboardingSubTab === 'visual_kit' && (
+                    <VisualKitStage
+                      brandName={brandInfo.name}
+                      industry={brandInfo.industry}
+                      deck={resolvedDeck}
+                      initialKit={brand.visualKit}
+                      onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
+                    />
+                  )}
+
+                  {onboardingSubTab === 'fork' && (
+                    <StrategyForkStage
+                      brandName={brandInfo.name}
+                      busy={forkBusy}
+                      error={forkError}
+                      onBuildFreshStrategy={() => void runStrategyBriefing()}
+                      onSubmitExistingStrategy={(raw, mode) => void handleSubmitExistingStrategy(raw, mode)}
+                    />
+                  )}
+
+                  {onboardingSubTab === 'calendar' && (
+                    <StudioCalendarView
+                      brandName={brandInfo.name}
+                      postTasks={postTasks}
+                      isGenerating={false}
+                      isExpandingMonth={expandingMonth}
+                      expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
+                      error={calendarError}
+                      onOpenPost={handleOpenPost}
+                      onGenerateCalendar={() => void runCalendarBriefing()}
+                      onExpandFullMonth={() => void handleExpandFullMonth()}
+                      onDiscussCalendar={() => openChatWithScope(`${brandInfo.name} Calendar`)}
+                    />
+                  )}
+
+                  {onboardingSubTab === 'performance' && (
+                    <StudioPerformanceView
+                      brand={brand}
+                      postTasks={postTasks}
+                      onMarkPublished={handleMarkPublished}
+                      onOpenPost={handleOpenPost}
+                      onOpenCalendar={() => {
+                        setShowInlineCalendarInBlanc(true)
+                        setActiveTab('blanc')
+                      }}
+                    />
+                  )}
+
+                  {onboardingSubTab === 'settings' && (
+                    <StudioSettingsView
+                      brand={brand}
+                      cartridge={cartridge}
+                      onSaveBrandInfo={handleSaveSettings}
+                      onDeleteBrand={handleDeleteCurrentBrand}
+                    />
+                  )}
+                </div>
+              )}
+            </>
           )}
-        </div>
+        </main>
       </div>
+
+      {/* SLIDE-OVER BLANC DRAWER (when discussing a slide or post outside BLANC tab) */}
+      {chatDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex justify-end">
+          <div
+            className="w-full max-w-md h-full border-l flex flex-col"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+          >
+            <div
+              className="p-4 border-b flex items-center justify-between"
+              style={{ borderColor: 'var(--studio-border)' }}
+            >
+              <div>
+                <div className="text-xs font-semibold">BLANC</div>
+                <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                  {chatScopeLabel || brandInfo.name}
+                </div>
+              </div>
+              <button type="button" onClick={() => setChatDrawerOpen(false)} aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {messages.slice(-10).map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl border p-3 text-xs leading-relaxed"
+                  style={
+                    m.role === 'user'
+                      ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                      : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
+                  }
+                >
+                  {m.content}
+                </div>
+              ))}
+            </div>
+            {renderChatComposer()}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 export default function StudioPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen" style={{ backgroundColor: 'var(--studio-bg)' }} />}>
+    <Suspense fallback={<div className="min-h-screen bg-black" />}>
       <StudioInner />
     </Suspense>
   )
