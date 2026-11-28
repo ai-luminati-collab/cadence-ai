@@ -163,13 +163,14 @@ export default function GuidedOnboardingV2Page() {
         }
       }
 
-      // Resilient fallback to fast multi-page researchBrand() if deep polling didn't complete
+      // Resilient fallback to fast multi-page researchBrand() (works with Prem ZDR / Scaleway / Claude / OpenAI!)
       if (!finalResearch) {
         setProgressStage(2)
         const quick = await researchBrand(
           brandName.trim() || website.trim(),
           industry.trim() || 'General',
-          website.trim() || undefined
+          website.trim() || undefined,
+          combinedBrief || undefined
         )
         if (quick.success && quick.data) {
           finalResearch = quick.data
@@ -177,7 +178,8 @@ export default function GuidedOnboardingV2Page() {
       }
 
       if (!finalResearch) {
-        throw new Error('Research could not complete. Please verify your URL and try again.')
+        const reason = started.error || 'Research could not complete. Please verify your URL and API keys, then try again.'
+        throw new Error(reason)
       }
 
       // Merge any deck-extracted products so nothing is lost
@@ -414,7 +416,14 @@ export default function GuidedOnboardingV2Page() {
             </div>
 
             {error && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-200">
+              <div
+                className="p-3.5 rounded-xl border text-xs font-medium"
+                style={{
+                  backgroundColor: '#FEF2F2',
+                  borderColor: '#FCA5A5',
+                  color: '#991B1B',
+                }}
+              >
                 {error}
               </div>
             )}

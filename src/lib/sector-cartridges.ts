@@ -340,7 +340,7 @@ export function detectSectorCartridge(industry?: string, summary?: string): Sect
   if (/\b(fintech|finance|bank|payment|upi|credit|insurance|wealth|bfsi|invest|loan|tax)\b/.test(hay)) {
     return SECTOR_CARTRIDGES.fintech_bfsi
   }
-  if (/\b(saas|b2b|software|developer|devtools|ai tool|cloud|analytics|crm|cyber|enterprise tech|agency)\b/.test(hay)) {
+  if (/\b(saas|b2b|software|developer|devtools|ai|app|productivity|summaries|cloud|analytics|crm|cyber|tech|agency)\b/.test(hay)) {
     return SECTOR_CARTRIDGES.b2b_saas
   }
   if (/\b(health|fitness|wellness|supplement|protein|gym|nutrition|clinic|medical|ayurveda|pharma)\b/.test(hay)) {

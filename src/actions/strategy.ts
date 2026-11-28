@@ -4,6 +4,7 @@ import { guardAI } from '@/lib/auth/session'
 import Anthropic from '@anthropic-ai/sdk'
 import { requireParseJSON, withRetry } from '@/lib/ai-resilience'
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
+import { hasAnyTextAIKey } from '@/lib/zdr-provider'
 import { BrandInfo } from '@/stores/brand'
 import { buildProductContext } from '@/lib/product-context'
 import { getStrategicPatternLibrary, getCompilationSources } from '@/lib/knowledge-loader'
@@ -282,8 +283,8 @@ function parseAIJsonText(result: string, context: string): unknown {
 // ═══════════════════════════════════════════════════════════════
 export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefresh = false) {
   await guardAI()
-  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE')) {
-    throw new Error("Missing valid OPENAI_API_KEY in environment variables.")
+  if (!hasAnyTextAIKey()) {
+    throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
   }
 
   const strategicPatternLibrary = await getStrategicPatternLibrary()
@@ -403,8 +404,8 @@ export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefre
 // ═══════════════════════════════════════════════════════════════
 export async function generateSocialStrategy(brandDetails: BrandInfo, marketingStrategy: MarketingStrategyContext) {
   await guardAI()
-  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE')) {
-    throw new Error("Missing valid OPENAI_API_KEY in environment variables.")
+  if (!hasAnyTextAIKey()) {
+    throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
   }
 
   const compilationSources = getCompilationSources()

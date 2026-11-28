@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import fs from 'fs'
 import path from 'path'
 import { createClient } from '@supabase/supabase-js'
+import { getZdrConfig, callZdrChat } from './zdr-provider'
 
 // ═══════════════════════════════════════════════════════════════
 // ERROR SANITIZATION — Never leak raw API errors to users
@@ -230,11 +231,12 @@ async function getLiveAlgorithmState(): Promise<string> {
  * and excels at structured JSON output at large sizes.
  */
 export async function askExpertAgent(prompt: string, skipReview = false, knowledgeOverride?: string | null) {
-  if (!process.env.OPENAI_API_KEY) {
-     throw new Error("Missing OPENAI_API_KEY.")
-  }
+  const zdr = getZdrConfig()
+  const preferZdr = Boolean(zdr && (process.env.AI_PROVIDER === 'zdr' || !process.env.OPENAI_API_KEY))
 
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+  if (!preferZdr && !process.env.OPENAI_API_KEY) {
+     throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, or OPENAI_API_KEY).")
+  }
 
   // If knowledgeOverride is explicitly provided (even ''), use it instead of loading the full KB.
   // undefined/null = legacy behaviour (load everything).
@@ -257,6 +259,22 @@ ${knowledgeContext}
     : `You are Cadence, an elite top-tier marketing strategist.
 ${liveAlgoState}
 `
+
+  if (preferZdr) {
+     try {
+        const res = await callZdrChat({
+           system: systemInstructions,
+           user: prompt,
+           maxTokens: 12000,
+        })
+        return { success: true, data: res.text }
+     } catch (e: any) {
+        console.error("ZDR Agentic Pipeline Failed:", e)
+        throw new Error(sanitizeAIError(e))
+     }
+  }
+
+  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
 
   try {
      // ═══════════════════════════════════════════════

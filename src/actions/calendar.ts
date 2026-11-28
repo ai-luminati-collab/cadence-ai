@@ -28,6 +28,7 @@ function sanitizeActionError(msg: any): string {
 import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
+import { hasAnyTextAIKey } from '@/lib/zdr-provider'
 import { BrandInfo, Strategy, ContentBucket } from '@/stores/brand'
 import { TopicalEvent } from './topicals'
 import { getAllKnowledgeSummary } from '@/lib/knowledge-loader'
@@ -289,8 +290,8 @@ export async function generateContentCalendar(
   bucketMode?: 'ai' | 'manual'
 ) {
   await guardAI()
-  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE')) {
-    throw new Error("Missing valid OPENAI_API_KEY in environment variables.")
+  if (!hasAnyTextAIKey()) {
+    throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
   }
 
   // ── STEP 1: Pre-compute all date/platform/format slots deterministically ──

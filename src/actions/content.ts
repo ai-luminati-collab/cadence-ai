@@ -28,6 +28,7 @@ function sanitizeActionError(msg: any): string {
 import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 import { askExpertAgent } from '@/lib/openai-agent'
+import { hasAnyTextAIKey } from '@/lib/zdr-provider'
 import { BrandInfo, Strategy, CalendarPost, ToneFingerprint } from '@/stores/brand'
 import { getContentSpec, getAIInstructions } from '@/lib/platform-specs'
 import { getFullKnowledgeContext } from '@/lib/knowledge-loader'
@@ -41,8 +42,8 @@ export async function generatePostContent(
   toneFingerprint?: ToneFingerprint | null
 ) {
   await guardAI()
-  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE')) {
-    throw new Error("Missing valid OPENAI_API_KEY in environment variables.")
+  if (!hasAnyTextAIKey()) {
+    throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
   }
 
   const isShortAndPunchy = 
