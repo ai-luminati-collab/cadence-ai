@@ -30,7 +30,7 @@ const PLATFORM_ICONS: Record<string, any> = {
   "default": Globe
 }
 
-export const MASTER_PLATFORM_LIBRARY = [
+const MASTER_PLATFORM_LIBRARY = [
   // 1. Traditional Social & Micro-Blogging
   "Meta (Instagram & Facebook)", "LinkedIn", "X (Twitter)", "TikTok", "YouTube", "Pinterest", "Snapchat", "Threads",
   

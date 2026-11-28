@@ -20,12 +20,12 @@ export default function DashboardPage() {
 
   const handleCreateBrand = () => {
      clearActiveBrand()
-     router.push('/onboarding')
+     router.push('/onboarding/v2')
   }
 
   const handleSelectBrand = (id: string) => {
      setActiveBrand(id)
-     router.push('/workspace')
+     router.push('/studio')
   }
 
   return (

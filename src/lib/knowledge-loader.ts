@@ -181,3 +181,25 @@ export function getCompilationSources(): {
     categoryContextMaps: read('17-category-context-maps.md'),
   }
 }
+
+/**
+ * Load the Visual & Art Direction Systems playbook for the Art Director & Vision QC.
+ */
+export function getVisualArtDirectionPlaybook(): string {
+  try {
+    return fs.readFileSync(path.join(KB_DIR, '18-visual-art-direction-systems.md'), 'utf-8')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Load the India & Regional Cultural Context playbook for culturally fluent copy.
+ */
+export function getIndiaCulturalPlaybook(): string {
+  try {
+    return fs.readFileSync(path.join(KB_DIR, '19-india-cultural-context-overlay.md'), 'utf-8')
+  } catch {
+    return ''
+  }
+}

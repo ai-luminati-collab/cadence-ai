@@ -36,6 +36,8 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
+  --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-space-grotesk: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: var(--font-inter);
   --font-display: var(--font-space-grotesk);
 
@@ -63,14 +65,36 @@
   }
 }
 
-/* ── Light Mode (default) ── */
+/* ── Light Mode (default — OpenAI × Anthropic × Gemini warm editorial tokens) ── */
 :root {
   color-scheme: light;
+  --studio-bg: #FAF9F6;
+  --studio-surface: #FFFFFF;
+  --studio-rail: #F4F3EF;
+  --studio-border: #E7E5DF;
+  --studio-border-strong: #D6D3CB;
+  --studio-ink: #18181B;
+  --studio-ink-muted: #63636B;
+  --studio-accent: #18181B;
+  --studio-accent-soft: #EFECE6;
+  --studio-blanc: #B45309;
+  --studio-blanc-bg: #FEF3C7;
 }
 
 /* ── Dark Mode ── */
 :root.dark {
   color-scheme: dark;
+  --studio-bg: #111113;
+  --studio-surface: #18181B;
+  --studio-rail: #141417;
+  --studio-border: #27272A;
+  --studio-border-strong: #3F3F46;
+  --studio-ink: #F4F4F5;
+  --studio-ink-muted: #A1A1AA;
+  --studio-accent: #F4F4F5;
+  --studio-accent-soft: #27272A;
+  --studio-blanc: #FBBF24;
+  --studio-blanc-bg: rgba(245, 158, 11, 0.14);
   --color-bg-base: #0B1120;
   --color-bg-surface: #111827;
   --color-bg-elevated: #1E293B;

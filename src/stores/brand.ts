@@ -358,6 +358,17 @@ export interface ToneFingerprint {
   sampleSize: number // how many drafts analyzed
 }
 
+export interface NiksChatMessage {
+  id: string
+  mode: 'normal' | 'blanc'
+  role: 'user' | 'niks' | 'system'
+  deskLabel?: string
+  content: string
+  linkedTaskId?: string | null
+  isVoice?: boolean
+  createdAt: string
+}
+
 export interface BrandData {
   id: string
   hasOnboarded: boolean
@@ -375,6 +386,11 @@ export interface BrandData {
   generationEvents: GenerationEvent[] // AI evolution: tracks every generation + user action
   editEvents: EditEventRecord[]       // Pattern detection: tracks every content edit
   dismissedPatterns: string[]          // Pattern keys the user dismissed (don't nag again)
+  // V2 NIKS Agency Suite state
+  researchVerified?: boolean
+  blancModeActive?: boolean
+  agencyTasks?: import('@/lib/task-lifecycle').AgencyTask[]
+  niksMessages?: NiksChatMessage[]
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)
@@ -441,6 +457,13 @@ interface BrandState {
   addCompetitor: (competitor: CompetitorHandle) => void
   removeCompetitor: (competitorId: string) => void
   updateCompetitorScrapedAt: (competitorId: string, date: string) => void
+
+  // V2 NIKS Agency Suite
+  setResearchVerified: (verified: boolean) => void
+  setBlancModeActive: (active: boolean) => void
+  setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
+  upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
+  appendNiksMessage: (msg: NiksChatMessage) => void
 }
 
 const initialBrandData = (): Omit<BrandData, 'id'> => ({
@@ -950,6 +973,67 @@ export const useBrandStore = create<BrandState>()(
                   c.id === competitorId ? { ...c, lastScrapedAt: date } : c
                 )
               }
+            }
+          }
+        }
+      }),
+
+      setResearchVerified: (verified) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, researchVerified: verified }
+          }
+        }
+      }),
+
+      setBlancModeActive: (active) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, blancModeActive: active }
+          }
+        }
+      }),
+
+      setAgencyTasks: (tasks) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, agencyTasks: tasks }
+          }
+        }
+      }),
+
+      upsertAgencyTask: (task) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        const prev = brand.agencyTasks || []
+        const exists = prev.some((t) => t.id === task.id)
+        const next = exists ? prev.map((t) => (t.id === task.id ? task : t)) : [...prev, task]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, agencyTasks: next }
+          }
+        }
+      }),
+
+      appendNiksMessage: (msg) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: {
+              ...brand,
+              niksMessages: [...(brand.niksMessages || []), msg].slice(-120)
             }
           }
         }

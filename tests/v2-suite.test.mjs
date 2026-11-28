@@ -1,0 +1,193 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { compileActiveBeliefsPrompt, buildResearchSeedBeliefs } from '../src/lib/belief-compiler.ts'
+import { detectSectorCartridge, buildSectorContextPrompt } from '../src/lib/sector-cartridges.ts'
+import { runDeterministicQC, shouldAutoRetryQC, MAX_QC_AUTO_RETRIES } from '../src/lib/qc-gate.ts'
+import {
+  applyTaskRevision,
+  approveTask,
+  computeEditRetentionScore,
+  analyzeInlineEdit,
+  spawnPostTasksFromCalendar,
+  deriveTeamStatuses,
+} from '../src/lib/task-lifecycle.ts'
+import { shouldTriggerBlanc, computeCompositeScore } from '../src/lib/brand-os-evolution.ts'
+
+// ── 1. Loop 1: Reasons Graph Belief Compiler ──────────────────────
+
+test('compileActiveBeliefsPrompt filters retired/expired/low-confidence and respects platform scope', () => {
+  const now = new Date('2026-11-28T12:00:00Z')
+  const beliefs = [
+    {
+      id: '1', brandId: 'b1', kind: 'constitution', polarity: 'do',
+      statement: 'Never sound pretentious about coffee', scope: {}, confidence: 0.95,
+      status: 'active', needsReview: false, reviewReason: null, subjectUserId: null,
+      origin: 'user', version: 1, validFrom: '2026-01-01T00:00:00Z', validTo: null,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: '2', brandId: 'b1', kind: 'rule', polarity: 'avoid',
+      statement: 'Never use the word elevate', scope: { platform: 'instagram' }, confidence: 0.9,
+      status: 'active', needsReview: false, reviewReason: null, subjectUserId: null,
+      origin: 'blanc', version: 1, validFrom: '2026-01-01T00:00:00Z', validTo: null,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: '3', brandId: 'b1', kind: 'fact', polarity: 'neutral',
+      statement: 'Retired old price', scope: {}, confidence: 0.9,
+      status: 'retired', needsReview: false, reviewReason: null, subjectUserId: null,
+      origin: 'research', version: 1, validFrom: '2026-01-01T00:00:00Z', validTo: null,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: '4', brandId: 'b1', kind: 'fact', polarity: 'neutral',
+      statement: 'Expired promo offer', scope: {}, confidence: 0.9,
+      status: 'active', needsReview: false, reviewReason: null, subjectUserId: null,
+      origin: 'research', version: 1, validFrom: '2026-01-01T00:00:00Z', validTo: '2026-10-01T00:00:00Z',
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    },
+  ]
+
+  const igPrompt = compileActiveBeliefsPrompt(beliefs, { platform: 'Instagram', now })
+  assert.match(igPrompt, /Never sound pretentious about coffee/)
+  assert.match(igPrompt, /Never use the word elevate/)
+  assert.doesNotMatch(igPrompt, /Retired old price/)
+  assert.doesNotMatch(igPrompt, /Expired promo offer/)
+
+  const liPrompt = compileActiveBeliefsPrompt(beliefs, { platform: 'LinkedIn', now })
+  assert.match(liPrompt, /Never sound pretentious about coffee/)
+  assert.doesNotMatch(liPrompt, /Never use the word elevate/)
+})
+
+test('buildResearchSeedBeliefs produces deterministic idempotent keys', () => {
+  const research = {
+    summary: 'Specialty cold brew concentrate for busy metro operators.',
+    uspHypothesis: '12-second café-grade cold brew at ₹48/pour.',
+    coreProducts: ['Classic Black', 'Jaggery Oat', 'Cardamom Cold Brew'],
+    audienceInsight: '25-36 metro founders & PMs replacing ₹340 café deliveries.',
+    competitorAnalysis: 'Blue Tokai, Sleepy Owl',
+    suggestedTone: ['Dry', 'Warm'],
+    visualDirective: 'Matte 35mm desk light, never sterile marble.',
+  }
+  const seeds1 = buildResearchSeedBeliefs(research)
+  const seeds2 = buildResearchSeedBeliefs(research)
+  assert.ok(seeds1.length >= 6)
+  assert.deepEqual(seeds1.map((s) => s.originKey), seeds2.map((s) => s.originKey))
+  assert.ok(seeds1.some((s) => s.statement.includes('Classic Black')))
+})
+
+// ── 2. Composable Sector Cartridges ───────────────────────────────
+
+test('detectSectorCartridge routes industries accurately and injects live sector pulse', () => {
+  assert.equal(detectSectorCartridge('D2C Cold Brew Coffee').key, 'd2c_fnb')
+  assert.equal(detectSectorCartridge('B2B SaaS Analytics').key, 'b2b_saas')
+  assert.equal(detectSectorCartridge('Skincare & Cosmetics').key, 'd2c_beauty_fashion')
+  assert.equal(detectSectorCartridge('UPI Payments Fintech').key, 'fintech_bfsi')
+  assert.equal(detectSectorCartridge('Luxury Real Estate').key, 'real_estate_local')
+  assert.equal(detectSectorCartridge('Protein & Wellness').key, 'health_wellness')
+  assert.equal(detectSectorCartridge('Custom Industrial Ceramics').key, 'dynamic_general')
+
+  const prompt = buildSectorContextPrompt(detectSectorCartridge('D2C Cold Brew Coffee'), {
+    sectorKey: 'd2c_fnb',
+    updatedAt: '2026-11-28',
+    risingFormats: ['Receipt math statics'],
+    saturatedAngles: ['ASMR pour without hook'],
+    culturalHooks: ['8:30 AM commute'],
+    summary: 'Value-first visual hooks winning saves.',
+  })
+  assert.match(prompt, /LIVE WEEKLY SECTOR PULSE/)
+  assert.match(prompt, /Receipt math statics/)
+})
+
+// ── 3. Automated Pre-Delivery QC Gate ─────────────────────────────
+
+test('runDeterministicQC catches AI slop, placeholder leaks, X length, and enforces max-1-retry cap', () => {
+  const bad = runDeterministicQC({
+    platform: 'X (Twitter)',
+    format: 'Text',
+    hook: 'Elevate your morning with this game-changer [Insert Brand]!',
+    caption: 'In today’s fast-paced world, the the seamless experience will unleash your potential. '.repeat(5),
+    hashtags: '#one #two #three #four #five',
+  })
+
+  assert.equal(bad.passed, false)
+  assert.ok(bad.slopHits.length >= 3)
+  assert.ok(bad.issues.some((i) => i.code === 'placeholder_leak'))
+  assert.ok(bad.issues.some((i) => i.code === 'length_violation'))
+  assert.ok(bad.issues.some((i) => i.code === 'duplicate_word'))
+  assert.ok(bad.issues.some((i) => i.code === 'hashtag_overload'))
+  assert.equal(shouldAutoRetryQC(bad), true)
+
+  const retriedOnce = runDeterministicQC({
+    platform: 'X (Twitter)',
+    format: 'Text',
+    hook: '[Insert Brand]',
+    autoRetryCount: MAX_QC_AUTO_RETRIES,
+  })
+  assert.equal(retriedOnce.passed, false)
+  assert.equal(shouldAutoRetryQC(retriedOnce), false)
+})
+
+test('runDeterministicQC passes crisp zero-slop human copy', () => {
+  const clean = runDeterministicQC({
+    platform: 'Instagram',
+    format: 'Carousel',
+    hook: '"Notes of bergamot" is why normal people still buy instant coffee.',
+    caption: 'We spent 9 months fixing the 18-hour steep so your 8:15 AM cold brew takes 12 seconds and costs ₹48.',
+    hashtags: '#kojicoffee #coldbrew',
+  })
+  assert.equal(clean.passed, true)
+  assert.equal(clean.score, 10)
+  assert.equal(clean.slopHits.length, 0)
+})
+
+// ── 4. Task Lifecycle, Inline Edit Learning (Loop 2) & Blanc (Loop 3) ─
+
+test('task revision, approval, inline edit learning, team status, and Blanc trigger work end-to-end', () => {
+  const posts = [
+    { id: 'p1', date: '2026-12-01', platform: 'Instagram', format: 'Carousel', pillar: 'Anti-Thesis', topic: 'Why Coffee Ads Sound Identical' },
+    { id: 'p2', date: '2026-12-03', platform: 'LinkedIn', format: 'Text', pillar: 'Craft', topic: 'Scrapping 400L Before Launch' },
+  ]
+  const tasks = spawnPostTasksFromCalendar('brand_1', posts, 10)
+  assert.equal(tasks.length, 2)
+  assert.equal(tasks[0].currentVersion, 1)
+
+  const revised = applyTaskRevision(tasks[0], {
+    newPayload: { ...tasks[0].payload, hook: 'New sharp hook' },
+    authorRole: 'copywriter',
+    changeSummary: 'Sharpened hook per founder feedback',
+    feedbackPrompt: 'Make it punchier',
+  })
+  assert.equal(revised.currentVersion, 2)
+  assert.equal(revised.versions.length, 2)
+  assert.equal(revised.status, 'needs_review')
+
+  const approved = approveTask(revised)
+  assert.equal(approved.status, 'approved')
+  assert.equal(approved.needsRecheck, false)
+
+  assert.equal(computeEditRetentionScore('hello world', 'hello world'), 1)
+  const signal = analyzeInlineEdit(
+    'hook',
+    'Elevate your entire morning routine with our unbelievable handcrafted brew right now!',
+    '12 seconds. Cold water. Real coffee.'
+  )
+  assert.equal(signal.isSubstantialEdit, true)
+  assert.ok(signal.candidateRuleHint && signal.candidateRuleHint.length > 10)
+
+  const team = deriveTeamStatuses([revised, tasks[1]], 'qc_gate')
+  assert.equal(team.qc_gate.state, 'working')
+  assert.equal(team.copywriter.state, 'review')
+
+  const lowScore = computeCompositeScore({
+    editRate: 0.4,
+    rejectionRate: 0.5,
+    ruleChurn: 0.5,
+    toneStability: 0.5,
+    strategyStability: 0.6,
+  })
+  assert.ok(lowScore < 0.65)
+  assert.equal(shouldTriggerBlanc('stabilized', [lowScore, lowScore, lowScore]), true)
+  assert.equal(shouldTriggerBlanc('calibration', [lowScore, lowScore, lowScore]), false)
+})

@@ -240,10 +240,19 @@ export async function updateBelief(
 
     let flagged = 0
     if (meaningChanged) {
+      const changeReason = `"${cur.statement}" changed: ${reason || 'updated'}`
       const { data: n } = await supabase.rpc('mark_belief_dependents', {
-        root: beliefId, reason: `"${cur.statement}" changed: ${reason || 'updated'}`,
+        root: beliefId, reason: changeReason,
       })
       flagged = typeof n === 'number' ? n : 0
+      // Also flag downstream v2 agency tasks if migration is applied (fail-safe)
+      try {
+        await supabase.rpc('mark_tasks_for_belief', {
+          root: beliefId, reason: changeReason,
+        })
+      } catch {
+        // Ignore gracefully if v2 migration not yet run in this environment
+      }
     }
     await logBeliefChange(supabase, cur.brand_id, user.id, beliefId, 'update',
       `Brain updated: "${next.statement}"${reason ? ` (${reason})` : ''}${flagged ? `; ${flagged} dependent belief(s) flagged for review` : ''}`,

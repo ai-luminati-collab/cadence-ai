@@ -8,6 +8,7 @@ import { createClient } from '@/lib/supabase/client'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
 
 const workspaceNavItems = [
+  { href: '/studio', label: 'NIKS Studio', icon: Sparkles },
   { href: '/workspace', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/strategy', label: 'Brand OS', icon: Fingerprint },
   { href: '/calendar', label: 'Calendar', icon: Calendar },

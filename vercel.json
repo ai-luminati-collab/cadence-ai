@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/algo-scout",
       "schedule": "0 3 * * 0"
+    },
+    {
+      "path": "/api/cron/sector-pulse",
+      "schedule": "0 4 * * 1"
     }
   ]
 }

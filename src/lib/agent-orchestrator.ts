@@ -39,8 +39,9 @@ const CEO_MODEL_CHAIN = [
   'claude-sonnet-4-6',     // Emergency fallback
 ]
 
-// Worker model: GPT-5.5
-const WORKER_MODEL = 'gpt-5.5'
+// Worker model fallback chain: prevents single-model failures from breaking orchestration
+const WORKER_MODEL_CHAIN = ['gpt-5.5', 'gpt-5.4', 'gpt-4.1'] as const
+const WORKER_CLAUDE_FALLBACK = 'claude-sonnet-4-6'
 
 // ── Agent Types ──
 
@@ -312,40 +313,71 @@ export class AgentOrchestrator {
    */
   async runWorkerAgent(role: AgentRole, contextData: string): Promise<AgentReport> {
     const startTime = Date.now()
+    let lastError = 'Unknown worker error'
 
-    try {
-      const response = await this.openai.chat.completions.create({
-        model: WORKER_MODEL,
-        messages: [
-          { role: 'system', content: WORKER_SYSTEM_PROMPTS[role] },
-          { role: 'user', content: contextData },
-        ],
-        response_format: { type: 'json_object' },
-      })
+    for (const model of WORKER_MODEL_CHAIN) {
+      try {
+        const response = await this.openai.chat.completions.create({
+          model,
+          messages: [
+            { role: 'system', content: WORKER_SYSTEM_PROMPTS[role] },
+            { role: 'user', content: contextData },
+          ],
+          response_format: { type: 'json_object' },
+        })
 
-      const content = response.choices[0]?.message?.content || '{}'
-      const parsed = JSON.parse(content)
+        const content = response.choices[0]?.message?.content || '{}'
+        const parsed = JSON.parse(content)
 
-      return {
-        agentRole: role,
-        agentModel: WORKER_MODEL,
-        timestamp: new Date().toISOString(),
-        findings: parsed.findings || [],
-        rawAnalysis: parsed.summary || '',
-        confidence: parsed.confidence || 0.5,
-        executionTimeMs: Date.now() - startTime,
+        return {
+          agentRole: role,
+          agentModel: model,
+          timestamp: new Date().toISOString(),
+          findings: parsed.findings || [],
+          rawAnalysis: parsed.summary || '',
+          confidence: parsed.confidence || 0.5,
+          executionTimeMs: Date.now() - startTime,
+        }
+      } catch (err: any) {
+        lastError = err?.message || String(err)
+        console.warn(`Worker agent ${role} failed on ${model}: ${lastError}`)
       }
-    } catch (err: any) {
-      console.error(`Worker agent ${role} failed:`, err.message)
-      return {
-        agentRole: role,
-        agentModel: WORKER_MODEL,
-        timestamp: new Date().toISOString(),
-        findings: [],
-        rawAnalysis: `Agent failed: ${err.message}`,
-        confidence: 0,
-        executionTimeMs: Date.now() - startTime,
+    }
+
+    // Fallback to Claude Sonnet if all OpenAI worker models fail
+    if (process.env.ANTHROPIC_API_KEY) {
+      try {
+        const msg = await this.anthropic.messages.create({
+          model: WORKER_CLAUDE_FALLBACK,
+          max_tokens: 4000,
+          system: WORKER_SYSTEM_PROMPTS[role],
+          messages: [{ role: 'user', content: contextData }],
+        })
+        const raw = msg.content[0]?.type === 'text' ? msg.content[0].text : '{}'
+        const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim())
+        return {
+          agentRole: role,
+          agentModel: WORKER_CLAUDE_FALLBACK,
+          timestamp: new Date().toISOString(),
+          findings: parsed.findings || [],
+          rawAnalysis: parsed.summary || '',
+          confidence: parsed.confidence || 0.5,
+          executionTimeMs: Date.now() - startTime,
+        }
+      } catch (err: any) {
+        lastError = err?.message || String(err)
       }
+    }
+
+    console.error(`Worker agent ${role} exhausted all fallbacks:`, lastError)
+    return {
+      agentRole: role,
+      agentModel: WORKER_MODEL_CHAIN[0],
+      timestamp: new Date().toISOString(),
+      findings: [],
+      rawAnalysis: `Agent failed: ${lastError}`,
+      confidence: 0,
+      executionTimeMs: Date.now() - startTime,
     }
   }
 
