@@ -694,7 +694,12 @@ function StudioInner() {
     setCalendarError(null)
 
     try {
-      const res = await generateTwoWeekSprintCalendarAction(brand.id, brandInfo, strategyToUse, resolvedDeck)
+      // Strip heavy uploaded docs before sending to Server Action so payload stays tiny
+      const lightBrandInfo: BrandInfo = {
+        ...brandInfo,
+        uploadedDocs: undefined,
+      }
+      const res = await generateTwoWeekSprintCalendarAction(brand.id, lightBrandInfo, strategyToUse, resolvedDeck)
       if (!res.success || !res.data || res.data.length === 0) {
         const msg = res.error || 'Planner could not build the calendar. Please retry.'
         setBriefingError(msg)

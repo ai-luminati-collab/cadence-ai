@@ -277,7 +277,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
               How BLANC Runs Your Brand Every Month
             </div>
             <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Structured like a senior creative agency, without the ₹1,50,000/month retainer.
+              Structured like a senior creative agency, without the $5,000/month retainer.
             </h2>
           </div>
 

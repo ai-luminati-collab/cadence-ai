@@ -23,12 +23,14 @@ import {
   Loader2,
   Check,
   RotateCcw,
+  Download,
 } from 'lucide-react'
 import {
   editStrategySlideWithAIAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
+import { generateStrategyPptxBuffer } from '@/lib/pptx-exporter'
 
 interface StrategyDeckPresenterProps {
   brandId: string
@@ -74,6 +76,36 @@ export function StrategyDeckPresenter({
   const [slideIdx, setSlideIdx] = useState(0)
   const [editing, setEditing] = useState(false)
   const [draftDeck, setDraftDeck] = useState<StrategySlideDeck>(deck)
+  const [exportingPptx, setExportingPptx] = useState(false)
+
+  const handleDownloadPptx = async () => {
+    if (exportingPptx) return
+    setExportingPptx(true)
+    try {
+      const bytes = await generateStrategyPptxBuffer({
+        brandName,
+        industry,
+        sectorLabel,
+        deck,
+      })
+      const copy = new Uint8Array(bytes.byteLength)
+      copy.set(bytes)
+      const blob = new Blob([copy.buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const slug = (brandName || 'blanc').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'blanc'
+      a.href = url
+      a.download = `${slug}-strategy-presentation.pptx`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(url), 2500)
+    } finally {
+      setExportingPptx(false)
+    }
+  }
 
   // Structured full-slide AI editor state
   const [aiSlideOpen, setAiSlideOpen] = useState(false)
@@ -218,6 +250,18 @@ export function StrategyDeckPresenter({
               <FileText className="w-3.5 h-3.5" /> Document
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleDownloadPptx()}
+            disabled={exportingPptx}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85 disabled:opacity-50"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+            title="Download editable 7-slide PowerPoint presentation (.pptx)"
+          >
+            {exportingPptx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            {exportingPptx ? 'Building PPT...' : 'Download PPT'}
+          </button>
 
           <button
             type="button"

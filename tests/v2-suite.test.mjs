@@ -207,6 +207,8 @@ import {
   findConflictingRule,
 } from '../src/lib/brain-curator.ts'
 import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
+import { generateStrategyPptxBuffer } from '../src/lib/pptx-exporter.ts'
+import JSZip from 'jszip'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -310,6 +312,7 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
     'src/lib/blanc-agent.ts',
     'src/lib/brain-curator.ts',
     'src/lib/visual-renderer.ts',
+    'src/lib/pptx-exporter.ts',
     'src/lib/text-hygiene.ts',
     'src/lib/sector-cartridges.ts',
     'src/lib/task-lifecycle.ts',
@@ -387,4 +390,55 @@ test('visual-renderer produces crisp SVG data URLs across all 4 editorial layout
     assert.match(decoded, /GIST/)
     assert.equal(/[\u2014\u2013]/.test(decoded), false)
   }
+})
+
+test('pptx-exporter generates a valid 7-slide OpenXML .pptx archive with zero long dashes', async () => {
+  const bytes = await generateStrategyPptxBuffer({
+    brandName: 'Gist',
+    industry: 'B2B SaaS & Tech',
+    sectorLabel: 'B2B SaaS & Tech',
+    deck: {
+      brandTagline: 'Source-Verified Summaries For Analysts',
+      northStar: 'Every claim links to the exact source line.',
+      missionVision: 'Eliminate AI hallucination anxiety for working analysts.',
+      coreProducts: ['Gist Mac App', 'Gist Chrome Extension'],
+      coreIcps: [
+        { name: 'Investment Analysts', pain: 'Checking 60-page PDFs', trigger: 'One wrong stat ruins a memo' },
+        { name: 'Product Managers', pain: 'Long Slack threads', trigger: 'Need instant citations' },
+      ],
+      testIcp: { name: 'Legal Associates', hypothesis: 'High demand for clickable clause proof' },
+      narrativeAngle: 'AI tools summarize fast and hallucinate quietly. Gist verifies every number inline.',
+      competitorsDo: ['Generic chat wrappers', 'Unverified bullet dumps'],
+      weDo: ['Clickable source citations', 'Hard 30-word clarity cap'],
+      toneTraits: ['Direct', 'Credible', 'Observant'],
+      sampleGoodLine: 'Every summary bullet links to the exact sentence.',
+      sampleBadLine: 'Elevate your seamless workflow today.',
+      bannedWords: ['elevate', 'seamless', 'unlock'],
+      platforms: [
+        { name: 'LinkedIn', role: 'Operator proof', cadence: '3x / week', formats: ['Text Post', 'Carousel'] },
+      ],
+      pillars: [
+        {
+          title: 'Source-Verified Proof',
+          ratio: '50%',
+          summary: 'Show clickable citations catching silent AI errors.',
+          selected: true,
+          buckets: [
+            { name: 'Accuracy Breakdowns', cadence: '3x / month', formats: ['Carousel'], angle: 'Real error vs source link', selected: true },
+          ],
+        },
+      ],
+    },
+  })
+  assert.ok(bytes.byteLength > 2000)
+  const zip = await JSZip.loadAsync(bytes)
+  assert.ok(zip.file('[Content_Types].xml'))
+  assert.ok(zip.file('ppt/presentation.xml'))
+  for (let i = 1; i <= 7; i++) {
+    const slideXml = await zip.file(`ppt/slides/slide${i}.xml`)?.async('string')
+    assert.ok(slideXml && slideXml.includes('<p:sld'), `Missing slide ${i}`)
+    assert.equal(/[\u2014\u2013]/.test(slideXml), false, `Long dash found in slide ${i}`)
+  }
+  const coverXml = await zip.file('ppt/slides/slide1.xml')?.async('string')
+  assert.match(coverXml || '', /Gist/)
 })

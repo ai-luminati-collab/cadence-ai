@@ -46,7 +46,7 @@ const BRIEFING_ROLES = [
 const TOOL_HIGHLIGHTS = [
   {
     title: '3D Volumetric Cortical Brand Brain',
-    detail: 'Every research fact, strategy rule, Slack @cadence capture, and edit wires straight into your live 3D Brand Brain.',
+    detail: 'Every research fact, strategy rule, Slack @blanc capture, and edit wires straight into your live 3D Brand Brain.',
   },
   {
     title: 'Zero Auto-Approved Posts',

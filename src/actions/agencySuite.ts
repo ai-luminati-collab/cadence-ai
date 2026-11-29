@@ -10,7 +10,7 @@
 
 import { z } from 'zod'
 import { guardAI } from '@/lib/auth/session'
-import { askExpertAgentPremium } from '@/lib/openai-agent'
+import { askFastStructuredAgent } from '@/lib/openai-agent'
 import { withRetry, requireParseJSON } from '@/lib/ai-resilience'
 import { listBeliefs, createBelief } from '@/actions/beliefs'
 import { compileActiveBeliefsPrompt, buildResearchSeedBeliefs } from '@/lib/belief-compiler'
@@ -218,7 +218,7 @@ Return ONLY raw JSON:
   "learnedInsight": { "kind": "user_preference" | "rule" | "audience_trait" | "fact" | "lesson", "polarity": "do" | "avoid" | "neutral", "statement": "1 plain reusable rule learned from this feedback" } or null
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('BLANC could not draft a revision right now.')
 
     const parsed = requireParseJSON(extractJsonBlock(res.data))
@@ -370,7 +370,7 @@ Return ONLY raw JSON containing the complete updated slide fields inside "slideP
   "slidePatch": { ${spec.keys.map((k) => `"${k}": ...`).join(', ')} }
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('BLANC could not update this slide right now.')
 
     const parsed = requireParseJSON(extractJsonBlock(res.data))
@@ -519,7 +519,7 @@ Return ONLY valid JSON:
   ]
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('Could not generate Strategy Presentation.')
 
     const parsedRaw = requireParseJSON(extractJsonBlock(res.data))
@@ -662,7 +662,7 @@ Return ONLY raw JSON:
   ]
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('Planner could not generate the 2-week calendar.')
 
     const rawParsed = requireParseJSON(extractJsonBlock(res.data))
@@ -753,7 +753,7 @@ Return ONLY raw JSON (zero long dashes, zero AI slop, max 6 hashtags):
 }`
 
     const runDraft = async (prompt: string) => {
-      const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+      const res = await withRetry(() => askFastStructuredAgent(prompt))
       if (!res.success || !res.data) throw new Error('Copywriter could not draft this post right now.')
       const parsed = requireParseJSON(extractJsonBlock(res.data))
       return sanitizeObjectNoDashes({
@@ -886,7 +886,7 @@ Return STRICTLY raw JSON (no markdown fences, zero long dashes):
 }`
 
     const callModel = async (p: string) => {
-      const res = await withRetry(() => askExpertAgentPremium(p, ''))
+      const res = await withRetry(() => askFastStructuredAgent(p))
       if (!res.success || !res.data) throw new Error('BLANC is temporarily unavailable.')
       const rawJson = requireParseJSON(extractJsonBlock(res.data))
       const validated = BlancResponseSchema.safeParse(rawJson)
@@ -1101,7 +1101,7 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
   ]
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('Planner could not build the full-month calendar.')
     const parsed = requireParseJSON(extractJsonBlock(res.data))
     const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.posts) ? parsed.posts : []
@@ -1162,7 +1162,7 @@ Return ONLY raw JSON with 3 sharp, timely, non-generic angles (zero long dashes)
   ]
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('Could not complete 3-day trend scan.')
     const parsed = requireParseJSON(extractJsonBlock(res.data))
     const rawItems = Array.isArray(parsed?.items) ? parsed.items : []
@@ -1237,7 +1237,7 @@ Return ONLY raw JSON:
   }
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) throw new Error('Could not process your uploaded strategy.')
     const parsed = requireParseJSON(extractJsonBlock(res.data))
     const rawDeck = parsed?.deck || {}
@@ -1410,7 +1410,7 @@ Return ONLY raw JSON:
   "proposedRule": { "kind": "rule" | "user_preference" | "audience_trait", "polarity": "do" | "avoid", "statement": "1 crisp reusable rule" } | null
 }`
 
-    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    const res = await withRetry(() => askFastStructuredAgent(prompt))
     if (!res.success || !res.data) return { success: true, data: { proposedRule: null } }
     const parsed = requireParseJSON(extractJsonBlock(res.data))
     const raw = parsed?.proposedRule

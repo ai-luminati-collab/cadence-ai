@@ -75,10 +75,19 @@ const CLAUDE_BOSS_MODELS = [
 
 // Tier 1 Brain: Claude 4.7 Opus for Brand OS, research, knowledge base
 const CLAUDE_BRAIN_MODELS = [
-  'claude-opus-4-7',              // Opus 4.7 — absolute top tier (Brand OS brain)
-  'claude-opus-4-6',              // Opus 4.6 — fallback if 4.7 not available
-  'claude-sonnet-4-6',            // Sonnet 4.6 — emergency fallback
+  'claude-opus-4-7',              // Opus 4.7 - absolute top tier (Brand OS brain)
+  'claude-opus-4-6',              // Opus 4.6 - fallback if 4.7 not available
+  'claude-sonnet-4-6',            // Sonnet 4.6 - emergency fallback
 ]
+
+// Fast Structured JSON tier: Claude Sonnet 4.6 (8-16s, stays well under Vercel 60s limit)
+const CLAUDE_FAST_MODELS = [
+  'claude-sonnet-4-6',
+  'claude-sonnet-4-5-20250929',
+  'claude-opus-4-6',
+]
+
+let zdr403CooldownUntil = 0
 
 /** Try each model in the fallback chain until one works */
 async function callClaudeWithFallback(
@@ -420,8 +429,8 @@ QUALITY STANDARDS YOU ENFORCE ON YOURSELF:
 ${liveAlgoState}
 `
 
-  // Primary: Scaleway / ZDR first — falls back to OpenAI secondary (or Anthropic) on error
-  if (zdr) {
+  // Primary: Scaleway / ZDR first - falls back to OpenAI secondary (or Anthropic) on error
+  if (zdr && Date.now() > zdr403CooldownUntil) {
      try {
         const res = await callZdrChat({
            system: systemInstructions,
@@ -430,7 +439,11 @@ ${liveAlgoState}
         })
         return { success: true, data: res.text }
      } catch (e: any) {
-        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Premium pipeline, trying secondary fallback:`, e?.message || e)
+        const msg = String(e?.message || e)
+        if (/403|401|insufficient permissions/i.test(msg)) {
+           zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
+        }
+        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Premium pipeline, trying secondary fallback:`, msg)
         if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
            throw new Error(sanitizeAIError(e))
         }
@@ -481,4 +494,87 @@ ${liveAlgoState}
      console.error("Premium Pipeline Failed:", e)
      throw new Error(sanitizeAIError(e))
   }
+}
+
+/**
+ * Fast, reliable structured JSON agent using Claude Sonnet 4.6 (8-16s) so calendar
+ * sprints, full-month calendars, and strategy decks finish comfortably inside
+ * Vercel serverless timeout windows without ever triggering "Failed to fetch".
+ */
+export async function askFastStructuredAgent(prompt: string, maxTokens = 8000) {
+  const zdr = getZdrConfig()
+
+  if (!zdr && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) {
+    throw new Error('Missing AI API key (set ANTHROPIC_API_KEY, OPENAI_API_KEY, SCALEWAY_API_KEY, or PREM_API_KEY).')
+  }
+
+  const systemInstructions = `You are BLANC, an elite senior creative director and marketing strategist.
+QUALITY STANDARDS:
+- ZERO AI SLOP: Never use "Elevate", "Unlock", "Empower", "Seamless", "Journey", "Delve", "Leverage", "Curate".
+- SPECIFICITY OVER GENERICS: Every strategy slide, calendar brief, and hook must be deeply specific to THIS brand.
+- BREVITY IS RESPECT: Clear, sharp, concrete operator copy.
+- ZERO LONG DASHES: Never use em-dashes or en-dashes.
+- STRICT JSON: Return ONLY raw valid JSON with no markdown prose outside the JSON.`
+
+  if (zdr && Date.now() > zdr403CooldownUntil) {
+    try {
+      const res = await callZdrChat({
+        system: systemInstructions,
+        user: prompt,
+        maxTokens,
+      })
+      return { success: true, data: res.text }
+    } catch (e: any) {
+      const msg = String(e?.message || e)
+      if (/403|401|insufficient permissions/i.test(msg)) {
+        zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
+      }
+      console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Fast pipeline, falling back:`, msg)
+    }
+  }
+
+  if (process.env.ANTHROPIC_API_KEY) {
+    const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+    try {
+      const start = Date.now()
+      const output = await callClaudeWithFallback(
+        anthropic,
+        {
+          max_tokens: maxTokens,
+          system: systemInstructions,
+          messages: [{ role: 'user', content: prompt }],
+        },
+        CLAUDE_FAST_MODELS
+      )
+      const elapsed = ((Date.now() - start) / 1000).toFixed(1)
+      console.log(`✅ BLANC Fast Structured Agent (Sonnet) complete in ${elapsed}s`)
+      if (output) return { success: true, data: output }
+    } catch (e: any) {
+      console.warn('⚠️ Claude Fast pipeline failed, trying OpenAI fallback:', e?.message || e)
+      if (!process.env.OPENAI_API_KEY) {
+        throw new Error(sanitizeAIError(e))
+      }
+    }
+  }
+
+  if (process.env.OPENAI_API_KEY) {
+    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+    try {
+      const resp = await openai.chat.completions.create({
+        model: 'gpt-4o',
+        max_tokens: Math.min(maxTokens, 8000),
+        messages: [
+          { role: 'system', content: `${systemInstructions}\n\n${NO_DASH_SYSTEM_RULE}` },
+          { role: 'user', content: prompt },
+        ],
+      })
+      const content = resp.choices[0]?.message?.content
+      if (content) return { success: true, data: stripLongDashes(content) }
+    } catch (e: any) {
+      console.error('OpenAI Fast Pipeline Failed:', e)
+      throw new Error(sanitizeAIError(e))
+    }
+  }
+
+  throw new Error('AI returned empty output. Please retry.')
 }
