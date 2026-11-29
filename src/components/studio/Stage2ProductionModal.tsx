@@ -1,0 +1,637 @@
+'use client'
+
+import React, { useMemo, useState } from 'react'
+import {
+  X,
+  CheckCircle2,
+  Loader2,
+  Sparkles,
+  RefreshCw,
+  Send,
+  ExternalLink,
+  Plus,
+  Film,
+  Layers,
+  Image as ImageIcon,
+  MessageSquare,
+  ShieldCheck,
+} from 'lucide-react'
+import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
+import type { CalendarPost, BrandVisualKit } from '@/stores/brand'
+import type { CarouselSlideItem } from '@/lib/specialist-agents'
+
+interface Stage2ProductionModalProps {
+  brandName: string
+  post: CalendarPost
+  visualKit?: BrandVisualKit
+  approved: boolean
+  isProducing: boolean
+  isPublishing?: boolean
+  publishNotice?: string | null
+  savedReelReferences?: Array<{ id: string; url: string; note: string }>
+  onClose: () => void
+  onProduce: (revisionInstruction?: string) => Promise<void>
+  onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
+  onApprovePost: () => void
+  onPublishPost: (platform: string, caption: string, imageUrl?: string) => Promise<void>
+  onChatWithBlanc: (post: CalendarPost) => void
+  onAddSavedReelRef: (url: string, note: string) => void
+}
+
+const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
+  { id: 'editorial_proof', label: 'Editorial Proof' },
+  { id: 'comparison_split', label: 'Comparison Split' },
+  { id: 'carousel_cover', label: 'Carousel Cover' },
+  { id: 'metric_receipt', label: 'Metric Receipt' },
+]
+
+export function Stage2ProductionModal({
+  brandName,
+  post,
+  visualKit,
+  approved,
+  isProducing,
+  isPublishing = false,
+  publishNotice = null,
+  savedReelReferences = [],
+  onClose,
+  onProduce,
+  onUpdatePost,
+  onApprovePost,
+  onPublishPost,
+  onChatWithBlanc,
+  onAddSavedReelRef,
+}: Stage2ProductionModalProps) {
+  const isCarousel = post.format === 'Carousel'
+  const isReel = post.format === 'Reel'
+  const platforms = post.platforms && post.platforms.length > 0 ? post.platforms : [post.platform]
+
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0)
+  const [activePlatformTab, setActivePlatformTab] = useState(platforms[0] || post.platform)
+  const [blancEditPrompt, setBlancEditPrompt] = useState('')
+  const [newReelUrl, setNewReelUrl] = useState('')
+  const [newReelNote, setNewReelNote] = useState('')
+  const [addingReelRef, setAddingReelRef] = useState(false)
+
+  const layout: EditorialLayout = post.visualLayout || (isCarousel ? 'carousel_cover' : 'editorial_proof')
+  const slides: CarouselSlideItem[] = useMemo(() => {
+    if (post.carouselSlides && post.carouselSlides.length > 0) return post.carouselSlides
+    if (!isCarousel) return []
+    return [
+      {
+        slideNum: 1,
+        headline: post.innerCopyHeadline || post.topic,
+        body: post.innerCopySubcopy || post.conceptSummary || 'Swipe to see the full breakdown.',
+        visualNote: 'High-contrast cover slide',
+      },
+    ]
+  }, [post.carouselSlides, isCarousel, post.innerCopyHeadline, post.topic, post.innerCopySubcopy, post.conceptSummary])
+
+  const currentSlide = slides[activeSlideIdx] || slides[0]
+
+  const renderedVisualUrl = useMemo(() => {
+    const headline = isCarousel && currentSlide
+      ? currentSlide.headline
+      : post.innerCopyHeadline || post.topic
+    const subcopy = isCarousel && currentSlide
+      ? currentSlide.body
+      : post.innerCopySubcopy || post.conceptSummary || ''
+    return renderEditorialVisualSvgDataUrl({
+      brandName,
+      platform: activePlatformTab,
+      format: isCarousel ? `Slide ${activeSlideIdx + 1}/${Math.max(1, slides.length)}` : post.format,
+      pillar: post.pillar,
+      bucketName: post.bucketName,
+      headline: headline.slice(0, 110),
+      subcopy: subcopy.slice(0, 175),
+      logoDataUrl: visualKit?.logoDataUrl,
+      logoName: visualKit?.logoName,
+      layout: isCarousel && activeSlideIdx > 0 ? 'editorial_proof' : layout,
+      aspect: activePlatformTab.toLowerCase().includes('instagram') ? '4:5' : '1:1',
+      theme: 'black',
+    })
+  }, [
+    isCarousel,
+    currentSlide,
+    post.innerCopyHeadline,
+    post.topic,
+    post.innerCopySubcopy,
+    post.conceptSummary,
+    post.format,
+    post.pillar,
+    post.bucketName,
+    brandName,
+    activePlatformTab,
+    activeSlideIdx,
+    slides.length,
+    visualKit?.logoDataUrl,
+    visualKit?.logoName,
+    layout,
+  ])
+
+  const activeCaption =
+    (post.platformCaptions && post.platformCaptions[activePlatformTab]) ||
+    post.outerCaption ||
+    ''
+
+  const handleCaptionChange = (nextVal: string) => {
+    const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
+    onUpdatePost(
+      {
+        outerCaption: activePlatformTab === post.platform ? nextVal : post.outerCaption || nextVal,
+        platformCaptions: nextMap,
+      },
+      'Edited outer caption'
+    )
+  }
+
+  const handleSlideFieldChange = (field: 'headline' | 'body', value: string) => {
+    const nextSlides = slides.map((s, i) => (i === activeSlideIdx ? { ...s, [field]: value } : s))
+    onUpdatePost(
+      {
+        carouselSlides: nextSlides,
+        ...(activeSlideIdx === 0 && field === 'headline' ? { innerCopyHeadline: value } : {}),
+        ...(activeSlideIdx === 0 && field === 'body' ? { innerCopySubcopy: value } : {}),
+      },
+      `Edited Slide ${activeSlideIdx + 1} ${field}`
+    )
+  }
+
+  const handleRunBlancEdit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!blancEditPrompt.trim() || isProducing) return
+    const instruction = blancEditPrompt.trim()
+    setBlancEditPrompt('')
+    await onProduce(instruction)
+  }
+
+  const handleSaveReelRef = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newReelUrl.trim().startsWith('http')) return
+    onAddSavedReelRef(newReelUrl.trim(), newReelNote.trim() || 'Founder reference Reel')
+    setNewReelUrl('')
+    setNewReelNote('')
+    setAddingReelRef(false)
+  }
+
+  const allReelRefs = useMemo(() => {
+    const seen = new Set<string>()
+    const combined: Array<{ url: string; label: string }> = []
+    for (const r of post.reelShootSheet?.referenceLinks || []) {
+      if (r.url && !seen.has(r.url)) {
+        seen.add(r.url)
+        combined.push({ url: r.url, label: r.label })
+      }
+    }
+    for (const r of savedReelReferences) {
+      if (r.url && !seen.has(r.url)) {
+        seen.add(r.url)
+        combined.push({ url: r.url, label: r.note })
+      }
+    }
+    return combined
+  }, [post.reelShootSheet?.referenceLinks, savedReelReferences])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-3xl border shadow-2xl flex flex-col"
+        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Clean Header */}
+        <div
+          className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+        >
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+              <span>{post.date}</span>
+              <span>·</span>
+              <span>{platforms.join(' + ')}</span>
+              <span>·</span>
+              <span className="px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}>
+                {post.format}
+              </span>
+              <span>·</span>
+              <span>{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</span>
+            </div>
+            <h2 className="text-base sm:text-lg font-semibold tracking-tight truncate">{post.topic}</h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onChatWithBlanc(post)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-85"
+              style={{ borderColor: 'var(--studio-border-strong)' }}
+            >
+              <MessageSquare className="w-3.5 h-3.5" /> Chat with BLANC
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close production view"
+              className="p-2 rounded-xl border hover:opacity-80"
+              style={{ borderColor: 'var(--studio-border)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 2-Column Production Body: Left = Asset + Inner Copy | Right = Outer Caption + Edit + Approve */}
+        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* LEFT COLUMN: Visual / Carousel Slides / Reel Shoot Sheet */}
+          <div className="lg:col-span-6 space-y-4">
+            {isReel ? (
+              <div
+                className="rounded-2xl border p-5 space-y-5"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <Film className="w-4 h-4" /> 1-Page Reel Shoot &amp; Edit Sheet
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onProduce()}
+                    disabled={isProducing}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium"
+                    style={{ borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                    {post.reelShootSheet ? 'Regenerate Sheet' : 'Generate Shoot Sheet'}
+                  </button>
+                </div>
+
+                {/* Verified Reference Links */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                      Verified Reference Reels
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAddingReelRef((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] underline"
+                    >
+                      <Plus className="w-3 h-3" /> Save a Reel link you like
+                    </button>
+                  </div>
+
+                  {addingReelRef && (
+                    <form onSubmit={handleSaveReelRef} className="space-y-2 p-3 rounded-xl border" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}>
+                      <input
+                        type="url"
+                        required
+                        value={newReelUrl}
+                        onChange={(e) => setNewReelUrl(e.target.value)}
+                        placeholder="https://www.instagram.com/reel/..."
+                        className="w-full rounded-lg border px-2.5 py-1.5 text-xs"
+                        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={newReelNote}
+                          onChange={(e) => setNewReelNote(e.target.value)}
+                          placeholder="What vibe/pacing to match (e.g. fast desk cuts)"
+                          className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs"
+                          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {allReelRefs.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {allReelRefs.map((ref) => (
+                        <a
+                          key={ref.url}
+                          href={ref.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs hover:opacity-85"
+                          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                        >
+                          <span className="truncate">{ref.label}</span>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                        </a>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs px-3 py-2.5 rounded-xl border border-dashed" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+                      No verified Reel link saved yet. Run Growth Intelligence or click &quot;Save a Reel link you like&quot; above. BLANC never invents fake links.
+                    </div>
+                  )}
+                </div>
+
+                {/* Shot-by-Shot Table */}
+                {post.reelShootSheet ? (
+                  <>
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                        Shot-by-Shot Script
+                      </div>
+                      <div className="space-y-2">
+                        {post.reelShootSheet.shots.map((shot, idx) => (
+                          <div key={idx} className="rounded-xl border p-3 space-y-1 text-xs" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                            <div className="font-mono text-[10px] text-emerald-400 uppercase">{shot.timeWindow}</div>
+                            <div><strong className="opacity-70">Shoot:</strong> {shot.visualAction}</div>
+                            <div><strong className="opacity-70">On-Screen Text:</strong> {shot.onScreenText}</div>
+                            <div><strong className="opacity-70">Say:</strong> &ldquo;{shot.spokenLine}&rdquo;</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="rounded-xl border p-3 space-y-1" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                        <div className="font-mono text-[10px] uppercase opacity-60">Shoot &amp; Edit Specs</div>
+                        <div><strong>Setup:</strong> {post.reelShootSheet.shootSpecs.locationAndLighting}</div>
+                        <div><strong>Framing:</strong> {post.reelShootSheet.shootSpecs.framingAndMovement}</div>
+                        <div><strong>Pacing:</strong> {post.reelShootSheet.shootSpecs.editingPace}</div>
+                      </div>
+                      <div className="rounded-xl border p-3 space-y-1" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                        <div className="font-mono text-[10px] uppercase opacity-60">Audio &amp; Music</div>
+                        <div><strong>Voice:</strong> {post.reelShootSheet.audioDirection.voiceoverStyle}</div>
+                        <div><strong>Music:</strong> {post.reelShootSheet.audioDirection.musicVibe}</div>
+                        <div><strong>Mix:</strong> {post.reelShootSheet.audioDirection.balanceNote}</div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="py-10 text-center space-y-3">
+                    <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                      Click below to generate your complete 1-page Reel Shoot &amp; Edit Sheet + Caption.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void onProduce()}
+                      disabled={isProducing}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                    >
+                      {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      {isProducing ? 'Producing Reel Sheet...' : 'Generate Reel Sheet & Caption'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* STATIC OR CAROUSEL VISUAL + INNER COPY */
+              <div
+                className="rounded-2xl border p-4 space-y-4"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    {isCarousel ? <Layers className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
+                    {isCarousel ? `Carousel Slides (${slides.length})` : 'Visual & Inner Copy'}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={layout}
+                      onChange={(e) => onUpdatePost({ visualLayout: e.target.value as EditorialLayout })}
+                      className="rounded-lg border px-2 py-1 text-[11px]"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                    >
+                      {LAYOUT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void onProduce()}
+                      disabled={isProducing}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium"
+                      style={{ borderColor: 'var(--studio-border-strong)' }}
+                    >
+                      {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                      {post.stage2Ready ? 'Regenerate' : 'Generate'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Carousel Slide 1..5 Switcher */}
+                {isCarousel && slides.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {slides.map((s, idx) => (
+                      <button
+                        key={s.slideNum}
+                        type="button"
+                        onClick={() => setActiveSlideIdx(idx)}
+                        className="px-3 py-1 rounded-lg border text-[11px] font-mono font-medium"
+                        style={
+                          activeSlideIdx === idx
+                            ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                            : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
+                        }
+                      >
+                        Slide {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Live Rendered Card Preview */}
+                <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={renderedVisualUrl}
+                    alt={post.topic}
+                    className="w-full h-auto block"
+                  />
+                </div>
+
+                {/* Inline Inner Copy Editor (Text ON the graphic) */}
+                <div className="space-y-2.5 pt-1">
+                  <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                    {isCarousel ? `Slide ${activeSlideIdx + 1} Inner Copy (On Image)` : 'Inner Copy (Text On Image)'}
+                  </div>
+                  <input
+                    type="text"
+                    value={isCarousel ? currentSlide?.headline || '' : post.innerCopyHeadline || post.topic}
+                    onChange={(e) =>
+                      isCarousel
+                        ? handleSlideFieldChange('headline', e.target.value)
+                        : onUpdatePost({ innerCopyHeadline: e.target.value }, 'Edited inner copy headline')
+                    }
+                    placeholder="Short bold headline on graphic (max 11 words)"
+                    className="w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                  <textarea
+                    rows={2}
+                    value={isCarousel ? currentSlide?.body || '' : post.innerCopySubcopy || ''}
+                    onChange={(e) =>
+                      isCarousel
+                        ? handleSlideFieldChange('body', e.target.value)
+                        : onUpdatePost({ innerCopySubcopy: e.target.value }, 'Edited inner copy subcopy')
+                    }
+                    placeholder="Short supporting line on graphic (max 20 words)"
+                    className="w-full rounded-xl border px-3 py-2 text-xs"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: ONLY Outer Caption + Edit with BLANC + Approve/Publish */}
+          <div className="lg:col-span-6 flex flex-col justify-between gap-5">
+            <div className="space-y-4">
+              {/* Outer Caption Box */}
+              <div
+                className="rounded-2xl border p-5 space-y-3"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold">Outer Copy (Caption)</span>
+                    {typeof post.qcScore === 'number' && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                          post.qcPassed
+                            ? 'border-emerald-500/40 text-emerald-400'
+                            : 'border-amber-500/40 text-amber-400'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" /> QC {post.qcScore}/10
+                      </span>
+                    )}
+                  </div>
+
+                  {platforms.length > 1 && (
+                    <div className="inline-flex rounded-lg border p-0.5" style={{ borderColor: 'var(--studio-border)' }}>
+                      {platforms.map((pl) => (
+                        <button
+                          key={pl}
+                          type="button"
+                          onClick={() => setActivePlatformTab(pl)}
+                          className="px-2 py-0.5 rounded text-[10px] font-mono"
+                          style={
+                            activePlatformTab === pl
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                              : { color: 'var(--studio-ink-muted)' }
+                          }
+                        >
+                          {pl}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {!post.stage2Ready && !activeCaption ? (
+                  <div className="py-10 text-center space-y-3">
+                    <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                      This post has not been produced yet. Generate its Visual, Inner Copy, and Caption in one click.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void onProduce()}
+                      disabled={isProducing}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold"
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                    >
+                      {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      {isProducing ? 'Producing Post...' : 'Produce Visual & Caption Now'}
+                    </button>
+                  </div>
+                ) : (
+                  <textarea
+                    rows={10}
+                    value={activeCaption}
+                    onChange={(e) => handleCaptionChange(e.target.value)}
+                    placeholder="Write or refine your outer caption (Line 1 is your opening hook; hashtags go cleanly at the end)..."
+                    className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                )}
+              </div>
+
+              {/* Single Edit with BLANC Box */}
+              <form
+                onSubmit={handleRunBlancEdit}
+                className="rounded-2xl border p-4 space-y-2.5"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Edit This Post With BLANC (Feeds Self-Learning)
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={blancEditPrompt}
+                    onChange={(e) => setBlancEditPrompt(e.target.value)}
+                    placeholder="e.g. Make Slide 1 punchier, tighten caption to 4 lines, mention our free tier..."
+                    className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={isProducing || !blancEditPrompt.trim()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                  >
+                    {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    Apply
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Bottom Action Bar: Approve + Publish */}
+            <div className="space-y-2.5">
+              {publishNotice && (
+                <div className="rounded-xl border px-3.5 py-2.5 text-xs border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
+                  {publishNotice}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                <button
+                  type="button"
+                  onClick={onApprovePost}
+                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold ${
+                    approved ? 'border border-emerald-500/50 bg-emerald-500/15 text-emerald-400' : ''
+                  }`}
+                  style={approved ? undefined : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  {approved ? 'Approved for Publishing' : 'Approve This Post'}
+                </button>
+
+                {approved && (
+                  <button
+                    type="button"
+                    disabled={isPublishing || !activeCaption}
+                    onClick={() => void onPublishPost(activePlatformTab, activeCaption, isReel ? undefined : renderedVisualUrl)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
+                    style={{ borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    {isPublishing ? 'Publishing...' : `Publish to ${activePlatformTab}`}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

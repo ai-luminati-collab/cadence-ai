@@ -21,6 +21,16 @@ import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/k
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 import { ANTI_SLOP_CONSTITUTION, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { runBlancAgent, type AgentProposedRule, type AgentToolStep } from '@/lib/blanc-agent'
+import {
+  draftCommunityReplySpecialist,
+  extractImportedBrandMemory,
+  produceStage2PostSpecialist,
+  runGrowthIntelligenceSpecialist,
+  type CommunityReplyDraft,
+  type GrowthIntelDigest,
+  type ImportedMemoryExtraction,
+  type Stage2ProducedAsset,
+} from '@/lib/specialist-agents'
 import type { BrainMaintenanceItem, BrainRuleEntry, NetDiffRecord } from '@/lib/brain-curator'
 import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
 import type { BrandResearch } from '@/actions/research'
@@ -675,16 +685,26 @@ Return ONLY raw JSON:
     const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
     const posts: CalendarPost[] = rawList.slice(0, 8).map((item: Record<string, unknown>, idx: number) => {
       const fmt = typeof item.format === 'string' && validFormats.has(item.format) ? item.format : 'Carousel'
+      const rawUsage = typeof item.usageStory === 'string' ? item.usageStory : ''
+      const rawConcept = typeof item.conceptSummary === 'string' && item.conceptSummary.trim()
+        ? item.conceptSummary.trim()
+        : rawUsage.replace(/^Hook:\s*/i, '').split('|')[0]?.trim().slice(0, 180) || ''
+      const plat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
       return sanitizeObjectNoDashes({
         id: `post_${Date.now()}_${idx + 1}`,
         date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
-        platform: typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length],
+        platform: plat,
+        platforms: Array.isArray(item.platforms) && item.platforms.length ? item.platforms.map(String) : [plat],
         format: fmt as CalendarPost['format'],
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : cartridge.label,
         bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
         topic: typeof item.topic === 'string' && item.topic ? item.topic : `Post Concept ${idx + 1}`,
+        conceptSummary: rawConcept,
+        rationale: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
-        usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
+        usageStory: rawUsage,
+        stage1Approved: false,
+        stage2Ready: false,
       })
     })
 
@@ -1316,6 +1336,7 @@ export async function runBlancAgentAction(params: {
       qcReport: QCReport
     } | null
     generatedPresentation?: import('@/lib/presentation-agent').CustomPresentationDeck | null
+    growthIntelDigest?: GrowthIntelDigest | null
     proposedRules: AgentProposedRule[]
     maintenanceItems: BrainMaintenanceItem[]
   }
@@ -1441,6 +1462,144 @@ Return ONLY raw JSON:
     }).catch(() => {})
 
     return { success: true, data: { proposedRule } }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * SPECIALIST #1 ACTION: Run Growth & Social Intelligence Agent (Open-Source Scaleway).
+ * Combines live web/competitor/Reel search + previous-month retrospective + immediate alerts.
+ */
+export async function runGrowthIntelligenceAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  deck?: StrategySlideDeck | null
+  pastPosts: CalendarPost[]
+  savedReelReferences?: Array<{ url: string; note: string }>
+  localFallbackRules?: string[]
+  focusPrompt?: string
+}): Promise<{ success: boolean; data?: GrowthIntelDigest; error?: string }> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const activeRules = beliefRes.ok
+      ? beliefRes.data.map((b) => ({ kind: b.kind, polarity: b.polarity, statement: b.statement }))
+      : (params.localFallbackRules || []).map((s) => ({ statement: s }))
+
+    const res = await runGrowthIntelligenceSpecialist({
+      brandInfo: params.brandInfo,
+      strategy: params.strategy,
+      deck: params.deck,
+      activeRules,
+      pastPosts: params.pastPosts,
+      savedReelReferences: params.savedReelReferences,
+      focusPrompt: params.focusPrompt,
+    })
+    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * STAGE 2 PRODUCTION ACTION (Specialists #3 & #4 + Deterministic QC Gate).
+ * Generates clean Static inner copy, Carousel Slides 1-5, or 1-Page Reel Shoot Sheet
+ * plus ONE clean Outer Caption in a single fast open-source call.
+ */
+export async function produceStage2PostAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  deck?: StrategySlideDeck | null
+  post: CalendarPost
+  savedReelReferences?: Array<{ url: string; note: string }>
+  growthDigest?: GrowthIntelDigest | null
+  localFallbackRules?: string[]
+  revisionInstruction?: string
+}): Promise<{ success: boolean; data?: Stage2ProducedAsset; error?: string }> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const activeRules = beliefRes.ok
+      ? beliefRes.data.map((b) => ({ kind: b.kind, polarity: b.polarity, statement: b.statement }))
+      : (params.localFallbackRules || []).map((s) => ({ statement: s }))
+
+    const res = await produceStage2PostSpecialist({
+      brandInfo: params.brandInfo,
+      strategy: params.strategy,
+      deck: params.deck,
+      activeRules,
+      post: params.post,
+      savedReelReferences: params.savedReelReferences,
+      growthDigest: params.growthDigest,
+      revisionInstruction: params.revisionInstruction,
+    })
+    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * SPECIALIST #5 ACTION: Community & Engagement Specialist reply + objection miner.
+ */
+export async function draftCommunityReplyAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  deck?: StrategySlideDeck | null
+  platform: string
+  commentText: string
+  authorHandle?: string
+  postTopic?: string
+  localFallbackRules?: string[]
+}): Promise<{ success: boolean; data?: CommunityReplyDraft; error?: string }> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const activeRules = beliefRes.ok
+      ? beliefRes.data.map((b) => ({ kind: b.kind, polarity: b.polarity, statement: b.statement }))
+      : (params.localFallbackRules || []).map((s) => ({ statement: s }))
+
+    const res = await draftCommunityReplySpecialist({
+      brandInfo: params.brandInfo,
+      strategy: params.strategy,
+      deck: params.deck,
+      activeRules,
+      platform: params.platform,
+      commentText: params.commentText,
+      authorHandle: params.authorHandle,
+      postTopic: params.postTopic,
+    })
+    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * CLEAN-ROOM BRAND BRAIN IMPORT ACTION
+ * Extracts atomic Yes/No memory candidates + MCQ/Short/Long clarifying questions
+ * from uploaded/pasted ChatGPT, Claude, or Markdown brand context.
+ */
+export async function extractImportedMemoryAction(params: {
+  brandName: string
+  industry: string
+  rawMarkdown: string
+}): Promise<{ success: boolean; data?: ImportedMemoryExtraction; error?: string }> {
+  await guardAI()
+  try {
+    if (!params.rawMarkdown || params.rawMarkdown.trim().length < 25) {
+      return { success: false, error: 'Paste at least a few lines of brand context or upload a .md file first.' }
+    }
+    const res = await extractImportedBrandMemory(params)
+    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }

@@ -209,6 +209,7 @@ import {
 import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
 import { generateStrategyPptxBuffer, generateCustomPresentationPdfBytes } from '../src/lib/pptx-exporter.ts'
 import { convertStrategyDeckToCustomDeck, auditPresentationDeck } from '../src/lib/presentation-agent.ts'
+import { getSelectiveSocialSkill } from '../src/lib/skills/social-first-skill.ts'
 import JSZip from 'jszip'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -305,6 +306,9 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
     'src/app/api/cron/morning-ping',
     'src/actions/agencySuite.ts',
     'src/lib/blanc-agent.ts',
+    'src/lib/agent-runtime.ts',
+    'src/lib/specialist-agents.ts',
+    'src/lib/skills/social-first-skill.ts',
     'src/lib/brain-curator.ts',
     'src/lib/visual-renderer.ts',
     'src/lib/pptx-exporter.ts',
@@ -495,4 +499,16 @@ test('pptx-exporter generates a valid 7-slide OpenXML .pptx archive with zero lo
   const pdfBytes = generateCustomPresentationPdfBytes(customDeck)
   assert.ok(pdfBytes.byteLength > 1500)
   assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString('utf8'), '%PDF')
+})
+
+test('social-first-skill selects relevant case studies by platform and format with zero long dashes', () => {
+  const reelSkill = getSelectiveSocialSkill({ platform: 'Instagram', format: 'Reel' })
+  assert.match(reelSkill, /SOCIAL-FIRST THINKING FRAMEWORK/)
+  assert.match(reelSkill, /SELECTED REFERENCE PATTERNS FOR THIS JOB:/)
+  assert.match(reelSkill, /INSTAGRAM REEL/)
+  assert.equal(/[\u2014\u2013]/.test(reelSkill), false)
+
+  const liSkill = getSelectiveSocialSkill({ platform: 'LinkedIn', format: 'Carousel' })
+  assert.match(liSkill, /LINKEDIN CAROUSEL/)
+  assert.equal(/[\u2014\u2013]/.test(liSkill), false)
 })

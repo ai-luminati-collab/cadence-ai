@@ -31,6 +31,7 @@ import {
   type BrandData,
   type BrandInfo,
   type BrandVisualKit,
+  type CalendarPost,
   type PendingApproval,
   type Strategy,
   type TrendRadarItem,
@@ -52,8 +53,10 @@ import {
   generateStudioPostDraftAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
+  produceStage2PostAction,
   recordInlineTaskEdit,
   runBlancAgentAction,
+  runGrowthIntelligenceAction,
   runTrendAndCompetitorRadarAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
@@ -67,6 +70,7 @@ import { StrategyDeckPresenter } from '@/components/studio/StrategyDeckPresenter
 import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
 import { VisualKitStage } from '@/components/studio/VisualKitStage'
 import { StudioCalendarView } from '@/components/studio/StudioCalendarView'
+import { Stage2ProductionModal } from '@/components/studio/Stage2ProductionModal'
 import { StudioPostWorkbench } from '@/components/studio/StudioPostWorkbench'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
@@ -303,6 +307,9 @@ function StudioInner() {
     setConnectors,
     addPostComment,
     setCalendarExpandedToMonth,
+    setCalendarPhase,
+    setGrowthIntelDigest,
+    addSavedReelReference,
     setCalendar,
     updateCalendarPost,
     addAiKnowledge,
@@ -326,6 +333,11 @@ function StudioInner() {
   })
   const [onboardingSubTab, setOnboardingSubTab] = useState<OnboardingSubTab>('strategy')
   const [activePostTaskId, setActivePostTaskId] = useState<string | null>(null)
+  const [activeStage2PostId, setActiveStage2PostId] = useState<string | null>(null)
+  const [producingPostIds, setProducingPostIds] = useState<string[]>([])
+  const [isProducingBatch, setIsProducingBatch] = useState(false)
+  const [stage2Publishing, setStage2Publishing] = useState(false)
+  const [stage2PublishNotice, setStage2PublishNotice] = useState<string | null>(null)
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)
   const [showInlineCalendarInBlanc, setShowInlineCalendarInBlanc] = useState(true)
 
@@ -945,32 +957,300 @@ function StudioInner() {
   const handleRunTrendScan = async () => {
     setScanningTrends(true)
     try {
-      const res = await runTrendAndCompetitorRadarAction(brand.id, brandInfo, brand.strategy)
-      if (res.success && res.data && res.data.length > 0) {
-        setTrendRadar(res.data)
-      } else {
-        setTrendRadar([
-          {
-            id: `tr_now_${Date.now()}`,
-            source: 'X + LinkedIn + Reddit',
-            tag: 'Fresh 3-Day Scan',
-            headline: `Live signal: Operators in ${brandInfo.industry} rewarding verifiable product receipts over hype.`,
-            brandAngle: `Publish a clean monochrome teardown showing ${brandInfo.name} solving one concrete daily pain.`,
-          },
-          ...trendRadar.slice(0, 2),
-        ])
-      }
-      appendNiksMessage({
-        id: `blanc_radar_${Date.now()}`,
-        mode: 'normal',
-        role: 'niks',
-        deskLabel: 'BLANC · 3-Day Researcher',
-        content: `Completed a fresh 3-day Industry, Trend & Competitor Radar scan across X, LinkedIn, Meta, and Reddit for ${brandInfo.name}. Review the cards below and click Add To Calendar on any angle you want to ship.`,
-        createdAt: new Date().toISOString(),
+      const lightBrandInfo: BrandInfo = { ...brandInfo, uploadedDocs: undefined }
+      const intelRes = await runGrowthIntelligenceAction({
+        brandId: brand.id,
+        brandInfo: lightBrandInfo,
+        strategy: brand.strategy,
+        deck: resolvedDeck,
+        pastPosts: brand.calendar || [],
+        savedReelReferences: brand.savedReelReferences || [],
+        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
       })
+
+      if (intelRes.success && intelRes.data) {
+        const digest = intelRes.data
+        setGrowthIntelDigest(digest)
+
+        if (digest.signals.length > 0) {
+          setTrendRadar(
+            digest.signals.slice(0, 4).map((s) => ({
+              id: s.id,
+              source: s.verifiedUrl ? `${s.category.replace('_', ' ')} (Verified URL)` : s.category.replace('_', ' '),
+              tag: s.urgency === 'immediate' ? 'Urgent Moment' : `${s.relevanceScore}/10 Signal`,
+              headline: s.headline,
+              brandAngle: `${s.howRelevantToBrand} Next move: ${s.suggestedAction}`,
+            }))
+          )
+        }
+
+        if (digest.immediateEscalations.length > 0) {
+          const urgentApprovals: PendingApproval[] = digest.immediateEscalations.map((esc) => ({
+            id: `apr_urgent_${esc.id}`,
+            kind: 'Urgent Moment',
+            title: `Urgent Signal: ${esc.headline.slice(0, 72)}`,
+            detail: `${esc.whyUseful} ${esc.howRelevantToBrand} Recommended move: ${esc.suggestedAction}`,
+            actionType: 'trend_slot',
+            resolved: false,
+          }))
+          setApprovals([...urgentApprovals, ...(brand.approvals || [])])
+        }
+
+        const retroSummary = digest.retrospective.whatWorked.length > 0
+          ? ` Last-month retro: worked (${digest.retrospective.whatWorked[0]}), adjust (${digest.retrospective.nextMonthAdjustments[0] || 'double down on proof'}).`
+          : ''
+        const urgentSummary = digest.immediateEscalations.length > 0
+          ? ` Escalated ${digest.immediateEscalations.length} urgent moment(s) into Today & Approvals so you do not miss the window.`
+          : ''
+
+        appendNiksMessage({
+          id: `blanc_radar_${Date.now()}`,
+          mode: 'normal',
+          role: 'niks',
+          deskLabel: 'BLANC · Growth & Social Intelligence Agent',
+          content: `Completed a live Growth & Social Intelligence run (${digest.signals.length} high-relevance signals, ${digest.verifiedReelLinks.length} verified Reel references, running on ${digest.modelUsed}).${retroSummary}${urgentSummary} Click + Add Angle To Calendar on any card below to slot it in.`,
+          createdAt: new Date().toISOString(),
+        })
+      } else {
+        const res = await runTrendAndCompetitorRadarAction(brand.id, lightBrandInfo, brand.strategy)
+        if (res.success && res.data && res.data.length > 0) {
+          setTrendRadar(res.data)
+        } else {
+          setTrendRadar([
+            {
+              id: `tr_now_${Date.now()}`,
+              source: 'X + LinkedIn + Reddit',
+              tag: 'Fresh 3-Day Scan',
+              headline: `Live signal: Operators in ${brandInfo.industry} rewarding verifiable product receipts over hype.`,
+              brandAngle: `Publish a clean monochrome teardown showing ${brandInfo.name} solving one concrete daily pain.`,
+            },
+            ...trendRadar.slice(0, 2),
+          ])
+        }
+        appendNiksMessage({
+          id: `blanc_radar_${Date.now()}`,
+          mode: 'normal',
+          role: 'niks',
+          deskLabel: 'BLANC · Growth Intelligence',
+          content: `Completed a fresh Industry, Trend & Competitor scan for ${brandInfo.name}. Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
+          createdAt: new Date().toISOString(),
+        })
+      }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
       setScanningTrends(false)
+    }
+  }
+
+  const handleUpdatePostSlot = (postId: string, patch: Partial<CalendarPost>, editSummary?: string) => {
+    const cleanPatch = sanitizeObjectNoDashes(patch)
+    updateCalendarPost(postId, cleanPatch)
+
+    const matchingTask = postTasks.find((t) => t.payload?.postId === postId || t.id === postId)
+    if (matchingTask) {
+      const nextPayload = sanitizeObjectNoDashes({
+        ...(matchingTask.payload || {}),
+        ...(cleanPatch.topic ? { topic: cleanPatch.topic } : {}),
+        ...(cleanPatch.date ? { date: cleanPatch.date } : {}),
+        ...(cleanPatch.format ? { format: cleanPatch.format } : {}),
+        ...(cleanPatch.outerCaption ? { caption: cleanPatch.outerCaption } : {}),
+        ...(cleanPatch.innerCopyHeadline ? { hook: cleanPatch.innerCopyHeadline } : {}),
+      })
+      upsertAgencyTask(
+        applyTaskRevision(matchingTask, {
+          newPayload: nextPayload,
+          authorRole: 'user',
+          changeSummary: editSummary || 'Founder updated post in Stage 1/2 Studio',
+        })
+      )
+    }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleProduceSinglePost = async (postId: string, revisionInstruction?: string) => {
+    const latestBrand = useBrandStore.getState().brands[brand.id]
+    const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
+    if (!targetPost) return
+
+    setProducingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]))
+    setCalendarError(null)
+    try {
+      const lightBrandInfo: BrandInfo = { ...brandInfo, uploadedDocs: undefined }
+      const res = await produceStage2PostAction({
+        brandId: brand.id,
+        brandInfo: lightBrandInfo,
+        strategy: brand.strategy,
+        deck: resolvedDeck,
+        post: targetPost,
+        savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
+        growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
+        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+        revisionInstruction,
+      })
+
+      if (!res.success || !res.data) {
+        setCalendarError(res.error || 'Could not produce Stage 2 content right now. Please retry.')
+        return
+      }
+
+      const produced = res.data
+      updateCalendarPost(postId, {
+        stage1Approved: true,
+        stage2Ready: true,
+        visualLayout: produced.visualLayout,
+        innerCopyHeadline: produced.innerCopyHeadline,
+        innerCopySubcopy: produced.innerCopySubcopy,
+        carouselSlides: produced.carouselSlides,
+        reelShootSheet: produced.reelShootSheet,
+        outerCaption: produced.outerCaption,
+        platformCaptions: produced.platformCaptions,
+        qcScore: produced.qcReport.score,
+        qcPassed: produced.qcReport.passed,
+      })
+
+      const matchingTask = (useBrandStore.getState().brands[brand.id]?.agencyTasks || []).find(
+        (t) => t.payload?.postId === postId || t.id === postId
+      )
+      if (matchingTask) {
+        upsertAgencyTask(
+          applyTaskRevision(matchingTask, {
+            newPayload: sanitizeObjectNoDashes({
+              ...(matchingTask.payload || {}),
+              hook: produced.innerCopyHeadline,
+              caption: produced.outerCaption,
+              visualDirective: produced.innerCopySubcopy,
+            }),
+            authorRole: 'copywriter',
+            changeSummary: revisionInstruction
+              ? `BLANC revised post (${revisionInstruction.slice(0, 60)})`
+              : `Stage 2 specialists produced ${produced.format} + Outer Caption (${produced.modelUsed})`,
+            qcReport: produced.qcReport,
+            nextStatus: 'needs_review',
+          })
+        )
+      }
+
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setProducingPostIds((prev) => prev.filter((id) => id !== postId))
+    }
+  }
+
+  const handleApproveCalendarAndProduce = async () => {
+    const posts = useBrandStore.getState().brands[brand.id]?.calendar || brand.calendar || []
+    if (posts.length === 0 || isProducingBatch) return
+
+    setCalendarPhase('production')
+    for (const p of posts) {
+      if (!p.stage1Approved) {
+        updateCalendarPost(p.id, { stage1Approved: true })
+      }
+    }
+
+    const toProduce = posts.filter((p) => !p.stage2Ready)
+    if (toProduce.length === 0) {
+      void flushBrandSync(useBrandStore.getState().brands)
+      return
+    }
+
+    setIsProducingBatch(true)
+    appendNiksMessage({
+      id: `blanc_stage2_start_${Date.now()}`,
+      mode: 'normal',
+      role: 'niks',
+      deskLabel: 'BLANC · Copy & Visual Directors',
+      content: `Calendar approved! Moving to Stage 2 Content Production for ${toProduce.length} posts (Static visuals + Inner Copy, Carousel Slides 1 to 5, Reel 1-Page Shoot Sheets, and clean Outer Captions). Click any square as it turns green to review or publish.`,
+      createdAt: new Date().toISOString(),
+    })
+
+    try {
+      // Run in parallel chunks of 2 so open-source Scaleway stays fast and never hits Vercel timeouts
+      for (let i = 0; i < toProduce.length; i += 2) {
+        const chunk = toProduce.slice(i, i + 2)
+        await Promise.all(chunk.map((p) => handleProduceSinglePost(p.id)))
+      }
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setIsProducingBatch(false)
+    }
+  }
+
+  const handlePreviewSampleDraft = (postId: string) => {
+    setStage2PublishNotice(null)
+    setActiveStage2PostId(postId)
+    const target = (brand.calendar || []).find((p) => p.id === postId)
+    if (target && !target.stage2Ready) {
+      void handleProduceSinglePost(postId)
+    }
+  }
+
+  const handleOpenStage2Post = (postId: string) => {
+    setStage2PublishNotice(null)
+    setActiveStage2PostId(postId)
+    const target = (brand.calendar || []).find((p) => p.id === postId)
+    if (target && !target.stage2Ready && !producingPostIds.includes(postId)) {
+      void handleProduceSinglePost(postId)
+    }
+  }
+
+  const handleChatWithBlancOnPost = (post: CalendarPost) => {
+    setActiveStage2PostId(null)
+    setChatScopeLabel(`${post.date} · ${post.platform} ${post.format}: ${post.topic}`)
+    setChatInput(`Let's adjust the ${post.date} ${post.platform} ${post.format} post ("${post.topic}"): `)
+    if (effectiveStage !== 'live') {
+      setChatDrawerOpen(true)
+    } else {
+      setActiveTab('blanc')
+    }
+  }
+
+  const handleApproveStage2Post = (postId: string) => {
+    updateCalendarPost(postId, { stage1Approved: true })
+    const matchingTask = postTasks.find((t) => t.payload?.postId === postId || t.id === postId)
+    if (matchingTask && matchingTask.status !== 'approved') {
+      upsertAgencyTask(approveTask(matchingTask))
+    }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handlePublishStage2Post = async (
+    post: CalendarPost,
+    platform: string,
+    caption: string,
+    imageUrl?: string
+  ) => {
+    setStage2Publishing(true)
+    setStage2PublishNotice(null)
+    try {
+      const resp = await fetch('/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brandId: brand.id,
+          platform,
+          caption,
+          imageUrl,
+          postId: post.id,
+        }),
+      })
+      const json = await resp.json().catch(() => ({}))
+      if (resp.ok && (json.success || json.published || json.id)) {
+        updateCalendarPost(post.id, {
+          publishStatus: 'published',
+          publishedAt: new Date().toISOString(),
+          publishedUrl: json.url || json.permalink || undefined,
+        })
+        setStage2PublishNotice(`Published live to ${platform}.`)
+        void flushBrandSync(useBrandStore.getState().brands)
+      } else {
+        setStage2PublishNotice(
+          json.error || `Connect ${platform} in Connectors & MCP first to publish directly.`
+        )
+      }
+    } catch {
+      setStage2PublishNotice(`Could not reach ${platform} publisher right now. Check Connectors & MCP.`)
+    } finally {
+      setStage2Publishing(false)
     }
   }
 
@@ -1374,6 +1654,20 @@ function StudioInner() {
         for (const pr of data.proposedRules || []) {
           handleProposedInsight({ kind: pr.kind, polarity: pr.polarity, statement: pr.statement }, 'BLANC Agent', pr.scope)
         }
+        if (data.growthIntelDigest) {
+          setGrowthIntelDigest(data.growthIntelDigest)
+          if (data.growthIntelDigest.signals.length > 0) {
+            setTrendRadar(
+              data.growthIntelDigest.signals.slice(0, 4).map((s) => ({
+                id: s.id,
+                source: s.verifiedUrl ? `${s.category.replace('_', ' ')} (Verified URL)` : s.category.replace('_', ' '),
+                tag: s.urgency === 'immediate' ? 'Urgent Moment' : `${s.relevanceScore}/10 Signal`,
+                headline: s.headline,
+                brandAngle: `${s.howRelevantToBrand} Next move: ${s.suggestedAction}`,
+              }))
+            )
+          }
+        }
         appendNiksMessage({
           id: `b_${Date.now()}`,
           mode: 'normal',
@@ -1731,13 +2025,25 @@ function StudioInner() {
               {effectiveStage === 'calendar' && (
                 <StudioCalendarView
                   brandName={brandInfo.name}
+                  calendarPosts={brand.calendar || []}
                   postTasks={postTasks}
+                  calendarPhase={brand.calendarPhase || 'approval'}
+                  producingPostIds={producingPostIds}
                   isGenerating={briefingPhase === 'calendar'}
+                  isProducingBatch={isProducingBatch}
                   isExpandingMonth={expandingMonth}
                   expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                   onboardingMode
                   error={calendarError}
-                  onOpenPost={handleOpenPost}
+                  onSwitchPhase={(phase) => {
+                    setCalendarPhase(phase)
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onUpdatePostSlot={handleUpdatePostSlot}
+                  onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                  onPreviewSampleDraft={handlePreviewSampleDraft}
+                  onOpenStage2Post={handleOpenStage2Post}
+                  onChatWithBlancOnPost={handleChatWithBlancOnPost}
                   onGenerateCalendar={() => void runCalendarBriefing()}
                   onExpandFullMonth={() => void handleExpandFullMonth()}
                   onApproveCalendarLaunch={handleApproveCalendarLaunch}
@@ -1794,7 +2100,7 @@ function StudioInner() {
                         style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
                         {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
-                        {scanningTrends ? 'Scanning...' : 'Run 3-Day Trend Scan'}
+                        {scanningTrends ? 'Scanning...' : 'Run Growth Intelligence'}
                       </button>
                     </div>
                   </div>
@@ -1853,12 +2159,24 @@ function StudioInner() {
                       <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
                         <StudioCalendarView
                           brandName={brandInfo.name}
+                          calendarPosts={brand.calendar || []}
                           postTasks={postTasks}
+                          calendarPhase={brand.calendarPhase || 'approval'}
+                          producingPostIds={producingPostIds}
                           isGenerating={false}
+                          isProducingBatch={isProducingBatch}
                           isExpandingMonth={expandingMonth}
                           expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                           error={calendarError}
-                          onOpenPost={handleOpenPost}
+                          onSwitchPhase={(phase) => {
+                            setCalendarPhase(phase)
+                            void flushBrandSync(useBrandStore.getState().brands)
+                          }}
+                          onUpdatePostSlot={handleUpdatePostSlot}
+                          onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                          onPreviewSampleDraft={handlePreviewSampleDraft}
+                          onOpenStage2Post={handleOpenStage2Post}
+                          onChatWithBlancOnPost={handleChatWithBlancOnPost}
                           onGenerateCalendar={() => void runCalendarBriefing()}
                           onExpandFullMonth={() => void handleExpandFullMonth()}
                           onDiscussCalendar={() => setChatInput('Review our current calendar balance across Pillars and Buckets.')}
@@ -1957,6 +2275,7 @@ function StudioInner() {
                 <BrandBrainWorkspace
                   brandId={brand.id}
                   brandName={brandInfo.name}
+                  industry={brandInfo.industry}
                   theme={theme}
                   fallbackRules={[
                     ...(brandInfo.aiKnowledgeBase || []),
@@ -2068,12 +2387,24 @@ function StudioInner() {
                   {onboardingSubTab === 'calendar' && (
                     <StudioCalendarView
                       brandName={brandInfo.name}
+                      calendarPosts={brand.calendar || []}
                       postTasks={postTasks}
+                      calendarPhase={brand.calendarPhase || 'approval'}
+                      producingPostIds={producingPostIds}
                       isGenerating={false}
+                      isProducingBatch={isProducingBatch}
                       isExpandingMonth={expandingMonth}
                       expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                       error={calendarError}
-                      onOpenPost={handleOpenPost}
+                      onSwitchPhase={(phase) => {
+                        setCalendarPhase(phase)
+                        void flushBrandSync(useBrandStore.getState().brands)
+                      }}
+                      onUpdatePostSlot={handleUpdatePostSlot}
+                      onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                      onPreviewSampleDraft={handlePreviewSampleDraft}
+                      onOpenStage2Post={handleOpenStage2Post}
+                      onChatWithBlancOnPost={handleChatWithBlancOnPost}
                       onGenerateCalendar={() => void runCalendarBriefing()}
                       onExpandFullMonth={() => void handleExpandFullMonth()}
                       onDiscussCalendar={() => openChatWithScope(`${brandInfo.name} Calendar`)}
@@ -2107,6 +2438,45 @@ function StudioInner() {
           )}
         </main>
       </div>
+
+      {/* STAGE 2 CLEAN CONTENT PRODUCTION MODAL */}
+      {(() => {
+        const activeStage2Post = activeStage2PostId
+          ? (brand.calendar || []).find((p) => p.id === activeStage2PostId) || null
+          : null
+        if (!activeStage2Post) return null
+        const matchingTask = postTasks.find(
+          (t) => t.payload?.postId === activeStage2Post.id || t.id === activeStage2Post.id
+        )
+        const isApproved = matchingTask?.status === 'approved'
+        return (
+          <Stage2ProductionModal
+            brandName={brandInfo.name}
+            post={activeStage2Post}
+            visualKit={brand.visualKit}
+            approved={Boolean(isApproved)}
+            isProducing={producingPostIds.includes(activeStage2Post.id)}
+            isPublishing={stage2Publishing}
+            publishNotice={stage2PublishNotice}
+            savedReelReferences={brand.savedReelReferences || []}
+            onClose={() => {
+              setActiveStage2PostId(null)
+              setStage2PublishNotice(null)
+            }}
+            onProduce={(rev) => handleProduceSinglePost(activeStage2Post.id, rev)}
+            onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
+            onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}
+            onPublishPost={(platform, caption, imageUrl) =>
+              handlePublishStage2Post(activeStage2Post, platform, caption, imageUrl)
+            }
+            onChatWithBlanc={handleChatWithBlancOnPost}
+            onAddSavedReelRef={(url, note) => {
+              addSavedReelReference({ url, note })
+              void flushBrandSync(useBrandStore.getState().brands)
+            }}
+          />
+        )
+      })()}
 
       {/* SLIDE-OVER BLANC DRAWER (when discussing a slide or post outside BLANC tab) */}
       {chatDrawerOpen && (

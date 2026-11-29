@@ -1,19 +1,22 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { Plus, Search, RotateCcw, Check } from 'lucide-react'
+import { Plus, Search, RotateCcw, Check, Upload } from 'lucide-react'
 import { listBeliefs, createBelief, updateBelief, resolveReview, type Belief, type BeliefKind } from '@/actions/beliefs'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { CorticalBrain3D, type BrainNeuronItem } from './CorticalBrain3D'
+import { BrandMemoryImportModal, type CommittedImportedRule } from './BrandMemoryImportModal'
 
 interface BrandBrainWorkspaceProps {
   brandId: string
   brandName: string
+  industry?: string
   theme?: 'black' | 'white'
   fallbackRules?: string[]
   onAddLocalRule?: (statement: string) => void
   onRemoveLocalRule?: (statement: string) => void
   onBeliefMutated?: (flagged: number) => void
+  onCommitImportedMemory?: (rules: CommittedImportedRule[]) => Promise<void> | void
 }
 
 const KIND_LABELS: Record<BeliefKind, string> = {
@@ -29,11 +32,13 @@ const KIND_LABELS: Record<BeliefKind, string> = {
 export function BrandBrainWorkspace({
   brandId,
   brandName,
+  industry = 'B2B / Consumer Brand',
   theme = 'black',
   fallbackRules = [],
   onAddLocalRule,
   onRemoveLocalRule,
   onBeliefMutated,
+  onCommitImportedMemory,
 }: BrandBrainWorkspaceProps) {
   const [beliefs, setBeliefs] = useState<Belief[]>([])
   const [loading, setLoading] = useState(true)
@@ -45,6 +50,7 @@ export function BrandBrainWorkspace({
   const [newPolarity, setNewPolarity] = useState<'do' | 'avoid' | 'neutral'>('do')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -167,6 +173,41 @@ export function BrandBrainWorkspace({
     }
   }
 
+  const handleCommitImported = async (rules: CommittedImportedRule[]) => {
+    setImportOpen(false)
+    if (rules.length === 0) return
+    setSaving(true)
+    try {
+      let savedCount = 0
+      for (const item of rules) {
+        const clean = stripLongDashes(item.statement.trim())
+        if (!clean) continue
+        const res = await createBelief(brandId, {
+          kind: item.kind,
+          polarity: item.polarity,
+          statement: clean,
+          status: 'active',
+          origin: 'user',
+          confidence: 0.96,
+        })
+        if (res.ok) {
+          savedCount += 1
+        }
+        if (onAddLocalRule) {
+          onAddLocalRule(clean)
+        }
+      }
+      if (onCommitImportedMemory) {
+        await onCommitImportedMemory(rules)
+      }
+      await load()
+      onBeliefMutated?.(0)
+      setNotice(`Committed ${savedCount || rules.length} verified memories into your 3D Brand Brain.`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--studio-border)' }}>
@@ -180,9 +221,20 @@ export function BrandBrainWorkspace({
           </p>
         </div>
 
-        <span className="text-xs font-mono px-3 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)' }}>
-          {allBeliefs.length} Active Memories
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
+            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import from ChatGPT / Claude / MD
+          </button>
+          <span className="text-xs font-mono px-3 py-1.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+            {allBeliefs.length} Active Memories
+          </span>
+        </div>
       </div>
 
       {notice && (
@@ -409,6 +461,15 @@ export function BrandBrainWorkspace({
           </div>
         </div>
       </div>
+
+      {importOpen && (
+        <BrandMemoryImportModal
+          brandName={brandName}
+          industry={industry}
+          onClose={() => setImportOpen(false)}
+          onCommitMemory={(rules) => void handleCommitImported(rules)}
+        />
+      )}
     </div>
   )
 }

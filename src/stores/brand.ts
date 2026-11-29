@@ -269,6 +269,23 @@ export interface CalendarPost {
   bucketId?: string     // links to ContentBucket.id
   bucketName?: string   // e.g. "Hero Product Close-Ups"
 
+  // Stage 1 (Calendar Approval) & Stage 2 (Content Production) Fields
+  platforms?: string[]  // Multi-platform badges e.g. ["Instagram", "LinkedIn"]
+  conceptSummary?: string // Crisp 2-line concept shown in Stage 1 popup
+  rationale?: string    // Optional 1-line hidden "Why this post?" note
+  stage1Approved?: boolean
+  stage2Ready?: boolean
+  visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
+  innerCopyHeadline?: string
+  innerCopySubcopy?: string
+  carouselSlides?: import('@/lib/specialist-agents').CarouselSlideItem[]
+  reelShootSheet?: import('@/lib/specialist-agents').ReelShootSheet
+  outerCaption?: string
+  platformCaptions?: Record<string, string>
+  qcScore?: number
+  qcPassed?: boolean
+  visualDataUrl?: string
+
   // Per-Post Marketing Intelligence (AI-generated)
   psychTrigger?: string // e.g. "Attacks the Nostalgia lever by evoking childhood kitchen memories"
   usageStory?: string // e.g. "Shows the product in a morning chai ritual context"
@@ -462,6 +479,9 @@ export interface BrandData {
   postComments?: Record<string, PostComment[]>
   connectors?: WorkspaceConnector[]
   calendarExpandedToMonth?: boolean
+  calendarPhase?: 'approval' | 'production'
+  growthIntelDigest?: import('@/lib/specialist-agents').GrowthIntelDigest | null
+  savedReelReferences?: Array<{ id: string; url: string; note: string; addedAt: string }>
   rejectedBrainRules?: string[]
   netDiffBuffer?: import('@/lib/brain-curator').NetDiffRecord[]
   blancModeActive?: boolean
@@ -549,6 +569,9 @@ interface BrandState {
   setConnectors: (connectors: WorkspaceConnector[]) => void
   addPostComment: (postId: string, comment: PostComment) => void
   setCalendarExpandedToMonth: (expanded: boolean) => void
+  setCalendarPhase: (phase: 'approval' | 'production') => void
+  setGrowthIntelDigest: (digest: import('@/lib/specialist-agents').GrowthIntelDigest | null) => void
+  addSavedReelReference: (ref: { url: string; note: string }) => void
   setBlancModeActive: (active: boolean) => void
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -1202,6 +1225,44 @@ export const useBrandStore = create<BrandState>()(
         if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
         const brand = state.brands[state.activeBrandId]
         return { brands: { ...state.brands, [state.activeBrandId]: { ...brand, calendarExpandedToMonth: expanded } } }
+      }),
+
+      setCalendarPhase: (phase) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, calendarPhase: phase }
+          }
+        }
+      }),
+
+      setGrowthIntelDigest: (digest) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, growthIntelDigest: digest }
+          }
+        }
+      }),
+
+      addSavedReelReference: (ref) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        const prev = brand.savedReelReferences || []
+        const next = [
+          { id: `reel_ref_${Date.now()}`, url: ref.url.trim(), note: ref.note.trim() || 'Saved Reel Reference', addedAt: new Date().toISOString() },
+          ...prev.filter((r) => r.url !== ref.url.trim()),
+        ].slice(0, 20)
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, savedReelReferences: next }
+          }
+        }
       }),
 
       setBlancModeActive: (active) => set((state) => {

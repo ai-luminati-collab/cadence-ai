@@ -5,7 +5,7 @@ import Image from 'next/image'
 export const metadata: Metadata = {
   title: 'Documentation & Architecture | BLANC',
   description:
-    'Plain-English documentation covering how BLANC works, programming languages, infrastructure, open-source AI models, agents, visual engine, connectors, and security.',
+    'Plain-English architecture guide covering where BLANC is hosted, the shared open-source agent runtime, the 5 core specialists, the 2-stage calendar workflow, Clean-Room Brain Import, and live connectors.',
 }
 
 export default function DocsPage() {
@@ -29,11 +29,11 @@ export default function DocsPage() {
           </Link>
 
           <nav className="flex flex-wrap items-center gap-4 text-xs text-white/70">
-            <a href="#workflow" className="hover:text-white">How It Works</a>
-            <a href="#stack" className="hover:text-white">Tech Stack</a>
-            <a href="#ai-models" className="hover:text-white">Open AI Models</a>
-            <a href="#agents" className="hover:text-white">Agents</a>
-            <a href="#images" className="hover:text-white">Images</a>
+            <a href="#workflow" className="hover:text-white">2-Stage Flow</a>
+            <a href="#hosting" className="hover:text-white">4-Building Map</a>
+            <a href="#agents" className="hover:text-white">5 Specialists</a>
+            <a href="#brain" className="hover:text-white">Brand Brain</a>
+            <a href="#images" className="hover:text-white">Visuals &amp; Reels</a>
             <a href="#connectors" className="hover:text-white">Connectors</a>
             <Link
               href="/dashboard"
@@ -49,45 +49,46 @@ export default function DocsPage() {
         {/* Hero */}
         <section className="space-y-4 border-b border-white/15 pb-12">
           <div className="text-xs font-mono uppercase tracking-[0.2em] text-white/50">
-            Founder &amp; Operator Reference
+            Founder &amp; Marketer Architecture Reference
           </div>
           <h1 className="text-3xl sm:text-5xl font-semibold tracking-tight leading-tight max-w-3xl">
-            Everything happening under the hood of BLANC, explained in plain English.
+            How BLANC runs your agency under the hood, explained in plain English.
           </h1>
           <p className="text-sm sm:text-base text-white/65 max-w-2xl leading-relaxed">
-            This guide explains what programming languages, cloud infrastructure, database tables, open-source AI models,
-            autonomous agents, presentation tools, and social publishing APIs power BLANC today.
+            No buzzwords and no inflated claims. This page documents the exact 4 cloud buildings where BLANC runs,
+            the 1 Shared Open-Source Runtime powering our 5 Core Specialists, what is a real tool-calling agent versus
+            fast deterministic code, and how your 3D Brand Brain stays clean and sharp.
           </p>
         </section>
 
-        {/* 01. How BLANC Works */}
+        {/* 01. Clean 2-Stage Workflow & Brain Import */}
         <section id="workflow" className="space-y-6 border-b border-white/15 pb-14">
           <div className="space-y-1">
-            <div className="text-xs font-mono text-white/45">01 / END-TO-END WORKFLOW</div>
-            <h2 className="text-2xl font-semibold tracking-tight">How BLANC Runs Your Brand</h2>
+            <div className="text-xs font-mono text-white/45">01 / CLEAN 2-STAGE OPERATING FLOW</div>
+            <h2 className="text-2xl font-semibold tracking-tight">How You Work With BLANC Every Month</h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               {
                 step: 'STEP 01',
-                title: 'Guided Brand Kickoff',
-                body: 'You enter your brand URL, sector, and product details. BLANC researches your market and lets you verify every fact before saving to Supabase.',
+                title: 'Clean-Room Brain Import',
+                body: 'Copy our 1-click ChatGPT/Claude export prompt or upload a .md file. Review every extracted fact with explicit Yes/No switches and answer sharp MCQ/short questions so zero gibberish pollutes your 3D Brand Brain.',
               },
               {
                 step: 'STEP 02',
-                title: 'Strategy Presentation',
-                body: 'Bring your own strategy or generate a 6-slide Strategy Deck with selectable Content Pillars and Buckets. Export anytime to PPTX, PDF, or Google Slides.',
+                title: 'Strategy & Visual Kit',
+                body: 'Bring your own strategy or generate a 6-slide Strategy Deck (exportable to PPTX, Vector PDF, or Google Slides) and upload your real logo and visual references.',
               },
               {
                 step: 'STEP 03',
-                title: 'Logo, Visual Kit & Calendar',
-                body: 'Upload your real logo and visual references. Planner sequences Calendar Squares across Mon-Sun with zero auto-approvals.',
+                title: 'Stage 1: Calendar Approval',
+                body: 'Review clean Mon-Sun calendar squares (Platform, Format, Pillar/Bucket, Title). Click any square for a crisp 2-line concept, edit directly, chat with BLANC pre-loaded with that slot, or preview 1 draft before locking.',
               },
               {
                 step: 'STEP 04',
-                title: 'Approve & Publish Live',
-                body: 'Inspect any post, drop Minor or Major comments, render crisp branded visuals, approve with 1 click, and publish directly to LinkedIn and Meta.',
+                title: 'Stage 2: Content Production',
+                body: 'Click Approve Calendar & Produce Content. Every square fills with clean deliverables: Visual + Inner Copy (Static), Slide 1-5 Switcher (Carousel), or 1-Page Reel Shoot Sheet on the left; ONLY the final Outer Caption + Publish button on the right.',
               },
             ].map((item) => (
               <div key={item.step} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">
@@ -99,177 +100,231 @@ export default function DocsPage() {
           </div>
         </section>
 
-        {/* 02. Tech Stack & Infrastructure */}
-        <section id="stack" className="space-y-6 border-b border-white/15 pb-14">
+        {/* 02. The 4 Buildings Where BLANC Runs */}
+        <section id="hosting" className="space-y-6 border-b border-white/15 pb-14">
           <div className="space-y-1">
-            <div className="text-xs font-mono text-white/45">02 / LANGUAGES &amp; INFRASTRUCTURE</div>
-            <h2 className="text-2xl font-semibold tracking-tight">Exact Tech Stack Behind BLANC</h2>
+            <div className="text-xs font-mono text-white/45">02 / HOSTING &amp; SHARED RUNTIME</div>
+            <h2 className="text-2xl font-semibold tracking-tight">The 4 Cloud Buildings That Run BLANC</h2>
             <p className="text-sm text-white/65 max-w-2xl">
-              BLANC is a single full-stack TypeScript codebase. No fragmented microservices, no external glue tools required.
+              BLANC is not 5 separate servers stitched together. It is one clean TypeScript codebase operating across
+              4 specialized cloud buildings.
             </p>
           </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              {
+                tag: 'BUILDING 1 · SOURCE VAULT',
+                name: 'GitHub',
+                role: 'Stores every line of code, agent rules, and automated QA checks.',
+                detail: 'Every push to main is checked by ESLint, TypeScript strict mode, 44 database security tests, and build verification before going live.',
+              },
+              {
+                tag: 'BUILDING 2 · OFFICE & RUNTIME',
+                name: 'Vercel Serverless',
+                role: 'Hosts the BLANC web app, API endpoints, OAuth callbacks, and scheduled crons.',
+                detail: 'Runs our 1 Shared Specialist Runtime (src/lib/agent-runtime.ts) so every specialist wakes up on demand in milliseconds and costs $0 when idle.',
+              },
+              {
+                tag: 'BUILDING 3 · OPEN-SOURCE AI ENGINE',
+                name: 'Scaleway Generative APIs (EU)',
+                role: 'Provides the raw open-weight AI reasoning models (Qwen3-235B, Llama 3.3 70B, DeepSeek, Mistral Small).',
+                detail: 'Strictly Open-Source Only by default (Zero Data Retention in Europe). Claude and ChatGPT are disabled by default so you never burn closed-model token bills.',
+              },
+              {
+                tag: 'BUILDING 4 · MEMORY VAULT',
+                name: 'Supabase (PostgreSQL + Auth + RLS)',
+                role: 'Stores accounts, workspaces, brands, calendars, 3D Brand Brain memories, and audit history.',
+                detail: 'Protected by strict Row-Level Security so no workspace can ever see another brand or memory.',
+              },
+            ].map((b) => (
+              <div key={b.name} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">
+                <div className="text-[10px] font-mono text-emerald-400 uppercase tracking-wider">{b.tag}</div>
+                <div className="text-base font-semibold">{b.name}</div>
+                <div className="text-xs text-white/85">{b.role}</div>
+                <p className="text-xs text-white/60 leading-relaxed">{b.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Plain English: Shared Runtime + Tool-Calling vs Proactive */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-white/15 bg-[#070707] p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-white/50">Plain English: What Is a Shared Runtime?</div>
+              <p className="text-xs text-white/75 leading-relaxed">
+                Think of a kitchen with 1 high-end commercial oven and 5 specialist recipe binders. Instead of paying
+                for 5 separate kitchens that break independently, all 5 BLANC specialists share 1 rock-solid runtime
+                engine (<code className="text-white">agent-runtime.ts</code>) that handles open-source Scaleway calls,
+                scoped Brand Brain injection, tool calling, JSON validation, and zero-dash hygiene.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-[#070707] p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-white/50">Tool-Calling Agent vs. Proactive Agent</div>
+              <p className="text-xs text-white/75 leading-relaxed">
+                A <strong>Tool-Calling Agent</strong> decides on its own which real tools to invoke (web search,
+                Brain read, calendar edit, deck builder) across multiple reasoning loops until the job is solved. A{' '}
+                <strong>Proactive Agent</strong> adds a heartbeat trigger (like our Growth &amp; Social Intelligence
+                Agent running on a schedule and escalating urgent moments straight to BLANC without waiting to be asked).
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* 03. Hub-and-Spoke 5-Specialist Roster */}
+        <section id="agents" className="space-y-6 border-b border-white/15 pb-14">
+          <div className="space-y-1">
+            <div className="text-xs font-mono text-white/45">03 / HUB-AND-SPOKE AGENT ARCHITECTURE</div>
+            <h2 className="text-2xl font-semibold tracking-tight">1 Supervisor + 5 Core Specialists + 2 Code Engines</h2>
+            <p className="text-sm text-white/65 max-w-2xl">
+              Specialists NEVER talk directly to you and NEVER rewrite your Brand Brain behind your back. Every
+              specialist reports strictly to BLANC, and BLANC brings clean, verified options to you.
+            </p>
+          </div>
+
+          <pre className="rounded-2xl border border-white/15 bg-[#070707] p-5 text-[11px] sm:text-xs font-mono text-white/80 overflow-x-auto leading-relaxed">
+{`                           [ YOU (FOUNDER / MARKETER) ]
+                                        |
+                                        v
+                     +-------------------------------------+
+                     |   BLANC (Creative Director Hub)     |
+                     |   10 Live Tools · Only Brain Writer |
+                     +------------------+------------------+
+                                        |
+        +---------------+---------------+---------------+---------------+
+        v               v               v               v               v
+ [1. Growth &      [2. Calendar    [3. Copy &      [4. Visual &    [5. Community &
+  Social Intel]     Strategist]     Narrative]      Reel Director]  Engagement]
+  Multi-step tool   Stage 1 grid    Static inner,   Layouts +       Reply drafts +
+  loop + retro +    & 2-line        Carousel 1-5,   1-Page Reel     buyer objection
+  urgent alerts     concepts        Outer Caption   Shoot Sheets    mining
+        |               |               |               |               |
+        +---------------+---------------+---------------+---------------+
+                                        |
+                                        v
+            [ Shared Open-Source Scaleway Runtime + Deterministic QC Gate ]
+            [ Read-Only Scoped Slice of Your 3D Brand Brain (Supabase)    ]`}
+          </pre>
 
           <div className="overflow-x-auto rounded-2xl border border-white/15 bg-[#0A0A0A]">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-white/15 text-white/50 font-mono uppercase">
                 <tr>
-                  <th className="px-5 py-3.5">Layer</th>
-                  <th className="px-5 py-3.5">Technology</th>
-                  <th className="px-5 py-3.5">What It Does</th>
+                  <th className="px-4 py-3">Unit</th>
+                  <th className="px-4 py-3">True Type</th>
+                  <th className="px-4 py-3">Exact Job</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10 text-white/80">
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Language</td>
-                  <td className="px-5 py-3.5 font-mono">TypeScript (strict mode)</td>
-                  <td className="px-5 py-3.5">Powers both the browser UI and all backend API routes + Server Actions.</td>
+                  <td className="px-4 py-3 font-semibold text-white">BLANC Creative Director</td>
+                  <td className="px-4 py-3 font-mono text-emerald-400">Multi-Step Tool Agent (10 Tools)</td>
+                  <td className="px-4 py-3">Your single front-door partner. Dispatches specialists, edits Strategy &amp; Calendar, proposes Brand Brain memories, and surfaces urgent escalations.</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Web Framework</td>
-                  <td className="px-5 py-3.5 font-mono">Next.js 16 (App Router) + React 19</td>
-                  <td className="px-5 py-3.5">Renders pages, handles Server Actions, API webhooks, OAuth callbacks, and cron routes.</td>
+                  <td className="px-4 py-3 font-semibold text-white">1. Growth &amp; Social Intelligence</td>
+                  <td className="px-4 py-3 font-mono text-emerald-400">Multi-Step Tool Agent + Proactive</td>
+                  <td className="px-4 py-3">Runs live web/competitor/Reel search + previous-month retrospective, applies a strict 2-question relevance filter, returns verified URLs only, and immediately escalates urgent moments to BLANC.</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Styling &amp; 3D Brain</td>
-                  <td className="px-5 py-3.5 font-mono">Tailwind CSS + HTML5 Canvas 3D</td>
-                  <td className="px-5 py-3.5">Monochrome Pitch Black / Pure White UI plus the interactive 3D Volumetric Cortical Brand Brain.</td>
+                  <td className="px-4 py-3 font-semibold text-white">2. Calendar &amp; Campaign Strategist</td>
+                  <td className="px-4 py-3 font-mono text-sky-400">Scoped Specialist (Open-Source)</td>
+                  <td className="px-4 py-3">Builds Stage 1 Mon-Sun calendars balancing your Content Pillars, Buckets, platforms, and crisp 2-line concepts with zero auto-approvals.</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Database &amp; Auth</td>
-                  <td className="px-5 py-3.5 font-mono">Supabase (PostgreSQL + Auth + RLS)</td>
-                  <td className="px-5 py-3.5">Stores user accounts, workspaces, brands, versioned brand_documents, beliefs (Brand Brain), and audit change logs with strict Row-Level Security.</td>
+                  <td className="px-4 py-3 font-semibold text-white">3. Copy &amp; Narrative Specialist</td>
+                  <td className="px-4 py-3 font-mono text-sky-400">Scoped Specialist (Open-Source)</td>
+                  <td className="px-4 py-3">Produces Stage 2 short Static Inner Copy, Carousel Slide 1 to 5 text, and ONE clean platform-native Outer Caption anchored to verified products.</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Local Cache &amp; Sync</td>
-                  <td className="px-5 py-3.5 font-mono">Zustand + IndexedDB (idb-keyval)</td>
-                  <td className="px-5 py-3.5">Instant local responsiveness paired with automatic self-healing cloud sync to Supabase Postgres.</td>
+                  <td className="px-4 py-3 font-semibold text-white">4. Visual &amp; Reel Director</td>
+                  <td className="px-4 py-3 font-mono text-sky-400">Scoped Specialist (Open-Source)</td>
+                  <td className="px-4 py-3">Selects editorial graphic layouts and writes 1-Page Reel Shoot &amp; Edit Sheets (shot list, lighting, framing, editing pace, audio direction, verified references only).</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Hosting &amp; Cron</td>
-                  <td className="px-5 py-3.5 font-mono">Vercel Serverless + GitHub Actions CI</td>
-                  <td className="px-5 py-3.5">Auto-deploys every verified commit on main and executes scheduled radar/ping routes.</td>
+                  <td className="px-4 py-3 font-semibold text-white">5. Community &amp; Engagement</td>
+                  <td className="px-4 py-3 font-mono text-sky-400">Scoped Specialist (Open-Source)</td>
+                  <td className="px-4 py-3">Drafts sharp on-brand comment replies and mines recurring buyer objections to feed back to BLANC for next month&apos;s posts.</td>
                 </tr>
                 <tr>
-                  <td className="px-5 py-3.5 font-semibold text-white">Presentations Engine</td>
-                  <td className="px-5 py-3.5 font-mono">OpenXML PresentationML (JSZip) + jsPDF</td>
-                  <td className="px-5 py-3.5">Builds native editable 16:9 .pptx decks, vector PDFs, and Google Slides imports right in the browser.</td>
+                  <td className="px-4 py-3 font-semibold text-white">Presentation Director (On-Demand)</td>
+                  <td className="px-4 py-3 font-mono text-sky-400">Scoped Specialist (Open-Source)</td>
+                  <td className="px-4 py-3">Called on demand by BLANC to build agency-grade 16:9 decks across 7 visual layouts, score every slide, and export to PPTX, Vector PDF, or Google Slides.</td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-semibold text-white">Deterministic QC Gate</td>
+                  <td className="px-4 py-3 font-mono text-amber-400">Deterministic Code Engine (0ms)</td>
+                  <td className="px-4 py-3">Pure code (not an LLM) that programmatically blocks AI cadence cliches, banned buzzwords, placeholder leaks, and long dashes on every single output.</td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-semibold text-white">Visual &amp; Deck Printer</td>
+                  <td className="px-4 py-3 font-mono text-amber-400">Deterministic Code Engine (0ms)</td>
+                  <td className="px-4 py-3">Renders crisp SVG graphics with your real uploaded logo and exports native OpenXML PPTX and jsPDF files directly with zero API cost.</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        {/* 03. Open-Source AI Models */}
-        <section id="ai-models" className="space-y-6 border-b border-white/15 pb-14">
+        {/* 04. Scoped Brand Brain & 3-Filter Self-Learning */}
+        <section id="brain" className="space-y-6 border-b border-white/15 pb-14">
           <div className="space-y-1">
-            <div className="text-xs font-mono text-white/45">03 / AI MODEL ARCHITECTURE</div>
-            <h2 className="text-2xl font-semibold tracking-tight">Open-Source First (Zero Closed-Model Lock-In)</h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-6 space-y-3">
-              <div className="text-xs font-mono uppercase tracking-wider text-emerald-400">Active Default Mode</div>
-              <h3 className="text-base font-semibold">Open-Weight Models via Scaleway Generative APIs</h3>
-              <p className="text-xs text-white/75 leading-relaxed">
-                BLANC runs strictly on open-source text and reasoning models (Qwen3-235B, Llama 3.3 70B, DeepSeek,
-                Mistral Small) hosted on EU Zero-Data-Retention Scaleway infrastructure. Claude and ChatGPT are disabled
-                by default so testing and operations never burn expensive closed-source API spend.
-              </p>
-              <div className="text-[11px] font-mono text-white/60 pt-2 border-t border-white/10">
-                Required env var: SCALEWAY_API_KEY (with GenerativeApisModelAccess IAM policy)
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-6 space-y-3">
-              <div className="text-xs font-mono uppercase tracking-wider text-white/50">Future SaaS Roadmap</div>
-              <h3 className="text-base font-semibold">Per-User Model Picker &amp; Usage Metering</h3>
-              <p className="text-xs text-white/75 leading-relaxed">
-                Because all agent calls go through one unified OpenAI-compatible provider layer, BLANC can later expose
-                a workspace model selector (Open-Source Included vs. Claude / GPT Pro add-on) where each customer only
-                pays for the exact model tier they choose.
-              </p>
-              <div className="text-[11px] font-mono text-white/60 pt-2 border-t border-white/10">
-                Deterministic Anti-Slop QC Gate enforces quality regardless of model choice.
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 04. Agent Roster */}
-        <section id="agents" className="space-y-6 border-b border-white/15 pb-14">
-          <div className="space-y-1">
-            <div className="text-xs font-mono text-white/45">04 / AUTONOMOUS AGENTS</div>
-            <h2 className="text-2xl font-semibold tracking-tight">Real Tool-Calling Agents (Not Prompt Wrappers)</h2>
+            <div className="text-xs font-mono text-white/45">04 / 3D BRAND BRAIN &amp; MEMORY HYGIENE</div>
+            <h2 className="text-2xl font-semibold tracking-tight">Zero Garbage In, Scoped Memory Out</h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[
-              {
-                name: 'BLANC Creative Director',
-                role: '9 live executable tools',
-                body: 'Reads your Brand Brain, searches the live web, edits full Strategy slides (e.g. expanding 2 ICPs to 3), adds/updates Calendar posts, drafts QC-verified copy, audits brain health, and builds full custom presentations.',
-              },
-              {
-                name: 'Presentation Director Agent',
-                role: '7 visual slide layouts + Craft Audit',
-                body: 'Architects agency-grade decks (Cover, Stat Grid, Comparison Split, Pillar Bars, Process Timeline, Spotlight Quote, Action Roadmap), scores every slide out of 10, and exports to PPTX, PDF, or Google Slides.',
-              },
-              {
-                name: 'Brand Brain Curator',
-                role: 'Structured memory & conflict guard',
-                body: 'Separates unlimited verified product facts from tight voice rules. Buffers 5 real post edits before proposing 1 clean rule, checks conflicts, suppresses rejected rules, and supports 1-click Revert.',
-              },
-              {
-                name: 'Planner Specialist',
-                role: 'Calendar sequencing',
-                body: 'Maps your selected Content Pillars and Buckets onto real Mon-Sun calendar dates without auto-approving a single post.',
-              },
-              {
-                name: 'Copywriter & Art Director',
-                role: 'Post Workbench execution',
-                body: 'Writes platform-native hooks and captions anchored to verified products while wiring your logo and visual references into crisp monochrome layouts.',
-              },
-              {
-                name: 'Deterministic QC Gate',
-                role: 'Hard rule enforcement',
-                body: 'Programmatically blocks AI cadence clichés, banned buzzwords, placeholder leaks, unverified claims, and long dashes before anything reaches your inbox.',
-              },
-            ].map((agent) => (
-              <div key={agent.name} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">
-                <div className="text-sm font-semibold">{agent.name}</div>
-                <div className="text-[11px] font-mono text-emerald-400">{agent.role}</div>
-                <p className="text-xs text-white/65 leading-relaxed">{agent.body}</p>
-              </div>
-            ))}
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-emerald-400">Clean-Room Import</div>
+              <div className="text-sm font-semibold">ChatGPT / Claude / Markdown Gate</div>
+              <p className="text-xs text-white/70 leading-relaxed">
+                Imports open in a distraction-free Pitch Black window. Every extracted fact gets an explicit Yes/No
+                switch plus targeted MCQ/short/long clarifying questions before a single memory touches your Brain.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-white/50">Read-Only Scoped Slices</div>
+              <div className="text-sm font-semibold">Universal Core + Task Slice</div>
+              <p className="text-xs text-white/70 leading-relaxed">
+                Every specialist receives your compact Universal Brand Core (~300 tokens: North Star, verified
+                products, hard bans) plus ONLY the slice needed for that task. Only BLANC can propose memory writes.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-white/50">3-Filter Self-Learning</div>
+              <div className="text-sm font-semibold">Learns Your Taste Without Noise</div>
+              <p className="text-xs text-white/70 leading-relaxed">
+                BLANC buffers 5 real post edits, extracts at most 1 repeatable rule, checks for conflicts against
+                existing rules, suppresses previously rejected ideas, and always waits for your 1-click approval.
+              </p>
+            </div>
           </div>
         </section>
 
-        {/* 05. Visual & Image Pipeline */}
+        {/* 05. Visuals & Reel References */}
         <section id="images" className="space-y-6 border-b border-white/15 pb-14">
           <div className="space-y-1">
-            <div className="text-xs font-mono text-white/45">05 / IMAGE &amp; VISUAL PIPELINE</div>
-            <h2 className="text-2xl font-semibold tracking-tight">Where We Are on Visuals &amp; Images</h2>
+            <div className="text-xs font-mono text-white/45">05 / VISUALS &amp; VERIFIED REEL REFERENCES</div>
+            <h2 className="text-2xl font-semibold tracking-tight">Crisp Graphics &amp; Zero Hallucinated Links</h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-6 space-y-2.5">
-              <div className="text-[11px] font-mono uppercase text-emerald-400">Layer 1: Live Now ($0 API Cost)</div>
-              <h3 className="text-base font-semibold">Programmatic Agency-Grade Visual Engine</h3>
+              <div className="text-[11px] font-mono uppercase text-emerald-400">Live Now ($0 API Cost)</div>
+              <h3 className="text-base font-semibold">Programmatic Editorial Graphics + Verified Reel Sheets</h3>
               <p className="text-xs text-white/75 leading-relaxed">
-                For text-heavy LinkedIn and Instagram graphics (Editorial Proof Cards, Comparison Splits, Carousel
-                Covers, Metric Receipts), BLANC renders pixel-sharp SVG graphics programmatically with your real
-                uploaded logo. Zero garbled AI spelling, zero distorted logos, instant generation.
+                Static posts and Carousel slides 1 to 5 render programmatically with your real uploaded logo and zero
+                garbled AI typography. For Reels, BLANC builds a crisp 1-Page Shoot &amp; Edit Sheet and enforces a
+                strict zero-fabrication rule: reference URLs are ONLY shown when returned by live search or saved by you.
               </p>
             </div>
 
             <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-6 space-y-2.5">
-              <div className="text-[11px] font-mono uppercase text-amber-400">Layer 2: Open-Source Photorealistic Option</div>
-              <h3 className="text-base font-semibold">Photorealistic AI Scenes (FLUX.1 / Open Weights)</h3>
+              <div className="text-[11px] font-mono uppercase text-amber-400">Optional Add-On</div>
+              <h3 className="text-base font-semibold">Open-Weight Photorealistic Image Layer (FLUX.1)</h3>
               <p className="text-xs text-white/75 leading-relaxed">
-                Scaleway Generative APIs currently hosts text/reasoning models and does not host text-to-image models.
-                For photorealistic product photography, our existing /api/generate-image route can be switched from
-                OpenAI Image to open-weight FLUX.1 Schnell / FLUX.1 Kontext via Together AI, Fal.ai, or Replicate as
-                soon as you choose your preferred image host.
+                Scaleway Generative APIs currently focuses on open-weight text and reasoning models. Whenever you want
+                photorealistic AI product scenes, our /api/generate-image route can connect directly to open-weight
+                FLUX.1 Schnell / Kontext via Fal.ai, Together AI, or Replicate.
               </p>
             </div>
           </div>
@@ -318,25 +373,14 @@ export default function DocsPage() {
           </div>
         </section>
 
-        {/* 07. Quality & Governance */}
-        <section className="space-y-4">
-          <div className="text-xs font-mono text-white/45">07 / SECURITY &amp; PRE-DEPLOY GATES</div>
-          <h2 className="text-2xl font-semibold tracking-tight">Automated Quality Enforcement</h2>
-          <p className="text-sm text-white/65 leading-relaxed max-w-3xl">
-            Every code push runs an automatic Git pre-push gate plus GitHub Actions CI verifying TypeScript types,
-            ESLint rules, 44 Supabase Row-Level Security database tests, dynamic hygiene checks across all active files
-            (zero long dashes, zero legacy naming, USD pricing), PPTX archive generation tests, and a full Next.js
-            production build before Vercel deploys.
-          </p>
-        </section>
-
-        <footer className="pt-8 border-t border-white/15 flex flex-wrap items-center justify-between gap-4 text-xs font-mono text-white/50">
-          <span>BLANC · Autonomous Creative Agency OS</span>
-          <div className="flex items-center gap-5">
-            <Link href="/" className="hover:text-white">Home</Link>
-            <Link href="/dashboard" className="hover:text-white">Workspace</Link>
+        {/* Footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-4 text-xs text-white/45 pb-8">
+          <span>BLANC Autonomous Creative Agency OS</span>
+          <div className="flex items-center gap-4">
             <Link href="/privacy" className="hover:text-white">Privacy</Link>
             <Link href="/terms" className="hover:text-white">Terms</Link>
+            <Link href="/data-deletion" className="hover:text-white">Data Deletion</Link>
+            <Link href="/" className="hover:text-white">Home</Link>
           </div>
         </footer>
       </main>

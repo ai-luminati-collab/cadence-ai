@@ -31,6 +31,10 @@ import {
   PRESENTATION_DIRECTOR_SKILL_PROMPT,
   type CustomPresentationDeck,
 } from './presentation-agent'
+import {
+  runGrowthIntelligenceSpecialist,
+  type GrowthIntelDigest,
+} from './specialist-agents'
 import { runDeterministicQC, type QCReport } from './qc-gate'
 import {
   detectBrainMaintenanceItems,
@@ -86,6 +90,7 @@ export interface BlancAgentResult {
     qcReport: QCReport
   } | null
   generatedPresentation?: CustomPresentationDeck | null
+  growthIntelDigest?: GrowthIntelDigest | null
   proposedRules: AgentProposedRule[]
   maintenanceItems: BrainMaintenanceItem[]
 }
@@ -326,6 +331,20 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'consult_growth_intelligence',
+      description:
+        'Dispatch BLANC backend Specialist #1 (Growth & Social Intelligence Agent) to inspect last month performance, search live competitors/trends/Reel references, and return evidence-backed recommendations.',
+      parameters: {
+        type: 'object',
+        properties: {
+          focusPrompt: { type: 'string', description: 'Optional specific focus (e.g. Instagram Reels trends, competitor launches, last month retro).' },
+        },
+      },
+    },
+  },
 ]
 
 async function runLiveWebSearch(query: string): Promise<string> {
@@ -413,6 +432,7 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   let calendarChanged = false
   let draftedPost: BlancAgentResult['draftedPost'] = null
   let generatedPresentation: CustomPresentationDeck | null = null
+  let growthIntelDigest: GrowthIntelDigest | null = null
   const proposedRules: AgentProposedRule[] = []
   let maintenanceItems: BrainMaintenanceItem[] = []
 
@@ -730,6 +750,39 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
           summary: `Built ${generatedPresentation.slides.length}-slide deck (Presentation Director Craft ${generatedPresentation.audit.score}/10)`,
           status: generatedPresentation.audit.passed ? 'ok' : 'warning',
         })
+      } else if (fnName === 'consult_growth_intelligence') {
+        const intel = await runGrowthIntelligenceSpecialist({
+          brandInfo: input.brandInfo,
+          strategy: input.strategy,
+          deck: workingDeck,
+          activeRules: input.activeBrainRules,
+          pastPosts: workingCalendar,
+          focusPrompt: typeof args.focusPrompt === 'string' ? args.focusPrompt : undefined,
+        })
+        if (intel.ok) {
+          growthIntelDigest = intel.data
+          toolOutput = JSON.stringify({
+            ok: true,
+            retrospective: intel.data.retrospective,
+            signals: intel.data.signals.slice(0, 5),
+            immediateEscalations: intel.data.immediateEscalations,
+            verifiedReelLinksCount: intel.data.verifiedReelLinks.length,
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'consult_growth_intelligence',
+            summary: `Growth Intelligence Agent surfaced ${intel.data.signals.length} signal(s) & ${intel.data.immediateEscalations.length} urgent alert(s)`,
+            status: 'ok',
+          })
+        } else {
+          toolOutput = JSON.stringify({ ok: false, error: intel.error })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'consult_growth_intelligence',
+            summary: intel.error,
+            status: 'warning',
+          })
+        }
       }
 
       messages.push({
@@ -753,6 +806,7 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
     updatedCalendar: calendarChanged ? workingCalendar : null,
     draftedPost,
     generatedPresentation,
+    growthIntelDigest,
     proposedRules,
     maintenanceItems,
   }

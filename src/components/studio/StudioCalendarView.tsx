@@ -11,20 +11,34 @@ import {
   Table2,
   LayoutGrid,
   MessageSquare,
-  ShieldCheck,
   CalendarPlus,
+  X,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Eye,
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
+import type { CalendarPost } from '@/stores/brand'
 
 interface StudioCalendarViewProps {
   brandName: string
+  calendarPosts: CalendarPost[]
   postTasks: AgencyTask[]
+  calendarPhase: 'approval' | 'production'
+  producingPostIds?: string[]
   isGenerating: boolean
+  isProducingBatch?: boolean
   isExpandingMonth?: boolean
   expandedToMonth?: boolean
   onboardingMode?: boolean
   error: string | null
-  onOpenPost: (taskId: string) => void
+  onSwitchPhase: (phase: 'approval' | 'production') => void
+  onUpdatePostSlot: (postId: string, patch: Partial<CalendarPost>) => void
+  onApproveCalendarAndProduce: () => void
+  onPreviewSampleDraft: (postId: string) => void
+  onOpenStage2Post: (postId: string) => void
+  onChatWithBlancOnPost: (post: CalendarPost) => void
   onGenerateCalendar: () => void
   onExpandFullMonth?: () => void
   onApproveCalendarLaunch?: () => void
@@ -33,8 +47,26 @@ interface StudioCalendarViewProps {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-function buildMonthGrid(tasks: AgencyTask[]) {
-  const firstDateStr = typeof tasks[0]?.payload?.date === 'string' ? tasks[0].payload.date : ''
+function shortPlatformBadge(platform: string): string {
+  const p = platform.toLowerCase()
+  if (p.includes('instagram')) return 'IG'
+  if (p.includes('linkedin')) return 'LI'
+  if (p.includes('youtube')) return 'YT'
+  if (p === 'x' || p.includes('twitter')) return 'X'
+  return platform.slice(0, 3).toUpperCase()
+}
+
+function getTwoLineConcept(post: CalendarPost): string {
+  if (post.conceptSummary && post.conceptSummary.trim()) return post.conceptSummary.trim()
+  if (post.usageStory && post.usageStory.trim()) {
+    const first = post.usageStory.replace(/^Hook:\s*/i, '').split('|')[0]?.trim() || post.usageStory
+    return first.length > 170 ? `${first.slice(0, 167)}...` : first
+  }
+  return post.topic
+}
+
+function buildMonthGrid(posts: CalendarPost[]) {
+  const firstDateStr = posts[0]?.date || ''
   const parsed = firstDateStr ? new Date(`${firstDateStr}T00:00:00`) : new Date()
   const baseDate = Number.isNaN(parsed.getTime()) ? new Date() : parsed
   const year = baseDate.getFullYear()
@@ -43,78 +75,160 @@ function buildMonthGrid(tasks: AgencyTask[]) {
 
   const firstOfMonth = new Date(year, month, 1)
   const daysInMonth = new Date(year, month + 1, 0).getDate()
-  // Monday = 0 ... Sunday = 6
   const startOffset = (firstOfMonth.getDay() + 6) % 7
 
-  const byDay = new Map<number, AgencyTask[]>()
-  tasks.forEach((t, idx) => {
-    const dStr = typeof t.payload?.date === 'string' ? t.payload.date : ''
-    const dObj = dStr ? new Date(`${dStr}T00:00:00`) : null
+  const byDay = new Map<number, CalendarPost[]>()
+  posts.forEach((p, idx) => {
+    const dObj = p.date ? new Date(`${p.date}T00:00:00`) : null
     const dayNum =
       dObj && !Number.isNaN(dObj.getTime()) && dObj.getMonth() === month
         ? dObj.getDate()
         : ((idx * 2 + 1) % daysInMonth) + 1
     const arr = byDay.get(dayNum) || []
-    arr.push(t)
+    arr.push(p)
     byDay.set(dayNum, arr)
   })
 
-  const cells: Array<{ day: number | null; tasks: AgencyTask[] }> = []
-  for (let i = 0; i < startOffset; i++) cells.push({ day: null, tasks: [] })
+  const cells: Array<{ day: number | null; posts: CalendarPost[] }> = []
+  for (let i = 0; i < startOffset; i++) cells.push({ day: null, posts: [] })
   for (let d = 1; d <= daysInMonth; d++) {
-    cells.push({ day: d, tasks: byDay.get(d) || [] })
+    cells.push({ day: d, posts: byDay.get(d) || [] })
   }
-  while (cells.length % 7 !== 0) cells.push({ day: null, tasks: [] })
+  while (cells.length % 7 !== 0) cells.push({ day: null, posts: [] })
 
   return { monthLabel, cells }
 }
 
 export function StudioCalendarView({
   brandName,
+  calendarPosts,
   postTasks,
+  calendarPhase,
+  producingPostIds = [],
   isGenerating,
+  isProducingBatch = false,
   isExpandingMonth = false,
   expandedToMonth = false,
   onboardingMode = false,
   error,
-  onOpenPost,
+  onSwitchPhase,
+  onUpdatePostSlot,
+  onApproveCalendarAndProduce,
+  onPreviewSampleDraft,
+  onOpenStage2Post,
+  onChatWithBlancOnPost,
   onGenerateCalendar,
   onExpandFullMonth,
   onApproveCalendarLaunch,
   onDiscussCalendar,
 }: StudioCalendarViewProps) {
-  // Default view is real Mon-Sun Calendar Squares (with optional Table toggle)
   const [viewMode, setViewMode] = useState<'squares' | 'table'>('squares')
-  const [filter, setFilter] = useState<'all' | 'pending' | 'approved'>('all')
+  const [platformFilter, setPlatformFilter] = useState<string>('All')
+  const [formatFilter, setFormatFilter] = useState<string>('All')
+  const [stage1ModalPostId, setStage1ModalPostId] = useState<string | null>(null)
+  const [showRationale, setShowRationale] = useState(false)
 
-  const approvedCount = postTasks.filter((t) => t.status === 'approved').length
-  const filteredTasks = useMemo(
-    () =>
-      postTasks.filter((t) => {
-        if (filter === 'approved') return t.status === 'approved'
-        if (filter === 'pending') return t.status !== 'approved'
-        return true
-      }),
-    [postTasks, filter]
+  const approvedTaskIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of postTasks) {
+      if (t.status === 'approved') {
+        const pid = typeof t.payload?.postId === 'string' ? t.payload.postId : t.id
+        set.add(pid)
+      }
+    }
+    return set
+  }, [postTasks])
+
+  const uniquePlatforms = useMemo(() => {
+    const set = new Set<string>()
+    calendarPosts.forEach((p) => {
+      if (p.platforms?.length) p.platforms.forEach((pl) => set.add(pl))
+      else if (p.platform) set.add(p.platform)
+    })
+    return ['All', ...Array.from(set)]
+  }, [calendarPosts])
+
+  const uniqueFormats = useMemo(() => {
+    const set = new Set<string>()
+    calendarPosts.forEach((p) => {
+      if (p.format) set.add(p.format)
+    })
+    return ['All', ...Array.from(set)]
+  }, [calendarPosts])
+
+  const filteredPosts = useMemo(() => {
+    return calendarPosts.filter((p) => {
+      const plats = p.platforms?.length ? p.platforms : [p.platform]
+      if (platformFilter !== 'All' && !plats.includes(platformFilter)) return false
+      if (formatFilter !== 'All' && p.format !== formatFilter) return false
+      return true
+    })
+  }, [calendarPosts, platformFilter, formatFilter])
+
+  const monthGrid = useMemo(() => buildMonthGrid(filteredPosts), [filteredPosts])
+
+  const stage1ModalPost = useMemo(
+    () => (stage1ModalPostId ? calendarPosts.find((p) => p.id === stage1ModalPostId) || null : null),
+    [stage1ModalPostId, calendarPosts]
   )
 
-  const monthGrid = useMemo(() => buildMonthGrid(filteredTasks), [filteredTasks])
+  const readyStage2Count = calendarPosts.filter((p) => p.stage2Ready || Boolean(p.outerCaption)).length
+  const approvedStage2Count = calendarPosts.filter((p) => approvedTaskIds.has(p.id)).length
+
+  const handleClickSquare = (post: CalendarPost) => {
+    if (calendarPhase === 'approval') {
+      setShowRationale(false)
+      setStage1ModalPostId(post.id)
+    } else {
+      onOpenStage2Post(post.id)
+    }
+  }
 
   return (
-    <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            {expandedToMonth ? 'Complete Full-Month Calendar' : 'Calendar Squares (Zero Auto-Approved Posts)'}
+    <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-5">
+      {/* Header + 2-Stage Indicator */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1.5">
+          {/* 2-Stage Pills */}
+          <div className="inline-flex items-center rounded-xl border p-0.5 gap-1" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}>
+            <button
+              type="button"
+              onClick={() => onSwitchPhase('approval')}
+              className="px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors"
+              style={
+                calendarPhase === 'approval'
+                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                  : { color: 'var(--studio-ink-muted)' }
+              }
+            >
+              1. Calendar Approval
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchPhase('production')}
+              className="px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors"
+              style={
+                calendarPhase === 'production'
+                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                  : { color: 'var(--studio-ink-muted)' }
+              }
+            >
+              2. Content Production ({readyStage2Count}/{calendarPosts.length})
+            </button>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight mt-0.5">
-            {brandName} Content Calendar ({monthGrid.monthLabel})
+
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {brandName} {calendarPhase === 'approval' ? 'Calendar Approval' : 'Content Production'} ({monthGrid.monthLabel})
           </h1>
+          <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+            {calendarPhase === 'approval'
+              ? 'Stage 1: Review only topics, formats, and dates. Click any square for a 2-line concept popup or Chat with BLANC. Once happy, approve to produce all assets.'
+              : 'Stage 2: Click any square to inspect the Visual + Inner Copy (or Carousel Slides / Reel Shoot Sheet) alongside the Outer Caption and approve.'}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {postTasks.length > 0 && (
+          {calendarPosts.length > 0 && (
             <>
               <div
                 className="inline-flex rounded-xl border p-0.5"
@@ -123,7 +237,7 @@ export function StudioCalendarView({
                 <button
                   type="button"
                   onClick={() => setViewMode('squares')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium"
                   style={
                     viewMode === 'squares'
                       ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
@@ -135,145 +249,179 @@ export function StudioCalendarView({
                 <button
                   type="button"
                   onClick={() => setViewMode('table')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium"
                   style={
                     viewMode === 'table'
                       ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
                       : { color: 'var(--studio-ink-muted)' }
                   }
                 >
-                  <Table2 className="w-3.5 h-3.5" /> Table
+                  <Table2 className="w-3.5 h-3.5" /> List
                 </button>
               </div>
 
               <button
                 type="button"
                 onClick={onDiscussCalendar}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
               >
                 <MessageSquare className="w-3.5 h-3.5" /> Ask BLANC
               </button>
 
-              {onExpandFullMonth && !expandedToMonth && (
+              {!expandedToMonth && onExpandFullMonth && (
                 <button
                   type="button"
                   onClick={onExpandFullMonth}
                   disabled={isExpandingMonth}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-50"
-                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
                 >
-                  <CalendarPlus className="w-3.5 h-3.5" />
-                  {isExpandingMonth ? 'Building Full Month...' : 'Complete Full-Month Calendar'}
+                  <CalendarPlus className={`w-3.5 h-3.5 ${isExpandingMonth ? 'animate-pulse' : ''}`} />
+                  {isExpandingMonth ? 'Expanding...' : 'Full Month'}
                 </button>
               )}
-            </>
-          )}
 
-          {onboardingMode && onApproveCalendarLaunch && postTasks.length > 0 ? (
-            <button
-              type="button"
-              onClick={onApproveCalendarLaunch}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" /> Approve Calendar &amp; Launch Workspace
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onGenerateCalendar}
-              disabled={isGenerating}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
-              {postTasks.length > 0 ? 'Rebuild Sprint' : 'Generate Calendar'}
-            </button>
+              {calendarPhase === 'approval' ? (
+                <button
+                  type="button"
+                  onClick={onApproveCalendarAndProduce}
+                  disabled={isProducingBatch}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                >
+                  {isProducingBatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {isProducingBatch ? 'Producing Content...' : 'Approve Calendar & Produce Content'}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                onboardingMode && onApproveCalendarLaunch && (
+                  <button
+                    type="button"
+                    onClick={onApproveCalendarLaunch}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                  >
+                    Enter Live Workspace <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )
+              )}
+            </>
           )}
         </div>
       </div>
 
+      {/* Live Batch Production Progress Banner */}
+      {isProducingBatch && (
+        <div className="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs">
+          <div className="inline-flex items-center gap-2.5">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <span>
+              <strong>Calendar approved.</strong> Producing your visuals, carousel slides, Reel shoot sheets, and outer captions now ({readyStage2Count}/{calendarPosts.length} ready). Click any finished square to inspect.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Platform & Format Filter Pills */}
+      {calendarPosts.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {uniquePlatforms.map((pl) => (
+              <button
+                key={pl}
+                type="button"
+                onClick={() => setPlatformFilter(pl)}
+                className="px-2.5 py-1 rounded-full border text-[11px] font-medium"
+                style={
+                  platformFilter === pl
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                    : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
+                }
+              >
+                {pl}
+              </button>
+            ))}
+            <span className="mx-1 opacity-30">|</span>
+            {uniqueFormats.map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                onClick={() => setFormatFilter(fmt)}
+                className="px-2.5 py-1 rounded-full border text-[11px] font-mono"
+                style={
+                  formatFilter === fmt
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                    : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
+                }
+              >
+                {fmt}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+            {calendarPhase === 'approval'
+              ? `${calendarPosts.filter((p) => p.stage1Approved).length}/${calendarPosts.length} concepts reviewed`
+              : `${approvedStage2Count}/${calendarPosts.length} posts approved for publishing`}
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-400 p-4 flex items-center justify-between gap-3 text-xs">
-          <span className="inline-flex items-center gap-2 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
-          </span>
+        <div className="rounded-2xl border p-4 flex items-center justify-between gap-3 border-red-500/40 bg-red-500/10 text-red-400">
+          <div className="flex items-center gap-2 text-xs">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
           <button
             type="button"
             onClick={onGenerateCalendar}
-            className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-medium"
+            className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium"
           >
             Retry
           </button>
         </div>
       )}
 
-      {/* Filter Bar */}
-      {postTasks.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
-            {([
-              ['all', `All Posts (${postTasks.length})`],
-              ['pending', `Awaiting Sign-Off (${postTasks.length - approvedCount})`],
-              ['approved', `Approved By You (${approvedCount})`],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilter(key)}
-                className="px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors"
-                style={
-                  filter === key
-                    ? { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)' }
-                    : { borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-            Approved By You: {approvedCount}/{postTasks.length} (Click any square to comment or approve)
-          </span>
-        </div>
-      )}
-
-      {postTasks.length === 0 ? (
+      {/* Empty State */}
+      {calendarPosts.length === 0 ? (
         <div
           className="rounded-3xl border border-dashed p-12 text-center space-y-4"
-          style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
         >
-          <CalendarIcon className="w-8 h-8 mx-auto opacity-50" />
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold">No posts scheduled yet</h2>
-            <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--studio-ink-muted)' }}>
-              Planner maps your Strategy Pillars &amp; Content Buckets into date squares ready for your comments and approval.
+          <CalendarIcon className="w-7 h-7 mx-auto opacity-60" />
+          <div className="space-y-1 max-w-md mx-auto">
+            <h2 className="text-lg font-semibold">Ready to build your Stage-1 Calendar</h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+              Calendar Strategist maps your approved Content Pillars and Buckets onto Mon-Sun squares so you can approve topics and formats before producing visuals and captions.
             </p>
           </div>
           <button
             type="button"
             onClick={onGenerateCalendar}
             disabled={isGenerating}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-50"
             style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
           >
-            <Sparkles className="w-3.5 h-3.5" /> Build Content Calendar
+            {isGenerating ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {isGenerating ? 'Planning Calendar...' : 'Generate 2-Week Calendar'}
           </button>
         </div>
       ) : viewMode === 'squares' ? (
-        /* REAL MON-SUN CALENDAR SQUARES / CUBES */
+        /* MON-SUN CALENDAR SQUARES GRID */
         <div
-          className="rounded-2xl border overflow-hidden"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+          className="rounded-3xl border overflow-hidden"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
         >
-          <div
-            className="grid grid-cols-7 border-b text-center text-[11px] font-mono uppercase tracking-wider"
-            style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }}
-          >
-            {WEEKDAYS.map((d) => (
-              <div key={d} className="py-2.5 border-r last:border-r-0" style={{ borderColor: 'var(--studio-border)' }}>
-                {d}
+          <div className="grid grid-cols-7 border-b" style={{ borderColor: 'var(--studio-border)' }}>
+            {WEEKDAYS.map((wd) => (
+              <div
+                key={wd}
+                className="px-3 py-2.5 text-[11px] font-mono uppercase tracking-wider text-center border-r last:border-r-0"
+                style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+              >
+                {wd}
               </div>
             ))}
           </div>
@@ -282,142 +430,266 @@ export function StudioCalendarView({
             {monthGrid.cells.map((cell, idx) => (
               <div
                 key={idx}
-                className="min-h-[126px] p-2 border-r border-b flex flex-col gap-1.5"
+                className="min-h-[136px] p-2 border-r border-b last:border-r-0 flex flex-col gap-1.5"
                 style={{
                   borderColor: 'var(--studio-border)',
-                  backgroundColor: cell.day === null ? 'var(--studio-rail)' : 'var(--studio-surface)',
+                  backgroundColor: cell.day === null ? 'var(--studio-bg)' : 'var(--studio-surface)',
                 }}
               >
                 {cell.day !== null && (
-                  <div className="flex items-center justify-between text-[11px] font-mono">
-                    <span style={{ color: cell.tasks.length ? 'var(--studio-ink)' : 'var(--studio-ink-muted)' }}>
-                      {String(cell.day).padStart(2, '0')}
-                    </span>
-                    {cell.tasks.length > 0 && (
-                      <span className="text-[10px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                        {cell.tasks.length} slot{cell.tasks.length > 1 ? 's' : ''}
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono font-semibold" style={{ color: 'var(--studio-ink-muted)' }}>
+                        {String(cell.day).padStart(2, '0')}
                       </span>
-                    )}
-                  </div>
-                )}
-
-                {cell.tasks.map((task) => {
-                  const p = task.payload || {}
-                  const isApproved = task.status === 'approved'
-                  return (
-                    <button
-                      key={task.id}
-                      type="button"
-                      onClick={() => onOpenPost(task.id)}
-                      className="w-full text-left rounded-lg border p-2 space-y-1 transition-all hover:opacity-90"
-                      style={{
-                        backgroundColor: 'var(--studio-bg)',
-                        borderColor: isApproved ? '#22c55e' : 'var(--studio-border-strong)',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
-                        <span className="truncate font-semibold">{String(p.platform || 'Social')}</span>
-                        <span className="shrink-0" style={{ color: isApproved ? '#22c55e' : 'var(--studio-ink-muted)' }}>
-                          {isApproved ? 'OK' : String(p.format || 'Post')}
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-medium leading-snug line-clamp-2">{task.title}</div>
-                      {typeof p.bucketName === 'string' && p.bucketName && (
-                        <div className="text-[10px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
-                          {p.bucketName}
-                        </div>
+                      {cell.posts.length > 0 && (
+                        <span className="text-[9px] font-mono opacity-60">{cell.posts.length}</span>
                       )}
-                    </button>
-                  )
-                })}
+                    </div>
+
+                    <div className="space-y-1.5 flex-1">
+                      {cell.posts.map((post) => {
+                        const plats = post.platforms?.length ? post.platforms : [post.platform]
+                        const isProducingThis = producingPostIds.includes(post.id)
+                        const isApproved = calendarPhase === 'approval' ? Boolean(post.stage1Approved) : approvedTaskIds.has(post.id)
+                        const isReadyStage2 = Boolean(post.stage2Ready || post.outerCaption)
+
+                        return (
+                          <button
+                            key={post.id}
+                            type="button"
+                            onClick={() => handleClickSquare(post)}
+                            className="w-full text-left rounded-xl border p-2 space-y-1 transition-all hover:opacity-90"
+                            style={{
+                              backgroundColor: 'var(--studio-bg)',
+                              borderColor: isApproved ? '#10b981' : 'var(--studio-border-strong)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
+                              <span className="truncate font-semibold">
+                                {plats.map(shortPlatformBadge).join('+')} · {post.format}
+                              </span>
+                              {isProducingThis ? (
+                                <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-400 shrink-0" />
+                              ) : isApproved ? (
+                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                              ) : calendarPhase === 'production' && isReadyStage2 ? (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" title="Draft ready" />
+                              ) : null}
+                            </div>
+
+                            <div className="text-[9px] font-mono truncate opacity-60">
+                              {post.pillar}{post.bucketName ? ` · ${post.bucketName}` : ''}
+                            </div>
+
+                            <div className="text-[11px] font-medium leading-snug line-clamp-2">
+                              {post.topic}
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>
         </div>
       ) : (
-        /* OPTIONAL TABULAR VIEW */
+        /* COMPACT LIST VIEW */
         <div
           className="rounded-2xl border overflow-hidden"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
         >
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr
-                  className="border-b text-[11px] uppercase tracking-wider"
-                  style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }}
+          <div className="divide-y" style={{ borderColor: 'var(--studio-border)' }}>
+            {filteredPosts.map((post) => {
+              const plats = post.platforms?.length ? post.platforms : [post.platform]
+              const isApproved = calendarPhase === 'approval' ? Boolean(post.stage1Approved) : approvedTaskIds.has(post.id)
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => handleClickSquare(post)}
+                  className="w-full text-left px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:opacity-85"
                 >
-                  <th className="py-3 px-4 font-semibold">Date</th>
-                  <th className="py-3 px-4 font-semibold">Channel &amp; Format</th>
-                  <th className="py-3 px-4 font-semibold">Post Concept &amp; Bucket</th>
-                  <th className="py-3 px-4 font-semibold">Status &amp; QC</th>
-                  <th className="py-3 px-4 font-semibold text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTasks.map((task) => {
-                  const p = task.payload || {}
-                  return (
-                    <tr
-                      key={task.id}
-                      onClick={() => onOpenPost(task.id)}
-                      className="cursor-pointer border-t first:border-t-0"
-                      style={{ borderColor: 'var(--studio-border)' }}
-                    >
-                      <td className="py-4 px-4 align-top whitespace-nowrap text-xs font-mono">
-                        {String(p.date || '')}
-                      </td>
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        <div className="text-xs font-semibold">{String(p.platform || 'Social')}</div>
-                        <span
-                          className="inline-block mt-1 px-2 py-0.5 rounded border text-[11px]"
-                          style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-                        >
-                          {String(p.format || 'Post')}
-                        </span>
-                      </td>
-                      <td className="py-4 px-4 align-top max-w-md">
-                        <div className="text-sm font-semibold leading-snug">{task.title}</div>
-                        <div className="text-[11px] mt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                          {typeof p.pillar === 'string' && p.pillar ? `Pillar: ${p.pillar}` : ''}
-                          {typeof p.bucketName === 'string' && p.bucketName ? ` · Bucket: ${p.bucketName}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 align-top whitespace-nowrap">
-                        {task.status === 'approved' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-emerald-500/40 text-emerald-500">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Approved
-                          </span>
-                        ) : (
-                          <span className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                            Pending Sign-Off
-                          </span>
-                        )}
-                        {task.qcReport && (
-                          <div className="flex items-center gap-1 text-[11px] mt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                            <ShieldCheck className={`w-3.5 h-3.5 ${task.qcReport.passed ? 'text-emerald-500' : 'text-amber-500'}`} />
-                            <span>QC {task.qcReport.score}/10</span>
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 align-top text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onOpenPost(task.id)
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-medium"
-                          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                        >
-                          Open <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="text-xs font-mono opacity-65 shrink-0">{post.date}</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                      {plats.map(shortPlatformBadge).join('+')} · {post.format}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{post.topic}</div>
+                      <div className="text-[11px] truncate opacity-65">{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-mono">
+                    {isApproved ? (
+                      <span className="text-emerald-400 inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Approved
+                      </span>
+                    ) : (
+                      <span className="opacity-60">{calendarPhase === 'approval' ? 'Review Concept' : post.stage2Ready ? 'Open Asset' : 'Generate'}</span>
+                    )}
+                    <ArrowRight className="w-3.5 h-3.5 opacity-50" />
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 1 LIGHTWEIGHT CONCEPT POPUP MODAL (ONLY Topic, Format, 2-Line Concept, Chat with BLANC) */}
+      {calendarPhase === 'approval' && stage1ModalPost && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          onClick={() => setStage1ModalPostId(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border p-6 space-y-5 shadow-2xl"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                  <span>{stage1ModalPost.date}</span>
+                  <span>·</span>
+                  <span>{(stage1ModalPost.platforms?.length ? stage1ModalPost.platforms : [stage1ModalPost.platform]).join(' + ')}</span>
+                  <span>·</span>
+                  <span className="px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}>
+                    {stage1ModalPost.format}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono opacity-70">
+                  {stage1ModalPost.pillar}{stage1ModalPost.bucketName ? ` / ${stage1ModalPost.bucketName}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStage1ModalPostId(null)}
+                className="p-1.5 rounded-lg border hover:opacity-80"
+                style={{ borderColor: 'var(--studio-border)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Editable Title & Format */}
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[10px] font-mono uppercase tracking-wider opacity-60">Post Concept Title</label>
+                <input
+                  type="text"
+                  value={stage1ModalPost.topic}
+                  onChange={(e) => onUpdatePostSlot(stage1ModalPost.id, { topic: e.target.value })}
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-mono uppercase tracking-wider opacity-60">
+                  2-Line Concept (What This Post Covers)
+                </label>
+                <textarea
+                  rows={2}
+                  value={getTwoLineConcept(stage1ModalPost)}
+                  onChange={(e) => onUpdatePostSlot(stage1ModalPost.id, { conceptSummary: e.target.value })}
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-mono uppercase tracking-wider opacity-60">Date</label>
+                  <input
+                    type="date"
+                    value={stage1ModalPost.date}
+                    onChange={(e) => onUpdatePostSlot(stage1ModalPost.id, { date: e.target.value })}
+                    className="w-full rounded-xl border px-3 py-2 text-xs font-mono"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-mono uppercase tracking-wider opacity-60">Format</label>
+                  <select
+                    value={stage1ModalPost.format}
+                    onChange={(e) => onUpdatePostSlot(stage1ModalPost.id, { format: e.target.value as CalendarPost['format'] })}
+                    className="w-full rounded-xl border px-3 py-2 text-xs"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    {['Static', 'Carousel', 'Reel', 'Text', 'Thread'].map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Collapsed "Why this post?" toggle */}
+              {(stage1ModalPost.rationale || stage1ModalPost.psychTrigger) && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowRationale((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] opacity-65 hover:opacity-100"
+                  >
+                    {showRationale ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    Why this post?
+                  </button>
+                  {showRationale && (
+                    <p className="mt-1.5 text-xs leading-relaxed opacity-75">
+                      {stage1ModalPost.rationale || stage1ModalPost.psychTrigger}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Clean Action Row */}
+            <div className="pt-3 border-t flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--studio-border)' }}>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = stage1ModalPost
+                    setStage1ModalPostId(null)
+                    onChatWithBlancOnPost(target)
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                  style={{ borderColor: 'var(--studio-border-strong)' }}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Chat with BLANC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = stage1ModalPost.id
+                    setStage1ModalPostId(null)
+                    onPreviewSampleDraft(id)
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                  style={{ borderColor: 'var(--studio-border)' }}
+                  title="Generate 1 sample visual + caption right now to preview quality"
+                >
+                  <Eye className="w-3.5 h-3.5" /> Preview 1 Draft
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdatePostSlot(stage1ModalPost.id, { stage1Approved: !stage1ModalPost.stage1Approved })
+                  setStage1ModalPostId(null)
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {stage1ModalPost.stage1Approved ? 'Approved' : 'Approve Slot'}
+              </button>
+            </div>
           </div>
         </div>
       )}
