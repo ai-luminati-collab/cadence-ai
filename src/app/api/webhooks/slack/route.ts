@@ -3,12 +3,12 @@ import crypto from 'node:crypto'
 import { stripLongDashes } from '@/lib/text-hygiene'
 
 /**
- * Slack @cadence Events Webhook
+ * Slack @blanc Events Webhook
  *
  * Security & Loophole Closures:
  * 1. Verifies Slack HMAC-SHA256 signature (SLACK_SIGNING_SECRET) + timestamp replay guard (5 min).
  * 2. Handles Slack url_verification challenge cleanly.
- * 3. Deduplicates retries by event_id so a single @cadence mention never creates duplicate memories.
+ * 3. Deduplicates retries by event_id so a single @blanc mention never creates duplicate memories.
  * 4. Responds 200 OK immediately to satisfy Slack's 3-second deadline.
  */
 

@@ -9,5 +9,5 @@ export default function StudioError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
-  return <PageErrorBoundary error={error} reset={reset} pageName="NIKS Studio" />
+  return <PageErrorBoundary error={error} reset={reset} pageName="BLANC Studio" />
 }

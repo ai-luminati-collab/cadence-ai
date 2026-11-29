@@ -267,52 +267,46 @@ test('text-hygiene removes all long dashes and QC Gate blocks any long dash', ()
   assert.ok(cadenceSlop.slopHits.length >= 3)
 })
 
-test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode across all active V2 files', () => {
+test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy naming, zero INR in UI, fast AI pipeline, and cloud persistence', () => {
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
-  const files = [
+
+  function walkTsFiles(relDir) {
+    const abs = path.join(root, relDir)
+    if (!fs.existsSync(abs)) return []
+    const stat = fs.statSync(abs)
+    if (stat.isFile()) return [relDir]
+    const out = []
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const childRel = path.join(relDir, entry.name)
+      if (entry.isDirectory()) out.push(...walkTsFiles(childRel))
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(childRel)
+    }
+    return out
+  }
+
+  const scanTargets = [
     'src/app/page.tsx',
-    'src/app/login/page.tsx',
-    'src/app/login/components/login-form.tsx',
-    'src/components/landing/BlancLandingPage.tsx',
-    'src/app/(dashboard)/studio/page.tsx',
-    'src/app/(dashboard)/onboarding/v2/page.tsx',
-    'src/app/(dashboard)/dashboard/page.tsx',
-    'src/lib/sync/brandSync.ts',
-    'src/components/studio/BrandBrainWorkspace.tsx',
-    'src/components/studio/CorticalBrain3D.tsx',
-    'src/components/studio/ConnectorsMcpView.tsx',
-    'src/components/studio/InlineAIEditBox.tsx',
-    'src/components/studio/SchedulesView.tsx',
-    'src/components/studio/StrategyDeckPresenter.tsx',
-    'src/components/studio/StrategyForkStage.tsx',
-    'src/components/studio/StudioCalendarView.tsx',
-    'src/components/studio/StudioPerformanceView.tsx',
-    'src/components/studio/StudioPostWorkbench.tsx',
-    'src/components/studio/StudioSettingsView.tsx',
-    'src/components/studio/TeamBriefingStage.tsx',
-    'src/components/studio/TodayApprovalsView.tsx',
-    'src/components/studio/VisualKitStage.tsx',
+    'src/app/login',
+    'src/app/privacy',
+    'src/app/terms',
+    'src/app/data-deletion',
+    'src/app/(dashboard)/dashboard',
+    'src/app/(dashboard)/studio',
+    'src/app/(dashboard)/onboarding/v2',
+    'src/components/landing',
+    'src/components/studio',
+    'src/app/api/auth',
+    'src/app/api/mcp',
+    'src/app/api/publish',
+    'src/app/api/webhooks/slack',
+    'src/app/api/cron/trend-competitor-radar',
+    'src/app/api/cron/morning-ping',
     'src/actions/agencySuite.ts',
-    'src/app/api/mcp/route.ts',
-    'src/app/api/webhooks/slack/route.ts',
-    'src/app/api/cron/trend-competitor-radar/route.ts',
-    'src/app/api/cron/morning-ping/route.ts',
-    'src/app/api/publish/route.ts',
-    'src/app/privacy/page.tsx',
-    'src/app/terms/page.tsx',
-    'src/app/data-deletion/page.tsx',
-    'src/app/api/auth/meta/connect/route.ts',
-    'src/app/api/auth/meta/callback/route.ts',
-    'src/app/api/auth/meta/status/route.ts',
-    'src/app/api/auth/meta/data-deletion/route.ts',
-    'src/app/api/auth/meta/deauthorize/route.ts',
-    'src/app/api/auth/linkedin/connect/route.ts',
-    'src/app/api/auth/linkedin/callback/route.ts',
-    'src/app/api/auth/linkedin/status/route.ts',
     'src/lib/blanc-agent.ts',
     'src/lib/brain-curator.ts',
     'src/lib/visual-renderer.ts',
     'src/lib/pptx-exporter.ts',
+    'src/lib/sync/brandSync.ts',
     'src/lib/text-hygiene.ts',
     'src/lib/sector-cartridges.ts',
     'src/lib/task-lifecycle.ts',
@@ -320,12 +314,39 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
     'src/lib/qc-gate.ts',
   ]
 
+  const files = Array.from(new Set(scanTargets.flatMap(walkTsFiles)))
+  assert.ok(files.length >= 35, `Expected dynamic scan to cover >=35 files, got ${files.length}`)
+
   for (const rel of files) {
     const content = fs.readFileSync(path.join(root, rel), 'utf8')
     assert.equal(/[\u2014\u2013]/.test(content), false, `Long dash found in ${rel}`)
     assert.equal(/\bNIKS\b/.test(content), false, `Legacy "NIKS" label found in ${rel}`)
     assert.equal(/Blanc Mode/i.test(content), false, `Legacy "Blanc Mode" label found in ${rel}`)
     assert.equal(/\bCadence\b/.test(content), false, `Legacy "Cadence" brand label found in ${rel}`)
+    assert.equal(/@cadence\b/i.test(content), false, `Legacy "@cadence" handle found in ${rel}`)
+    if (rel.startsWith('src/app/') || rel.startsWith('src/components/')) {
+      assert.equal(/₹/.test(content), false, `Non-USD currency symbol "₹" found in UI file ${rel}`)
+    }
+  }
+
+  // Timeout & performance guard: interactive agency actions must use fast Sonnet pipeline (never 65s+ Opus)
+  const agencySuite = fs.readFileSync(path.join(root, 'src/actions/agencySuite.ts'), 'utf8')
+  assert.equal(/askExpertAgentPremium/.test(agencySuite), false, 'Interactive agencySuite must use askFastStructuredAgent to stay under Vercel 60s limit')
+
+  // Cloud persistence guard: brandSync must self-heal on flush and both dashboard + studio must sync on mount
+  const brandSync = fs.readFileSync(path.join(root, 'src/lib/sync/brandSync.ts'), 'utf8')
+  assert.match(brandSync, /if \(!enabled\)\s*\{\s*const hydrated = await loadFromServer/, 'brandSync.flush must auto-bootstrap when !enabled')
+  const dashSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/dashboard/page.tsx'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  assert.match(dashSrc, /syncBrandsFromServer/, 'Dashboard must pull saved brands from Supabase on mount')
+  assert.match(studioSrc, /syncBrandsFromServer/, 'Studio must pull saved brands from Supabase on mount')
+
+  // Public legal routes guard: middleware must allow /privacy, /terms, /data-deletion without auth redirect
+  const mwSrc = fs.readFileSync(path.join(root, 'src/middleware.ts'), 'utf8')
+  const sbMwSrc = fs.readFileSync(path.join(root, 'src/lib/supabase/middleware.ts'), 'utf8')
+  for (const route of ['privacy', 'terms', 'data-deletion']) {
+    assert.ok(mwSrc.includes(route), `src/middleware.ts must exempt /${route}`)
+    assert.ok(sbMwSrc.includes(`/${route}`), `src/lib/supabase/middleware.ts must allow /${route} publicly`)
   }
 })
 
