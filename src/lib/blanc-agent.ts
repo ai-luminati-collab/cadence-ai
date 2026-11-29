@@ -18,8 +18,19 @@
 
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
-import { getZdrConfig, resolveZdrModel, stripReasoningTags } from './zdr-provider'
+import {
+  formatOpenProviderError,
+  getZdrConfig,
+  isOpenModelsOnlyMode,
+  resolveZdrModel,
+  stripReasoningTags,
+} from './zdr-provider'
 import { ANTI_SLOP_CONSTITUTION, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
+import {
+  normalizeCustomPresentationDeck,
+  PRESENTATION_DIRECTOR_SKILL_PROMPT,
+  type CustomPresentationDeck,
+} from './presentation-agent'
 import { runDeterministicQC, type QCReport } from './qc-gate'
 import {
   detectBrainMaintenanceItems,
@@ -74,6 +85,7 @@ export interface BlancAgentResult {
     visualDirective: string
     qcReport: QCReport
   } | null
+  generatedPresentation?: CustomPresentationDeck | null
   proposedRules: AgentProposedRule[]
   maintenanceItems: BrainMaintenanceItem[]
 }
@@ -229,6 +241,91 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
       parameters: { type: 'object', properties: {} },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'create_presentation',
+      description:
+        'Design and audit an agency-grade multi-slide presentation deck (exportable as PPTX, PDF, and Google Slides) using varied visual layouts (cover, stat_grid, two_column_compare, pillar_bars, process_timeline, spotlight_quote, action_roadmap). Call this once the topic/goal is clear; if the founder only said a vague "make me a presentation", ask 2-3 sharp scoping questions FIRST instead of guessing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Presentation deck title' },
+          subtitle: { type: 'string', description: 'Crisp deck subtitle' },
+          theme: { type: 'string', enum: ['black', 'white'], description: 'Visual theme: Pitch Black (black) or Pure White (white)' },
+          audience: { type: 'string', description: 'Who is viewing this deck' },
+          goal: { type: 'string', description: 'What decision or reaction the deck should drive' },
+          slides: {
+            type: 'array',
+            description: '5 to 10 slides rotating through varied layouts (never 2 identical layouts in a row). Slide 1 must use layout "cover".',
+            items: {
+              type: 'object',
+              properties: {
+                layout: {
+                  type: 'string',
+                  enum: ['cover', 'stat_grid', 'two_column_compare', 'pillar_bars', 'process_timeline', 'spotlight_quote', 'action_roadmap'],
+                },
+                kicker: { type: 'string' },
+                headline: { type: 'string', description: 'Crisp action takeaway headline (6-12 words)' },
+                subtitle: { type: 'string' },
+                callout: { type: 'string' },
+                tags: { type: 'array', items: { type: 'string' } },
+                stats: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      value: { type: 'string' },
+                      label: { type: 'string' },
+                      detail: { type: 'string' },
+                    },
+                  },
+                },
+                columns: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      heading: { type: 'string' },
+                      accent: { type: 'string', enum: ['neutral', 'positive', 'negative'] },
+                      bullets: { type: 'array', items: { type: 'string' } },
+                    },
+                  },
+                },
+                bars: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      percent: { type: 'number' },
+                      detail: { type: 'string' },
+                      tags: { type: 'array', items: { type: 'string' } },
+                    },
+                  },
+                },
+                steps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      step: { type: 'string' },
+                      title: { type: 'string' },
+                      detail: { type: 'string' },
+                    },
+                  },
+                },
+                quote: { type: 'string' },
+                quoteAuthor: { type: 'string' },
+              },
+              required: ['layout', 'kicker', 'headline'],
+            },
+          },
+        },
+        required: ['title', 'slides'],
+      },
+    },
+  },
 ]
 
 async function runLiveWebSearch(query: string): Promise<string> {
@@ -292,12 +389,14 @@ function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; prov
       provider: zdr.provider,
     }
   }
-  const openaiKey = process.env.OPENAI_API_KEY?.trim()
-  if (openaiKey && !openaiKey.includes('YOUR_KEY_HERE')) {
-    return {
-      client: new OpenAI({ apiKey: openaiKey }),
-      modelPromise: Promise.resolve(process.env.OPENAI_MODEL || 'gpt-4.1'),
-      provider: 'openai',
+  if (!isOpenModelsOnlyMode()) {
+    const openaiKey = process.env.OPENAI_API_KEY?.trim()
+    if (openaiKey && !openaiKey.includes('YOUR_KEY_HERE')) {
+      return {
+        client: new OpenAI({ apiKey: openaiKey }),
+        modelPromise: Promise.resolve(process.env.OPENAI_MODEL || 'gpt-4.1'),
+        provider: 'openai',
+      }
     }
   }
   return null
@@ -313,16 +412,18 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   let workingCalendar: CalendarPost[] = JSON.parse(JSON.stringify(input.calendarPosts || []))
   let calendarChanged = false
   let draftedPost: BlancAgentResult['draftedPost'] = null
+  let generatedPresentation: CustomPresentationDeck | null = null
   const proposedRules: AgentProposedRule[] = []
   let maintenanceItems: BrainMaintenanceItem[] = []
 
   const runtime = getAgentClient()
   if (!runtime) {
     return {
-      reply: 'No AI provider key is configured yet. Add SCALEWAY_API_KEY, PREM_API_KEY, or OPENAI_API_KEY in Vercel to activate live BLANC agent runs.',
-      deskLabel: 'BLANC Agent',
+      reply: 'BLANC is configured for Open-Source Models Only. Add SCALEWAY_API_KEY in Vercel Environment Variables to activate live agent runs.',
+      deskLabel: 'BLANC Agent (Open-Source)',
       modelUsed: 'unconfigured',
       toolTrace: [],
+      generatedPresentation: null,
       proposedRules: [],
       maintenanceItems: [],
     }
@@ -338,6 +439,10 @@ ${ANTI_SLOP_CONSTITUTION}
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
 - When the founder asks you to CHANGE something (for example: "make 3 ICPs instead of 2", "add 2 LinkedIn posts next week", "rewrite Dec 01's hook", "check competitors and adjust our angle"), DO NOT just talk about it. ACTUALLY CALL the matching tool right now and execute it cleanly!
+- PRESENTATIONS SKILL: When the founder asks you to create a presentation or pitch deck:
+  * If their request is still open-ended (e.g., "make me a presentation" without audience, goal, or slide count), ask 3 crisp bullet questions FIRST: (1) Who is the audience and exact goal? (2) How many slides (e.g., 6-slide quick pitch vs 10-slide deep dive)? (3) Visual style: Pitch Black Editorial or Pure White Swiss?
+  * Once the topic/audience is clear (or they say "just build it"), call "create_presentation" immediately following our Presentation Director rules:
+${PRESENTATION_DIRECTOR_SKILL_PROMPT}
 - When the founder changes a core narrative or strategy angle, update all coupled parts of that slide in lockstep (e.g., Narrative + What Competitors Do + How ${input.brandInfo.name} Wins).
 - NEVER invent unverified product features. Stick strictly to Verified Products: ${(input.brandInfo.coreProducts || []).join(', ') || input.brandInfo.name}.
 - Only call "propose_brain_rule" if the founder gives a genuine reusable brand rule (NEVER for one-off tweaks like "never mind" or "move this post to Tuesday", and NEVER propose anything similar to these previously rejected rules: ${rejectedList.join(' | ') || 'none'}).
@@ -371,8 +476,20 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
         temperature: 0.55,
         max_tokens: 3000,
       })
-    } catch {
-      // Graceful fallback if the active model endpoint doesn't support OpenAI function calling
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err)
+      if (/403|401|insufficient permissions|unauthorized/i.test(errMsg)) {
+        return {
+          reply: formatOpenProviderError(runtime.provider, err),
+          deskLabel: `BLANC Agent (${runtime.provider})`,
+          modelUsed: model,
+          toolTrace,
+          generatedPresentation: null,
+          proposedRules: [],
+          maintenanceItems: [],
+        }
+      }
+      // Graceful fallback if the active open-weight model endpoint doesn't support OpenAI function calling
       const fallback = await runtime.client.chat.completions.create({
         model,
         messages: [
@@ -591,6 +708,28 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
           summary: `Audited Brand Brain (${maintenanceItems.length} maintenance item(s))`,
           status: 'ok',
         })
+      } else if (fnName === 'create_presentation') {
+        generatedPresentation = normalizeCustomPresentationDeck({
+          raw: args,
+          brandName: input.brandInfo.name,
+          theme: args.theme === 'white' ? 'white' : 'black',
+          audience: typeof args.audience === 'string' ? args.audience : undefined,
+          goal: typeof args.goal === 'string' ? args.goal : undefined,
+        })
+        toolOutput = JSON.stringify({
+          ok: true,
+          slideCount: generatedPresentation.slides.length,
+          craftScore: generatedPresentation.audit.score,
+          layoutVarietyCount: generatedPresentation.audit.layoutVarietyCount,
+          checks: generatedPresentation.audit.checks,
+          warnings: generatedPresentation.audit.warnings,
+        })
+        toolTrace.push({
+          id: tc.id,
+          tool: 'create_presentation',
+          summary: `Built ${generatedPresentation.slides.length}-slide deck (Presentation Director Craft ${generatedPresentation.audit.score}/10)`,
+          status: generatedPresentation.audit.passed ? 'ok' : 'warning',
+        })
       }
 
       messages.push({
@@ -613,6 +752,7 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
     updatedDeck: deckChanged ? workingDeck : null,
     updatedCalendar: calendarChanged ? workingCalendar : null,
     draftedPost,
+    generatedPresentation,
     proposedRules,
     maintenanceItems,
   }

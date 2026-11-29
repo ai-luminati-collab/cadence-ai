@@ -24,13 +24,18 @@ import {
   Check,
   RotateCcw,
   Download,
+  ExternalLink,
 } from 'lucide-react'
 import {
   editStrategySlideWithAIAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
-import { generateStrategyPptxBuffer } from '@/lib/pptx-exporter'
+import { convertStrategyDeckToCustomDeck } from '@/lib/presentation-agent'
+import {
+  generateCustomPresentationPptxBuffer,
+  generateCustomPresentationPdfBytes,
+} from '@/lib/pptx-exporter'
 
 interface StrategyDeckPresenterProps {
   brandId: string
@@ -76,34 +81,56 @@ export function StrategyDeckPresenter({
   const [slideIdx, setSlideIdx] = useState(0)
   const [editing, setEditing] = useState(false)
   const [draftDeck, setDraftDeck] = useState<StrategySlideDeck>(deck)
-  const [exportingPptx, setExportingPptx] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState<'pptx' | 'pdf' | 'slides' | null>(null)
+  const [exportNotice, setExportNotice] = useState<string | null>(null)
 
-  const handleDownloadPptx = async () => {
-    if (exportingPptx) return
-    setExportingPptx(true)
+  const triggerDownload = (bytes: Uint8Array, mime: string, ext: string) => {
+    const copy = new Uint8Array(bytes.byteLength)
+    copy.set(bytes)
+    const blob = new Blob([copy.buffer], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const slug = (brandName || 'blanc').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'blanc'
+    a.href = url
+    a.download = `${slug}-strategy-presentation.${ext}`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    setTimeout(() => URL.revokeObjectURL(url), 2500)
+  }
+
+  const handleExportDeck = async (format: 'pptx' | 'pdf' | 'slides') => {
+    if (exportingFormat) return
+    setExportingFormat(format)
+    setExportNotice(null)
     try {
-      const bytes = await generateStrategyPptxBuffer({
+      const customDeck = convertStrategyDeckToCustomDeck({
         brandName,
         industry,
         sectorLabel,
         deck,
+        theme: 'black',
       })
-      const copy = new Uint8Array(bytes.byteLength)
-      copy.set(bytes)
-      const blob = new Blob([copy.buffer], {
-        type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      const slug = (brandName || 'blanc').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'blanc'
-      a.href = url
-      a.download = `${slug}-strategy-presentation.pptx`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      setTimeout(() => URL.revokeObjectURL(url), 2500)
+      if (format === 'pdf') {
+        const bytes = generateCustomPresentationPdfBytes(customDeck)
+        triggerDownload(bytes, 'application/pdf', 'pdf')
+        setExportNotice(`Exported 7-slide PDF (Presentation Director Craft Score ${customDeck.audit.score}/10).`)
+      } else {
+        const bytes = await generateCustomPresentationPptxBuffer(customDeck)
+        triggerDownload(
+          bytes,
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'pptx'
+        )
+        if (format === 'slides') {
+          window.open('https://docs.google.com/presentation/u/0/create', '_blank', 'noopener,noreferrer')
+          setExportNotice('Downloaded .pptx and opened Google Slides. Click File -> Import slides (or upload to Drive) to edit live.')
+        } else {
+          setExportNotice(`Exported 7-slide editable PowerPoint (.pptx, Craft Score ${customDeck.audit.score}/10).`)
+        }
+      }
     } finally {
-      setExportingPptx(false)
+      setExportingFormat(null)
     }
   }
 
@@ -251,17 +278,41 @@ export function StrategyDeckPresenter({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleDownloadPptx()}
-            disabled={exportingPptx}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85 disabled:opacity-50"
+          <div
+            className="inline-flex items-center rounded-xl border p-0.5 gap-0.5"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
-            title="Download editable 7-slide PowerPoint presentation (.pptx)"
           >
-            {exportingPptx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            {exportingPptx ? 'Building PPT...' : 'Download PPT'}
-          </button>
+            <button
+              type="button"
+              onClick={() => void handleExportDeck('pptx')}
+              disabled={exportingFormat !== null}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:opacity-85 disabled:opacity-50"
+              title="Download agency-grade 7-slide editable PowerPoint (.pptx)"
+            >
+              {exportingFormat === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              PPTX
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportDeck('pdf')}
+              disabled={exportingFormat !== null}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:opacity-85 disabled:opacity-50"
+              title="Download 16:9 vector PDF presentation"
+            >
+              {exportingFormat === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+              PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportDeck('slides')}
+              disabled={exportingFormat !== null}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:opacity-85 disabled:opacity-50"
+              title="Download .pptx and open Google Slides for instant import"
+            >
+              {exportingFormat === 'slides' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+              Google Slides
+            </button>
+          </div>
 
           <button
             type="button"
@@ -295,6 +346,15 @@ export function StrategyDeckPresenter({
           )}
         </div>
       </div>
+
+      {exportNotice && (
+        <div className="rounded-xl border px-4 py-2.5 text-xs flex items-center justify-between gap-3 border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+          <span>{exportNotice}</span>
+          <button type="button" onClick={() => setExportNotice(null)} className="underline text-[11px]">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* DOCUMENT VIEW */}
       {viewMode === 'document' ? (

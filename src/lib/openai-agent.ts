@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import fs from 'fs'
 import path from 'path'
 import { createClient } from '@supabase/supabase-js'
-import { getZdrConfig, callZdrChat } from './zdr-provider'
+import { getZdrConfig, callZdrChat, isOpenModelsOnlyMode } from './zdr-provider'
 import { NO_DASH_SYSTEM_RULE, stripLongDashes } from './text-hygiene'
 
 // ═══════════════════════════════════════════════════════════════
@@ -429,8 +429,8 @@ QUALITY STANDARDS YOU ENFORCE ON YOURSELF:
 ${liveAlgoState}
 `
 
-  // Primary: Scaleway / ZDR first - falls back to OpenAI secondary (or Anthropic) on error
-  if (zdr && Date.now() > zdr403CooldownUntil) {
+  // Primary: Open-source Scaleway / ZDR (strictly enforced by default unless ALLOW_CLOSED_MODEL_FALLBACK=true)
+  if (zdr) {
      try {
         const res = await callZdrChat({
            system: systemInstructions,
@@ -440,14 +440,19 @@ ${liveAlgoState}
         return { success: true, data: res.text }
      } catch (e: any) {
         const msg = String(e?.message || e)
+        if (isOpenModelsOnlyMode()) {
+           throw new Error(msg)
+        }
         if (/403|401|insufficient permissions/i.test(msg)) {
            zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
         }
-        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Premium pipeline, trying secondary fallback:`, msg)
+        console.warn(`⚠️ Primary open-source (${zdr.provider}) failed, trying opted-in closed fallback:`, msg)
         if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
            throw new Error(sanitizeAIError(e))
         }
      }
+  } else if (isOpenModelsOnlyMode()) {
+     throw new Error('BLANC is set to Open-Source Models Only mode. Add SCALEWAY_API_KEY in Vercel Environment Variables.')
   }
 
   // Secondary: OpenAI fallback when Scaleway fails or is unset
@@ -503,9 +508,14 @@ ${liveAlgoState}
  */
 export async function askFastStructuredAgent(prompt: string, maxTokens = 8000) {
   const zdr = getZdrConfig()
+  const openOnly = isOpenModelsOnlyMode()
+
+  if (!zdr && openOnly) {
+    throw new Error('BLANC runs on Open-Source Models Only. Add SCALEWAY_API_KEY in Vercel Environment Variables.')
+  }
 
   if (!zdr && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) {
-    throw new Error('Missing AI API key (set ANTHROPIC_API_KEY, OPENAI_API_KEY, SCALEWAY_API_KEY, or PREM_API_KEY).')
+    throw new Error('Missing AI API key (set SCALEWAY_API_KEY in Vercel Environment Variables).')
   }
 
   const systemInstructions = `You are BLANC, an elite senior creative director and marketing strategist.
@@ -516,24 +526,31 @@ QUALITY STANDARDS:
 - ZERO LONG DASHES: Never use em-dashes or en-dashes.
 - STRICT JSON: Return ONLY raw valid JSON with no markdown prose outside the JSON.`
 
-  if (zdr && Date.now() > zdr403CooldownUntil) {
+  if (zdr) {
     try {
+      const start = Date.now()
       const res = await callZdrChat({
         system: systemInstructions,
         user: prompt,
         maxTokens,
       })
+      const elapsed = ((Date.now() - start) / 1000).toFixed(1)
+      console.log(`✅ BLANC Open-Source (${res.provider}/${res.model}) complete in ${elapsed}s`)
       return { success: true, data: res.text }
     } catch (e: any) {
       const msg = String(e?.message || e)
+      if (openOnly) {
+        throw new Error(msg)
+      }
       if (/403|401|insufficient permissions/i.test(msg)) {
         zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
       }
-      console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed in Fast pipeline, falling back:`, msg)
+      console.warn(`⚠️ Primary open-source (${zdr.provider}) failed in Fast pipeline, falling back:`, msg)
     }
   }
 
-  if (process.env.ANTHROPIC_API_KEY) {
+  // Closed-source fallbacks run ONLY if ALLOW_CLOSED_MODEL_FALLBACK=true is explicitly set
+  if (!openOnly && process.env.ANTHROPIC_API_KEY) {
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
     try {
       const start = Date.now()
@@ -547,17 +564,17 @@ QUALITY STANDARDS:
         CLAUDE_FAST_MODELS
       )
       const elapsed = ((Date.now() - start) / 1000).toFixed(1)
-      console.log(`✅ BLANC Fast Structured Agent (Sonnet) complete in ${elapsed}s`)
+      console.log(`✅ BLANC Opted-In Closed Fallback (Sonnet) complete in ${elapsed}s`)
       if (output) return { success: true, data: output }
     } catch (e: any) {
-      console.warn('⚠️ Claude Fast pipeline failed, trying OpenAI fallback:', e?.message || e)
+      console.warn('⚠️ Closed fallback failed:', e?.message || e)
       if (!process.env.OPENAI_API_KEY) {
         throw new Error(sanitizeAIError(e))
       }
     }
   }
 
-  if (process.env.OPENAI_API_KEY) {
+  if (!openOnly && process.env.OPENAI_API_KEY) {
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
     try {
       const resp = await openai.chat.completions.create({
@@ -571,7 +588,7 @@ QUALITY STANDARDS:
       const content = resp.choices[0]?.message?.content
       if (content) return { success: true, data: stripLongDashes(content) }
     } catch (e: any) {
-      console.error('OpenAI Fast Pipeline Failed:', e)
+      console.error('OpenAI Fallback Failed:', e)
       throw new Error(sanitizeAIError(e))
     }
   }

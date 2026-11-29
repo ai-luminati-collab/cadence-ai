@@ -1,17 +1,19 @@
 /**
- * Zero Data Retention (ZDR) & OpenAI-Compatible Provider Layer
+ * Open-Source Model & Zero Data Retention (ZDR) Provider Layer
  *
- * Supports:
- *   1. Prem ZDR API (https://docs.prem.io/zdr)
- *      - PREM_API_KEY
- *      - PREM_ZDR_BASE_URL (default: https://gateway.prem.io/openai)
- *      - PREM_MODEL (optional, auto-discovered from GET /models if unset)
- *   2. Scaleway Generative APIs
- *      - SCALEWAY_API_KEY
- *      - SCALEWAY_BASE_URL (default: https://api.scaleway.ai/v1)
- *      - SCALEWAY_MODEL (optional, auto-discovered from GET /models if unset)
- *   3. Generic OpenAI-Compatible ZDR Endpoint
+ * BLANC runs on open-weight models by default (zero closed-source Claude/ChatGPT
+ * dependency unless explicitly opted in via ALLOW_CLOSED_MODEL_FALLBACK=true).
+ *
+ * Supported open-source endpoints (OpenAI-compatible):
+ *   1. Scaleway Generative APIs (Primary)
+ *      - SCALEWAY_API_KEY (IAM Secret Key with GenerativeApisModelAccess attached)
+ *      - SCALEWAY_PROJECT_ID (optional; if set, routes to https://api.scaleway.ai/<project_id>/v1)
+ *      - SCALEWAY_BASE_URL (optional override; default https://api.scaleway.ai/v1)
+ *      - SCALEWAY_MODEL (optional override; auto-discovers best open-weight model via GET /models)
+ *   2. Generic OpenAI-Compatible Open-Weight Host (Together / Fireworks / Groq / OpenRouter / vLLM)
  *      - ZDR_API_KEY + ZDR_BASE_URL + ZDR_MODEL
+ *   3. Optional Secondary ZDR Gateway
+ *      - PREM_API_KEY + PREM_ZDR_BASE_URL
  */
 
 import OpenAI from 'openai'
@@ -31,7 +33,7 @@ function stripLongDashes(text: string): string {
 }
 
 export interface ZdrProviderConfig {
-  provider: 'prem' | 'scaleway' | 'custom_zdr'
+  provider: 'scaleway' | 'prem' | 'custom_zdr'
   apiKey: string
   baseURL: string
   preferredModel?: string
@@ -40,29 +42,27 @@ export interface ZdrProviderConfig {
 const DEFAULT_PREM_BASE_URL = 'https://gateway.prem.io/openai'
 const DEFAULT_SCALEWAY_BASE_URL = 'https://api.scaleway.ai/v1'
 
+export function isOpenModelsOnlyMode(): boolean {
+  return process.env.ALLOW_CLOSED_MODEL_FALLBACK?.trim().toLowerCase() !== 'true'
+}
+
 export function getZdrConfig(): ZdrProviderConfig | null {
-  // Primary: Scaleway Generative APIs
+  // Primary: Scaleway Generative APIs (1M+ open-weight tokens, EU ZDR)
   const scwKey = process.env.SCALEWAY_API_KEY?.trim()
   if (scwKey) {
+    const projectId = process.env.SCALEWAY_PROJECT_ID?.trim()
+    const defaultUrl = projectId
+      ? `https://api.scaleway.ai/${projectId}/v1`
+      : DEFAULT_SCALEWAY_BASE_URL
     return {
       provider: 'scaleway',
       apiKey: scwKey,
-      baseURL: (process.env.SCALEWAY_BASE_URL || DEFAULT_SCALEWAY_BASE_URL).replace(/\/+$/, ''),
+      baseURL: (process.env.SCALEWAY_BASE_URL?.trim() || defaultUrl).replace(/\/+$/, ''),
       preferredModel: process.env.SCALEWAY_MODEL?.trim() || undefined,
     }
   }
 
-  // Secondary ZDR: Prem ZDR Gateway
-  const premKey = process.env.PREM_API_KEY?.trim()
-  if (premKey) {
-    return {
-      provider: 'prem',
-      apiKey: premKey,
-      baseURL: (process.env.PREM_ZDR_BASE_URL || DEFAULT_PREM_BASE_URL).replace(/\/+$/, ''),
-      preferredModel: process.env.PREM_MODEL?.trim() || undefined,
-    }
-  }
-
+  // Generic OpenAI-compatible open-weight host (Together, Fireworks, Groq, vLLM, etc.)
   const customKey = process.env.ZDR_API_KEY?.trim()
   const customBase = process.env.ZDR_BASE_URL?.trim()
   if (customKey && customBase) {
@@ -74,68 +74,114 @@ export function getZdrConfig(): ZdrProviderConfig | null {
     }
   }
 
+  // Optional Prem ZDR Gateway (only if key is configured)
+  const premKey = process.env.PREM_API_KEY?.trim()
+  if (premKey) {
+    return {
+      provider: 'prem',
+      apiKey: premKey,
+      baseURL: (process.env.PREM_ZDR_BASE_URL?.trim() || DEFAULT_PREM_BASE_URL).replace(/\/+$/, ''),
+      preferredModel: process.env.PREM_MODEL?.trim() || undefined,
+    }
+  }
+
   return null
 }
 
-/** True when at least one text LLM provider (Prem ZDR, Scaleway, Anthropic, or OpenAI) is configured. */
+/** True when at least one open-source text LLM provider is configured (or closed fallback explicitly enabled). */
 export function hasAnyTextAIKey(): boolean {
-  return Boolean(
-    getZdrConfig() ||
-    (process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_API_KEY.includes('YOUR_KEY_HERE')) ||
-    (process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE'))
-  )
+  if (getZdrConfig()) return true
+  if (!isOpenModelsOnlyMode()) {
+    return Boolean(
+      (process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_API_KEY.includes('YOUR_KEY_HERE')) ||
+      (process.env.OPENAI_API_KEY && !process.env.OPENAI_API_KEY.includes('YOUR_KEY_HERE'))
+    )
+  }
+  return false
 }
 
-/** Strip <think>...</think> reasoning traces emitted by open-weight reasoning models (Kimi/GLM/DeepSeek/Qwen). */
+/** Strip <think>...</think> reasoning traces emitted by open-weight reasoning models (Qwen/DeepSeek/GLM/Kimi). */
 export function stripReasoningTags(text: string): string {
   return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
 }
 
-let cachedResolvedModel: { cacheKey: string; model: string; fetchedAt: number } | null = null
+let cachedCatalog: { cacheKey: string; models: string[]; fetchedAt: number } | null = null
 const MODEL_CACHE_TTL_MS = 10 * 60 * 1000
 
-const MODEL_PREFERENCE_PATTERNS = [
-  /glm-5/i,
+// Strictly open-weight model priority order (no closed-source models)
+const OPEN_MODEL_PREFERENCE_PATTERNS = [
+  /qwen3.*235|qwen3.*32|qwen.*72|qwen/i,
+  /glm-5|glm-4/i,
   /kimi/i,
-  /claude/i,
-  /qwen3.*235|qwen.*72|qwen/i,
-  /deepseek.*r1|deepseek.*v3|deepseek/i,
-  /gpt-5|gpt-4/i,
-  /llama.*70|llama/i,
-  /mistral/i,
+  /deepseek.*v3|deepseek.*r1|deepseek/i,
+  /gpt-oss/i,
+  /llama-3\.3-70|llama.*70|llama/i,
+  /mistral-small-3|mistral-large|mistral/i,
+  /gemma-3|gemma/i,
 ]
 
-export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
-  if (cfg.preferredModel) return cfg.preferredModel
+// Reliable open-weight fallbacks on Scaleway Generative APIs
+const SCALEWAY_FALLBACK_MODELS = [
+  'qwen3-235b-a22b-instruct-2507',
+  'llama-3.3-70b-instruct',
+  'deepseek-r1-distill-llama-70b',
+  'mistral-small-3.2-24b-instruct-2506',
+  'gemma-3-27b-it',
+]
+
+export function formatOpenProviderError(provider: string, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  if (/403|insufficient permissions/i.test(raw) && provider === 'scaleway') {
+    return 'Scaleway returned 403 (insufficient permissions). Open Scaleway Console -> IAM -> Policies, attach "GenerativeApisModelAccess" to the Application/User that owns SCALEWAY_API_KEY (and set SCALEWAY_PROJECT_ID in Vercel if using a non-default project).'
+  }
+  if (/401|unauthorized|invalid.*key/i.test(raw)) {
+    return `Authentication failed for ${provider}. Verify SCALEWAY_API_KEY in Vercel Environment Variables.`
+  }
+  return raw
+}
+
+export async function resolveOpenModelChain(cfg: ZdrProviderConfig): Promise<string[]> {
+  if (cfg.preferredModel) {
+    return [cfg.preferredModel, ...SCALEWAY_FALLBACK_MODELS.filter((m) => m !== cfg.preferredModel)]
+  }
 
   const cacheKey = `${cfg.provider}:${cfg.baseURL}`
-  if (cachedResolvedModel && cachedResolvedModel.cacheKey === cacheKey && Date.now() - cachedResolvedModel.fetchedAt < MODEL_CACHE_TTL_MS) {
-    return cachedResolvedModel.model
+  if (cachedCatalog && cachedCatalog.cacheKey === cacheKey && Date.now() - cachedCatalog.fetchedAt < MODEL_CACHE_TTL_MS) {
+    return cachedCatalog.models
   }
 
   try {
     const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL })
     const list = await client.models.list()
-    const ids = (list.data || []).map((m) => m.id).filter(Boolean)
+    const rawIds = (list.data || [])
+      .map((m) => m.id)
+      .filter((id): id is string => Boolean(id) && !/embed|whisper|bge|rerank|pixtral-embed/i.test(id))
 
-    if (ids.length > 0) {
-      let chosen = ids[0]
-      for (const pat of MODEL_PREFERENCE_PATTERNS) {
-        const hit = ids.find((id) => pat.test(id))
-        if (hit) {
-          chosen = hit
-          break
+    if (rawIds.length > 0) {
+      const ranked: string[] = []
+      for (const pat of OPEN_MODEL_PREFERENCE_PATTERNS) {
+        for (const id of rawIds) {
+          if (pat.test(id) && !ranked.includes(id)) ranked.push(id)
         }
       }
-      cachedResolvedModel = { cacheKey, model: chosen, fetchedAt: Date.now() }
-      console.log(`🔒 ZDR (${cfg.provider}) auto-selected model: ${chosen} (from ${ids.length} available)`)
-      return chosen
+      for (const id of rawIds) {
+        if (!ranked.includes(id)) ranked.push(id)
+      }
+      const chain = ranked.slice(0, 5)
+      cachedCatalog = { cacheKey, models: chain, fetchedAt: Date.now() }
+      console.log(`🔓 Open-Source (${cfg.provider}) ranked models: ${chain.join(' -> ')}`)
+      return chain
     }
   } catch (err) {
-    console.warn(`⚠️ ZDR model catalog lookup failed for ${cfg.provider}:`, err instanceof Error ? err.message : err)
+    console.warn(`⚠️ Open model catalog lookup failed for ${cfg.provider}:`, err instanceof Error ? err.message : err)
   }
 
-  return cfg.provider === 'prem' ? 'glm-5-3' : 'qwen3-235b-a22b-instruct-2507'
+  return cfg.provider === 'prem' ? ['glm-5-3', ...SCALEWAY_FALLBACK_MODELS] : SCALEWAY_FALLBACK_MODELS
+}
+
+export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
+  const chain = await resolveOpenModelChain(cfg)
+  return chain[0] || SCALEWAY_FALLBACK_MODELS[0]
 }
 
 export async function callZdrChat(params: {
@@ -146,28 +192,42 @@ export async function callZdrChat(params: {
 }): Promise<{ text: string; model: string; provider: string }> {
   const cfg = getZdrConfig()
   if (!cfg) {
-    throw new Error('No ZDR provider configured (set PREM_API_KEY or SCALEWAY_API_KEY).')
+    throw new Error('No open-source AI provider configured. Set SCALEWAY_API_KEY in Vercel Environment Variables.')
   }
 
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL })
-  const model = await resolveZdrModel(cfg)
+  const modelChain = await resolveOpenModelChain(cfg)
+  let lastError: unknown = null
 
-  console.log(`🔒 Calling ZDR (${cfg.provider}) model=${model} via ${cfg.baseURL}...`)
-  const response = await client.chat.completions.create({
-    model,
-    max_tokens: params.maxTokens ?? 8192,
-    temperature: params.temperature ?? 0.65,
-    messages: [
-      { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
-      { role: 'user', content: params.user },
-    ],
-  })
+  for (const model of modelChain.slice(0, 3)) {
+    try {
+      console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} via ${cfg.baseURL}...`)
+      const response = await client.chat.completions.create({
+        model,
+        max_tokens: params.maxTokens ?? 8192,
+        temperature: params.temperature ?? 0.65,
+        messages: [
+          { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
+          { role: 'user', content: params.user },
+        ],
+      })
 
-  const raw = response.choices[0]?.message?.content || ''
-  const cleaned = stripLongDashes(stripReasoningTags(raw))
-  if (!cleaned) {
-    throw new Error(`ZDR (${cfg.provider}/${model}) returned empty content`)
+      const raw = response.choices[0]?.message?.content || ''
+      const cleaned = stripLongDashes(stripReasoningTags(raw))
+      if (cleaned) {
+        return { text: cleaned, model, provider: cfg.provider }
+      }
+      lastError = new Error(`Open model (${cfg.provider}/${model}) returned empty content.`)
+    } catch (err) {
+      lastError = err
+      const msg = err instanceof Error ? err.message : String(err)
+      // Do not waste retries across models if the API key itself lacks IAM permission
+      if (/403|401|insufficient permissions|unauthorized/i.test(msg)) {
+        throw new Error(formatOpenProviderError(cfg.provider, err))
+      }
+      console.warn(`⚠️ Open model ${model} failed on ${cfg.provider}, trying next open model:`, msg)
+    }
   }
 
-  return { text: cleaned, model, provider: cfg.provider }
+  throw new Error(formatOpenProviderError(cfg.provider, lastError || 'Open-source model request failed.'))
 }

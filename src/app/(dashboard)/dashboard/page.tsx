@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
+import Link from 'next/link'
 import { Plus, ArrowRight, CheckCircle2, Sparkles, Calendar, Trash2, Cloud, RefreshCw, LogOut, AlertCircle } from 'lucide-react'
 import { useBrandStore, syncBrandsFromServer, type BrandData } from '@/stores/brand'
 import { subscribeSyncStatus, getSyncStatus, flushBrandSync, resetBrandSyncSession, type SyncStatusSnapshot } from '@/lib/sync/brandSync'
@@ -164,6 +165,14 @@ export default function DashboardPage() {
               {userEmail}
             </span>
           )}
+
+          <Link
+            href="/docs"
+            className="inline-flex items-center px-3 py-1.5 rounded-xl border text-xs font-mono hover:opacity-85"
+            style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+          >
+            Docs
+          </Link>
 
           <button
             type="button"

@@ -207,7 +207,8 @@ import {
   findConflictingRule,
 } from '../src/lib/brain-curator.ts'
 import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
-import { generateStrategyPptxBuffer } from '../src/lib/pptx-exporter.ts'
+import { generateStrategyPptxBuffer, generateCustomPresentationPdfBytes } from '../src/lib/pptx-exporter.ts'
+import { convertStrategyDeckToCustomDeck, auditPresentationDeck } from '../src/lib/presentation-agent.ts'
 import JSZip from 'jszip'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -286,6 +287,7 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
 
   const scanTargets = [
     'src/app/page.tsx',
+    'src/app/docs',
     'src/app/login',
     'src/app/privacy',
     'src/app/terms',
@@ -306,6 +308,8 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
     'src/lib/brain-curator.ts',
     'src/lib/visual-renderer.ts',
     'src/lib/pptx-exporter.ts',
+    'src/lib/presentation-agent.ts',
+    'src/lib/zdr-provider.ts',
     'src/lib/sync/brandSync.ts',
     'src/lib/text-hygiene.ts',
     'src/lib/sector-cartridges.ts',
@@ -344,7 +348,7 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
   // Public legal routes guard: middleware must allow /privacy, /terms, /data-deletion without auth redirect
   const mwSrc = fs.readFileSync(path.join(root, 'src/middleware.ts'), 'utf8')
   const sbMwSrc = fs.readFileSync(path.join(root, 'src/lib/supabase/middleware.ts'), 'utf8')
-  for (const route of ['privacy', 'terms', 'data-deletion']) {
+  for (const route of ['docs', 'privacy', 'terms', 'data-deletion']) {
     assert.ok(mwSrc.includes(route), `src/middleware.ts must exempt /${route}`)
     assert.ok(sbMwSrc.includes(`/${route}`), `src/lib/supabase/middleware.ts must allow /${route} publicly`)
   }
@@ -462,4 +466,33 @@ test('pptx-exporter generates a valid 7-slide OpenXML .pptx archive with zero lo
   }
   const coverXml = await zip.file('ppt/slides/slide1.xml')?.async('string')
   assert.match(coverXml || '', /Gist/)
+
+  // Also verify Presentation Director conversion, Craft Audit, and Vector PDF export
+  const customDeck = convertStrategyDeckToCustomDeck({
+    brandName: 'Gist',
+    industry: 'B2B SaaS & Tech',
+    sectorLabel: 'B2B SaaS & Tech',
+    deck: {
+      brandTagline: 'Source-Verified Summaries',
+      northStar: 'Every claim links to the exact source line.',
+      missionVision: 'Eliminate AI hallucination anxiety.',
+      coreProducts: ['Gist Mac App'],
+      coreIcps: [{ name: 'Investment Analysts', pain: 'Checking PDFs', trigger: 'One wrong stat ruins a memo' }],
+      testIcp: { name: 'Legal Associates', hypothesis: 'Clickable clause proof' },
+      narrativeAngle: 'Gist verifies every number inline.',
+      competitorsDo: ['Generic chat wrappers'],
+      weDo: ['Clickable source citations'],
+      toneTraits: ['Direct', 'Credible'],
+      sampleGoodLine: 'Every summary bullet links to the exact sentence.',
+      sampleBadLine: 'Generic filler line.',
+      bannedWords: ['hype', 'fluff'],
+      platforms: [{ name: 'LinkedIn', role: 'Operator proof', cadence: '3x / week', formats: ['Carousel'] }],
+      pillars: [{ title: 'Source Proof', ratio: '50%', summary: 'Show clickable citations.', selected: true }],
+    },
+  })
+  assert.equal(customDeck.slides.length, 7)
+  assert.ok(auditPresentationDeck(customDeck.slides).score >= 8.0)
+  const pdfBytes = generateCustomPresentationPdfBytes(customDeck)
+  assert.ok(pdfBytes.byteLength > 1500)
+  assert.equal(Buffer.from(pdfBytes.slice(0, 4)).toString('utf8'), '%PDF')
 })

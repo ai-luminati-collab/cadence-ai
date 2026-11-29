@@ -72,6 +72,7 @@ import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
 import { SchedulesView } from '@/components/studio/SchedulesView'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
+import { PresentationPreviewCard } from '@/components/studio/PresentationPreviewCard'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
@@ -1380,6 +1381,7 @@ function StudioInner() {
           deskLabel: data.deskLabel || 'BLANC Agent',
           content: data.reply,
           toolTrace: data.toolTrace,
+          generatedPresentation: data.generatedPresentation || null,
           createdAt: new Date().toISOString(),
         })
         void flushBrandSync(useBrandStore.getState().brands)
@@ -1902,6 +1904,9 @@ function StudioInner() {
                             </div>
                           )}
                           <div className="whitespace-pre-wrap">{m.content}</div>
+                          {m.generatedPresentation && (
+                            <PresentationPreviewCard deck={m.generatedPresentation} />
+                          )}
                         </div>
                       ))}
                       <div ref={chatBottomRef} />

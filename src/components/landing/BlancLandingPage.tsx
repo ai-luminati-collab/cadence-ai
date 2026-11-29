@@ -65,6 +65,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
             <a href="#workflow" className="hover:opacity-80">How It Works</a>
             <a href="#trust" className="hover:opacity-80">Why Trust BLANC</a>
             <a href="#faq" className="hover:opacity-80">FAQ</a>
+            <Link href="/docs" className="hover:opacity-80">Docs</Link>
           </nav>
 
           <div className="flex items-center gap-2">
@@ -277,7 +278,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
               How BLANC Runs Your Brand Every Month
             </div>
             <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Structured like a senior creative agency, without the $5,000/month retainer.
+              Structured like a senior creative agency, without the $3,000/month retainer.
             </h2>
           </div>
 
@@ -414,6 +415,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
             BLANC · Autonomous Creative Agency OS · Pitch Black &amp; Pure White
           </p>
           <div className="flex flex-wrap items-center justify-center gap-5 pt-1 text-[11px] font-mono" style={{ color: muted }}>
+            <Link href="/docs" className="hover:underline">Docs</Link>
             <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
             <Link href="/terms" className="hover:underline">Terms of Service</Link>
             <Link href="/data-deletion" className="hover:underline">Data Deletion</Link>

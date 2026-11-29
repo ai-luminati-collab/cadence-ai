@@ -27,11 +27,14 @@ import type { BrandResearch } from '@/actions/research'
 
 function sanitizeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
-  if (/credit|billing|insufficient/i.test(msg)) return 'AI service temporarily unavailable.'
+  if (/Scaleway returned 403|GenerativeApisModelAccess|Open-Source Models Only/i.test(msg)) {
+    return stripLongDashes(msg)
+  }
+  if (/credit|billing/i.test(msg)) return 'AI service temporarily unavailable.'
   if (/rate.?limit|overloaded|too many/i.test(msg)) return 'AI engine is busy. Please try again in a moment.'
-  if (/api.?key|auth|permission/i.test(msg)) return 'AI service configuration error. Check your API key.'
+  if (/api.?key|auth|permission|insufficient/i.test(msg)) return 'AI service configuration error. Check your Scaleway IAM permissions and API key.'
   if (/timeout|ETIMEDOUT/i.test(msg)) return 'Request timed out. Please try again.'
-  if (!msg || msg.length > 220 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
+  if (!msg || msg.length > 260 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
   return stripLongDashes(msg)
 }
 
@@ -1312,6 +1315,7 @@ export async function runBlancAgentAction(params: {
       visualDirective: string
       qcReport: QCReport
     } | null
+    generatedPresentation?: import('@/lib/presentation-agent').CustomPresentationDeck | null
     proposedRules: AgentProposedRule[]
     maintenanceItems: BrainMaintenanceItem[]
   }

@@ -365,6 +365,7 @@ export interface NiksChatMessage {
   deskLabel?: string
   content: string
   toolTrace?: Array<{ id: string; tool: string; summary: string; status: 'ok' | 'warning' }>
+  generatedPresentation?: import('@/lib/presentation-agent').CustomPresentationDeck | null
   linkedTaskId?: string | null
   isVoice?: boolean
   createdAt: string
