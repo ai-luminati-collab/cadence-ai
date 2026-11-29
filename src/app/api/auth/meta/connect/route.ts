@@ -1,0 +1,34 @@
+import crypto from 'node:crypto'
+import { NextRequest, NextResponse } from 'next/server'
+
+/**
+ * Initiates Meta Unified Login (Instagram API SUAT) OAuth flow.
+ * Matches the exact Meta-generated Unified Login URL shape.
+ */
+export async function GET(req: NextRequest) {
+  const appId = process.env.META_APP_ID?.trim() || '4780941765525594'
+  const configId = process.env.META_CONFIG_ID?.trim() || '29316594238006051'
+  const origin = req.nextUrl.origin
+
+  const redirectUri = `${origin}/api/auth/meta/callback`
+  const state = crypto.randomBytes(16).toString('hex')
+
+  const authUrl = new URL('https://www.facebook.com/dialog/oauth')
+  authUrl.searchParams.set('client_id', appId)
+  authUrl.searchParams.set('config_id', configId)
+  authUrl.searchParams.set('override_default_response_type', 'true')
+  authUrl.searchParams.set('redirect_uri', redirectUri)
+  authUrl.searchParams.set('response_type', 'code')
+  authUrl.searchParams.set('state', state)
+  authUrl.searchParams.set('prompt', 'login')
+
+  const res = NextResponse.redirect(authUrl.toString())
+  res.cookies.set('blanc_meta_oauth_state', state, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 600,
+  })
+  return res
+}

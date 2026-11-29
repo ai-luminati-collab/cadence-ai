@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
-import { Check, Copy, Plug, Send, Terminal, ShieldCheck } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Check, Copy, Plug, Send, Terminal, ShieldCheck, ExternalLink } from 'lucide-react'
 import type { WorkspaceConnector } from '@/stores/brand'
 
 interface ConnectorsMcpViewProps {
@@ -25,6 +25,48 @@ export function ConnectorsMcpView({
     `@cadence add this to your brand brain and plan a brief for a small launch campaign in next month's calendar: enterprise teams keep asking for local-only privacy proof.`
   )
   const [slackNotice, setSlackNotice] = useState<string | null>(null)
+  const [metaStatus, setMetaStatus] = useState<{
+    connected: boolean
+    igUsername: string | null
+    pageName: string | null
+    configured: boolean
+  }>({ connected: false, igUsername: null, pageName: null, configured: false })
+  const [metaBanner, setMetaBanner] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    const sp = new URLSearchParams(window.location.search)
+    const mErr = sp.get('meta_error')
+    const mOk = sp.get('meta')
+    const ig = sp.get('ig')
+    if (mOk === 'connected') return `Meta Unified Login connected (${ig || 'Instagram Business Account'}).`
+    if (mErr) return `Meta connection note: ${mErr}`
+    return null
+  })
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/auth/meta/status')
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active) return
+        setMetaStatus({
+          connected: Boolean(data?.connected),
+          igUsername: data?.igUsername || null,
+          pageName: data?.pageName || null,
+          configured: Boolean(data?.configured),
+        })
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleMetaDisconnect = async () => {
+    await fetch('/api/auth/meta/status', { method: 'DELETE' }).catch(() => {})
+    setMetaStatus((prev) => ({ ...prev, connected: false, igUsername: null, pageName: null }))
+    setMetaBanner('Disconnected Meta Unified Login.')
+  }
 
   const mcpEndpoint =
     typeof window !== 'undefined' && window.location.origin.startsWith('http')
@@ -91,53 +133,94 @@ export function ConnectorsMcpView({
         </span>
       </div>
 
+      {metaBanner && (
+        <div
+          className="rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
+        >
+          <span>{metaBanner}</span>
+          <button type="button" onClick={() => setMetaBanner(null)} className="underline text-[11px]">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Platform Connectors Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {connectors.map((c) => (
-          <div
-            key={c.id}
-            className="rounded-2xl border p-5 flex flex-col justify-between space-y-4"
-            style={{
-              backgroundColor: 'var(--studio-surface)',
-              borderColor: c.connected ? 'var(--studio-ink)' : 'var(--studio-border)',
-            }}
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  {c.category}
-                </span>
-                <span
-                  className="text-[11px] font-mono px-2 py-0.5 rounded-full border"
-                  style={{
-                    borderColor: c.connected ? '#22c55e' : 'var(--studio-border)',
-                    color: c.connected ? '#22c55e' : 'var(--studio-ink-muted)',
-                  }}
-                >
-                  {c.connected ? 'Connected' : 'Not Connected'}
-                </span>
-              </div>
-              <div className="text-sm font-semibold">{c.name}</div>
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                {c.detail}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onToggleConnector(c.id)}
-              className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
-              style={
-                c.connected
-                  ? { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
-                  : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-              }
+        {connectors.map((c) => {
+          const isMeta = c.id === 'conn_meta'
+          const isConnected = isMeta ? metaStatus.connected : c.connected
+          return (
+            <div
+              key={c.id}
+              className="rounded-2xl border p-5 flex flex-col justify-between space-y-4"
+              style={{
+                backgroundColor: 'var(--studio-surface)',
+                borderColor: isConnected ? 'var(--studio-ink)' : 'var(--studio-border)',
+              }}
             >
-              <Plug className="w-3.5 h-3.5" />
-              {c.connected ? 'Disconnect' : 'Connect'}
-            </button>
-          </div>
-        ))}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                    {c.category}
+                  </span>
+                  <span
+                    className="text-[11px] font-mono px-2 py-0.5 rounded-full border"
+                    style={{
+                      borderColor: isConnected ? '#22c55e' : 'var(--studio-border)',
+                      color: isConnected ? '#22c55e' : 'var(--studio-ink-muted)',
+                    }}
+                  >
+                    {isConnected
+                      ? isMeta && metaStatus.igUsername
+                        ? `@${metaStatus.igUsername}`
+                        : 'Connected'
+                      : 'Not Connected'}
+                  </span>
+                </div>
+                <div className="text-sm font-semibold">{c.name}</div>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                  {c.detail}
+                </p>
+              </div>
+
+              {isMeta ? (
+                isConnected ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleMetaDisconnect()}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                    style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                  >
+                    <Plug className="w-3.5 h-3.5" /> Disconnect Meta
+                  </button>
+                ) : (
+                  <a
+                    href="/api/auth/meta/connect"
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Connect via Meta Unified Login
+                  </a>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onToggleConnector(c.id)}
+                  className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                  style={
+                    isConnected
+                      ? { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
+                      : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                  }
+                >
+                  <Plug className="w-3.5 h-3.5" />
+                  {isConnected ? 'Disconnect' : 'Connect'}
+                </button>
+              )}
+            </div>
+          )
+        })}
       </div>
 
       {/* Live Slack @cadence Listener Simulator */}

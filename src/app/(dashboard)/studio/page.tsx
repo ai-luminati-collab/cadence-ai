@@ -315,7 +315,13 @@ function StudioInner() {
 
   // Stark Monochrome theme: Default Pitch Black (#000000), 1-click Pure White (#FFFFFF)
   const [theme, setTheme] = useState<'black' | 'white'>('black')
-  const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>('blanc')
+  const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
+    const t = searchParams.get('tab') as LiveWorkspaceTab | null
+    if (t && ['blanc', 'today', 'schedules', 'brain', 'connectors', 'onboarding'].includes(t)) {
+      return t
+    }
+    return 'blanc'
+  })
   const [onboardingSubTab, setOnboardingSubTab] = useState<OnboardingSubTab>('strategy')
   const [activePostTaskId, setActivePostTaskId] = useState<string | null>(null)
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)

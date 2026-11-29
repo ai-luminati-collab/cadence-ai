@@ -94,8 +94,96 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, mode: 'published_live', platform: 'X', externalId: data?.data?.id || null })
     }
 
-    // 3. Meta (Instagram / Facebook) via Late, Ayrshare, or Direct Meta Graph API
+    // 3. Meta (Instagram / Facebook) via Live Unified Login Token, Env Token, or Ayrshare
     if (platform.includes('instagram') || platform.includes('facebook') || platform.includes('meta')) {
+      let metaToken = process.env.META_ACCESS_TOKEN?.trim() || ''
+      let igUserId = process.env.META_IG_USER_ID?.trim() || ''
+      let pageId = process.env.META_PAGE_ID?.trim() || ''
+
+      const cookieRaw = req.cookies.get('blanc_meta_conn')?.value
+      if (cookieRaw) {
+        try {
+          const parsed = JSON.parse(Buffer.from(cookieRaw, 'base64').toString('utf8'))
+          if (parsed?.accessToken) metaToken = String(parsed.accessToken)
+          if (parsed?.igUserId) igUserId = String(parsed.igUserId)
+          if (parsed?.pageId) pageId = String(parsed.pageId)
+        } catch {
+          // ignore malformed cookie
+        }
+      }
+
+      if (metaToken && igUserId && platform.includes('instagram')) {
+        if (!body.imageUrl || !body.imageUrl.startsWith('https://')) {
+          return NextResponse.json({
+            ok: true,
+            mode: 'queued_needs_hosted_media',
+            message:
+              'Connected to Instagram Graph API. Instagram publishing requires a public HTTPS JPEG/PNG image URL (upload or host the generated visual to publish live).',
+          })
+        }
+
+        // Step 1: Create IG Media Container
+        const createRes = await fetch(`https://graph.facebook.com/v22.0/${igUserId}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image_url: body.imageUrl,
+            caption: text,
+            access_token: metaToken,
+          }),
+        })
+        const createJson = await createRes.json().catch(() => ({}))
+        if (!createRes.ok || !createJson?.id) {
+          return NextResponse.json(
+            { ok: false, error: stripLongDashes(createJson?.error?.message || `Instagram container error (${createRes.status}).`) },
+            { status: 502 }
+          )
+        }
+
+        // Step 2: Publish IG Media Container
+        const pubRes = await fetch(`https://graph.facebook.com/v22.0/${igUserId}/media_publish`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            creation_id: createJson.id,
+            access_token: metaToken,
+          }),
+        })
+        const pubJson = await pubRes.json().catch(() => ({}))
+        if (!pubRes.ok || !pubJson?.id) {
+          return NextResponse.json(
+            { ok: false, error: stripLongDashes(pubJson?.error?.message || `Instagram publish error (${pubRes.status}).`) },
+            { status: 502 }
+          )
+        }
+
+        return NextResponse.json({
+          ok: true,
+          mode: 'published_live',
+          platform: 'Instagram',
+          externalId: pubJson.id,
+          message: `Published live to Instagram (Media ID: ${pubJson.id}).`,
+        })
+      }
+
+      if (metaToken && pageId && platform.includes('facebook')) {
+        const fbRes = await fetch(`https://graph.facebook.com/v22.0/${pageId}/feed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text, access_token: metaToken }),
+        })
+        const fbJson = await fbRes.json().catch(() => ({}))
+        if (fbRes.ok && fbJson?.id) {
+          return NextResponse.json({
+            ok: true,
+            mode: 'published_live',
+            platform: 'Facebook',
+            externalId: fbJson.id,
+            message: `Published live to Facebook Page (Post ID: ${fbJson.id}).`,
+          })
+        }
+      }
+
       const ayrshareKey = process.env.AYRSHARE_API_KEY?.trim()
       if (ayrshareKey) {
         const res = await fetch('https://app.ayrshare.com/api/post', {
@@ -122,7 +210,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         mode: 'queued_pending_oauth',
         message:
-          'Approved & queued for Instagram/Meta. Add AYRSHARE_API_KEY (instant Meta publishing without App Review) or META_ACCESS_TOKEN in Vercel to publish live.',
+          'Approved & queued for Instagram/Meta. Connect your Meta account under Connectors & MCP to publish live.',
       })
     }
 
