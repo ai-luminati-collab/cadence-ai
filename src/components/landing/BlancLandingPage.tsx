@@ -413,6 +413,11 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
           <p className="text-[11px] font-mono pt-4" style={{ color: muted }}>
             BLANC · Autonomous Creative Agency OS · Pitch Black &amp; Pure White
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-5 pt-1 text-[11px] font-mono" style={{ color: muted }}>
+            <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
+            <Link href="/terms" className="hover:underline">Terms of Service</Link>
+            <Link href="/data-deletion" className="hover:underline">Data Deletion</Link>
+          </div>
         </section>
       </main>
     </div>
