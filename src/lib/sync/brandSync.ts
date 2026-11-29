@@ -1,10 +1,13 @@
 /**
- * Brand sync: server + local IndexedDB cache with zero-data-loss merging.
+ * Bulletproof brand sync: Supabase Postgres (source of truth) + local IndexedDB cache.
  *
- * - On load: fetch all server brands and preserve any local-only unsynced brands
- *   (uploading them to server, never silently discarding them if a network call fails).
- * - On change: debounce saves, plus expose flushBrandSync() for immediate persistence
- *   after critical milestones (brand creation, research approval, strategy approval).
+ * Key guarantees:
+ * 1. Never stays permanently disabled after an initial unauthenticated load.
+ *    If a user signs in later, any sync/flush call automatically bootstraps the workspace.
+ * 2. Exposes observable sync status (`idle | syncing | saved | error | offline`) so the UI
+ *    always confirms when brand work is persisted to the cloud database.
+ * 3. Recovers cleanly from duplicate-key conflicts (`23505`) by fetching the server version
+ *    and merging/saving instead of silently dropping updates.
  */
 
 import { ensureWorkspace, listBrands, createBrandRecord, saveBrandState, archiveBrand } from '@/actions/workspace'
@@ -14,15 +17,60 @@ import type { BrandData } from '@/stores/brand'
 type BrandMap = Record<string, BrandData>
 interface SyncedCopy { version: number; json: string; data: BrandData }
 
+export type CloudSyncState = 'idle' | 'syncing' | 'saved' | 'offline' | 'error'
+
+export interface SyncStatusSnapshot {
+  state: CloudSyncState
+  lastSavedAt: string | null
+  lastError: string | null
+  workspaceName: string | null
+  brandCount: number
+}
+
 const synced = new Map<string, SyncedCopy>()
 let enabled = false
+let bootstrapping: Promise<BrandMap | null> | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 let latest: BrandMap | null = null
 let saving: Promise<void> | null = null
 let applyRemote: ((id: string, data: BrandData) => void) | null = null
+let visibilityListenerAttached = false
 
-const SAVE_DELAY_MS = 1200
+let statusSnapshot: SyncStatusSnapshot = {
+  state: 'idle',
+  lastSavedAt: null,
+  lastError: null,
+  workspaceName: null,
+  brandCount: 0,
+}
+
+const statusListeners = new Set<(snap: SyncStatusSnapshot) => void>()
+
+const SAVE_DELAY_MS = 900
 const stable = (v: unknown) => JSON.stringify(v ?? null)
+
+function emitStatus(patch: Partial<SyncStatusSnapshot>) {
+  statusSnapshot = { ...statusSnapshot, ...patch }
+  for (const listener of statusListeners) {
+    try {
+      listener(statusSnapshot)
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function getSyncStatus(): SyncStatusSnapshot {
+  return statusSnapshot
+}
+
+export function subscribeSyncStatus(listener: (snap: SyncStatusSnapshot) => void): () => void {
+  statusListeners.add(listener)
+  listener(statusSnapshot)
+  return () => {
+    statusListeners.delete(listener)
+  }
+}
 
 /** The store registers how to apply a merged copy that came back from the server. */
 export function onRemoteBrand(fn: (id: string, data: BrandData) => void) {
@@ -33,70 +81,119 @@ export function isServerSyncEnabled() {
   return enabled
 }
 
-/**
- * Load brands from the server, migrating local-only brands up without ever
- * discarding a newly created local brand on transient failure.
- */
-export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | null> {
-  try {
-    const ws = await ensureWorkspace()
-    if (!ws.ok || ws.data.length === 0) return null
-    const listed = await listBrands()
-    if (!listed.ok) return null
-
-    const result: BrandMap = {}
-    for (const b of listed.data) {
-      const data = { ...(b.data as BrandData), id: b.id }
-      result[b.id] = data
-      synced.set(b.id, { version: b.version, json: stable(data), data })
-    }
-
-    // Migrate brands that only exist locally in this browser.
-    // Never drop a local brand silently if createBrandRecord hits a transient error.
-    for (const [id, brand] of Object.entries(localBrands || {})) {
-      if (result[id] || !brand) continue
-      const created = await createBrandRecord(id, brand, { imported: true })
-      if (created.ok) {
-        result[id] = brand
-        synced.set(id, { version: created.data.version, json: stable(brand), data: brand })
-        const info = brand.brandInfo
-        if (info?.aiKnowledgeBase?.length || info?.knowledgeRules?.length) {
-          await importLegacyRules(id, info.aiKnowledgeBase || [], info.knowledgeRules || []).catch(() => {})
-        }
-      } else {
-        const isArchived = typeof created.error === 'string' && /archived/i.test(created.error)
-        if (!isArchived) {
-          result[id] = brand
-        }
-      }
-    }
-
-    enabled = true
-    if (typeof window !== 'undefined') {
-      window.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') void flush()
-      })
-    }
-    return result
-  } catch (e) {
-    console.warn('Brand sync unavailable, keeping local copy:', e)
-    return null
+/** Reset sync cache on sign-out so a different account starts clean. */
+export function resetBrandSyncSession() {
+  synced.clear()
+  enabled = false
+  latest = null
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
   }
+  emitStatus({
+    state: 'idle',
+    lastSavedAt: null,
+    lastError: null,
+    workspaceName: null,
+    brandCount: 0,
+  })
 }
 
-/** Called on every store write. Debounced. */
+/**
+ * Load brands from Supabase, migrating any local-only unsynced brands up without
+ * ever discarding work on transient failure.
+ */
+export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | null> {
+  if (bootstrapping) return bootstrapping
+
+  bootstrapping = (async () => {
+    emitStatus({ state: 'syncing', lastError: null })
+    try {
+      const ws = await ensureWorkspace()
+      if (!ws.ok || ws.data.length === 0) {
+        const msg = ws.ok ? 'No workspace found.' : ws.error
+        const isAuthErr = /session|sign in|expired|auth/i.test(msg)
+        emitStatus({
+          state: isAuthErr ? 'offline' : 'error',
+          lastError: isAuthErr ? null : msg,
+        })
+        return null
+      }
+
+      const workspaceName = ws.data[0]?.name || 'BLANC Workspace'
+      const listed = await listBrands()
+      if (!listed.ok) {
+        emitStatus({ state: 'error', lastError: listed.error, workspaceName })
+        return null
+      }
+
+      const result: BrandMap = {}
+      for (const b of listed.data) {
+        const data = { ...(b.data as BrandData), id: b.id }
+        result[b.id] = data
+        synced.set(b.id, { version: b.version, json: stable(data), data })
+      }
+
+      // Migrate brands that only exist locally in this browser up to Supabase.
+      for (const [id, brand] of Object.entries(localBrands || {})) {
+        if (result[id] || !brand) continue
+        const created = await createBrandRecord(id, brand, { imported: true })
+        if (created.ok) {
+          result[id] = brand
+          synced.set(id, { version: created.data.version, json: stable(brand), data: brand })
+          const info = brand.brandInfo
+          if (info?.aiKnowledgeBase?.length || info?.knowledgeRules?.length) {
+            await importLegacyRules(id, info.aiKnowledgeBase || [], info.knowledgeRules || []).catch(() => {})
+          }
+        } else {
+          const isArchived = typeof created.error === 'string' && /archived/i.test(created.error)
+          if (!isArchived) {
+            result[id] = brand
+          }
+        }
+      }
+
+      enabled = true
+      if (typeof window !== 'undefined' && !visibilityListenerAttached) {
+        visibilityListenerAttached = true
+        window.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') void flush()
+        })
+      }
+
+      emitStatus({
+        state: 'saved',
+        lastSavedAt: new Date().toISOString(),
+        lastError: null,
+        workspaceName,
+        brandCount: Object.keys(result).length,
+      })
+      return result
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Cloud sync unavailable.'
+      console.warn('Brand sync unavailable, keeping local copy:', e)
+      emitStatus({ state: 'error', lastError: msg })
+      return null
+    } finally {
+      bootstrapping = null
+    }
+  })()
+
+  return bootstrapping
+}
+
+/** Called on every store write. Debounced, and auto-bootstraps if auth finished after first load. */
 export function scheduleSave(brands: BrandMap) {
   latest = brands
-  if (!enabled) return
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_DELAY_MS)
 }
 
-/** Force an immediate sync after key milestones (brand creation, approvals). */
-export async function flushBrandSync(brands?: BrandMap): Promise<void> {
+/** Force an immediate cloud sync after key milestones (brand creation, approvals, sign-in). */
+export async function flushBrandSync(brands?: BrandMap): Promise<boolean> {
   if (brands) latest = brands
-  if (!enabled) return
   await flush()
+  return statusSnapshot.state === 'saved'
 }
 
 async function flush(): Promise<void> {
@@ -104,43 +201,101 @@ async function flush(): Promise<void> {
   if (saving) { await saving; if (!latest) return }
   const brands = latest
   latest = null
-  if (!brands || !enabled) return
+  if (!brands) return
+
+  // Self-heal: if initial load happened before login, bootstrap server sync right now!
+  if (!enabled) {
+    const hydrated = await loadFromServer(brands)
+    if (!hydrated || !enabled) return
+  }
+
   saving = pushChanges(brands).finally(() => { saving = null })
   await saving
 }
 
 async function pushChanges(brands: BrandMap) {
+  let hadError: string | null = null
+  let wroteAny = false
+
+  emitStatus({ state: 'syncing', lastError: null })
+
   for (const [id, brand] of Object.entries(brands)) {
     if (!brand) continue
     const json = stable(brand)
     const copy = synced.get(id)
+
     if (!copy) {
       const created = await createBrandRecord(id, brand)
-      if (created.ok) synced.set(id, { version: created.data.version, json, data: brand })
-      else console.warn(`Could not create brand ${id} on the server:`, created.error)
+      if (created.ok) {
+        synced.set(id, { version: created.data.version, json, data: brand })
+        wroteAny = true
+      } else if (created.conflict) {
+        // Brand already exists on server: fetch latest version and save our changes onto it
+        const listed = await listBrands()
+        const existing = listed.ok ? listed.data.find((b) => b.id === id) : null
+        if (existing) {
+          const baseCopy: SyncedCopy = {
+            version: existing.version,
+            json: stable(existing.data),
+            data: { ...(existing.data as BrandData), id },
+          }
+          synced.set(id, baseCopy)
+          const err = await saveWithMerge(id, brand, baseCopy)
+          if (err) hadError = err
+          else wroteAny = true
+        } else {
+          hadError = created.error
+        }
+      } else {
+        console.warn(`Could not create brand ${id} on the server:`, created.error)
+        hadError = created.error
+      }
       continue
     }
+
     if (copy.json === json) continue
-    await saveWithMerge(id, brand, copy)
+    const err = await saveWithMerge(id, brand, copy)
+    if (err) hadError = err
+    else wroteAny = true
   }
 
   for (const id of [...synced.keys()]) {
     if (brands[id]) continue
     const res = await archiveBrand(id)
-    if (res.ok) synced.delete(id)
-    else console.warn(`Could not archive brand ${id}:`, res.error)
+    if (res.ok) {
+      synced.delete(id)
+      wroteAny = true
+    } else {
+      console.warn(`Could not archive brand ${id}:`, res.error)
+      hadError = res.error
+    }
+  }
+
+  if (hadError) {
+    emitStatus({
+      state: 'error',
+      lastError: hadError,
+      brandCount: Object.keys(brands).length,
+    })
+  } else {
+    emitStatus({
+      state: 'saved',
+      lastSavedAt: wroteAny ? new Date().toISOString() : statusSnapshot.lastSavedAt || new Date().toISOString(),
+      lastError: null,
+      brandCount: Object.keys(brands).length,
+    })
   }
 }
 
-async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, attempt = 0): Promise<void> {
+async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, attempt = 0): Promise<string | null> {
   const res = await saveBrandState(id, local, base.version)
   if (res.ok) {
     synced.set(id, { version: res.data.version, json: stable(local), data: local })
-    return
+    return null
   }
   if (!res.conflict || !res.server || attempt >= 2) {
     console.warn(`Saving brand ${id} failed:`, res.error)
-    return
+    return res.error
   }
 
   const server = { ...(res.server.data as BrandData), id }
@@ -154,5 +309,5 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
   const serverCopy: SyncedCopy = { version: res.server.version, json: stable(server), data: server }
   synced.set(id, serverCopy)
   applyRemote?.(id, mergedBrand)
-  await saveWithMerge(id, mergedBrand, serverCopy, attempt + 1)
+  return await saveWithMerge(id, mergedBrand, serverCopy, attempt + 1)
 }

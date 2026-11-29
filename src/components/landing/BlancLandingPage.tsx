@@ -374,7 +374,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
               ],
               [
                 'Can my team tag BLANC in Slack or connect Claude via MCP?',
-                'Yes. BLANC ships with a native Streamable HTTP MCP Server (/api/mcp) for Claude Desktop and a Slack @cadence events webhook.',
+                'Yes. BLANC ships with a native Streamable HTTP MCP Server (/api/mcp) for Claude Desktop and a Slack @blanc events webhook.',
               ],
               [
                 'Why do the static visuals look cleaner than normal AI image generators?',

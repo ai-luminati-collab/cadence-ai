@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const sector = req.nextUrl.searchParams.get('sector') || 'B2B SaaS & Consumer Tech'
   const brand = req.nextUrl.searchParams.get('brand') || 'Active Workspace Brand'
 
-  const prompt = `You are Cadence's 3-Day Automated Industry, Trend & Competitor Researcher scanning X, LinkedIn, Instagram/Meta, Reddit, and sector news for "${brand}" (${sector}).
+  const prompt = `You are BLANC's 3-Day Automated Industry, Trend & Competitor Researcher scanning X, LinkedIn, Instagram/Meta, Reddit, and sector news for "${brand}" (${sector}).
 ${NO_DASH_SYSTEM_RULE}
 
 Return ONLY raw JSON with 3 concrete, brand-actionable signals:

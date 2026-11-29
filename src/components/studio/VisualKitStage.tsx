@@ -63,9 +63,9 @@ For EVERY link, give me:
 
 Rules: Avoid generic corporate templates, cheesy stock photos, and glowing neon AI brains. Zero em-dashes or en-dashes.`
 
-  const option2BriefPrompt = `I am setting up my dedicated AI creative agency team on Cadence (BLANC, Art Director, Copywriter, and QC Gate) for "${brandName}" (${industry}).
+  const option2BriefPrompt = `I am setting up my dedicated AI creative agency team on BLANC (Creative Director, Art Director, Copywriter, and QC Gate) for "${brandName}" (${industry}).
 
-Using EVERYTHING you already know about me, my taste, our previous conversations, my brand's positioning, and how I like things to look and sound, write a comprehensive, agency-grade Visual & Creative Direction Bible that I can paste straight into Cadence's 3D Brand Brain.
+Using EVERYTHING you already know about me, my taste, our previous conversations, my brand's positioning, and how I like things to look and sound, write a comprehensive, agency-grade Visual & Creative Direction Bible that I can paste straight into BLANC's 3D Brand Brain.
 
 Cover ALL 8 sections with brutal specificity (no generic buzzwords):
 1. CORE VISUAL TERRITORY: What exact visual world should ${brandName} live in? Describe the mood, restraint level, and emotional impression in 2 seconds on a mobile feed.

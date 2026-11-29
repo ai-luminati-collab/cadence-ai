@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { stripLongDashes } from '@/lib/text-hygiene'
 
 /**
- * Native Cadence MCP Server (Streamable HTTP / JSON-RPC 2.0)
+ * Native BLANC MCP Server (Streamable HTTP / JSON-RPC 2.0)
  *
  * Allows Claude Desktop, Cursor, or Antigravity to read/update your Brand Brain,
  * inspect or comment on your Calendar, approve posts, and trigger research scans.
@@ -18,7 +18,7 @@ const MCP_PROTOCOL_VERSION = '2025-03-26'
 const MCP_TOOLS = [
   {
     name: 'list_brands',
-    description: 'List active brands in this Cadence workspace.',
+    description: 'List active brands in this BLANC workspace.',
     inputSchema: { type: 'object', properties: {} },
   },
   {

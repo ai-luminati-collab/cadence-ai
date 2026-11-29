@@ -30,7 +30,7 @@ const PRODUCT_TOUR_SLIDES = [
   },
   {
     title: 'AI Creative Director',
-    description: 'Meet Cadence — your always-on Creative Director. It reviews every piece of content through a "No Artificial Smog" filter, killing generic marketing fluff and injecting real cultural relevance.',
+    description: 'Meet BLANC, your always-on Creative Director. It reviews every piece of content through a "No Artificial Smog" filter, killing generic marketing fluff and injecting real cultural relevance.',
     icon: '🎬'
   },
   {

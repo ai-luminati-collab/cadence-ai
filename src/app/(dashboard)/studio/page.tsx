@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import {
   useBrandStore,
+  syncBrandsFromServer,
   type AgencySchedule,
   type BrandData,
   type BrandInfo,
@@ -35,7 +36,7 @@ import {
   type TrendRadarItem,
   type WorkspaceConnector,
 } from '@/stores/brand'
-import { flushBrandSync } from '@/lib/sync/brandSync'
+import { flushBrandSync, subscribeSyncStatus, getSyncStatus, type SyncStatusSnapshot } from '@/lib/sync/brandSync'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
 import {
   applyTaskRevision,
@@ -118,7 +119,7 @@ function defaultSchedules(brandName: string): AgencySchedule[] {
       owner: 'BLANC + QC Gate',
       nextRun: 'Sunday at 18:00',
       active: true,
-      pipeline: 'Synthesize approved posts, Slack @cadence notes & inline edits -> Propose permanent memory rules',
+      pipeline: 'Synthesize approved posts, Slack @blanc notes & inline edits -> Propose permanent memory rules',
       lastOutput: 'Brand Brain synced with zero conflicting rules.',
     },
   ]
@@ -149,14 +150,14 @@ function defaultConnectors(): WorkspaceConnector[] {
     },
     {
       id: 'conn_slack',
-      name: 'Slack @cadence Bot',
+      name: 'Slack @blanc Bot',
       category: 'Team Capture',
       connected: true,
-      detail: 'Mention @cadence in any channel to save context into your 3D Brand Brain and queue a brief for next month.',
+      detail: 'Mention @blanc in any channel to save context into your 3D Brand Brain and queue a brief for next month.',
     },
     {
       id: 'conn_mcp',
-      name: 'Cadence Native MCP Server',
+      name: 'BLANC Native MCP Server',
       category: 'AI Protocol',
       connected: true,
       detail: 'Streamable HTTP JSON-RPC 2.0 server at /api/mcp so Claude Desktop can read your Brain, comment, and approve posts.',
@@ -554,7 +555,7 @@ function StudioInner() {
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC',
-      content: 'Onboarding is complete and archived under Onboarding in the left rail. Your 3D Volumetric Brand Brain, Calendar Squares, 3-Day Trend & Competitor Radar, Slack @cadence listener, and Native MCP Server are live. Click any calendar square to drop a Minor/Major comment or approve, or click Complete Full-Month Calendar below.',
+      content: 'Onboarding is complete and archived under Onboarding in the left rail. Your 3D Volumetric Brand Brain, Calendar Squares, 3-Day Trend & Competitor Radar, Slack @blanc listener, and Native MCP Server are live. Click any calendar square to drop a Minor/Major comment or approve, or click Complete Full-Month Calendar below.',
       createdAt: new Date().toISOString(),
     })
   }, [
@@ -578,6 +579,15 @@ function StudioInner() {
     setOnboardingStage,
     appendNiksMessage,
   ])
+
+  const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
+
+  // Pull cloud brands on mount and keep sync badge live
+  useEffect(() => {
+    const unsub = subscribeSyncStatus(setSyncSnap)
+    void syncBrandsFromServer().catch(() => {})
+    return unsub
+  }, [])
 
   // Ensure an active brand is selected if brands exist
   useEffect(() => {
@@ -1268,10 +1278,10 @@ function StudioInner() {
     const newApproval: PendingApproval = {
       id: `app_slack_${Date.now()}`,
       kind: `Slack ${channel}`,
-      title: `Wire Slack @cadence note into 3D Brand Brain & next month's campaign brief`,
+      title: `Wire Slack @blanc note into 3D Brand Brain & next month's campaign brief`,
       detail: clean,
       actionType: 'belief',
-      statement: clean.replace(/@cadence/gi, '').trim(),
+      statement: clean.replace(/@(blanc|cadence)/gi, '').trim(),
       resolved: false,
     }
     setApprovals([newApproval, ...approvals])
@@ -1280,7 +1290,7 @@ function StudioInner() {
       mode: 'normal',
       role: 'niks',
       deskLabel: `Slack ${channel} -> BLANC`,
-      content: `Captured your @cadence mention from ${channel}: "${clean}". I queued the memory update in Today & Approvals and drafted a campaign slot ready for next month's calendar.`,
+      content: `Captured your @blanc mention from ${channel}: "${clean}". I queued the memory update in Today & Approvals and drafted a campaign slot ready for next month's calendar.`,
       createdAt: new Date().toISOString(),
     })
     void flushBrandSync(useBrandStore.getState().brands)
@@ -1568,9 +1578,31 @@ function StudioInner() {
         </div>
 
         {/* Bottom Status Anchor */}
-        <div className="p-4 border-t text-[11px] space-y-1" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
-          <div className="font-semibold" style={{ color: 'var(--studio-ink)' }}>
-            BLANC Autonomous OS
+        <div className="p-4 border-t text-[11px] space-y-1.5" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold" style={{ color: 'var(--studio-ink)' }}>
+              BLANC Autonomous OS
+            </span>
+            <button
+              type="button"
+              onClick={() => void flushBrandSync(useBrandStore.getState().brands)}
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                syncSnap.state === 'error'
+                  ? 'border-red-500/40 text-red-400'
+                  : syncSnap.state === 'saved'
+                  ? 'border-emerald-500/30 text-emerald-400'
+                  : 'border-white/20'
+              }`}
+              title={syncSnap.lastError || 'Click to sync brand state to cloud database'}
+            >
+              {syncSnap.state === 'syncing'
+                ? 'Saving...'
+                : syncSnap.state === 'saved'
+                ? 'Cloud Saved'
+                : syncSnap.state === 'error'
+                ? 'Retry Sync'
+                : 'Sync'}
+            </button>
           </div>
           <div>Zero auto-approvals · 3D Brain Active</div>
         </div>

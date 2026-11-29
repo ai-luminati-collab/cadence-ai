@@ -268,9 +268,23 @@ export async function createBrandRecord(
 
     let workspaceId: string | undefined = opts.workspaceId
     if (!workspaceId) {
-      const { data: m, error } = await supabase.from('workspace_members')
-        .select('workspace_id').eq('user_id', user.id).in('role', ['admin', 'marketer'])
-        .order('created_at').limit(1).single()
+      const findWs = () =>
+        supabase
+          .from('workspace_members')
+          .select('workspace_id')
+          .eq('user_id', user.id)
+          .in('role', ['admin', 'marketer'])
+          .order('created_at')
+          .limit(1)
+          .maybeSingle()
+
+      let { data: m, error } = await findWs()
+      if (!error && !m) {
+        await supabase.rpc('accept_my_invites')
+        const label = (user.email?.split('@')[0] || 'My') + "'s workspace"
+        await supabase.rpc('create_workspace', { ws_name: label })
+        ;({ data: m, error } = await findWs())
+      }
       if (error || !m) return { ok: false, error: 'You need edit access to a workspace to create a brand.' }
       workspaceId = m.workspace_id as string
     }

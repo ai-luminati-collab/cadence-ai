@@ -269,10 +269,13 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
   const files = [
     'src/app/page.tsx',
+    'src/app/login/page.tsx',
+    'src/app/login/components/login-form.tsx',
     'src/components/landing/BlancLandingPage.tsx',
     'src/app/(dashboard)/studio/page.tsx',
     'src/app/(dashboard)/onboarding/v2/page.tsx',
     'src/app/(dashboard)/dashboard/page.tsx',
+    'src/lib/sync/brandSync.ts',
     'src/components/studio/BrandBrainWorkspace.tsx',
     'src/components/studio/CorticalBrain3D.tsx',
     'src/components/studio/ConnectorsMcpView.tsx',
@@ -319,6 +322,7 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
     assert.equal(/[\u2014\u2013]/.test(content), false, `Long dash found in ${rel}`)
     assert.equal(/\bNIKS\b/.test(content), false, `Legacy "NIKS" label found in ${rel}`)
     assert.equal(/Blanc Mode/i.test(content), false, `Legacy "Blanc Mode" label found in ${rel}`)
+    assert.equal(/\bCadence\b/.test(content), false, `Legacy "Cadence" brand label found in ${rel}`)
   }
 })
 

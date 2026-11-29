@@ -1,34 +1,45 @@
 import { Metadata } from 'next'
+import Image from 'next/image'
+import Link from 'next/link'
 import { LoginForm } from './components/login-form'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: 'Login - Cadence',
-  description: 'Sign in to your AI-powered social media command center.',
+  title: 'Sign In | BLANC',
+  description: 'Sign in to BLANC Autonomous Creative Agency OS so your brands, 3D Brand Brain, and calendars stay synced in the cloud.',
 }
 
 export default function LoginPage() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center relative overflow-hidden bg-[var(--color-bg-base)]">
-      {/* Background Glow Orbs for Premium Dark UI */}
-      <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-[var(--color-accent-700)] opacity-20 blur-[120px] rounded-full animate-pulse-slow" />
-      <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-[var(--color-accent-500)] opacity-20 blur-[120px] rounded-full" />
-      
-      {/* Glassmorphic Fore-ground */}
-      <div className="relative z-10 w-full max-w-md px-8 py-12 backdrop-blur-xl bg-[var(--color-bg-surface)]/60 border border-[var(--color-border-subtle)] rounded-2xl shadow-2xl">
-        <div className="mb-8 text-center space-y-2">
-          <div className="flex justify-center mb-6">
-            <div className="w-12 h-12 rounded-xl bg-[var(--color-bg-surface)] flex items-center justify-center shadow-[0_0_20px_var(--color-accent-glow)]">
-              {/* Fake logo placeholder until we throw a real one */}
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--color-text-primary)] w-6 h-6"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><line x1="12" y1="22" x2="12" y2="12"></line></svg>
-            </div>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-black text-white px-4 py-12">
+      <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0A0A0A] px-8 py-10 shadow-2xl space-y-8">
+        <div className="text-center space-y-3">
+          <Link href="/" className="inline-flex items-center justify-center gap-2.5">
+            <Image
+              src="/blanc-logo.svg"
+              alt="BLANC"
+              width={36}
+              height={36}
+              className="rounded-lg border border-white/15"
+            />
+            <span className="text-lg font-semibold tracking-[0.2em] uppercase text-white">BLANC</span>
+          </Link>
+          <div className="space-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-white">Sign in to your workspace</h1>
+            <p className="text-xs text-white/60 leading-relaxed">
+              Your brands, 3D Brand Brain, strategy decks, and calendars are saved permanently to your cloud database.
+            </p>
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-[var(--color-text-primary)]">Welcome back</h1>
-          <p className="text-sm text-[var(--color-text-secondary)]">Sign in to your account or create a new one.</p>
         </div>
-        
+
         <LoginForm />
+
+        <div className="pt-4 border-t border-white/10 flex items-center justify-center gap-5 text-[11px] font-mono text-white/45">
+          <Link href="/" className="hover:text-white">Home</Link>
+          <Link href="/privacy" className="hover:text-white">Privacy</Link>
+          <Link href="/terms" className="hover:text-white">Terms</Link>
+        </div>
       </div>
     </div>
   )

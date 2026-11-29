@@ -80,7 +80,7 @@ export function SchedulesView({
       >
         <div className="space-y-1">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            Autonomous Agency Cadence &amp; Standing Rituals
+            Autonomous Agency Schedule &amp; Standing Rituals
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Schedules</h1>
           <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
@@ -144,7 +144,7 @@ export function SchedulesView({
               type="text"
               value={cadence}
               onChange={(e) => setCadence(e.target.value)}
-              placeholder="Cadence (e.g. Every 3 days)"
+              placeholder="Schedule (e.g. Every 3 days)"
               className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
               style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
             />

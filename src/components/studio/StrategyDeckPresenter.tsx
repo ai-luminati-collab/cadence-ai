@@ -683,7 +683,7 @@ export function StrategyDeckPresenter({
 
                   <div className="space-y-2">
                     <div className="text-xs font-medium uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--studio-ink-muted)' }}>
-                      <ShieldCheck className="w-3.5 h-3.5" /> Hard-Banned Words &amp; AI Cadence Tells (+ Zero Long Dashes)
+                      <ShieldCheck className="w-3.5 h-3.5" /> Hard-Banned Words &amp; AI Rhythm Tells (+ Zero Long Dashes)
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {deck.bannedWords.map((w) => (

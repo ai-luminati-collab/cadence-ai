@@ -167,7 +167,7 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
     issues.push({
       code: 'long_dash',
       severity: 'blocker',
-      message: 'Long dash character detected. Cadence strictly prohibits em-dashes and en-dashes.',
+      message: 'Long dash character detected. BLANC strictly prohibits em-dashes and en-dashes.',
       suggestedFix: 'Replace long dashes with commas, colons, or crisp separate sentences.',
     })
   }

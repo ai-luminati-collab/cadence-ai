@@ -1,7 +1,7 @@
 /**
  * Composable Sector Cartridges
  *
- * Pairs Cadence's core creative team (BLANC, Planner, Copywriter, Art Director)
+ * Pairs BLANC's core creative team (Creative Director, Planner, Copywriter, Art Director)
  * with a Sector Cartridge + optional Weekly Sector Pulse.
  */
 

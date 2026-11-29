@@ -34,7 +34,7 @@ export function Sidebar() {
            <div className="w-8 h-8 rounded-xl bg-[var(--color-bg-surface)] flex items-center justify-center shadow-[0_0_15px_var(--color-accent-glow)] group-hover:shadow-[0_0_20px_var(--color-accent-600)] transition-all">
               <Sparkles className="w-4 h-4 text-[var(--color-accent-500)]" />
            </div>
-           <span className="font-display font-bold text-lg tracking-tight text-[var(--color-text-primary)] group-hover:text-[var(--color-accent-100)] transition-colors">Cadence</span>
+           <span className="font-display font-bold text-lg tracking-tight text-[var(--color-text-primary)] group-hover:text-[var(--color-accent-100)] transition-colors">BLANC</span>
         </Link>
 
         {activeBrand && (

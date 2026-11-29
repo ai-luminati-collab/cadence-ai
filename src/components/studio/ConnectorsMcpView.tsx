@@ -22,7 +22,7 @@ export function ConnectorsMcpView({
   const [copiedMcp, setCopiedMcp] = useState(false)
   const [slackChannel, setSlackChannel] = useState('#marketing-launch')
   const [slackText, setSlackText] = useState(
-    `@cadence add this to your brand brain and plan a brief for a small launch campaign in next month's calendar: enterprise teams keep asking for local-only privacy proof.`
+    `@blanc add this to your brand brain and plan a brief for a small launch campaign in next month's calendar: enterprise teams keep asking for local-only privacy proof.`
   )
   const [slackNotice, setSlackNotice] = useState<string | null>(null)
   const [metaStatus, setMetaStatus] = useState<{
@@ -104,10 +104,10 @@ export function ConnectorsMcpView({
   const mcpConfigJson = JSON.stringify(
     {
       mcpServers: {
-        cadence: {
+        blanc: {
           url: mcpEndpoint,
           headers: {
-            Authorization: 'Bearer <YOUR_CADENCE_MCP_TOKEN>',
+            Authorization: 'Bearer <YOUR_BLANC_MCP_TOKEN>',
           },
           defaultBrandId: brandId,
         },
@@ -132,7 +132,7 @@ export function ConnectorsMcpView({
     if (!slackText.trim()) return
     onSimulateSlackMention(slackChannel.trim() || '#marketing', slackText.trim())
     setSlackNotice(
-      `Captured @cadence mention from ${slackChannel}. Added a pending Brand Brain proposal in Today & Approvals and posted the campaign brief inside BLANC.`
+      `Captured @blanc mention from ${slackChannel}. Added a pending Brand Brain proposal in Today & Approvals and posted the campaign brief inside BLANC.`
     )
   }
 
@@ -148,7 +148,7 @@ export function ConnectorsMcpView({
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Connectors &amp; MCP</h1>
           <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
-            Connect Meta Graph API, LinkedIn, X, and Slack for {brandName}, or plug Claude directly into Cadence&apos;s live Streamable HTTP MCP Server.
+            Connect Meta Graph API, LinkedIn, X, and Slack for {brandName}, or plug Claude directly into BLANC&apos;s live Streamable HTTP MCP Server.
           </p>
         </div>
 
@@ -273,7 +273,7 @@ export function ConnectorsMcpView({
         })}
       </div>
 
-      {/* Live Slack @cadence Listener Simulator */}
+      {/* Live Slack @blanc Listener Simulator */}
       <div
         className="rounded-2xl border p-6 space-y-4"
         style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
@@ -284,7 +284,7 @@ export function ConnectorsMcpView({
               Slack Events Webhook (/api/webhooks/slack)
             </div>
             <h2 className="text-base font-semibold mt-0.5">
-              Mention @cadence in any Slack channel to teach the Brand Brain &amp; plan next month&apos;s brief
+              Mention @blanc in any Slack channel to teach the Brand Brain &amp; plan next month&apos;s brief
             </h2>
           </div>
         </div>
@@ -303,7 +303,7 @@ export function ConnectorsMcpView({
               type="text"
               value={slackText}
               onChange={(e) => setSlackText(e.target.value)}
-              placeholder="@cadence add this to your brand brain and plan a brief..."
+              placeholder="@blanc add this to your brand brain and plan a brief..."
               className="sm:col-span-3 rounded-xl border px-3 py-2 text-xs focus:outline-none"
               style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
             />
@@ -317,7 +317,7 @@ export function ConnectorsMcpView({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
-              <Send className="w-3.5 h-3.5" /> Simulate @cadence Mention
+              <Send className="w-3.5 h-3.5" /> Simulate @blanc Mention
             </button>
           </div>
         </form>
@@ -335,7 +335,7 @@ export function ConnectorsMcpView({
         )}
       </div>
 
-      {/* Native Cadence MCP Server Card */}
+      {/* Native BLANC MCP Server Card */}
       <div
         className="rounded-2xl border p-6 space-y-4"
         style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
@@ -343,7 +343,7 @@ export function ConnectorsMcpView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-              <Terminal className="w-3.5 h-3.5" /> Native Cadence MCP Server (JSON-RPC 2.0 Streamable HTTP)
+              <Terminal className="w-3.5 h-3.5" /> Native BLANC MCP Server (JSON-RPC 2.0 Streamable HTTP)
             </div>
             <h2 className="text-base font-semibold mt-0.5">
               Connect Claude Desktop or any MCP client directly to your Brand Brain &amp; Calendar

@@ -1345,6 +1345,40 @@ onRemoteBrand((id, data) => {
   useBrandStore.setState((state) => ({ brands: { ...state.brands, [id]: data } }))
 })
 
+/**
+ * Explicitly pull all brands from Supabase Postgres and merge any local unsynced
+ * brands upward. Safe to call on /dashboard and /studio mount, and after login.
+ */
+export async function syncBrandsFromServer(): Promise<boolean> {
+  if (typeof window === 'undefined') return false
+  const live = useBrandStore.getState()
+  const serverBrands = await loadFromServer(live.brands || {})
+  if (!serverBrands) return false
+
+  const latestLive = useBrandStore.getState()
+  const mergedBrands: Record<string, BrandData> = {
+    ...serverBrands,
+    ...(latestLive.brands || {}),
+  }
+
+  for (const id of Object.keys(mergedBrands)) {
+    const brand = mergedBrands[id]
+    if (brand?.strategy) {
+      brand.strategy = normalizeStrategy(brand.strategy) as unknown as Strategy
+    }
+  }
+
+  const candidateActive = latestLive.activeBrandId
+  const firstId = Object.keys(mergedBrands)[0] || null
+  const activeBrandId = candidateActive && mergedBrands[candidateActive] ? candidateActive : firstId
+
+  useBrandStore.setState({
+    brands: mergedBrands,
+    activeBrandId,
+  })
+  return true
+}
+
 /** Get a user-specific storage key so each login gets isolated data */
 async function getUserStorageKey(baseName: string): Promise<string> {
   if (typeof window === 'undefined') return baseName

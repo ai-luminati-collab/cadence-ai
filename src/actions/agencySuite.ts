@@ -1142,7 +1142,7 @@ export async function runTrendAndCompetitorRadarAction(
   await guardAI()
   try {
     const cartridge = detectSectorCartridge(brandInfo.industry, strategy?.oneLineStrategy || brandInfo.usp)
-    const prompt = `You are Cadence's 3-Day Trend & Competitor Researcher scanning X, LinkedIn, Meta/Instagram, Reddit, and industry news for "${brandInfo.name}" (${brandInfo.industry}).
+    const prompt = `You are BLANC's 3-Day Trend & Competitor Researcher scanning X, LinkedIn, Meta/Instagram, Reddit, and industry news for "${brandInfo.name}" (${brandInfo.industry}).
 ${NO_DASH_SYSTEM_RULE}
 
 BRAND NORTH STAR: ${strategy?.oneLineStrategy || brandInfo.usp || brandInfo.industry}
