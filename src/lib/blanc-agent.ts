@@ -1,0 +1,619 @@
+/**
+ * BLANC Real Tool-Calling Multi-Step Creative Director Agent
+ *
+ * Replaces static single-pass prompt chat with a real agentic tool loop:
+ * - Supports OpenAI-compatible function calling across Scaleway / Prem ZDR
+ *   (GLM -> Kimi -> Claude -> Qwen) and OpenAI fallback.
+ * - Executes up to 5 autonomous tool steps per user request:
+ *     1. read_brand_brain       (Facts + Tight Voice Rules + Rejected Rules)
+ *     2. search_live_web        (Live web search for trends & competitors)
+ *     3. inspect_workspace      (Inspects Strategy Deck + Calendar Slots)
+ *     4. edit_strategy_slide    (Full structured slide mutation: e.g. 2 -> 3 ICPs)
+ *     5. manage_calendar_posts  (Add, update, reschedule, or remove calendar slots)
+ *     6. draft_and_qc_post      (Drafts post copy + runs deterministic QC Gate)
+ *     7. propose_brain_rule     (Context-aware standing rule + conflict check)
+ *     8. audit_brain_health     (Stale 60d / 4x override / expiring rules)
+ * - Returns a visible `toolTrace` so the founder sees every real tool BLANC ran.
+ */
+
+import OpenAI from 'openai'
+import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
+import { getZdrConfig, resolveZdrModel, stripReasoningTags } from './zdr-provider'
+import { ANTI_SLOP_CONSTITUTION, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
+import { runDeterministicQC, type QCReport } from './qc-gate'
+import {
+  detectBrainMaintenanceItems,
+  findConflictingRule,
+  partitionBrainMemory,
+  type BrainMaintenanceItem,
+  type BrainRuleEntry,
+} from './brain-curator'
+import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
+import type { StrategySlideDeck } from '@/actions/agencySuite'
+
+export interface AgentToolStep {
+  id: string
+  tool: string
+  summary: string
+  status: 'ok' | 'warning'
+}
+
+export interface AgentProposedRule {
+  kind: 'fact' | 'lesson' | 'audience_trait' | 'user_preference' | 'plan_rationale' | 'rule' | 'constitution'
+  polarity: 'do' | 'avoid' | 'neutral'
+  scope: 'permanent' | 'platform' | 'campaign'
+  statement: string
+  conflictWithRuleId?: string | null
+  conflictWithStatement?: string | null
+}
+
+export interface BlancAgentInput {
+  brandId: string
+  userMessage: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  deck?: StrategySlideDeck | null
+  calendarPosts: CalendarPost[]
+  activeBrainRules: BrainRuleEntry[]
+  rejectedRules?: string[]
+  recentHistory: Array<{ role: 'user' | 'niks' | 'system'; content: string }>
+}
+
+export interface BlancAgentResult {
+  reply: string
+  deskLabel: string
+  modelUsed: string
+  toolTrace: AgentToolStep[]
+  updatedDeck?: StrategySlideDeck | null
+  updatedCalendar?: CalendarPost[] | null
+  draftedPost?: {
+    postId: string
+    hook: string
+    caption: string
+    hashtags: string
+    visualDirective: string
+    qcReport: QCReport
+  } | null
+  proposedRules: AgentProposedRule[]
+  maintenanceItems: BrainMaintenanceItem[]
+}
+
+const MAX_AGENT_STEPS = 5
+
+const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'read_brand_brain',
+      description: 'Read verified product facts, active voice rules, and rejected rules from the 3D Brand Brain.',
+      parameters: {
+        type: 'object',
+        properties: {
+          topicContext: { type: 'string', description: 'Optional topic keywords to retrieve the most relevant facts.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_live_web',
+      description: 'Search the live internet for recent competitor launches, industry news, or trending social formats.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Concise web search query.' },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'inspect_workspace',
+      description: 'Inspect the current 6-slide Strategy Presentation and all scheduled Content Calendar posts.',
+      parameters: {
+        type: 'object',
+        properties: {
+          section: { type: 'string', enum: ['all', 'strategy', 'calendar'] },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_strategy_slide',
+      description: 'Directly mutate any structured fields of the Strategy Presentation (e.g., expand coreIcps from 2 to 3, update narrativeAngle + competitorsDo + weDo in lockstep, or update pillars & buckets).',
+      parameters: {
+        type: 'object',
+        properties: {
+          changeSummary: { type: 'string', description: 'Short 1-line summary of the slide update.' },
+          deckPatch: {
+            type: 'object',
+            description: 'Partial StrategySlideDeck object containing the exact updated fields (coreIcps, narrativeAngle, competitorsDo, weDo, pillars, toneTraits, northStar, etc.).',
+          },
+        },
+        required: ['changeSummary', 'deckPatch'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_calendar_posts',
+      description: 'Add new posts, update existing posts, reschedule dates, or remove posts in the Content Calendar.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['add', 'update', 'delete'] },
+          postId: { type: 'string', description: 'Required for update or delete.' },
+          postsToAdd: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                date: { type: 'string' },
+                platform: { type: 'string' },
+                format: { type: 'string', enum: ['Carousel', 'Static', 'Text', 'Thread', 'Reel', 'Story'] },
+                pillar: { type: 'string' },
+                bucketName: { type: 'string' },
+                topic: { type: 'string' },
+                psychTrigger: { type: 'string' },
+                usageStory: { type: 'string' },
+              },
+              required: ['date', 'platform', 'format', 'topic'],
+            },
+          },
+          updates: {
+            type: 'object',
+            properties: {
+              date: { type: 'string' },
+              platform: { type: 'string' },
+              format: { type: 'string' },
+              topic: { type: 'string' },
+              pillar: { type: 'string' },
+              bucketName: { type: 'string' },
+              psychTrigger: { type: 'string' },
+              usageStory: { type: 'string' },
+            },
+          },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'draft_and_qc_post',
+      description: 'Write or revise a post hook, full caption, hashtags, and art direction, and immediately validate it through the deterministic Anti-AI-Slop QC Gate.',
+      parameters: {
+        type: 'object',
+        properties: {
+          postId: { type: 'string' },
+          platform: { type: 'string' },
+          format: { type: 'string' },
+          hook: { type: 'string' },
+          caption: { type: 'string' },
+          hashtags: { type: 'string' },
+          visualDirective: { type: 'string' },
+        },
+        required: ['postId', 'hook', 'caption'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_brain_rule',
+      description: 'Propose ONE genuine, reusable Brand Brain rule ONLY when the founder explicitly states a lasting positioning, voice, or audience rule (NOT for one-off tweaks like "never mind" or "move this post to Thursday"). Automatically checks conflicts against existing rules.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['fact', 'lesson', 'audience_trait', 'user_preference', 'plan_rationale', 'rule', 'constitution'] },
+          polarity: { type: 'string', enum: ['do', 'avoid', 'neutral'] },
+          scope: { type: 'string', enum: ['permanent', 'platform', 'campaign'] },
+          statement: { type: 'string' },
+        },
+        required: ['kind', 'polarity', 'scope', 'statement'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'audit_brain_health',
+      description: 'Audit the 3D Brand Brain for unused 60-day rules, frequently overridden rules, or expiring campaign rules.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+]
+
+async function runLiveWebSearch(query: string): Promise<string> {
+  const cleanQuery = query.trim().slice(0, 200)
+  if (!cleanQuery) return 'Empty search query.'
+
+  // Prefer Tavily if configured
+  if (process.env.TAVILY_API_KEY) {
+    try {
+      const res = await fetch('https://api.tavily.com/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: process.env.TAVILY_API_KEY,
+          query: cleanQuery,
+          max_results: 4,
+        }),
+        signal: AbortSignal.timeout(8000),
+      })
+      if (res.ok) {
+        const json = await res.json()
+        const results = Array.isArray(json?.results) ? json.results : []
+        if (results.length > 0) {
+          return results
+            .map((r: { title?: string; url?: string; content?: string }) => `- ${r.title || ''}: ${(r.content || '').slice(0, 260)} (${r.url || ''})`)
+            .join('\n')
+        }
+      }
+    } catch {
+      // fall through to DuckDuckGo Instant Answer API
+    }
+  }
+
+  // Zero-key DuckDuckGo Instant Answer fallback
+  try {
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) })
+    if (res.ok) {
+      const json = await res.json()
+      const bits: string[] = []
+      if (json?.AbstractText) bits.push(`Summary: ${json.AbstractText}`)
+      const related = Array.isArray(json?.RelatedTopics) ? json.RelatedTopics.slice(0, 4) : []
+      for (const item of related) {
+        if (typeof item?.Text === 'string') bits.push(`- ${item.Text}`)
+      }
+      if (bits.length > 0) return bits.join('\n')
+    }
+  } catch {
+    // ignore network error
+  }
+
+  return `Live search returned limited snippets for "${cleanQuery}". Use verified Brand Brain context and state clearly if a real-time fact could not be confirmed.`
+}
+
+function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; provider: string } | null {
+  const zdr = getZdrConfig()
+  if (zdr) {
+    return {
+      client: new OpenAI({ apiKey: zdr.apiKey, baseURL: zdr.baseURL }),
+      modelPromise: resolveZdrModel(zdr),
+      provider: zdr.provider,
+    }
+  }
+  const openaiKey = process.env.OPENAI_API_KEY?.trim()
+  if (openaiKey && !openaiKey.includes('YOUR_KEY_HERE')) {
+    return {
+      client: new OpenAI({ apiKey: openaiKey }),
+      modelPromise: Promise.resolve(process.env.OPENAI_MODEL || 'gpt-4.1'),
+      provider: 'openai',
+    }
+  }
+  return null
+}
+
+/**
+ * Run the real multi-step tool-calling BLANC Creative Director Agent.
+ */
+export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentResult> {
+  const toolTrace: AgentToolStep[] = []
+  let workingDeck: StrategySlideDeck | null = input.deck ? JSON.parse(JSON.stringify(input.deck)) : null
+  let deckChanged = false
+  let workingCalendar: CalendarPost[] = JSON.parse(JSON.stringify(input.calendarPosts || []))
+  let calendarChanged = false
+  let draftedPost: BlancAgentResult['draftedPost'] = null
+  const proposedRules: AgentProposedRule[] = []
+  let maintenanceItems: BrainMaintenanceItem[] = []
+
+  const runtime = getAgentClient()
+  if (!runtime) {
+    return {
+      reply: 'No AI provider key is configured yet. Add SCALEWAY_API_KEY, PREM_API_KEY, or OPENAI_API_KEY in Vercel to activate live BLANC agent runs.',
+      deskLabel: 'BLANC Agent',
+      modelUsed: 'unconfigured',
+      toolTrace: [],
+      proposedRules: [],
+      maintenanceItems: [],
+    }
+  }
+
+  const model = await runtime.modelPromise
+  const { relevantFacts, activeVoiceRules } = partitionBrainMemory(input.activeBrainRules, input.userMessage)
+  const rejectedList = (input.rejectedRules || []).slice(-10)
+
+  const systemPrompt = `You are BLANC, an autonomous Creative Director Agent operating inside the BLANC Marketing OS for "${input.brandInfo.name}" (${input.brandInfo.industry}).
+${ANTI_SLOP_CONSTITUTION}
+
+YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
+- You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
+- When the founder asks you to CHANGE something (for example: "make 3 ICPs instead of 2", "add 2 LinkedIn posts next week", "rewrite Dec 01's hook", "check competitors and adjust our angle"), DO NOT just talk about it. ACTUALLY CALL the matching tool right now and execute it cleanly!
+- When the founder changes a core narrative or strategy angle, update all coupled parts of that slide in lockstep (e.g., Narrative + What Competitors Do + How ${input.brandInfo.name} Wins).
+- NEVER invent unverified product features. Stick strictly to Verified Products: ${(input.brandInfo.coreProducts || []).join(', ') || input.brandInfo.name}.
+- Only call "propose_brain_rule" if the founder gives a genuine reusable brand rule (NEVER for one-off tweaks like "never mind" or "move this post to Tuesday", and NEVER propose anything similar to these previously rejected rules: ${rejectedList.join(' | ') || 'none'}).
+- Keep your final reply concise (2 to 4 crisp human sentences explaining exactly what you executed). Zero long dashes.
+
+VERIFIED FACTS IN BRAIN:
+${relevantFacts.map((f) => `- ${f.statement}`).join('\n') || '- Use brand profile'}
+
+ACTIVE VOICE & GUARDRAIL RULES:
+${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).join('\n') || '- Plain, specific human English'}`
+
+  const messages: ChatCompletionMessageParam[] = [
+    { role: 'system', content: systemPrompt },
+    ...input.recentHistory.slice(-6).map<ChatCompletionMessageParam>((m) => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content: m.content,
+    })),
+    { role: 'user', content: input.userMessage },
+  ]
+
+  let finalReply = ''
+
+  for (let step = 0; step < MAX_AGENT_STEPS; step++) {
+    let completion
+    try {
+      completion = await runtime.client.chat.completions.create({
+        model,
+        messages,
+        tools: BLANC_AGENT_TOOLS,
+        tool_choice: 'auto',
+        temperature: 0.55,
+        max_tokens: 3000,
+      })
+    } catch {
+      // Graceful fallback if the active model endpoint doesn't support OpenAI function calling
+      const fallback = await runtime.client.chat.completions.create({
+        model,
+        messages: [
+          ...messages,
+          {
+            role: 'system',
+            content: 'Tool calling is unavailable on this model. Answer the founder directly in 2 to 4 crisp human sentences with zero long dashes.',
+          },
+        ],
+        temperature: 0.55,
+        max_tokens: 1200,
+      })
+      finalReply = stripLongDashes(stripReasoningTags(fallback.choices[0]?.message?.content || ''))
+      break
+    }
+
+    const msg = completion.choices[0]?.message
+    if (!msg) break
+
+    const toolCalls = msg.tool_calls || []
+    if (toolCalls.length === 0) {
+      finalReply = stripLongDashes(stripReasoningTags(msg.content || ''))
+      break
+    }
+
+    messages.push(msg)
+
+    for (const tc of toolCalls) {
+      if (tc.type !== 'function') continue
+      const fnName = tc.function.name
+      let args: Record<string, unknown> = {}
+      try {
+        args = JSON.parse(tc.function.arguments || '{}')
+      } catch {
+        args = {}
+      }
+
+      let toolOutput = ''
+
+      if (fnName === 'read_brand_brain') {
+        const part = partitionBrainMemory(input.activeBrainRules, String(args.topicContext || input.userMessage))
+        toolOutput = JSON.stringify({
+          relevantFacts: part.relevantFacts.map((f) => f.statement),
+          activeVoiceRules: part.activeVoiceRules.map((r) => `[${r.polarity}] ${r.statement}`),
+          rejectedSuppression: rejectedList,
+        })
+        toolTrace.push({
+          id: tc.id,
+          tool: 'read_brand_brain',
+          summary: `Read ${part.relevantFacts.length} facts & ${part.activeVoiceRules.length} voice rules`,
+          status: 'ok',
+        })
+      } else if (fnName === 'search_live_web') {
+        const q = String(args.query || '')
+        toolOutput = await runLiveWebSearch(q)
+        toolTrace.push({
+          id: tc.id,
+          tool: 'search_live_web',
+          summary: `Searched live web: "${q.slice(0, 50)}"`,
+          status: 'ok',
+        })
+      } else if (fnName === 'inspect_workspace') {
+        const sec = String(args.section || 'all')
+        toolOutput = JSON.stringify({
+          strategyDeck: sec === 'calendar' ? undefined : workingDeck,
+          calendarPosts: sec === 'strategy' ? undefined : workingCalendar.map((p) => ({
+            id: p.id,
+            date: p.date,
+            platform: p.platform,
+            format: p.format,
+            pillar: p.pillar,
+            bucketName: p.bucketName,
+            topic: p.topic,
+          })),
+        }).slice(0, 7500)
+        toolTrace.push({
+          id: tc.id,
+          tool: 'inspect_workspace',
+          summary: `Inspected ${sec} (${workingCalendar.length} calendar slots)`,
+          status: 'ok',
+        })
+      } else if (fnName === 'edit_strategy_slide') {
+        const patch = (args.deckPatch && typeof args.deckPatch === 'object' ? args.deckPatch : {}) as Partial<StrategySlideDeck>
+        if (workingDeck) {
+          workingDeck = sanitizeObjectNoDashes({ ...workingDeck, ...patch })
+          deckChanged = true
+          toolOutput = JSON.stringify({ ok: true, updatedKeys: Object.keys(patch) })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'edit_strategy_slide',
+            summary: stripLongDashes(String(args.changeSummary || `Updated ${Object.keys(patch).join(', ')}`)),
+            status: 'ok',
+          })
+        } else {
+          toolOutput = JSON.stringify({ ok: false, error: 'No Strategy Deck exists yet.' })
+          toolTrace.push({ id: tc.id, tool: 'edit_strategy_slide', summary: 'No Strategy Deck found', status: 'warning' })
+        }
+      } else if (fnName === 'manage_calendar_posts') {
+        const act = String(args.action || '')
+        if (act === 'add' && Array.isArray(args.postsToAdd)) {
+          const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
+          const added: CalendarPost[] = (args.postsToAdd as Array<Record<string, unknown>>).slice(0, 6).map((item, idx) =>
+            sanitizeObjectNoDashes({
+              id: `post_ag_${Date.now()}_${idx + 1}`,
+              date: String(item.date || new Date(Date.now() + (idx + 2) * 86400000).toISOString().split('T')[0]),
+              platform: String(item.platform || input.brandInfo.platforms?.[0] || 'LinkedIn'),
+              format: (validFormats.has(String(item.format)) ? String(item.format) : 'Carousel') as CalendarPost['format'],
+              pillar: String(item.pillar || 'Core Strategy'),
+              bucketName: item.bucketName ? String(item.bucketName) : undefined,
+              topic: String(item.topic || 'New Calendar Concept'),
+              psychTrigger: item.psychTrigger ? String(item.psychTrigger) : '',
+              usageStory: item.usageStory ? String(item.usageStory) : '',
+            })
+          )
+          workingCalendar = [...workingCalendar, ...added]
+          calendarChanged = true
+          toolOutput = JSON.stringify({ ok: true, addedCount: added.length, addedIds: added.map((a) => a.id) })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'manage_calendar_posts',
+            summary: `Added ${added.length} post(s) to Calendar Squares`,
+            status: 'ok',
+          })
+        } else if (act === 'update' && args.postId && args.updates && typeof args.updates === 'object') {
+          const pid = String(args.postId)
+          const upd = sanitizeObjectNoDashes(args.updates as Partial<CalendarPost>)
+          workingCalendar = workingCalendar.map((p) => (p.id === pid ? { ...p, ...upd } : p))
+          calendarChanged = true
+          toolOutput = JSON.stringify({ ok: true, updatedPostId: pid })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'manage_calendar_posts',
+            summary: `Updated calendar post ${pid}`,
+            status: 'ok',
+          })
+        } else if (act === 'delete' && args.postId) {
+          const pid = String(args.postId)
+          workingCalendar = workingCalendar.filter((p) => p.id !== pid)
+          calendarChanged = true
+          toolOutput = JSON.stringify({ ok: true, deletedPostId: pid })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'manage_calendar_posts',
+            summary: `Removed calendar post ${pid}`,
+            status: 'ok',
+          })
+        } else {
+          toolOutput = JSON.stringify({ ok: false, error: 'Invalid calendar action parameters.' })
+        }
+      } else if (fnName === 'draft_and_qc_post') {
+        const hook = stripLongDashes(String(args.hook || ''))
+        const caption = stripLongDashes(String(args.caption || ''))
+        const hashtags = stripLongDashes(String(args.hashtags || ''))
+        const visualDirective = stripLongDashes(String(args.visualDirective || ''))
+        const qcReport = runDeterministicQC({
+          platform: String(args.platform || 'LinkedIn'),
+          format: String(args.format || 'Carousel'),
+          hook,
+          caption,
+          hashtags,
+          coreProducts: input.brandInfo.coreProducts,
+        })
+        draftedPost = {
+          postId: String(args.postId || workingCalendar[0]?.id || ''),
+          hook,
+          caption,
+          hashtags,
+          visualDirective,
+          qcReport,
+        }
+        toolOutput = JSON.stringify({
+          qcPassed: qcReport.passed,
+          qcScore: qcReport.score,
+          issues: qcReport.issues.map((i) => i.message),
+        })
+        toolTrace.push({
+          id: tc.id,
+          tool: 'draft_and_qc_post',
+          summary: `Drafted copy & ran QC Gate (${qcReport.score}/10)`,
+          status: qcReport.passed ? 'ok' : 'warning',
+        })
+      } else if (fnName === 'propose_brain_rule') {
+        const stmt = stripLongDashes(String(args.statement || '').trim())
+        const conflict = findConflictingRule(stmt, input.activeBrainRules)
+        if (stmt.length >= 6) {
+          proposedRules.push({
+            kind: (args.kind || 'rule') as AgentProposedRule['kind'],
+            polarity: (args.polarity || 'do') as AgentProposedRule['polarity'],
+            scope: (args.scope || 'permanent') as AgentProposedRule['scope'],
+            statement: stmt,
+            conflictWithRuleId: conflict?.id || null,
+            conflictWithStatement: conflict?.statement || null,
+          })
+          toolOutput = JSON.stringify({
+            queuedForApproval: true,
+            conflictDetected: Boolean(conflict),
+            conflictingRule: conflict?.statement || null,
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'propose_brain_rule',
+            summary: conflict
+              ? `Queued rule with conflict check vs. "${conflict.statement.slice(0, 36)}..."`
+              : `Queued Brand Brain rule for approval`,
+            status: conflict ? 'warning' : 'ok',
+          })
+        } else {
+          toolOutput = JSON.stringify({ queuedForApproval: false })
+        }
+      } else if (fnName === 'audit_brain_health') {
+        maintenanceItems = detectBrainMaintenanceItems(input.activeBrainRules)
+        toolOutput = JSON.stringify({ maintenanceItems })
+        toolTrace.push({
+          id: tc.id,
+          tool: 'audit_brain_health',
+          summary: `Audited Brand Brain (${maintenanceItems.length} maintenance item(s))`,
+          status: 'ok',
+        })
+      }
+
+      messages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        content: toolOutput || '{"ok":true}',
+      })
+    }
+  }
+
+  return {
+    reply:
+      finalReply ||
+      (toolTrace.length > 0
+        ? `Done. I ran ${toolTrace.map((t) => t.tool).join(', ')} and updated your workspace.`
+        : 'Done.'),
+    deskLabel: `BLANC Agent (${model})`,
+    modelUsed: model,
+    toolTrace,
+    updatedDeck: deckChanged ? workingDeck : null,
+    updatedCalendar: calendarChanged ? workingCalendar : null,
+    draftedPost,
+    proposedRules,
+    maintenanceItems,
+  }
+}

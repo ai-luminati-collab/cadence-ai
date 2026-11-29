@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { CheckCircle2, ArrowRight, Sparkles, Clock, Inbox } from 'lucide-react'
+import { CheckCircle2, ArrowRight, Sparkles, Clock, Inbox, X, AlertTriangle } from 'lucide-react'
 import type { PendingApproval } from '@/stores/brand'
 
 interface TodayApprovalsViewProps {
@@ -9,7 +9,8 @@ interface TodayApprovalsViewProps {
   approvals: PendingApproval[]
   unapprovedPostCount: number
   totalPostCount: number
-  onApproveItem: (id: string) => void
+  onApproveItem: (id: string, resolution?: 'replace' | 'keep_both') => void
+  onDismissItem?: (id: string) => void
   onOpenPost?: (postId: string) => void
   onOpenBlanc: () => void
   onOpenCalendar: () => void
@@ -21,6 +22,7 @@ export function TodayApprovalsView({
   unapprovedPostCount,
   totalPostCount,
   onApproveItem,
+  onDismissItem,
   onOpenPost,
   onOpenBlanc,
   onOpenCalendar,
@@ -36,11 +38,11 @@ export function TodayApprovalsView({
       >
         <div className="space-y-1">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            Daily Action Inbox
+            Daily 60-Second Action Inbox
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Today &amp; Approvals</h1>
           <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
-            Every post awaiting your sign-off, every new Brand Brain proposal from Slack or edits, and every 3-day trend slot for {brandName} lands in one place.
+            Every post awaiting sign-off, every Brand Brain rule proposal (with conflict checks), and every 3-day trend slot for {brandName} lands here. Dismissed rules are suppressed so BLANC never re-nags you.
           </p>
         </div>
 
@@ -89,11 +91,9 @@ export function TodayApprovalsView({
 
       {/* Pending Queue */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-            Waiting On You ({pending.length})
-          </span>
-        </div>
+        <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+          Waiting On You ({pending.length})
+        </span>
 
         {pending.length === 0 ? (
           <div
@@ -103,7 +103,7 @@ export function TodayApprovalsView({
             <Inbox className="w-7 h-7 mx-auto opacity-50" />
             <div className="text-sm font-semibold">Inbox clear for today</div>
             <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--studio-ink-muted)' }}>
-              Nothing is blocked waiting on your sign-off. BLANC and your scheduled routines will notify you here when the next batch or 3-day radar arrives.
+              Nothing is blocked waiting on your sign-off. BLANC stays silent until real posts or high-conviction rules need your review.
             </p>
           </div>
         ) : (
@@ -111,52 +111,109 @@ export function TodayApprovalsView({
             {pending.map((item) => (
               <div
                 key={item.id}
-                className="rounded-2xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="rounded-2xl border p-5 space-y-3"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
               >
-                <div className="space-y-1.5 max-w-2xl">
-                  <div className="flex items-center gap-2 text-[11px] font-mono">
-                    <span
-                      className="px-2 py-0.5 rounded-full border uppercase"
-                      style={{ borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)' }}
-                    >
-                      {item.kind}
-                    </span>
-                    <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                      <Clock className="w-3 h-3" /> Pending sign-off
-                    </span>
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="space-y-1.5 max-w-2xl">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                      <span
+                        className="px-2 py-0.5 rounded-full border uppercase"
+                        style={{ borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)' }}
+                      >
+                        {item.kind}
+                      </span>
+                      {item.scope && (
+                        <span
+                          className="px-2 py-0.5 rounded-full border uppercase"
+                          style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                        >
+                          Scope: {item.scope}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ink-muted)' }}>
+                        <Clock className="w-3 h-3" /> Pending sign-off
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold">{item.title}</div>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {item.detail}
+                    </p>
                   </div>
-                  <div className="text-sm font-semibold">{item.title}</div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {item.detail}
-                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {item.actionType === 'post' && item.refId && onOpenPost && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPost(item.refId!)}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                        style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                      >
+                        Inspect Post <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {item.conflictWithStatement ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onApproveItem(item.id, 'replace')}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-semibold"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        >
+                          Replace Old Rule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onApproveItem(item.id, 'keep_both')}
+                          className="px-3 py-2 rounded-xl border text-xs font-medium"
+                          style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                        >
+                          Keep Both (Scoped)
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onApproveItem(item.id)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold hover:opacity-90"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {item.actionType === 'belief'
+                          ? 'Wire Into 3D Brain'
+                          : item.actionType === 'trend_slot'
+                            ? 'Add Slot To Calendar'
+                            : 'Approve'}
+                      </button>
+                    )}
+
+                    {onDismissItem && (
+                      <button
+                        type="button"
+                        onClick={() => onDismissItem(item.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs"
+                        style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+                        title="Dismiss (BLANC will remember not to re-propose this)"
+                      >
+                        <X className="w-3.5 h-3.5" /> Dismiss
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {item.actionType === 'post' && item.refId && onOpenPost && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenPost(item.refId!)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
-                      style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-                    >
-                      Inspect Post <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onApproveItem(item.id)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold hover:opacity-90"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                {item.conflictWithStatement && (
+                  <div
+                    className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: '#F59E0B' }}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {item.actionType === 'belief'
-                      ? 'Wire Into 3D Brain'
-                      : item.actionType === 'trend_slot'
-                        ? 'Add Slot To Calendar'
-                        : 'Approve'}
-                  </button>
-                </div>
+                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">Potential conflict with existing Brain rule: </span>
+                      <span style={{ color: 'var(--studio-ink-muted)' }}>&ldquo;{item.conflictWithStatement}&rdquo;</span>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -181,7 +238,7 @@ export function TodayApprovalsView({
                   <span className="text-xs font-medium truncate">{item.title}</span>
                 </div>
                 <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Approved
+                  Resolved
                 </span>
               </div>
             ))}

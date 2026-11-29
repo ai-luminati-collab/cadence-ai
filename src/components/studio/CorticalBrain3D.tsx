@@ -264,22 +264,30 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
     }
   }, [onSelect])
 
+  const isBlack = theme === 'black'
+  const cardBg = isBlack ? '#070707' : '#F6F6F6'
+  const cardBorder = isBlack ? '#242424' : '#DCDCDC'
+  const pillBg = isBlack ? '#0E0E0E' : '#FFFFFF'
+  const pillBorder = isBlack ? '#383838' : '#C4C4C4'
+  const pillInk = isBlack ? '#FFFFFF' : '#000000'
+  const pillMuted = isBlack ? '#9A9A9A' : '#555555'
+
   return (
     <div
       className="relative rounded-2xl border overflow-hidden h-[460px]"
-      style={{ backgroundColor: 'var(--studio-rail)', borderColor: 'var(--studio-border)' }}
+      style={{ backgroundColor: cardBg, borderColor: cardBorder }}
     >
       <canvas ref={canvasRef} className="w-full h-full block cursor-grab active:cursor-grabbing" />
       <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 pointer-events-none">
         <span
           className="px-3 py-1 rounded-full border text-[11px] font-mono font-semibold"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+          style={{ backgroundColor: pillBg, borderColor: pillBorder, color: pillInk }}
         >
           3D Volumetric Cortex · Drag To Rotate
         </span>
         <span
           className="px-3 py-1 rounded-full border text-[11px]"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+          style={{ backgroundColor: pillBg, borderColor: cardBorder, color: pillMuted }}
         >
           Facts · Do Playbook · Avoid Guardrails
         </span>

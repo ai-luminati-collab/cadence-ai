@@ -12,6 +12,7 @@ interface BrandBrainWorkspaceProps {
   theme?: 'black' | 'white'
   fallbackRules?: string[]
   onAddLocalRule?: (statement: string) => void
+  onRemoveLocalRule?: (statement: string) => void
   onBeliefMutated?: (flagged: number) => void
 }
 
@@ -31,6 +32,7 @@ export function BrandBrainWorkspace({
   theme = 'black',
   fallbackRules = [],
   onAddLocalRule,
+  onRemoveLocalRule,
   onBeliefMutated,
 }: BrandBrainWorkspaceProps) {
   const [beliefs, setBeliefs] = useState<Belief[]>([])
@@ -230,38 +232,54 @@ export function BrandBrainWorkspace({
                   </span>
                 </div>
 
-                {!selected.id.startsWith('local_') && (
-                  <div className="flex items-center gap-2">
-                    {selected.status === 'proposed' && (
+                <div className="flex items-center gap-2">
+                  {!selected.id.startsWith('local_') ? (
+                    <>
+                      {selected.status === 'proposed' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleStatusChange(selected, 'active')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        >
+                          <Check className="w-3 h-3" /> Approve
+                        </button>
+                      )}
+                      {selected.needsReview && (
+                        <button
+                          type="button"
+                          onClick={() => void handleResolve(selected)}
+                          className="px-2.5 py-1 rounded-lg border text-xs"
+                          style={{ borderColor: 'var(--studio-border-strong)' }}
+                        >
+                          Keep As-Is
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void handleStatusChange(selected, 'active')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        onClick={() => void handleStatusChange(selected, 'retired')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
+                        style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
                       >
-                        <Check className="w-3 h-3" /> Approve
+                        <RotateCcw className="w-3 h-3" /> Revert / Retire
                       </button>
-                    )}
-                    {selected.needsReview && (
+                    </>
+                  ) : (
+                    onRemoveLocalRule && (
                       <button
                         type="button"
-                        onClick={() => void handleResolve(selected)}
-                        className="px-2.5 py-1 rounded-lg border text-xs"
-                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                        onClick={() => {
+                          onRemoveLocalRule(selected.statement)
+                          setNotice('Reverted & retired rule from 3D Brand Brain.')
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
+                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
                       >
-                        Keep As-Is
+                        <RotateCcw className="w-3 h-3" /> Revert / Retire
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleStatusChange(selected, 'retired')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
-                      style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-                    >
-                      <RotateCcw className="w-3 h-3" /> Retire
-                    </button>
-                  </div>
-                )}
+                    )
+                  )}
+                </div>
               </div>
 
               <p className="text-sm font-medium leading-relaxed">{stripLongDashes(selected.statement)}</p>

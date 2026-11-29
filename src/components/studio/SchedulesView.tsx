@@ -1,11 +1,12 @@
 'use client'
 
 import React, { useState } from 'react'
-import { CalendarClock, Play, Pause, Plus, Loader2, CheckCircle2 } from 'lucide-react'
+import { CalendarClock, Play, Pause, Plus, Loader2, CheckCircle2, Bell } from 'lucide-react'
 import type { AgencySchedule } from '@/stores/brand'
 
 interface SchedulesViewProps {
   brandName: string
+  pendingCount?: number
   schedules: AgencySchedule[]
   runningScheduleId: string | null
   onToggleSchedule: (id: string) => void
@@ -15,6 +16,7 @@ interface SchedulesViewProps {
 
 export function SchedulesView({
   brandName,
+  pendingCount = 3,
   schedules,
   runningScheduleId,
   onToggleSchedule,
@@ -26,6 +28,32 @@ export function SchedulesView({
   const [cadence, setCadence] = useState('Every Monday at 9:00 AM')
   const [owner, setOwner] = useState('BLANC + Researcher')
   const [pipeline, setPipeline] = useState('Scan market signals -> propose angles -> notify Today & Approvals')
+  const [pingLoading, setPingLoading] = useState(false)
+  const [pingResult, setPingResult] = useState<string | null>(null)
+
+  const handleTestMorningPing = async () => {
+    setPingLoading(true)
+    setPingResult(null)
+    try {
+      const res = await fetch('/api/cron/morning-ping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandName, pendingCount: Math.max(1, pendingCount) }),
+      })
+      const json = await res.json()
+      if (json.ok) {
+        setPingResult(
+          json.sent
+            ? `Delivered live via ${json.channelsDelivered.join(', ')}: "${json.previewMessage}"`
+            : `Preview Ready: "${json.previewMessage}" (${json.setupHint || 'Cron active daily at 9:30 AM.'})`
+        )
+      }
+    } catch {
+      setPingResult('Could not trigger morning ping preview right now.')
+    } finally {
+      setPingLoading(false)
+    }
+  }
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault()
@@ -60,15 +88,39 @@ export function SchedulesView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAdd((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Custom Schedule
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleTestMorningPing()}
+            disabled={pingLoading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium disabled:opacity-50"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+          >
+            {pingLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+            Test Morning Ping
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Custom Schedule
+          </button>
+        </div>
       </div>
+
+      {pingResult && (
+        <div
+          className="rounded-2xl border p-4 text-xs flex items-center justify-between gap-3"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: '#22c55e' }}
+        >
+          <span>{pingResult}</span>
+          <button type="button" onClick={() => setPingResult(null)} className="underline text-[11px] shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {showAdd && (
         <form

@@ -4,8 +4,11 @@ import "./globals.css";
 export const maxDuration = 300;
 
 export const metadata: Metadata = {
-  title: "Cadence - AI Marketing Agency Suite",
-  description: "Your AI Creative Director, sector-tuned specialist team, and living Brand Brain.",
+  title: "BLANC - Autonomous AI Creative Agency OS",
+  description: "Your autonomous Creative Director, living 3D Brand Brain, zero-slop content calendar, and 60-second morning approvals.",
+  icons: {
+    icon: "/blanc-logo.svg",
+  },
 };
 
 export default function RootLayout({

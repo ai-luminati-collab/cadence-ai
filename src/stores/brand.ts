@@ -364,6 +364,7 @@ export interface NiksChatMessage {
   role: 'user' | 'niks' | 'system'
   deskLabel?: string
   content: string
+  toolTrace?: Array<{ id: string; tool: string; summary: string; status: 'ok' | 'warning' }>
   linkedTaskId?: string | null
   isVoice?: boolean
   createdAt: string
@@ -399,6 +400,9 @@ export interface PendingApproval {
   actionType: 'post' | 'belief' | 'trend_slot'
   refId?: string
   statement?: string
+  scope?: 'permanent' | 'platform' | 'campaign'
+  conflictWithRuleId?: string | null
+  conflictWithStatement?: string | null
   resolved: boolean
 }
 
@@ -457,6 +461,8 @@ export interface BrandData {
   postComments?: Record<string, PostComment[]>
   connectors?: WorkspaceConnector[]
   calendarExpandedToMonth?: boolean
+  rejectedBrainRules?: string[]
+  netDiffBuffer?: import('@/lib/brain-curator').NetDiffRecord[]
   blancModeActive?: boolean
   agencyTasks?: import('@/lib/task-lifecycle').AgencyTask[]
   niksMessages?: NiksChatMessage[]
@@ -500,6 +506,9 @@ interface BrandState {
   setOnboardingPath: (path: 'ai' | 'manual') => void
   setResearchData: (data: any) => void
   addAiKnowledge: (fact: string) => void
+  removeAiKnowledge: (fact: string) => void
+  addRejectedBrainRule: (ruleStatement: string) => void
+  setNetDiffBuffer: (buffer: import('@/lib/brain-curator').NetDiffRecord[]) => void
   addPendingInsight: (insight: string) => void
   approveInsight: (index: number) => void
   rejectInsight: (index: number) => void
@@ -602,7 +611,7 @@ export const useBrandStore = create<BrandState>()(
         if (!brand || !brand.brandInfo) return state;
 
         const currentKb = brand.brandInfo.aiKnowledgeBase || []
-        const newKb = [fact, ...currentKb].slice(0, 20)
+        const newKb = [fact, ...currentKb.filter((x) => x !== fact)].slice(0, 40)
 
         return {
           brands: {
@@ -612,6 +621,48 @@ export const useBrandStore = create<BrandState>()(
               brandInfo: { ...brand.brandInfo, aiKnowledgeBase: newKb }
             }
           }
+        }
+      }),
+
+      removeAiKnowledge: (fact) => set((state) => {
+        if (!state.activeBrandId) return state
+        const brand = state.brands[state.activeBrandId]
+        if (!brand || !brand.brandInfo) return state
+        const nextKb = (brand.brandInfo.aiKnowledgeBase || []).filter((x) => x !== fact)
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: {
+              ...brand,
+              brandInfo: { ...brand.brandInfo, aiKnowledgeBase: nextKb },
+            },
+          },
+        }
+      }),
+
+      addRejectedBrainRule: (ruleStatement) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        const prev = brand.rejectedBrainRules || []
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: {
+              ...brand,
+              rejectedBrainRules: [ruleStatement, ...prev.filter((x) => x !== ruleStatement)].slice(0, 20),
+            },
+          },
+        }
+      }),
+
+      setNetDiffBuffer: (buffer) => set((state) => {
+        if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
+        const brand = state.brands[state.activeBrandId]
+        return {
+          brands: {
+            ...state.brands,
+            [state.activeBrandId]: { ...brand, netDiffBuffer: buffer },
+          },
         }
       }),
 

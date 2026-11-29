@@ -199,6 +199,14 @@ test('task revision, approval, inline edit learning, team status, and Blanc trig
 
 import { stripReasoningTags, getZdrConfig } from '../src/lib/zdr-provider.ts'
 import { stripLongDashes, sanitizeObjectNoDashes, hasLongDash } from '../src/lib/text-hygiene.ts'
+import {
+  partitionBrainMemory,
+  upsertNetDiff,
+  verifyAppliedBrainRules,
+  detectBrainMaintenanceItems,
+  findConflictingRule,
+} from '../src/lib/brain-curator.ts'
+import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -260,6 +268,8 @@ test('text-hygiene removes all long dashes and QC Gate blocks any long dash', ()
 test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode across all active V2 files', () => {
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
   const files = [
+    'src/app/page.tsx',
+    'src/components/landing/BlancLandingPage.tsx',
     'src/app/(dashboard)/studio/page.tsx',
     'src/app/(dashboard)/onboarding/v2/page.tsx',
     'src/app/(dashboard)/dashboard/page.tsx',
@@ -281,6 +291,11 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
     'src/app/api/mcp/route.ts',
     'src/app/api/webhooks/slack/route.ts',
     'src/app/api/cron/trend-competitor-radar/route.ts',
+    'src/app/api/cron/morning-ping/route.ts',
+    'src/app/api/publish/route.ts',
+    'src/lib/blanc-agent.ts',
+    'src/lib/brain-curator.ts',
+    'src/lib/visual-renderer.ts',
     'src/lib/text-hygiene.ts',
     'src/lib/sector-cartridges.ts',
     'src/lib/task-lifecycle.ts',
@@ -293,5 +308,68 @@ test('pre-deploy hygiene gate: zero long dashes, zero NIKS, zero Blanc Mode acro
     assert.equal(/[\u2014\u2013]/.test(content), false, `Long dash found in ${rel}`)
     assert.equal(/\bNIKS\b/.test(content), false, `Legacy "NIKS" label found in ${rel}`)
     assert.equal(/Blanc Mode/i.test(content), false, `Legacy "Blanc Mode" label found in ${rel}`)
+  }
+})
+
+test('brain-curator separates facts vs voice rules, collapses net diffs, verifies proof pills, and detects stale/conflicting rules', () => {
+  const rules = [
+    { id: 'f1', kind: 'fact', polarity: 'neutral', statement: 'Gist Mac App supports PDFs and Slack', status: 'active' },
+    { id: 'r1', kind: 'rule', polarity: 'do', statement: 'Keep LinkedIn hooks under 12 words', status: 'active', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'r2', kind: 'rule', polarity: 'avoid', statement: 'Never use the word "elevate"', status: 'active', overrideCount: 4 },
+  ]
+  const part = partitionBrainMemory(rules, 'PDF summary workflow')
+  assert.equal(part.relevantFacts.length, 1)
+  assert.equal(part.activeVoiceRules.length, 2)
+
+  // Repeated saves on same post collapse into 1 net diff
+  let buf = []
+  let res = upsertNetDiff(buf, { postId: 'p1', platform: 'LinkedIn', field: 'hook', originalText: 'Long generic AI opener here', finalText: 'Short proof hook' })
+  buf = res.nextBuffer
+  res = upsertNetDiff(buf, { postId: 'p1', platform: 'LinkedIn', field: 'hook', originalText: 'Short proof hook', finalText: 'Shorter proof hook' })
+  assert.equal(res.nextBuffer.length, 1)
+  assert.equal(res.readyForBatchCuration, false)
+
+  // Deterministic proof pills ONLY show genuinely verified rules (never lying!)
+  const okPills = verifyAppliedBrainRules({
+    hook: 'Check every source sentence in one click.',
+    caption: 'Built for Gist Mac App analysts.',
+    rules,
+    coreProducts: ['Gist Mac App'],
+  })
+  assert.ok(okPills.some((p) => p.verificationMethod === 'word_limit'))
+
+  const tooLongPills = verifyAppliedBrainRules({
+    hook: 'This opening hook is deliberately way longer than twelve words so the verifier must never lie about obeying it.',
+    caption: 'Normal caption.',
+    rules,
+  })
+  assert.equal(tooLongPills.some((p) => p.verificationMethod === 'word_limit'), false)
+
+  // Conflict & maintenance detection
+  const conflict = findConflictingRule('Write long LinkedIn hooks with 25 words', rules)
+  assert.equal(conflict?.id, 'r1')
+  const maint = detectBrainMaintenanceItems(rules, new Date('2026-11-29T00:00:00Z'))
+  assert.ok(maint.some((m) => m.reason === 'overridden_4x'))
+  assert.ok(maint.some((m) => m.reason === 'stale_60d'))
+})
+
+test('visual-renderer produces crisp SVG data URLs across all 4 editorial layouts', () => {
+  for (const layout of ['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt']) {
+    const url = renderEditorialVisualSvgDataUrl({
+      brandName: 'Gist',
+      platform: 'LinkedIn',
+      format: 'Carousel',
+      pillar: 'Source-Verified Proof',
+      bucketName: 'Accuracy Breakdown',
+      headline: 'Check every source sentence in one click.',
+      subcopy: 'Every summary bullet links directly to the exact line in your document.',
+      layout,
+      aspect: '4:5',
+      theme: 'black',
+    })
+    assert.ok(url.startsWith('data:image/svg+xml;base64,'))
+    const decoded = Buffer.from(url.replace('data:image/svg+xml;base64,', ''), 'base64').toString('utf8')
+    assert.match(decoded, /GIST/)
+    assert.equal(/[\u2014\u2013]/.test(decoded), false)
   }
 })

@@ -20,6 +20,8 @@ import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/t
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 import { ANTI_SLOP_CONSTITUTION, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import { runBlancAgent, type AgentProposedRule, type AgentToolStep } from '@/lib/blanc-agent'
+import type { BrainMaintenanceItem, BrainRuleEntry, NetDiffRecord } from '@/lib/brain-curator'
 import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
 import type { BrandResearch } from '@/actions/research'
 
@@ -1275,6 +1277,166 @@ Return ONLY raw JSON:
     )
 
     return { success: true, data: { deck, strategy, blancNote } }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * Real Multi-Step Tool-Calling BLANC Creative Director Agent Server Action.
+ */
+export async function runBlancAgentAction(params: {
+  brandId: string
+  userMessage: string
+  brandInfo: BrandInfo
+  strategy?: Strategy | null
+  deck?: StrategySlideDeck | null
+  calendarPosts: CalendarPost[]
+  localFallbackRules?: string[]
+  rejectedRules?: string[]
+  recentHistory: Array<{ role: 'user' | 'niks' | 'system'; content: string }>
+}): Promise<{
+  success: boolean
+  data?: {
+    reply: string
+    deskLabel: string
+    modelUsed: string
+    toolTrace: AgentToolStep[]
+    updatedDeck?: StrategySlideDeck | null
+    updatedCalendar?: CalendarPost[] | null
+    draftedPost?: {
+      postId: string
+      hook: string
+      caption: string
+      hashtags: string
+      visualDirective: string
+      qcReport: QCReport
+    } | null
+    proposedRules: AgentProposedRule[]
+    maintenanceItems: BrainMaintenanceItem[]
+  }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const dbRules: BrainRuleEntry[] = beliefRes.ok
+      ? beliefRes.data.map((b) => ({
+          id: b.id,
+          kind: b.kind,
+          polarity: b.polarity,
+          statement: b.statement,
+          createdAt: b.createdAt,
+          status: b.status,
+        }))
+      : []
+
+    const localRules: BrainRuleEntry[] = (params.localFallbackRules || []).map((stmt, idx) => ({
+      id: `local_${idx}`,
+      kind: 'rule',
+      polarity: /never|avoid|ban|don't/i.test(stmt) ? 'avoid' : 'do',
+      statement: stmt,
+      status: 'active',
+    }))
+
+    const result = await runBlancAgent({
+      brandId: params.brandId,
+      userMessage: params.userMessage,
+      brandInfo: params.brandInfo,
+      strategy: params.strategy,
+      deck: params.deck,
+      calendarPosts: params.calendarPosts,
+      activeBrainRules: dbRules.length > 0 ? dbRules : localRules,
+      rejectedRules: params.rejectedRules || [],
+      recentHistory: params.recentHistory,
+    })
+
+    for (const rule of result.proposedRules) {
+      await createBelief(params.brandId, {
+        kind: rule.kind,
+        polarity: rule.polarity,
+        statement: rule.statement,
+        status: 'proposed',
+        origin: 'blanc',
+        confidence: 0.84,
+        evidence: [{ sourceType: 'conversation', note: `Proposed by BLANC Agent (${rule.scope})` }],
+      }).catch(() => {})
+    }
+
+    return { success: true, data: result }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * 5-Post Net-Diff Batch Curator Action (Zero per-save noise, suppresses last 10 rejected rules).
+ */
+export async function curateNetDiffBatchAction(params: {
+  brandId: string
+  brandName: string
+  diffs: NetDiffRecord[]
+  rejectedRules: string[]
+}): Promise<{
+  success: boolean
+  data?: { proposedRule: LearnedInsightProposal | null }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    if (!params.diffs || params.diffs.length === 0) {
+      return { success: true, data: { proposedRule: null } }
+    }
+
+    const prompt = `You are the Brand Brain Curator Agent for "${params.brandName}".
+${ANTI_SLOP_CONSTITUTION}
+
+Review these ${params.diffs.length} net before->after human edits across distinct posts:
+${params.diffs
+  .slice(0, 8)
+  .map((d, i) => `Edit ${i + 1} (${d.platform} ${d.field}):\nBEFORE: ${d.originalText.slice(0, 260)}\nAFTER: ${d.finalText.slice(0, 260)}`)
+  .join('\n\n')}
+
+PREVIOUSLY REJECTED RULES (DO NOT propose anything identical or paraphrased from this list):
+${params.rejectedRules.slice(-10).join('\n') || '(none)'}
+
+TASK:
+Find AT MOST ONE genuine, repeatable brand taste rule clearly proven across multiple edits above.
+- Ignore typo fixes, one-off dates/promos, and random unrelated edits.
+- If there is no clear recurring pattern, return {"proposedRule": null}.
+
+Return ONLY raw JSON:
+{
+  "proposedRule": { "kind": "rule" | "user_preference" | "audience_trait", "polarity": "do" | "avoid", "statement": "1 crisp reusable rule" } | null
+}`
+
+    const res = await withRetry(() => askExpertAgentPremium(prompt, ''))
+    if (!res.success || !res.data) return { success: true, data: { proposedRule: null } }
+    const parsed = requireParseJSON(extractJsonBlock(res.data))
+    const raw = parsed?.proposedRule
+    if (!raw || typeof raw.statement !== 'string' || raw.statement.trim().length < 8) {
+      return { success: true, data: { proposedRule: null } }
+    }
+
+    const proposedRule: LearnedInsightProposal = {
+      kind: (['rule', 'user_preference', 'audience_trait', 'lesson', 'fact'].includes(raw.kind)
+        ? raw.kind
+        : 'rule') as LearnedInsightProposal['kind'],
+      polarity: raw.polarity === 'avoid' ? 'avoid' : 'do',
+      statement: stripLongDashes(raw.statement.trim()),
+    }
+
+    await createBelief(params.brandId, {
+      kind: proposedRule.kind,
+      polarity: proposedRule.polarity,
+      statement: proposedRule.statement,
+      status: 'proposed',
+      origin: 'edit_pattern',
+      confidence: 0.8,
+      evidence: [{ sourceType: 'edit', note: `Distilled from ${params.diffs.length}-post net diff batch` }],
+    }).catch(() => {})
+
+    return { success: true, data: { proposedRule } }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }

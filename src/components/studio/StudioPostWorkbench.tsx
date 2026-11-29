@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Sparkles,
@@ -20,12 +20,21 @@ import {
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { BrandVisualKit, PostComment } from '@/stores/brand'
 import type { LearnedInsightProposal } from '@/actions/agencySuite'
+import { verifyAppliedBrainRules, type BrainRuleEntry } from '@/lib/brain-curator'
+import {
+  renderEditorialVisualSvgDataUrl,
+  type EditorialLayout,
+  type VisualAspect,
+} from '@/lib/visual-renderer'
 import { InlineAIEditBox } from './InlineAIEditBox'
 
 interface StudioPostWorkbenchProps {
   brandId: string
   brandName: string
   industry: string
+  coreProducts?: string[]
+  activeBrainRules?: BrainRuleEntry[]
+  theme?: 'black' | 'white'
   task: AgencyTask
   visualKit?: BrandVisualKit
   comments?: PostComment[]
@@ -35,6 +44,7 @@ interface StudioPostWorkbenchProps {
   onBackToCalendar: () => void
   onDraftCopy: (task: AgencyTask) => void
   onGenerateVisual: (task: AgencyTask) => void
+  onSaveProgrammaticVisual?: (task: AgencyTask, dataUrl: string) => void
   onSaveEdit: (task: AgencyTask, field: string, before: string, after: string) => void
   onAddComment: (task: AgencyTask, severity: 'minor' | 'major', text: string) => void
   onProposedInsight?: (insight: LearnedInsightProposal, sourceLabel: string) => void
@@ -50,6 +60,9 @@ export function StudioPostWorkbench({
   brandId,
   brandName,
   industry,
+  coreProducts = [],
+  activeBrainRules = [],
+  theme = 'black',
   task,
   visualKit,
   comments = [],
@@ -59,6 +72,7 @@ export function StudioPostWorkbench({
   onBackToCalendar,
   onDraftCopy,
   onGenerateVisual,
+  onSaveProgrammaticVisual,
   onSaveEdit,
   onAddComment,
   onProposedInsight,
@@ -79,15 +93,32 @@ export function StudioPostWorkbench({
   const [copied, setCopied] = useState(false)
   const [qcOpen, setQcOpen] = useState(false)
 
-  // Visual studio controls (per-post reference is 100% optional)
-  const [imageModel, setImageModel] = useState('GPT Image 2 (Logo + Style Lock)')
-  const [aspectRatio, setAspectRatio] = useState('4:5 Portrait')
+  // Programmatic Agency-Grade Visual Engine vs. Photorealistic Reference AI
+  const [visualEngine, setVisualEngine] = useState<
+    'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt' | 'ai_photo'
+  >('editorial_proof')
+  const [aspectRatio, setAspectRatio] = useState<VisualAspect>('4:5')
   const [optionalRefName, setOptionalRefName] = useState<string | null>(null)
-  const [scheduledToast, setScheduledToast] = useState(false)
+
+  // Live Publish state
+  const [publishing, setPublishing] = useState(false)
+  const [publishNotice, setPublishNotice] = useState<string | null>(null)
 
   // Minor vs Major comment routing
   const [commentSeverity, setCommentSeverity] = useState<'minor' | 'major'>('minor')
   const [commentText, setCommentText] = useState('')
+
+  // Deterministically verified Brain proof pills (NEVER self-reported LLM claims!)
+  const verifiedProofPills = useMemo(
+    () =>
+      verifyAppliedBrainRules({
+        hook: hook || task.title,
+        caption,
+        rules: activeBrainRules,
+        coreProducts,
+      }),
+    [hook, caption, task.title, activeBrainRules, coreProducts]
+  )
 
   const beginEdit = (field: string, currentVal: string) => {
     setAiEditingField(null)
@@ -110,6 +141,59 @@ export function StudioPostWorkbench({
       setTimeout(() => setCopied(false), 1800)
     } catch {
       // ignore
+    }
+  }
+
+  const handleRenderVisual = () => {
+    if (visualEngine === 'ai_photo') {
+      onGenerateVisual(task)
+      return
+    }
+    const dataUrl = renderEditorialVisualSvgDataUrl({
+      brandName,
+      platform: str(p.platform) || 'LinkedIn',
+      format: str(p.format) || 'Carousel',
+      pillar: str(p.pillar),
+      bucketName: str(p.bucketName),
+      headline: hook || task.title,
+      subcopy: caption ? caption.split('\n')[0] : str(p.usageStory) || visualDirective,
+      layout: visualEngine as EditorialLayout,
+      aspect: aspectRatio,
+      theme,
+      logoDataUrl: visualKit?.logoDataUrl || null,
+      logoName: visualKit?.logoName || null,
+    })
+    if (onSaveProgrammaticVisual) {
+      onSaveProgrammaticVisual(task, dataUrl)
+    }
+  }
+
+  const handlePublishViaApi = async () => {
+    setPublishing(true)
+    setPublishNotice(null)
+    try {
+      const res = await fetch('/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: str(p.platform) || 'LinkedIn',
+          hook: hook || task.title,
+          caption: caption || task.title,
+          hashtags,
+          imageUrl: latestImg,
+          scheduledAt: str(p.date) || undefined,
+        }),
+      })
+      const json = await res.json()
+      if (json.ok) {
+        setPublishNotice(json.message || `Published live to ${json.platform || str(p.platform)}.`)
+      } else {
+        setPublishNotice(json.error || 'Could not publish right now.')
+      }
+    } catch {
+      setPublishNotice('Could not reach /api/publish right now.')
+    } finally {
+      setPublishing(false)
     }
   }
 
@@ -154,12 +238,13 @@ export function StudioPostWorkbench({
           {task.status === 'approved' ? (
             <button
               type="button"
-              onClick={() => setScheduledToast(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+              disabled={publishing}
+              onClick={() => void handlePublishViaApi()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
-              <CalendarCheck className="w-3.5 h-3.5" />
-              {scheduledToast ? 'Queued For Platform API' : 'Schedule via API'}
+              {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarCheck className="w-3.5 h-3.5" />}
+              {publishing ? 'Sending...' : 'Schedule via API'}
             </button>
           ) : (
             <button
@@ -174,6 +259,18 @@ export function StudioPostWorkbench({
           )}
         </div>
       </div>
+
+      {publishNotice && (
+        <div
+          className="rounded-2xl border p-4 flex items-center justify-between gap-2 text-xs"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: '#22c55e' }}
+        >
+          <span>{publishNotice}</span>
+          <button type="button" onClick={() => setPublishNotice(null)} className="underline text-[11px]">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-400 p-4 flex items-center gap-2.5 text-xs font-medium">
@@ -217,7 +314,7 @@ export function StudioPostWorkbench({
               <div className="space-y-3 my-auto">
                 <div className="text-xl font-semibold leading-snug">{hook || task.title}</div>
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                  {visualDirective || str(p.usageStory) || 'Click Draft Copy to write this post, then Generate Visual to render.'}
+                  {visualDirective || str(p.usageStory) || 'Pick a crisp Editorial Card layout below and click Generate Visual to render instantly.'}
                 </p>
               </div>
               <div
@@ -230,28 +327,30 @@ export function StudioPostWorkbench({
             </div>
           )}
 
-          {/* Model + Format + Optional Per-Post Reference */}
+          {/* Programmatic Editorial Engine + Photorealistic AI Selector */}
           <div className="grid grid-cols-2 gap-2">
             <select
-              value={imageModel}
-              onChange={(e) => setImageModel(e.target.value)}
+              value={visualEngine}
+              onChange={(e) => setVisualEngine(e.target.value as typeof visualEngine)}
               className="rounded-xl border px-2.5 py-2 text-[11px] focus:outline-none"
               style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
             >
-              <option>GPT Image 2 (Logo + Style Lock)</option>
-              <option>Gemini Imagen 3 (Editorial)</option>
-              <option>Typography Card Layout</option>
+              <option value="editorial_proof">Editorial Proof Card (Crisp Text)</option>
+              <option value="comparison_split">Comparison Split Card</option>
+              <option value="carousel_cover">Carousel Cover Slide</option>
+              <option value="metric_receipt">Monospace Receipt Card</option>
+              <option value="ai_photo">Photorealistic AI Scene (Ref Lock)</option>
             </select>
             <select
               value={aspectRatio}
-              onChange={(e) => setAspectRatio(e.target.value)}
+              onChange={(e) => setAspectRatio(e.target.value as VisualAspect)}
               className="rounded-xl border px-2.5 py-2 text-[11px] focus:outline-none"
               style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
             >
-              <option>4:5 Portrait</option>
-              <option>1:1 Square</option>
-              <option>16:9 Landscape</option>
-              <option>9:16 Story / Reel</option>
+              <option value="4:5">4:5 Portrait</option>
+              <option value="1:1">1:1 Square</option>
+              <option value="16:9">16:9 Landscape</option>
+              <option value="9:16">9:16 Story / Reel</option>
             </select>
           </div>
 
@@ -285,18 +384,18 @@ export function StudioPostWorkbench({
             </button>
             <button
               type="button"
-              onClick={() => onGenerateVisual(task)}
+              onClick={handleRenderVisual}
               disabled={busy}
               className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-50"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
               {busy && busyLabel === 'visual' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
-              {busy && busyLabel === 'visual' ? 'Rendering...' : latestImg ? 'New Visual' : 'Generate Visual'}
+              {busy && busyLabel === 'visual' ? 'Rendering...' : latestImg ? 'Re-Render Visual' : 'Generate Visual'}
             </button>
           </div>
         </div>
 
-        {/* Right: Strategic Execution Brief + Full Readable Post Cards + Drop Comment */}
+        {/* Right: Strategic Execution Brief + Verified Brain Proof + Full Post Cards + Drop Comment */}
         <div className="lg:col-span-7 space-y-4">
           {(str(p.psychTrigger) || str(p.usageStory)) && (
             <div
@@ -323,6 +422,20 @@ export function StudioPostWorkbench({
                   <strong>Execution Plan:</strong> {str(p.usageStory)}
                 </p>
               )}
+            </div>
+          )}
+
+          {/* Deterministically Verified Brand Brain Proof Pills */}
+          {verifiedProofPills.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {verifiedProofPills.map((pill) => (
+                <span
+                  key={pill.ruleId}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono border-emerald-500/40 text-emerald-500"
+                >
+                  <ShieldCheck className="w-3 h-3" /> {pill.label}
+                </span>
+              ))}
             </div>
           )}
 
@@ -442,7 +555,7 @@ export function StudioPostWorkbench({
                         className="px-3.5 py-1.5 rounded-lg text-xs font-semibold"
                         style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
-                        Save &amp; Teach Brain
+                        Save Edit
                       </button>
                     </div>
                   </div>
@@ -477,15 +590,13 @@ export function StudioPostWorkbench({
             className="rounded-2xl border p-5 space-y-4"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Drop Comment On This Post
-                </div>
-                <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Minor tweaks route directly to Copywriter / Art Director. Major strategic pivots escalate straight to BLANC and the 3D Brand Brain.
-                </p>
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                Drop Comment On This Post
               </div>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
+                Minor tweaks route to Copywriter / Art Director. Major pivots escalate straight to the BLANC Agent.
+              </p>
             </div>
 
             <form onSubmit={submitComment} className="space-y-2.5">
@@ -524,7 +635,7 @@ export function StudioPostWorkbench({
                   placeholder={
                     commentSeverity === 'minor'
                       ? 'e.g. Tighten opening line and keep slide 1 under 9 words...'
-                      : 'e.g. Pivot this angle to our enterprise security proof instead of consumer speed...'
+                      : 'e.g. Pivot this angle to enterprise security proof instead of consumer speed...'
                   }
                   className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}

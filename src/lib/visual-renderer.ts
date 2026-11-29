@@ -1,0 +1,215 @@
+/**
+ * Programmatic Agency-Grade Monochrome Visual Renderer
+ *
+ * Renders razor-sharp, zero-AI-slop static creatives & carousel covers
+ * deterministically as high-DPI SVG data URLs:
+ * - Zero misspelled text or garbled typography
+ * - Clean real brand logo / monogram placement in safe corner
+ * - 4 Swiss architectural layouts: Proof Card, Comparison Split, Carousel Cover, Metric Receipt
+ * - Works at 0 API cost in both Pitch Black (#000000) and Pure White (#FFFFFF)
+ */
+
+export type EditorialLayout =
+  | 'editorial_proof'
+  | 'comparison_split'
+  | 'carousel_cover'
+  | 'metric_receipt'
+
+export type VisualAspect = '4:5' | '1:1' | '16:9' | '9:16'
+
+export interface RenderEditorialVisualInput {
+  brandName: string
+  platform: string
+  format: string
+  pillar?: string
+  bucketName?: string
+  headline: string
+  subcopy: string
+  layout?: EditorialLayout
+  aspect?: VisualAspect
+  theme?: 'black' | 'white'
+  logoDataUrl?: string | null
+  logoName?: string | null
+}
+
+function escapeXml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function wrapLines(text: string, maxCharsPerLine: number, maxLines: number): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  const lines: string[] = []
+  let current = ''
+
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate
+    } else {
+      if (current) lines.push(current)
+      current = w
+      if (lines.length >= maxLines - 1) break
+    }
+  }
+  if (current && lines.length < maxLines) lines.push(current)
+  return lines
+}
+
+function getDimensions(aspect: VisualAspect): { w: number; h: number } {
+  switch (aspect) {
+    case '1:1':
+      return { w: 1080, h: 1080 }
+    case '16:9':
+      return { w: 1280, h: 720 }
+    case '9:16':
+      return { w: 1080, h: 1920 }
+    default:
+      return { w: 1080, h: 1350 }
+  }
+}
+
+export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInput): string {
+  const theme = input.theme || 'black'
+  const aspect = input.aspect || '4:5'
+  const layout = input.layout || 'editorial_proof'
+  const { w, h } = getDimensions(aspect)
+
+  const bg = theme === 'black' ? '#000000' : '#FFFFFF'
+  const surface = theme === 'black' ? '#0C0C0C' : '#F6F6F6'
+  const border = theme === 'black' ? '#262626' : '#DCDCDC'
+  const ink = theme === 'black' ? '#FFFFFF' : '#000000'
+  const muted = theme === 'black' ? '#9A9A9A' : '#555555'
+  const accent = theme === 'black' ? '#FFFFFF' : '#000000'
+  const accentInk = theme === 'black' ? '#000000' : '#FFFFFF'
+
+  const pad = Math.round(w * 0.075)
+  const eyebrow = escapeXml(
+    `${(input.pillar || input.platform || 'BRAND').toUpperCase()}  /  ${(input.bucketName || input.format || 'POST').toUpperCase()}`
+  )
+  const brandUpper = escapeXml((input.brandName || 'BLANC').toUpperCase())
+
+  const isLongHeadline = (input.headline || '').length > 72
+  const headChars = aspect === '16:9' ? (isLongHeadline ? 36 : 30) : isLongHeadline ? 27 : 20
+  const headLines = wrapLines(input.headline || input.brandName, headChars, isLongHeadline ? 6 : 4)
+  const bodyLines = wrapLines(input.subcopy || '', aspect === '16:9' ? 54 : 38, 5)
+
+  const headFontSize = aspect === '16:9' ? (isLongHeadline ? 44 : 54) : isLongHeadline ? 50 : 66
+  const headLineHeight = Math.round(headFontSize * 1.16)
+  const bodyFontSize = aspect === '16:9' ? 24 : 28
+  const bodyLineHeight = Math.round(bodyFontSize * 1.45)
+
+  const startY = layout === 'carousel_cover' ? Math.round(h * 0.30) : Math.round(h * 0.25)
+
+  // Logo block in bottom-right safe corner (real uploaded logo image OR clean monochrome monogram)
+  const logoBlock = input.logoDataUrl
+    ? `<image href="${escapeXml(input.logoDataUrl)}" x="${w - pad - 96}" y="${h - pad - 54}" width="96" height="44" preserveAspectRatio="xMaxYMid meet" />`
+    : `<g transform="translate(${w - pad - 150}, ${h - pad - 42})">
+        <rect x="0" y="0" width="150" height="40" rx="8" fill="${accent}" />
+        <text x="75" y="26" text-anchor="middle" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="16" font-weight="700" letter-spacing="2.5" fill="${accentInk}">${brandUpper.slice(0, 10)}</text>
+      </g>`
+
+  let centerMarkup = ''
+
+  if (layout === 'comparison_split') {
+    const boxY = Math.round(h * 0.48)
+    const boxH = Math.round(h * 0.32)
+    const colW = Math.round((w - pad * 2 - 24) / 2)
+    const leftLines = wrapLines('Generic claims, unverified hype, and cluttered workflows.', 22, 4)
+    const rightLines = wrapLines(input.subcopy || input.headline, 22, 4)
+    centerMarkup = `
+      ${headLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad}" y="${Math.round(h * 0.22) + i * Math.round(headFontSize * 1.08)}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${Math.round(headFontSize * 0.85)}" font-weight="700" letter-spacing="-1.5" fill="${ink}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+      <rect x="${pad}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${border}" stroke-width="2" />
+      <text x="${pad + 28}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.8" fill="#EF4444">TYPICAL NOISE</text>
+      ${leftLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad + 28}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="24" fill="${muted}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+
+      <rect x="${pad + colW + 24}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${ink}" stroke-width="2.5" />
+      <text x="${pad + colW + 52}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.8" fill="#22C55E">${brandUpper} PROOF</text>
+      ${rightLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad + colW + 52}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="24" font-weight="600" fill="${ink}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+    `
+  } else if (layout === 'metric_receipt') {
+    const cardY = Math.round(h * 0.23)
+    const cardH = Math.round(h * 0.56)
+    centerMarkup = `
+      <rect x="${pad}" y="${cardY}" width="${w - pad * 2}" height="${cardH}" rx="24" fill="${surface}" stroke="${border}" stroke-width="2" />
+      <text x="${pad + 40}" y="${cardY + 56}" font-family="ui-monospace, Menlo, monospace" font-size="18" letter-spacing="2" fill="${muted}">VERIFIED RECEIPT · ${escapeXml(input.platform.toUpperCase())}</text>
+      <line x1="${pad + 40}" y1="${cardY + 78}" x2="${w - pad - 40}" y2="${cardY + 78}" stroke="${border}" stroke-width="1.5" stroke-dasharray="6 6" />
+      ${headLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad + 40}" y="${cardY + 150 + i * Math.round(headFontSize * 1.05)}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${Math.round(headFontSize * 0.85)}" font-weight="700" letter-spacing="-1.2" fill="${ink}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+      <line x1="${pad + 40}" y1="${cardY + cardH - 190}" x2="${w - pad - 40}" y2="${cardY + cardH - 190}" stroke="${border}" stroke-width="1.5" stroke-dasharray="6 6" />
+      ${bodyLines
+        .slice(0, 3)
+        .map(
+          (ln, i) =>
+            `<text x="${pad + 40}" y="${cardY + cardH - 140 + i * 36}" font-family="ui-monospace, Menlo, monospace" font-size="22" fill="${muted}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+    `
+  } else {
+    // editorial_proof & carousel_cover
+    const pillMarkup =
+      layout === 'carousel_cover'
+        ? `<g transform="translate(${w - pad - 132}, ${pad - 12})">
+             <rect x="0" y="0" width="132" height="36" rx="18" fill="${surface}" stroke="${border}" stroke-width="1.5" />
+             <text x="66" y="23" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="15" font-weight="600" fill="${ink}">SLIDE 01 / 05</text>
+           </g>`
+        : ''
+
+    centerMarkup = `
+      ${pillMarkup}
+      ${headLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad}" y="${startY + i * headLineHeight}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${headFontSize}" font-weight="700" letter-spacing="-2" fill="${ink}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+      <line x1="${pad}" y1="${startY + headLines.length * headLineHeight + 28}" x2="${pad + 120}" y2="${startY + headLines.length * headLineHeight + 28}" stroke="${ink}" stroke-width="3" />
+      ${bodyLines
+        .map(
+          (ln, i) =>
+            `<text x="${pad}" y="${startY + headLines.length * headLineHeight + 84 + i * bodyLineHeight}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${bodyFontSize}" fill="${muted}">${escapeXml(ln)}</text>`
+        )
+        .join('')}
+    `
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <rect width="${w}" height="${h}" fill="${bg}" />
+  <rect x="28" y="28" width="${w - 56}" height="${h - 56}" rx="28" fill="none" stroke="${border}" stroke-width="1.5" />
+  <text x="${pad}" y="${pad + 12}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="600" letter-spacing="2.2" fill="${muted}">${eyebrow}</text>
+  <line x1="${pad}" y1="${pad + 34}" x2="${w - pad}" y2="${pad + 34}" stroke="${border}" stroke-width="1.2" />
+  ${centerMarkup}
+  <line x1="${pad}" y1="${h - pad - 72}" x2="${w - pad}" y2="${h - pad - 72}" stroke="${border}" stroke-width="1.2" />
+  <text x="${pad}" y="${h - pad - 18}" font-family="ui-monospace, Menlo, monospace" font-size="18" letter-spacing="1.5" fill="${muted}">${escapeXml(input.platform.toUpperCase())} · ${escapeXml(input.format.toUpperCase())}</text>
+  ${logoBlock}
+</svg>`
+
+  const encoded = typeof Buffer !== 'undefined'
+    ? Buffer.from(svg, 'utf8').toString('base64')
+    : btoa(unescape(encodeURIComponent(svg)))
+
+  return `data:image/svg+xml;base64,${encoded}`
+}

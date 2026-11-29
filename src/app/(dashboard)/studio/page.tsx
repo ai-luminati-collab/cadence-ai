@@ -45,17 +45,19 @@ import {
   type SpecialistRole,
 } from '@/lib/task-lifecycle'
 import {
-  chatWithNiks,
+  curateNetDiffBatchAction,
   generateFullMonthCalendarAction,
   generatePresentationStrategyAction,
   generateStudioPostDraftAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
   recordInlineTaskEdit,
+  runBlancAgentAction,
   runTrendAndCompetitorRadarAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
+import { findConflictingRule, upsertNetDiff, type BrainRuleEntry } from '@/lib/brain-curator'
 import { createBelief } from '@/actions/beliefs'
 import { generateStaticVisual } from '@/actions/imageGen'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
@@ -302,6 +304,9 @@ function StudioInner() {
     setCalendar,
     updateCalendarPost,
     addAiKnowledge,
+    removeAiKnowledge,
+    addRejectedBrainRule,
+    setNetDiffBuffer,
     setAgencyTasks,
     upsertAgencyTask,
     appendNiksMessage,
@@ -1069,6 +1074,19 @@ function StudioInner() {
     }
   }
 
+  const handleSaveProgrammaticVisual = (task: AgencyTask, dataUrl: string) => {
+    const p = task.payload || {}
+    const existingImgs = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
+    const revised = applyTaskRevision(task, {
+      newPayload: { ...p, generatedVisuals: [dataUrl, ...existingImgs].slice(0, 4) },
+      authorRole: 'art_director',
+      changeSummary: 'Rendered agency-grade monochrome visual with real brand logo',
+      nextStatus: 'needs_review',
+    })
+    upsertAgencyTask(revised)
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
   const handleSavePostEdit = async (task: AgencyTask, field: string, before: string, after: string) => {
     const cleanAfter = stripLongDashes(after)
     const revised = applyTaskRevision(task, {
@@ -1077,6 +1095,33 @@ function StudioInner() {
       changeSummary: `Edited ${field}`,
     })
     upsertAgencyTask(revised)
+
+    // Hardened 5-Post Net-Diff Buffer (collapses repeated saves on same post; zero spam)
+    const diffRes = upsertNetDiff(brand.netDiffBuffer || [], {
+      postId: task.id,
+      platform: String(task.payload?.platform || 'Social'),
+      field,
+      originalText: before,
+      finalText: cleanAfter,
+    })
+    if (diffRes.readyForBatchCuration) {
+      setNetDiffBuffer([])
+      void curateNetDiffBatchAction({
+        brandId: brand.id,
+        brandName: brandInfo.name,
+        diffs: diffRes.nextBuffer,
+        rejectedRules: brand.rejectedBrainRules || [],
+      })
+        .then((res) => {
+          if (res.success && res.data?.proposedRule) {
+            handleProposedInsight(res.data.proposedRule, '5-Post Edit Pattern')
+          }
+        })
+        .catch(() => {})
+    } else {
+      setNetDiffBuffer(diffRes.nextBuffer)
+    }
+
     void recordInlineTaskEdit({ brandId: brand.id, taskId: task.id, field, before, after: cleanAfter }).catch(() => {})
     void flushBrandSync(useBrandStore.getState().brands)
   }
@@ -1114,24 +1159,47 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handleProposedInsight = (insight: LearnedInsightProposal, sourceLabel: string) => {
+  const activeLocalBrainRules: BrainRuleEntry[] = [
+    ...(brandInfo.aiKnowledgeBase || []),
+    resolvedDeck?.northStar || '',
+    ...(resolvedDeck?.weDo || []),
+    ...(resolvedDeck?.bannedWords || []).map((w) => `Never use the word "${w}"`),
+  ]
+    .filter(Boolean)
+    .map((stmt, idx) => ({
+      id: `local_${idx}`,
+      kind: 'rule' as const,
+      polarity: /never|avoid|ban|don't/i.test(stmt) ? ('avoid' as const) : ('do' as const),
+      statement: stmt,
+      status: 'active' as const,
+    }))
+
+  const handleProposedInsight = (
+    insight: LearnedInsightProposal,
+    sourceLabel: string,
+    scope: 'permanent' | 'platform' | 'campaign' = 'permanent'
+  ) => {
     const cleanStmt = stripLongDashes(insight.statement)
     const alreadyExists = approvals.some((a) => !a.resolved && a.statement === cleanStmt)
     if (alreadyExists) return
+    const conflict = findConflictingRule(cleanStmt, activeLocalBrainRules)
     const nextItem: PendingApproval = {
       id: `app_learn_${Date.now()}`,
       kind: `Learned From ${sourceLabel}`,
       title: `Confirm Brand Brain rule: ${cleanStmt}`,
-      detail: `BLANC distilled this reusable preference from your recent feedback (${insight.polarity.toUpperCase()} / ${insight.kind}). Confirm to wire it permanently into your 3D Brand Brain.`,
+      detail: `BLANC distilled this reusable preference from your recent feedback (${insight.polarity.toUpperCase()} / ${insight.kind}). Confirm to wire it into your 3D Brand Brain.`,
       actionType: 'belief',
       statement: cleanStmt,
+      scope,
+      conflictWithRuleId: conflict?.id || null,
+      conflictWithStatement: conflict?.statement || null,
       resolved: false,
     }
     setApprovals([nextItem, ...approvals])
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handleApproveInboxItem = (id: string) => {
+  const handleApproveInboxItem = (id: string, resolution?: 'replace' | 'keep_both') => {
     const target = approvals.find((a) => a.id === id)
     if (!target) return
     setApprovals(approvals.map((a) => (a.id === id ? { ...a, resolved: true } : a)))
@@ -1140,6 +1208,9 @@ function StudioInner() {
       if (task) upsertAgencyTask(approveTask(task))
     } else if (target.actionType === 'belief' && target.statement) {
       const cleanStmt = stripLongDashes(target.statement)
+      if (resolution === 'replace' && target.conflictWithStatement) {
+        removeAiKnowledge(target.conflictWithStatement)
+      }
       addAiKnowledge(cleanStmt)
       void createBelief(brand.id, {
         kind: 'rule',
@@ -1151,6 +1222,16 @@ function StudioInner() {
       }).catch(() => {})
     } else if (target.actionType === 'trend_slot') {
       handleAddTrendToCalendar(trendRadar[0])
+    }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleDismissInboxItem = (id: string) => {
+    const target = approvals.find((a) => a.id === id)
+    if (!target) return
+    setApprovals(approvals.filter((a) => a.id !== id))
+    if (target.actionType === 'belief' && target.statement) {
+      addRejectedBrainRule(target.statement)
     }
     void flushBrandSync(useBrandStore.getState().brands)
   }
@@ -1223,67 +1304,61 @@ function StudioInner() {
     })
 
     try {
-      let stage: 'research' | 'strategy' | 'calendar' | 'copy' | 'visual' = 'strategy'
-      let title = chatScopeLabel || `${brandInfo.name} Strategy`
-      let payload: Record<string, unknown> | null = resolvedDeck as unknown as Record<string, unknown> | null
-
-      if (activeTab === 'post' && activePostTask) {
-        stage = 'copy'
-        title = activePostTask.title
-        payload = activePostTask.payload
-      } else if (effectiveStage === 'strategy' || (activeTab === 'onboarding' && onboardingSubTab === 'strategy')) {
-        stage = 'strategy'
-        title = chatScopeLabel || `${brandInfo.name} Strategy`
-        payload = resolvedDeck as unknown as Record<string, unknown> | null
-      } else {
-        stage = 'calendar'
-        title = `${brandInfo.name} Calendar`
-        payload = { posts: postTasks.map((t) => ({ id: t.id, title: t.title, ...(t.payload || {}) })) }
-      }
-
-      const res = await chatWithNiks(
-        {
-          brandId: brand.id,
-          mode: 'normal',
-          userMessage: text,
-          activeTaskStage: stage,
-          activeTaskTitle: title,
-          activeTaskPayload: payload,
-          recentHistory: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
-        },
+      const res = await runBlancAgentAction({
+        brandId: brand.id,
+        userMessage: text,
         brandInfo,
-        brand.strategy
-      )
+        strategy: brand.strategy,
+        deck: resolvedDeck,
+        calendarPosts: brand.calendar || [],
+        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+        rejectedRules: brand.rejectedBrainRules || [],
+        recentHistory: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+      })
 
       if (res.success && res.data) {
         const data = res.data
-        if (data.updatedPayload) {
-          if (stage === 'copy' && activePostTask) {
+        if (data.updatedDeck) {
+          handleUpdateDeck(data.updatedDeck, 'BLANC Agent updated your Strategy Presentation')
+        }
+        if (data.updatedCalendar) {
+          setCalendar(data.updatedCalendar)
+          const spawned = spawnPostTasksFromCalendar(brand.id, data.updatedCalendar, 10)
+          const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
+          setAgencyTasks([...nonPostTasks, ...spawned])
+        }
+        if (data.draftedPost) {
+          const targetTask =
+            postTasks.find((t) => t.id === data.draftedPost?.postId || t.payload?.postId === data.draftedPost?.postId) ||
+            activePostTask
+          if (targetTask) {
             upsertAgencyTask(
-              applyTaskRevision(activePostTask, {
-                newPayload: { ...(activePostTask.payload || {}), ...data.updatedPayload },
-                authorRole: (data.delegatedTo || 'niks') as SpecialistRole,
-                changeSummary: data.changeSummary || 'Updated by BLANC',
-                qcReport: data.qcReport ?? activePostTask.qcReport,
+              applyTaskRevision(targetTask, {
+                newPayload: {
+                  ...(targetTask.payload || {}),
+                  hook: data.draftedPost.hook,
+                  caption: data.draftedPost.caption,
+                  hashtags: data.draftedPost.hashtags,
+                  visualDirective: data.draftedPost.visualDirective,
+                },
+                authorRole: 'copywriter' as SpecialistRole,
+                changeSummary: 'BLANC Agent drafted post and ran QC Gate',
+                qcReport: data.draftedPost.qcReport,
                 nextStatus: 'needs_review',
               })
             )
-          } else if (stage === 'strategy' && resolvedDeck) {
-            handleUpdateDeck(
-              { ...resolvedDeck, ...(data.updatedPayload as Partial<StrategySlideDeck>) },
-              data.changeSummary || 'BLANC updated your Strategy Presentation'
-            )
           }
         }
-        if (data.proposedBelief) {
-          handleProposedInsight(data.proposedBelief, 'BLANC Chat')
+        for (const pr of data.proposedRules || []) {
+          handleProposedInsight({ kind: pr.kind, polarity: pr.polarity, statement: pr.statement }, 'BLANC Agent', pr.scope)
         }
         appendNiksMessage({
           id: `b_${Date.now()}`,
           mode: 'normal',
           role: 'niks',
-          deskLabel: data.deskLabel || 'BLANC',
+          deskLabel: data.deskLabel || 'BLANC Agent',
           content: data.reply,
+          toolTrace: data.toolTrace,
           createdAt: new Date().toISOString(),
         })
         void flushBrandSync(useBrandStore.getState().brands)
@@ -1398,10 +1473,14 @@ function StudioInner() {
               </button>
             </div>
 
-            <div>
-              <div className="text-sm font-semibold tracking-tight truncate">{brandInfo.name}</div>
-              <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
-                {cartridge.label}
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/blanc-logo.svg" alt="BLANC" className="w-7 h-7 rounded-lg border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }} />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold tracking-tight truncate">{brandInfo.name}</div>
+                <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
+                  {cartridge.label}
+                </div>
               </div>
             </div>
           </div>
@@ -1540,6 +1619,9 @@ function StudioInner() {
               brandId={brand.id}
               brandName={brandInfo.name}
               industry={brandInfo.industry}
+              coreProducts={brandInfo.coreProducts || []}
+              activeBrainRules={activeLocalBrainRules}
+              theme={theme}
               task={activePostTask}
               visualKit={brand.visualKit}
               comments={brand.postComments?.[activePostTask.id] || []}
@@ -1549,6 +1631,7 @@ function StudioInner() {
               onBackToCalendar={() => setActiveTab(effectiveStage === 'live' ? 'blanc' : 'onboarding')}
               onDraftCopy={(t) => void handleDraftCopy(t)}
               onGenerateVisual={(t) => void handleGenerateVisual(t)}
+              onSaveProgrammaticVisual={handleSaveProgrammaticVisual}
               onSaveEdit={(t, f, b, a) => void handleSavePostEdit(t, f, b, a)}
               onAddComment={handleAddPostComment}
               onProposedInsight={handleProposedInsight}
@@ -1758,6 +1841,23 @@ function StudioInner() {
                               {m.deskLabel || 'BLANC'}
                             </div>
                           )}
+                          {m.toolTrace && m.toolTrace.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mb-2">
+                              {m.toolTrace.map((t) => (
+                                <span
+                                  key={t.id}
+                                  className="px-2 py-0.5 rounded-md border text-[10px] font-mono"
+                                  style={{
+                                    borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
+                                    backgroundColor: 'var(--studio-bg)',
+                                    color: 'var(--studio-ink-muted)',
+                                  }}
+                                >
+                                  {t.tool}: {t.summary}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           <div className="whitespace-pre-wrap">{m.content}</div>
                         </div>
                       ))}
@@ -1777,6 +1877,7 @@ function StudioInner() {
                   unapprovedPostCount={unapprovedPostsCount}
                   totalPostCount={postTasks.length}
                   onApproveItem={handleApproveInboxItem}
+                  onDismissItem={handleDismissInboxItem}
                   onOpenPost={handleOpenPost}
                   onOpenBlanc={() => setActiveTab('blanc')}
                   onOpenCalendar={() => {
@@ -1789,6 +1890,7 @@ function StudioInner() {
               {activeTab === 'schedules' && (
                 <SchedulesView
                   brandName={brandInfo.name}
+                  pendingCount={pendingApprovalCount}
                   schedules={schedules}
                   runningScheduleId={runningScheduleId}
                   onToggleSchedule={(id) => {
@@ -1816,6 +1918,10 @@ function StudioInner() {
                   ].filter(Boolean)}
                   onAddLocalRule={(stmt) => {
                     addAiKnowledge(stmt)
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onRemoveLocalRule={(stmt) => {
+                    removeAiKnowledge(stmt)
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                 />

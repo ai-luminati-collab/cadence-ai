@@ -1,7 +1,18 @@
-import { redirect } from 'next/navigation'
+import React from 'react'
+import { createClient } from '@/lib/supabase/server'
+import { BlancLandingPage } from '@/components/landing/BlancLandingPage'
 
-export default function Home() {
-  // Redirect the root path directly to the dashboard router
-  // The middleware will automatically catch this and route the user to /login if they aren't authenticated!
-  redirect('/dashboard')
+export default async function HomePage() {
+  let isSignedIn = false
+  try {
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    isSignedIn = Boolean(user)
+  } catch {
+    isSignedIn = false
+  }
+
+  return <BlancLandingPage isSignedIn={isSignedIn} />
 }
