@@ -31,14 +31,24 @@ export function ConnectorsMcpView({
     pageName: string | null
     configured: boolean
   }>({ connected: false, igUsername: null, pageName: null, configured: false })
+  const [liStatus, setLiStatus] = useState<{
+    connected: boolean
+    memberName: string | null
+    configured: boolean
+  }>({ connected: false, memberName: null, configured: false })
   const [metaBanner, setMetaBanner] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null
     const sp = new URLSearchParams(window.location.search)
     const mErr = sp.get('meta_error')
     const mOk = sp.get('meta')
     const ig = sp.get('ig')
+    const lErr = sp.get('li_error')
+    const lOk = sp.get('linkedin')
+    const liName = sp.get('li')
     if (mOk === 'connected') return `Meta Unified Login connected (${ig || 'Instagram Business Account'}).`
     if (mErr) return `Meta connection note: ${mErr}`
+    if (lOk === 'connected') return `LinkedIn OAuth connected (${liName || 'LinkedIn Member'}).`
+    if (lErr) return `LinkedIn connection note: ${lErr}`
     return null
   })
 
@@ -57,6 +67,18 @@ export function ConnectorsMcpView({
       })
       .catch(() => {})
 
+    fetch('/api/auth/linkedin/status')
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active) return
+        setLiStatus({
+          connected: Boolean(data?.connected),
+          memberName: data?.memberName || null,
+          configured: Boolean(data?.configured),
+        })
+      })
+      .catch(() => {})
+
     return () => {
       active = false
     }
@@ -66,6 +88,12 @@ export function ConnectorsMcpView({
     await fetch('/api/auth/meta/status', { method: 'DELETE' }).catch(() => {})
     setMetaStatus((prev) => ({ ...prev, connected: false, igUsername: null, pageName: null }))
     setMetaBanner('Disconnected Meta Unified Login.')
+  }
+
+  const handleLinkedInDisconnect = async () => {
+    await fetch('/api/auth/linkedin/status', { method: 'DELETE' }).catch(() => {})
+    setLiStatus((prev) => ({ ...prev, connected: false, memberName: null }))
+    setMetaBanner('Disconnected LinkedIn OAuth.')
   }
 
   const mcpEndpoint =
@@ -149,7 +177,8 @@ export function ConnectorsMcpView({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {connectors.map((c) => {
           const isMeta = c.id === 'conn_meta'
-          const isConnected = isMeta ? metaStatus.connected : c.connected
+          const isLinkedIn = c.id === 'conn_linkedin'
+          const isConnected = isMeta ? metaStatus.connected : isLinkedIn ? liStatus.connected : c.connected
           return (
             <div
               key={c.id}
@@ -165,7 +194,7 @@ export function ConnectorsMcpView({
                     {c.category}
                   </span>
                   <span
-                    className="text-[11px] font-mono px-2 py-0.5 rounded-full border"
+                    className="text-[11px] font-mono px-2 py-0.5 rounded-full border truncate max-w-[140px]"
                     style={{
                       borderColor: isConnected ? '#22c55e' : 'var(--studio-border)',
                       color: isConnected ? '#22c55e' : 'var(--studio-ink-muted)',
@@ -174,7 +203,9 @@ export function ConnectorsMcpView({
                     {isConnected
                       ? isMeta && metaStatus.igUsername
                         ? `@${metaStatus.igUsername}`
-                        : 'Connected'
+                        : isLinkedIn && liStatus.memberName
+                          ? liStatus.memberName
+                          : 'Connected'
                       : 'Not Connected'}
                   </span>
                 </div>
@@ -201,6 +232,25 @@ export function ConnectorsMcpView({
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
                   >
                     <ExternalLink className="w-3.5 h-3.5" /> Connect via Meta Unified Login
+                  </a>
+                )
+              ) : isLinkedIn ? (
+                isConnected ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleLinkedInDisconnect()}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                    style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                  >
+                    <Plug className="w-3.5 h-3.5" /> Disconnect LinkedIn
+                  </button>
+                ) : (
+                  <a
+                    href="/api/auth/linkedin/connect"
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Connect via LinkedIn OAuth
                   </a>
                 )
               ) : (

@@ -30,43 +30,72 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Missing platform or post copy.' }, { status: 400 })
     }
 
-    // 1. Direct LinkedIn Publishing
+    // 1. Direct LinkedIn Publishing via official versioned Posts API (`POST /rest/posts`)
     if (platform.includes('linkedin')) {
-      const token = process.env.LINKEDIN_ACCESS_TOKEN?.trim()
-      const author = process.env.LINKEDIN_AUTHOR_URN?.trim()
+      let token = process.env.LINKEDIN_ACCESS_TOKEN?.trim() || ''
+      let author = process.env.LINKEDIN_AUTHOR_URN?.trim() || ''
+      const liVersion = process.env.LINKEDIN_API_VERSION?.trim() || '202611'
+
+      const cookieRaw = req.cookies.get('blanc_linkedin_conn')?.value
+      if (cookieRaw) {
+        try {
+          const parsed = JSON.parse(Buffer.from(cookieRaw, 'base64').toString('utf8'))
+          if (parsed?.accessToken) token = String(parsed.accessToken)
+          if (parsed?.personUrn) author = String(parsed.personUrn)
+        } catch {
+          // ignore malformed cookie
+        }
+      }
+
       if (!token || !author) {
         return NextResponse.json({
           ok: true,
           mode: 'queued_pending_oauth',
           message:
-            'Approved & queued for LinkedIn. Add LINKEDIN_ACCESS_TOKEN and LINKEDIN_AUTHOR_URN in Vercel to auto-publish live.',
+            'Approved & queued for LinkedIn. Click Connect via LinkedIn OAuth under Connectors & MCP to publish live.',
         })
       }
 
-      const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
+      const postPayload: Record<string, unknown> = {
+        author,
+        commentary: text,
+        visibility: 'PUBLIC',
+        distribution: {
+          feedDistribution: 'MAIN_FEED',
+          targetEntities: [],
+          thirdPartyDistributionChannels: [],
+        },
+        lifecycleState: 'PUBLISHED',
+        isReshareDisabledByAuthor: false,
+      }
+
+      const res = await fetch('https://api.linkedin.com/rest/posts', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
+          'Linkedin-Version': liVersion,
           'X-Restli-Protocol-Version': '2.0.0',
         },
-        body: JSON.stringify({
-          author,
-          lifecycleState: 'PUBLISHED',
-          specificContent: {
-            'com.linkedin.ugc.ShareContent': {
-              shareCommentary: { text },
-              shareMediaCategory: 'NONE',
-            },
-          },
-          visibility: { 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' },
-        }),
+        body: JSON.stringify(postPayload),
       })
+
       if (!res.ok) {
-        return NextResponse.json({ ok: false, error: `LinkedIn API returned HTTP ${res.status}.` }, { status: 502 })
+        const errJson = await res.json().catch(() => ({}))
+        return NextResponse.json(
+          { ok: false, error: stripLongDashes(errJson?.message || `LinkedIn Posts API returned HTTP ${res.status}.`) },
+          { status: 502 }
+        )
       }
-      const data = await res.json().catch(() => ({}))
-      return NextResponse.json({ ok: true, mode: 'published_live', platform: 'LinkedIn', externalId: data.id || null })
+
+      const postUrn = res.headers.get('x-restli-id') || null
+      return NextResponse.json({
+        ok: true,
+        mode: 'published_live',
+        platform: 'LinkedIn',
+        externalId: postUrn,
+        message: postUrn ? `Published live to LinkedIn (${postUrn}).` : 'Published live to LinkedIn.',
+      })
     }
 
     // 2. Direct X (Twitter) API v2 Publishing

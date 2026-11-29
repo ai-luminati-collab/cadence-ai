@@ -1,0 +1,43 @@
+import crypto from 'node:crypto'
+import { NextRequest, NextResponse } from 'next/server'
+
+/**
+ * Initiates LinkedIn 3-Legged OAuth 2.0 Authorization Code Flow
+ * using OpenID Connect (`openid profile email`) + Share on LinkedIn (`w_member_social`).
+ * Requires LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel env vars.
+ */
+export async function GET(req: NextRequest) {
+  const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
+  const origin = req.nextUrl.origin
+
+  if (!clientId) {
+    return NextResponse.redirect(
+      new URL(
+        '/studio?tab=connectors&li_error=' +
+          encodeURIComponent('Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel Environment Variables first.'),
+        origin
+      )
+    )
+  }
+
+  const redirectUri = `${origin}/api/auth/linkedin/callback`
+  const state = crypto.randomBytes(16).toString('hex')
+  const scopes = process.env.LINKEDIN_SCOPES?.trim() || 'openid profile email w_member_social'
+
+  const authUrl = new URL('https://www.linkedin.com/oauth/v2/authorization')
+  authUrl.searchParams.set('response_type', 'code')
+  authUrl.searchParams.set('client_id', clientId)
+  authUrl.searchParams.set('redirect_uri', redirectUri)
+  authUrl.searchParams.set('state', state)
+  authUrl.searchParams.set('scope', scopes)
+
+  const res = NextResponse.redirect(authUrl.toString())
+  res.cookies.set('blanc_linkedin_oauth_state', state, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 600,
+  })
+  return res
+}
