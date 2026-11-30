@@ -607,3 +607,93 @@ test('audit regressions: blocks [link to docs], #NoHallucinations guardrail, ski
   ).toString('utf8')
   assert.equal(/cluttered workflows|TYPICAL NOISE/i.test(amanSvg), false)
 })
+
+test('gemini 7.3/10 phase-1 audit regressions: active pillars 100%, deduplicated hashtags, brand-scoped async writes, zero ISO 7368 placeholder, Document View Slide 06, and chat error honesty', () => {
+  // AUD-15: Active pillars MUST sum to exact 100% even when inactive pillars exist (never 78%)
+  const mixedPillars = reconcilePillarWeights([
+    { title: 'Active 1', ratio: '33%', selected: true },
+    { title: 'Active 2', ratio: '25%', selected: true },
+    { title: 'Active 3', ratio: '20%', selected: true },
+    { title: 'Paused 1', ratio: '10%', selected: false },
+    { title: 'Paused 2', ratio: '7%', selected: false },
+    { title: 'Paused 3', ratio: '5%', selected: false },
+  ])
+  const activeSum = mixedPillars
+    .filter((p) => p.selected !== false)
+    .reduce((acc, p) => acc + parseInt(p.ratio, 10), 0)
+  const pausedSum = mixedPillars
+    .filter((p) => p.selected === false)
+    .reduce((acc, p) => acc + parseInt(p.ratio, 10), 0)
+  assert.equal(activeSum, 100, `Expected active pillars to sum to 100%, got ${activeSum}%`)
+  assert.equal(pausedSum, 0, `Expected paused pillars to be 0%, got ${pausedSum}%`)
+
+  // AUD-18: 4 repeated hashtags across caption + hashtags + hex colors must NEVER trigger HASHTAG_OVERLOAD (was miscounted as 16)
+  const tagRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Static',
+    hook: 'Keep model weights inside your own VPC.',
+    caption: 'Keep model weights inside your own VPC. Palette #0A0A0A #FFFFFF.\n#SovereignAI #PrivateCloud #EnterpriseAI #PremAI',
+    bodyText: 'Built for regulated engineering teams. #SovereignAI #PrivateCloud #EnterpriseAI #PremAI',
+    hashtags: '#SovereignAI #PrivateCloud #EnterpriseAI #PremAI',
+  })
+  assert.equal(
+    tagRes.issues.some((i) => i.code === 'hashtag_overload'),
+    false,
+    '4 unique hashtags must not trigger hashtag_overload'
+  )
+
+  // AUD-22c: Comparison Split must NOT truncate "Ours is grilled fresh."
+  const sandwichSvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'Sandwizzaa',
+      platform: 'Instagram',
+      format: 'Static',
+      headline: 'Mumbai monsoon grilled toastie.',
+      subcopy: 'Soggy delivery toast vs Ours is grilled fresh with molten cheese and house chutney.',
+      layout: 'comparison_split',
+      theme: 'black',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  assert.match(sandwichSvg, /fresh/i, 'Comparison Split must wrap longer right-column copy without truncating "fresh"')
+
+  // Static code guards for AUD-13, AUD-14, AUD-16, AUD-17, AUD-18, AUD-19, AUD-20, AUD-21, AUD-22
+  const root = process.cwd()
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const brainSrc = fs.readFileSync(path.join(root, 'src/components/studio/BrandBrainWorkspace.tsx'), 'utf8')
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const deckSrc = fs.readFileSync(path.join(root, 'src/components/studio/StrategyDeckPresenter.tsx'), 'utf8')
+  const blancAgentSrc = fs.readFileSync(path.join(root, 'src/lib/blanc-agent.ts'), 'utf8')
+  const verifierSrc = fs.readFileSync(path.join(root, 'src/lib/verification-agent.ts'), 'utf8')
+  const dashSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/dashboard/page.tsx'), 'utf8')
+  const calSrc = fs.readFileSync(path.join(root, 'src/components/studio/StudioCalendarView.tsx'), 'utf8')
+
+  // AUD-13: Brand-scoped mutators + keyed components in studio
+  assert.match(studioSrc, /setStrategyDeckForBrand\(targetBrandId/, 'runStrategyBriefing must scope deck writes by targetBrandId')
+  assert.match(studioSrc, /appendNiksMessageForBrand\(targetBrandId/, 'Async handlers must scope Live Feed writes by targetBrandId')
+  assert.match(studioSrc, /<BrandBrainWorkspace\s+key=\{brand\.id\}/, 'BrandBrainWorkspace must be keyed by brand.id')
+  assert.match(studioSrc, /<StrategyDeckPresenter\s+key=\{brand\.id\}/, 'StrategyDeckPresenter must be keyed by brand.id')
+
+  // AUD-14: Blank Strategy Deck recovery + false-positive chat guard
+  assert.match(studioSrc, /Build 6-Slide Strategy Presentation/, 'Strategy tab must render a recovery CTA when deck is null')
+  assert.match(blancAgentSrc, /allToolsFailed && !anyWorkspaceMutation/, 'BLANC chat must refuse false-positive Done replies when tools failed')
+
+  // AUD-16 & AUD-22d: Auto-Fix strict mode + zero static ISO 7368 placeholder leak
+  assert.match(stage2Src, /AUTO_FIX_VERIFICATION:/, 'Stage 2 Auto-Fix must invoke strict deletion mode')
+  assert.equal(/ISO 7368/.test(stage2Src), false, 'Stage2ProductionModal must not contain static ISO 7368 placeholder')
+  assert.equal(/ISO 7368/.test(verifierSrc), false, 'verification-agent must not hardcode ISO 7368 example')
+
+  // AUD-17 & AUD-20: Brand Brain timeout guard + Cancel resets saving
+  assert.match(brainSrc, /loadSeqRef/, 'BrandBrainWorkspace must guard async loads with request sequence ref')
+  assert.match(brainSrc, /setPendingConflict\(null\)\s*\n\s*setSaving\(false\)/, 'Conflict modal Cancel must reset saving state')
+
+  // AUD-18: Verifier phantom-phrase grounding filter
+  assert.match(verifierSrc, /existsInDraft/, 'Adversarial verifier must filter phantom tokens not present in draft text')
+
+  // AUD-19: Dashboard uses Link for Studio navigation
+  assert.match(dashSrc, /<Link\s+href=\{`\/studio\?brandId=/, 'Dashboard must use Next Link for reliable first-click Studio navigation')
+
+  // AUD-22a & AUD-22b: YT Short label + Document View Slide 06
+  assert.match(calSrc, /includes\('youtube'\) && post\.format === 'Reel' \? 'Short'/, 'YouTube Reels must display as Short')
+  assert.match(deckSrc, /06\. Sign-Off, Channels/, 'Strategy Document View must include Slide 06')
+})

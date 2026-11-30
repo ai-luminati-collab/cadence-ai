@@ -361,6 +361,23 @@ Be specific, not generic. Output must be 100% valid JSON.`
     }
     const parsed = requireParseJSON(resultText) as BrandResearch
     parsed.websiteScraped = hasLiveWebsite
+    if (!hasLiveWebsite) {
+      const ensureHyp = (txt?: string) => {
+        const t = (txt || '').trim()
+        if (!t) return ''
+        return /\[Hypothesis\s*-\s*verify\]/i.test(t) ? t : `[Hypothesis - verify] ${t}`
+      }
+      parsed.audienceInsight = ensureHyp(parsed.audienceInsight)
+      parsed.competitorAnalysis = ensureHyp(parsed.competitorAnalysis)
+      parsed.uspHypothesis = ensureHyp(parsed.uspHypothesis)
+      if (Array.isArray(parsed.discoveredAudiences)) {
+        parsed.discoveredAudiences = parsed.discoveredAudiences.map((aud) =>
+          /\b(?:aged?|years?|gen\s*z|millennials?|\d{2}\s*-\s*\d{2})\b/i.test(aud) && !/\[Hypothesis/i.test(aud)
+            ? `[Hypothesis - verify] ${aud}`
+            : aud
+        )
+      }
+    }
     if (!Array.isArray(parsed.evidenceGaps) || parsed.evidenceGaps.length === 0) {
       parsed.evidenceGaps = hasLiveWebsite
         ? []

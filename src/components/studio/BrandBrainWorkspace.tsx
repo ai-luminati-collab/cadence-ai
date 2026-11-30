@@ -65,24 +65,37 @@ export function BrandBrainWorkspace({
     explanation: string
   } | null>(null)
 
+  const brandIdRef = React.useRef(brandId)
+  const loadSeqRef = React.useRef(0)
+
   const load = async (targetId = brandId) => {
+    const seq = ++loadSeqRef.current
+    brandIdRef.current = targetId
     setLoading(true)
     try {
-      const res = await listBeliefs(targetId, { status: 'all' })
-      if (res.ok && targetId === brandId) {
+      const res = await Promise.race([
+        listBeliefs(targetId, { status: 'all' }),
+        new Promise<{ ok: false; error: string }>((resolve) =>
+          setTimeout(() => resolve({ ok: false, error: 'timeout' }), 8000)
+        ),
+      ])
+      if (seq !== loadSeqRef.current || brandIdRef.current !== targetId) return
+      if (res.ok) {
         const activeList = res.data.filter((b) => b.status !== 'retired' && b.brandId === targetId)
         setBeliefs(activeList)
         setSelectedId((prev) => (prev && activeList.some((b) => b.id === prev) ? prev : activeList[0]?.id || null))
       }
     } finally {
-      if (targetId === brandId) setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
+    brandIdRef.current = brandId
     setBeliefs([])
     setSelectedId(null)
     setPendingConflict(null)
+    setSaving(false)
     void load(brandId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [brandId])
@@ -534,7 +547,11 @@ export function BrandBrainWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPendingConflict(null)}
+                    onClick={() => {
+                      setPendingConflict(null)
+                      setSaving(false)
+                      setNotice(null)
+                    }}
                     className="px-2.5 py-1.5 rounded-lg text-[11px] opacity-75 hover:opacity-100"
                   >
                     Cancel
@@ -580,7 +597,7 @@ export function BrandBrainWorkspace({
               ))}
             </div>
 
-            {loading ? (
+            {loading && visibleBeliefs.length === 0 ? (
               <div className="text-xs p-4 text-center" style={{ color: 'var(--studio-ink-muted)' }}>
                 Loading memories...
               </div>

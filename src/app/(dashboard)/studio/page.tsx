@@ -288,6 +288,19 @@ function StudioInner() {
     addClaimBankItems,
     addInhibitedClaims,
     updateCalendarPostForBrand,
+    setStrategyForBrand,
+    setStrategyApprovedForBrand,
+    setStrategyDeckForBrand,
+    setOnboardingStageForBrand,
+    setCalendarForBrand,
+    setCalendarPhaseForBrand,
+    setVisualKitForBrand,
+    setAgencyTasksForBrand,
+    upsertAgencyTaskForBrand,
+    appendNiksMessageForBrand,
+    setNetDiffBufferForBrand,
+    addAiKnowledgeForBrand,
+    removeAiKnowledgeForBrand,
     setCalendar,
     updateCalendarPost,
     addAiKnowledge,
@@ -615,9 +628,9 @@ function StudioInner() {
       if (firstId) setActiveBrand(firstId)
       return
     }
-    if (activeBrandId && brands[activeBrandId] && typeof window !== 'undefined') {
+    if (activeBrandId && brands[activeBrandId] && typeof window !== 'undefined' && window.location.pathname === '/studio') {
       const sp = new URLSearchParams(window.location.search)
-      if (sp.get('brandId') !== activeBrandId) {
+      if (sp.get('brandId') !== activeBrandId && !urlBrandId) {
         sp.set('brandId', activeBrandId)
         window.history.replaceState(null, '', `${window.location.pathname}?${sp.toString()}`)
       }
@@ -698,43 +711,65 @@ function StudioInner() {
 
   const runStrategyBriefing = useCallback(async () => {
     if (!brand || !brandInfo) return
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
+    const targetResearch = brand.researchData
     setBriefingPhase('strategy')
     setBriefingError(null)
     try {
-      const res = await generatePresentationStrategyAction(brand.id, brandInfo, brand.researchData)
-      if (!res.success || !res.data) {
-        setBriefingError(res.error || 'Could not prepare your Strategy Presentation. Please retry.')
+      const res = await Promise.race([
+        generatePresentationStrategyAction(targetBrandId, targetBrandInfo, targetResearch),
+        new Promise<{ success: false; error: string }>((resolve) =>
+          setTimeout(() => resolve({ success: false, error: 'Strategy compilation timed out after 45s. Click Retry to run again.' }), 45000)
+        ),
+      ])
+      if (!res.success || !('data' in res) || !res.data) {
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setBriefingError(res.error || 'Could not prepare your Strategy Presentation. Please retry.')
+        }
         return
       }
-      setStrategyDeck(res.data.deck)
-      setStrategy(res.data.strategy)
-      setStrategyApproved(false)
-      setOnboardingStage('strategy')
-      appendNiksMessage({
+      const reconciledDeck: StrategySlideDeck = sanitizeObjectNoDashes({
+        ...res.data.deck,
+        pillars: reconcilePillarWeights(res.data.deck.pillars || []),
+      })
+      setStrategyDeckForBrand(targetBrandId, reconciledDeck)
+      setStrategyForBrand(targetBrandId, res.data.strategy)
+      setStrategyApprovedForBrand(targetBrandId, false)
+      setOnboardingStageForBrand(targetBrandId, 'strategy')
+      appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_strat_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${brandInfo.name}. Your 6-slide Strategy Presentation with Content Pillars and Content Buckets is ready.`,
+        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${targetBrandInfo.name}. Your 6-slide Strategy Presentation with Content Pillars and Content Buckets is ready.`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-      setBriefingPhase(null)
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setBriefingPhase(null)
+      }
     } catch (err) {
-      setBriefingError(stripLongDashes(err instanceof Error ? err.message : 'Strategy briefing failed.'))
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setBriefingError(stripLongDashes(err instanceof Error ? err.message : 'Strategy briefing failed.'))
+      }
     }
-  }, [brand, brandInfo, setStrategyDeck, setStrategy, setStrategyApproved, setOnboardingStage, appendNiksMessage])
+  }, [brand, brandInfo, setStrategyDeckForBrand, setStrategyForBrand, setStrategyApprovedForBrand, setOnboardingStageForBrand, appendNiksMessageForBrand])
 
   const runCalendarBriefing = useCallback(async () => {
     if (!brand || !brandInfo) return
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
+    const targetDeck = resolvedDeck
+    const targetStage = effectiveStage
     const strategyToUse: Strategy = brand.strategy || {
-      oneLineStrategy: resolvedDeck?.northStar || brandInfo.usp || '',
-      targetAudience: resolvedDeck?.coreIcps.map((i) => `${i.name}: ${i.pain}`).join(' | ') || '',
-      persona: resolvedDeck?.toneTraits.join(', ') || 'Direct and credible',
-      coreNarratives: resolvedDeck?.narrativeAngle || '',
+      oneLineStrategy: targetDeck?.northStar || targetBrandInfo.usp || '',
+      targetAudience: targetDeck?.coreIcps.map((i) => `${i.name}: ${i.pain}`).join(' | ') || '',
+      persona: targetDeck?.toneTraits.join(', ') || 'Direct and credible',
+      coreNarratives: targetDeck?.narrativeAngle || '',
     }
 
-    setStrategyApproved(true)
+    setStrategyApprovedForBrand(targetBrandId, true)
     setBriefingPhase('calendar')
     setBriefingError(null)
     setCalendarError(null)
@@ -742,24 +777,32 @@ function StudioInner() {
     try {
       // Strip heavy uploaded docs before sending to Server Action so payload stays tiny
       const lightBrandInfo: BrandInfo = {
-        ...brandInfo,
+        ...targetBrandInfo,
         uploadedDocs: undefined,
       }
-      const res = await generateTwoWeekSprintCalendarAction(brand.id, lightBrandInfo, strategyToUse, resolvedDeck)
-      if (!res.success || !res.data || res.data.length === 0) {
+      const res = await Promise.race([
+        generateTwoWeekSprintCalendarAction(targetBrandId, lightBrandInfo, strategyToUse, targetDeck),
+        new Promise<{ success: false; error: string }>((resolve) =>
+          setTimeout(() => resolve({ success: false, error: 'Calendar compilation timed out after 45s. Click Retry.' }), 45000)
+        ),
+      ])
+      if (!res.success || !('data' in res) || !res.data || res.data.length === 0) {
         const msg = res.error || 'Planner could not build the calendar. Please retry.'
-        setBriefingError(msg)
-        setCalendarError(msg)
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setBriefingError(msg)
+          setCalendarError(msg)
+        }
         return
       }
       const posts = res.data
-      setCalendar(posts)
-      const spawned = spawnPostTasksFromCalendar(brand.id, posts, 10)
-      const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-      setAgencyTasks([...nonPostTasks, ...spawned])
-      if (effectiveStage !== 'live') setOnboardingStage('calendar')
+      setCalendarForBrand(targetBrandId, posts)
+      const spawned = spawnPostTasksFromCalendar(targetBrandId, posts, 10)
+      const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
+      const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
+      setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
+      if (targetStage !== 'live') setOnboardingStageForBrand(targetBrandId, 'calendar')
 
-      appendNiksMessage({
+      appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_cal_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
@@ -768,13 +811,17 @@ function StudioInner() {
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-      setBriefingPhase(null)
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setBriefingPhase(null)
+      }
     } catch (err) {
       const msg = stripLongDashes(err instanceof Error ? err.message : 'Calendar generation failed.')
-      setBriefingError(msg)
-      setCalendarError(msg)
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setBriefingError(msg)
+        setCalendarError(msg)
+      }
     }
-  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApproved, setCalendar, setAgencyTasks, setOnboardingStage, appendNiksMessage])
+  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, setCalendarForBrand, setAgencyTasksForBrand, setOnboardingStageForBrand, appendNiksMessageForBrand])
 
   // Honor ?kickoff=fork or ?kickoff=briefing when landing fresh from Guided Brand Kickoff
   useEffect(() => {
@@ -788,6 +835,16 @@ function StudioInner() {
       void runStrategyBriefing()
     }
   }, [mounted, brand, brandInfo, searchParams, resolvedDeck, setOnboardingStage, runStrategyBriefing])
+
+  // Clear transient briefing/modal states immediately whenever switching brands so zero stale UI bleeds across brands
+  useEffect(() => {
+    setBriefingPhase(null)
+    setBriefingError(null)
+    setActiveStage2PostId(null)
+    setStage2PublishNotice(null)
+    setStage2LearningNotice(null)
+    setChatScopeLabel(null)
+  }, [activeBrandId])
 
   // Scroll BLANC chat smoothly when messages arrive
   useEffect(() => {
@@ -847,14 +904,16 @@ function StudioInner() {
     setActiveTab('post')
   }
 
-  const handleUpdateDeck = (nextDeck: StrategySlideDeck, summary: string) => {
+  const handleUpdateDeck = (nextDeck: StrategySlideDeck, summary: string, explicitBrandId?: string) => {
+    const targetBrandId = explicitBrandId || brand.id
+    const targetBrand = useBrandStore.getState().brands[targetBrandId] || brand
     const cleanDeck = sanitizeObjectNoDashes({
       ...nextDeck,
       pillars: reconcilePillarWeights(nextDeck.pillars || []),
     })
-    setStrategyDeck(cleanDeck)
+    setStrategyDeckForBrand(targetBrandId, cleanDeck)
     const updatedStrategy: Strategy = sanitizeObjectNoDashes({
-      ...(brand.strategy || { targetAudience: '', persona: '', coreNarratives: '' }),
+      ...(targetBrand.strategy || { targetAudience: '', persona: '', coreNarratives: '' }),
       oneLineStrategy: cleanDeck.northStar,
       targetAudience: cleanDeck.coreIcps.map((i) => `${i.name}: ${i.pain} (Trigger: ${i.trigger})`).join(' | '),
       persona: `${cleanDeck.toneTraits.join(', ')}. Example: "${cleanDeck.sampleGoodLine}". Avoid: ${cleanDeck.bannedWords.join(', ')}.`,
@@ -863,8 +922,8 @@ function StudioInner() {
       pillars: cleanDeck.pillars.map((p) => ({ title: p.title, val: p.ratio })),
       lastRefreshed: new Date().toISOString(),
     })
-    setStrategy(updatedStrategy)
-    appendNiksMessage({
+    setStrategyForBrand(targetBrandId, updatedStrategy)
+    appendNiksMessageForBrand(targetBrandId, {
       id: `sys_deck_${Date.now()}`,
       mode: 'normal',
       role: 'system',
@@ -875,22 +934,30 @@ function StudioInner() {
   }
 
   const handleSubmitExistingStrategy = async (rawText: string, mode: 'exact' | 'discuss') => {
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
     setForkBusy(true)
     setForkError(null)
     try {
       const res = await ingestExistingStrategyAction({
-        brandId: brand.id,
-        brandInfo,
+        brandId: targetBrandId,
+        brandInfo: targetBrandInfo,
         rawStrategyText: rawText,
         mode,
       })
       if (!res.success || !res.data) {
-        setForkError(res.error || 'Could not ingest your strategy right now.')
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setForkError(res.error || 'Could not ingest your strategy right now.')
+        }
         return
       }
-      setStrategyDeck(res.data.deck)
-      setStrategy(res.data.strategy)
-      appendNiksMessage({
+      const cleanDeck: StrategySlideDeck = sanitizeObjectNoDashes({
+        ...res.data.deck,
+        pillars: reconcilePillarWeights(res.data.deck.pillars || []),
+      })
+      setStrategyDeckForBrand(targetBrandId, cleanDeck)
+      setStrategyForBrand(targetBrandId, res.data.strategy)
+      appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_ingest_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
@@ -899,12 +966,14 @@ function StudioInner() {
         createdAt: new Date().toISOString(),
       })
       if (mode === 'exact') {
-        setStrategyApproved(true)
-        setOnboardingStage('visual_kit')
+        setStrategyApprovedForBrand(targetBrandId, true)
+        setOnboardingStageForBrand(targetBrandId, 'visual_kit')
       } else {
-        setStrategyApproved(false)
-        setOnboardingStage('strategy')
-        setChatDrawerOpen(true)
+        setStrategyApprovedForBrand(targetBrandId, false)
+        setOnboardingStageForBrand(targetBrandId, 'strategy')
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setChatDrawerOpen(true)
+        }
       }
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
     } finally {
@@ -913,14 +982,15 @@ function StudioInner() {
   }
 
   const handleSaveVisualKit = async (kit: BrandVisualKit) => {
-    setVisualKit(sanitizeObjectNoDashes(kit))
+    const targetBrandId = brand.id
+    setVisualKitForBrand(targetBrandId, sanitizeObjectNoDashes(kit))
     if (kit.externalBrief) {
       setBrandInfo({ ...brandInfo, visualDirective: stripLongDashes(kit.externalBrief.slice(0, 1000)) })
     }
     if (postTasks.length === 0) {
       await runCalendarBriefing()
     } else if (effectiveStage !== 'live') {
-      setOnboardingStage('calendar')
+      setOnboardingStageForBrand(targetBrandId, 'calendar')
     } else {
       setActiveTab('blanc')
     }
@@ -1124,21 +1194,26 @@ function StudioInner() {
     setCalendarError(null)
     try {
       const lightBrandInfo: BrandInfo = { ...brandInfo, uploadedDocs: undefined }
-      const res = await produceStage2PostAction({
-        brandId: targetBrandId,
-        brandInfo: lightBrandInfo,
-        strategy: latestBrand?.strategy || brand.strategy,
-        deck: resolvedDeck,
-        post: targetPost,
-        claimBank: latestBrand?.claimBank || brand.claimBank || [],
-        inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
-        savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
-        growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
-        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-        revisionInstruction,
-      })
+      const res = await Promise.race([
+        produceStage2PostAction({
+          brandId: targetBrandId,
+          brandInfo: lightBrandInfo,
+          strategy: latestBrand?.strategy || brand.strategy,
+          deck: resolvedDeck,
+          post: targetPost,
+          claimBank: latestBrand?.claimBank || brand.claimBank || [],
+          inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
+          savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
+          growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
+          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+          revisionInstruction,
+        }),
+        new Promise<{ success: false; error: string }>((resolve) =>
+          setTimeout(() => resolve({ success: false, error: 'Stage 2 production timed out after 45s. Please retry.' }), 45000)
+        ),
+      ])
 
-      if (!res.success || !res.data) {
+      if (!res.success || !('data' in res) || !res.data) {
         const errMsg = res.error || 'Could not produce Stage 2 content right now. Please retry.'
         updateCalendarPostForBrand(targetBrandId, postId, {
           productionStatus: 'failed',
@@ -1172,7 +1247,8 @@ function StudioInner() {
         (t) => t.payload?.postId === postId || t.id === postId
       )
       if (matchingTask) {
-        upsertAgencyTask(
+        upsertAgencyTaskForBrand(
+          targetBrandId,
           applyTaskRevision(matchingTask, {
             newPayload: sanitizeObjectNoDashes({
               ...(matchingTask.payload || {}),
@@ -1190,8 +1266,8 @@ function StudioInner() {
         )
       }
 
-      // Wire Stage 2 edits straight into the 5-edit net-diff Self-Learning Buffer!
-      if (revisionInstruction && revisionInstruction.trim()) {
+      // Wire Stage 2 founder edits (excluding automatic verification auto-fix) straight into the 5-edit net-diff Self-Learning Buffer!
+      if (revisionInstruction && revisionInstruction.trim() && !revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')) {
         const freshBrand = useBrandStore.getState().brands[targetBrandId]
         const currentBuffer = freshBrand?.netDiffBuffer || []
         const afterText = produced.outerCaption || produced.innerCopyHeadline || ''
@@ -1202,30 +1278,43 @@ function StudioInner() {
           originalText: beforeText,
           finalText: `[Instruction: ${revisionInstruction.trim()}] ${afterText}`,
         })
-        setNetDiffBuffer(nextBuffer)
+        setNetDiffBufferForBrand(targetBrandId, nextBuffer)
         if (readyForBatchCuration) {
-          setStage2LearningNotice('Self-learning: 5/5 distinct edits captured. Analyzing recurring taste rule...')
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setStage2LearningNotice('Self-learning: 5/5 distinct edits captured. Analyzing recurring taste rule...')
+          }
           const curated = await curateNetDiffBatchAction({
             brandId: targetBrandId,
             brandName: brandInfo.name,
             diffs: nextBuffer,
             rejectedRules: freshBrand?.rejectedBrainRules || [],
           }).catch(() => ({ success: false as const, data: undefined }))
-          setNetDiffBuffer([])
+          setNetDiffBufferForBrand(targetBrandId, [])
           if (curated.success && curated.data?.proposedRule) {
             handleProposedInsight(curated.data.proposedRule, 'Self-Learning (5-Edit Pattern)', 'permanent')
-            setStage2LearningNotice(
-              `Self-learning: 5/5 edits distilled -> 1 new rule proposed in Brand Brain & Today Approvals ("${curated.data.proposedRule.statement.slice(0, 72)}").`
-            )
-          } else {
+            if (useBrandStore.getState().activeBrandId === targetBrandId) {
+              setStage2LearningNotice(
+                `Self-learning: 5/5 edits distilled -> 1 new rule proposed in Brand Brain & Today Approvals ("${curated.data.proposedRule.statement.slice(0, 72)}").`
+              )
+            }
+          } else if (useBrandStore.getState().activeBrandId === targetBrandId) {
             setStage2LearningNotice('Self-learning: 5/5 edits reviewed (no single recurring pattern detected yet).')
           }
-        } else {
+        } else if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setStage2LearningNotice(`Self-learning: ${nextBuffer.length}/5 distinct post edits captured toward next rule proposal.`)
         }
       }
 
       void flushBrandSync(useBrandStore.getState().brands)
+    } catch (err) {
+      const errMsg = stripLongDashes(err instanceof Error ? err.message : 'Could not produce Stage 2 post. Please retry.')
+      updateCalendarPostForBrand(targetBrandId, postId, {
+        productionStatus: 'failed',
+        productionError: errMsg,
+      })
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setCalendarError(errMsg)
+      }
     } finally {
       setProducingPostIds((prev) => prev.filter((id) => id !== postId))
     }
@@ -1249,13 +1338,14 @@ function StudioInner() {
   }
 
   const handleApproveCalendarAndProduce = async () => {
-    const posts = useBrandStore.getState().brands[brand.id]?.calendar || brand.calendar || []
+    const targetBrandId = brand.id
+    const posts = useBrandStore.getState().brands[targetBrandId]?.calendar || brand.calendar || []
     if (posts.length === 0 || isProducingBatch) return
 
-    setCalendarPhase('production')
+    setCalendarPhaseForBrand(targetBrandId, 'production')
     for (const p of posts) {
       if (!p.stage1Approved) {
-        updateCalendarPost(p.id, { stage1Approved: true })
+        updateCalendarPostForBrand(targetBrandId, p.id, { stage1Approved: true })
       }
     }
 
@@ -1266,7 +1356,7 @@ function StudioInner() {
     }
 
     setIsProducingBatch(true)
-    appendNiksMessage({
+    appendNiksMessageForBrand(targetBrandId, {
       id: `blanc_stage2_start_${Date.now()}`,
       mode: 'normal',
       role: 'niks',
@@ -1706,10 +1796,12 @@ function StudioInner() {
     e.preventDefault()
     const text = chatInput.trim()
     if (!text || chatSending) return
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
     setChatInput('')
     setChatSending(true)
 
-    appendNiksMessage({
+    appendNiksMessageForBrand(targetBrandId, {
       id: `u_${Date.now()}`,
       mode: 'normal',
       role: 'user',
@@ -1719,9 +1811,9 @@ function StudioInner() {
 
     try {
       const res = await runBlancAgentAction({
-        brandId: brand.id,
+        brandId: targetBrandId,
         userMessage: text,
-        brandInfo,
+        brandInfo: targetBrandInfo,
         strategy: brand.strategy,
         deck: resolvedDeck,
         calendarPosts: brand.calendar || [],
@@ -1735,20 +1827,22 @@ function StudioInner() {
       if (res.success && res.data) {
         const data = res.data
         if (data.updatedDeck) {
-          handleUpdateDeck(data.updatedDeck, 'BLANC Agent updated your Strategy Presentation')
+          handleUpdateDeck(data.updatedDeck, 'BLANC Agent updated your Strategy Presentation', targetBrandId)
         }
         if (data.updatedCalendar) {
-          setCalendar(data.updatedCalendar)
-          const spawned = spawnPostTasksFromCalendar(brand.id, data.updatedCalendar, 10)
-          const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-          setAgencyTasks([...nonPostTasks, ...spawned])
+          setCalendarForBrand(targetBrandId, data.updatedCalendar)
+          const spawned = spawnPostTasksFromCalendar(targetBrandId, data.updatedCalendar, 10)
+          const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
+          const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
+          setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
         }
         if (data.draftedPost) {
           const targetTask =
             postTasks.find((t) => t.id === data.draftedPost?.postId || t.payload?.postId === data.draftedPost?.postId) ||
             activePostTask
           if (targetTask) {
-            upsertAgencyTask(
+            upsertAgencyTaskForBrand(
+              targetBrandId,
               applyTaskRevision(targetTask, {
                 newPayload: {
                   ...(targetTask.payload || {}),
@@ -1768,7 +1862,7 @@ function StudioInner() {
         for (const pr of data.proposedRules || []) {
           handleProposedInsight({ kind: pr.kind, polarity: pr.polarity, statement: pr.statement }, 'BLANC Agent', pr.scope)
         }
-        if (data.growthIntelDigest) {
+        if (data.growthIntelDigest && useBrandStore.getState().activeBrandId === targetBrandId) {
           setGrowthIntelDigest(data.growthIntelDigest)
           if (data.growthIntelDigest.signals.length > 0) {
             setTrendRadar(
@@ -1782,7 +1876,7 @@ function StudioInner() {
             )
           }
         }
-        appendNiksMessage({
+        appendNiksMessageForBrand(targetBrandId, {
           id: `b_${Date.now()}`,
           mode: 'normal',
           role: 'niks',
@@ -1794,7 +1888,7 @@ function StudioInner() {
         })
         void flushBrandSync(useBrandStore.getState().brands)
       } else {
-        appendNiksMessage({
+        appendNiksMessageForBrand(targetBrandId, {
           id: `err_${Date.now()}`,
           mode: 'normal',
           role: 'system',
@@ -2104,8 +2198,9 @@ function StudioInner() {
                 />
               )}
 
-              {effectiveStage === 'strategy' && resolvedDeck && (
+              {effectiveStage === 'strategy' && (resolvedDeck ? (
                 <StrategyDeckPresenter
+                  key={brand.id}
                   brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
@@ -2118,13 +2213,29 @@ function StudioInner() {
                   onProposedInsight={handleProposedInsight}
                   onDiscussSlide={(slide) => openChatWithScope(slide)}
                   onApproveAndContinue={() => {
-                    setStrategyApproved(true)
-                    setOnboardingStage('visual_kit')
+                    setStrategyApprovedForBrand(brand.id, true)
+                    setOnboardingStageForBrand(brand.id, 'visual_kit')
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
-                  onOpenCalendar={() => setOnboardingStage('calendar')}
+                  onOpenCalendar={() => setOnboardingStageForBrand(brand.id, 'calendar')}
                 />
-              )}
+              ) : (
+                <div className="max-w-xl mx-auto my-16 rounded-3xl border p-8 text-center space-y-4" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}>
+                  <Sparkles className="w-7 h-7 mx-auto opacity-80" />
+                  <h2 className="text-lg font-semibold">No Strategy Presentation compiled yet for {brandInfo.name}</h2>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                    Build your 6-slide Strategy Presentation with Content Pillars and Content Buckets now.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void runStrategyBriefing()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold"
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Build 6-Slide Strategy Presentation
+                  </button>
+                </div>
+              ))}
 
               {effectiveStage === 'visual_kit' && (
                 <VisualKitStage
@@ -2423,6 +2534,7 @@ function StudioInner() {
 
               {activeTab === 'brain' && (
                 <BrandBrainWorkspace
+                  key={brand.id}
                   brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
@@ -2435,11 +2547,11 @@ function StudioInner() {
                   ].filter(Boolean)}
                   inhibitedClaims={brand.inhibitedClaims || []}
                   onAddLocalRule={(stmt) => {
-                    addAiKnowledge(stmt)
+                    addAiKnowledgeForBrand(brand.id, stmt)
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                   onRemoveLocalRule={(stmt) => {
-                    removeAiKnowledge(stmt)
+                    removeAiKnowledgeForBrand(brand.id, stmt)
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                   onAddInhibitedClaims={(claims) => {
@@ -2502,8 +2614,9 @@ function StudioInner() {
                     </div>
                   </div>
 
-                  {onboardingSubTab === 'strategy' && resolvedDeck && (
+                  {onboardingSubTab === 'strategy' && (resolvedDeck ? (
                     <StrategyDeckPresenter
+                      key={brand.id}
                       brandId={brand.id}
                       brandName={brandInfo.name}
                       industry={brandInfo.industry}
@@ -2513,11 +2626,28 @@ function StudioInner() {
                       hasCalendar={postTasks.length > 0}
                       isBuildingCalendar={false}
                       onUpdateDeck={handleUpdateDeck}
+                      onProposedInsight={handleProposedInsight}
                       onDiscussSlide={(slide) => openChatWithScope(slide)}
                       onApproveAndContinue={() => setOnboardingSubTab('visual_kit')}
                       onOpenCalendar={() => setActiveTab('blanc')}
                     />
-                  )}
+                  ) : (
+                    <div className="max-w-xl mx-auto my-12 rounded-3xl border p-8 text-center space-y-4" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}>
+                      <Sparkles className="w-7 h-7 mx-auto opacity-80" />
+                      <h2 className="text-lg font-semibold">No Strategy Deck compiled yet for {brandInfo.name}</h2>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                        Generate your 6-slide Strategy Presentation with Content Pillars and Buckets in one click.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void runStrategyBriefing()}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> Build 6-Slide Strategy Presentation
+                      </button>
+                    </div>
+                  ))}
 
                   {onboardingSubTab === 'visual_kit' && (
                     <VisualKitStage

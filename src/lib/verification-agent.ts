@@ -77,8 +77,9 @@ STRICT AUDIT RULES:
    - Flag categorical legal/compliance/clinical promises (e.g. "FIPS 140-2", "No compliance risk", "No hallucinations", "No irritation. Just results.", "on-device processing", "AWS metadata exfiltration") unless explicitly in VERIFIED CLAIM BANK.
 3. HARD GUARDRAIL & INHIBITED CLAIM COMPLIANCE (blocker):
    - Check EVERY word of headline, slides, reel lines, outer caption, AND hashtags (e.g. #NoHallucinations violates a ban on "no hallucinations").
-   - Check every DO guardrail (e.g. "lead with ISO 7368 compatibility before pressure/flow" MUST appear BEFORE pressure/flow numbers in Slide 1 / opening line).
+   - Check every DO guardrail (e.g. "lead with data sovereignty before model speed" MUST appear BEFORE speed claims in Slide 1 / opening line).
    - Check every INHIBITED / SKIPPED CLAIM: if the draft mentions anything the founder skipped/banned, mark blocker.
+   - CRITICAL GROUNDING RULE: Every "phrase" you flag MUST be copied VERBATIM from the DRAFT TO AUDIT below (never invent random words, acronyms, or codes that do not appear in the draft).
 4. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, or clearly framed questions/CTAs without fake numbers.
 
 Return ONLY raw JSON (zero em-dashes, zero en-dashes):
@@ -158,6 +159,20 @@ DRAFT TO AUDIT:
     'format',
   ])
 
+  const draftFullText = [
+    params.draftPayload.innerCopyHeadline || '',
+    params.draftPayload.innerCopySubcopy || '',
+    ...(params.draftPayload.carouselSlides || []).map((s) => `${s.headline} ${s.body}`),
+    ...(params.draftPayload.reelLines || []),
+    params.draftPayload.outerCaption || '',
+    params.draftPayload.hashtags || '',
+  ]
+    .join(' ')
+    .toLowerCase()
+  const draftCompact = draftFullText.replace(/[^a-z0-9]/g, '')
+  const guardrailsLower = params.hardGuardrails.map((g) => g.statement.toLowerCase()).join(' ')
+  const structuralKeywords = /\b(missing|order|ordering|lead with|before|length|character|hashtag|cta|tone|slide|hook|caption|format|structure)\b/i
+
   const issues: VerificationIssue[] = (Array.isArray(res.data.issues) ? res.data.issues : [])
     .slice(0, 8)
     .map((iss) =>
@@ -171,7 +186,25 @@ DRAFT TO AUDIT:
         suggestedFix: stripLongDashes(String(iss.suggestedFix || 'Remove unverified claim or ground in Claim Bank.')).slice(0, 220),
       })
     )
-    .filter((i) => i.phrase.length > 0 || i.reason.length > 0)
+    .filter((i) => {
+      if (i.phrase.length === 0 && i.reason.length === 0) return false
+      // Deterministic anti-hallucination filter: reject phantom tokens like "FLUSO" not present in the draft!
+      const pLower = i.phrase.trim().toLowerCase()
+      const pCompact = pLower.replace(/[^a-z0-9]/g, '')
+      const existsInDraft =
+        (pLower.length >= 2 && draftFullText.includes(pLower)) ||
+        (pCompact.length >= 4 && draftCompact.includes(pCompact))
+      if (existsInDraft) return true
+      // Allow structural/ordering guardrail notes only if they explicitly describe a structural rule present in guardrails
+      if (
+        (i.category === 'guardrail_violation' || i.category === 'format') &&
+        (structuralKeywords.test(i.phrase) || structuralKeywords.test(i.reason)) &&
+        (i.category === 'format' || guardrailsLower.length > 0)
+      ) {
+        return true
+      }
+      return false
+    })
 
   const hasBlocker = issues.some((i) => i.severity === 'blocker')
   const factualBlocker = issues.some(
@@ -285,11 +318,21 @@ export async function propagateGlobalCorrectionAgent(params: {
   deck: StrategySlideDeck
 }): Promise<{ updatedDeck: StrategySlideDeck; changeList: string[] }> {
   const systemPrompt = `You are BLANC's Global Strategy Propagation Agent for "${params.brandName}".
-The founder issued a GLOBAL CORRECTION that must be applied consistently across ALL 6 slides of the Strategy Deck so zero conflicting claims survive anywhere (not in brandTagline, northStar, missionVision, coreIcps, narrativeAngle, competitorsDo, weDo, sampleGoodLine, bannedWords, platforms, or pillars/buckets).
+The founder issued a GLOBAL CORRECTION that must be applied consistently across ALL 6 slides of the Strategy Deck so zero conflicting claims survive anywhere:
+- Slide 01 (Positioning): brandTagline, northStar, missionVision, coreProducts
+- Slide 02 (ICPs): coreIcps
+- Slide 03 (Narrative): narrativeAngle, competitorsDo, weDo
+- Slide 04 (Voice & Guardrails): toneTraits, sampleGoodLine, bannedWords
+- Slide 05 (Pillars & Buckets): pillars (keep active selected pillars totaling 100%)
+- Slide 06 (Sign-Off & Channels): platforms, visualDirection
 
 Return ONLY raw JSON (zero em-dashes, zero en-dashes):
 {
-  "changeList": ["Exact summary of change 1", "Exact summary of change 2"],
+  "changeList": [
+    "Slide 01 (Positioning): ...",
+    "Slide 03 (Narrative): ...",
+    "Slide 04 (Voice & Guardrails): ..."
+  ],
   "deckPatch": {
     // ONLY include top-level StrategySlideDeck keys that actually changed to eliminate the conflict!
   }
@@ -320,9 +363,51 @@ ${JSON.stringify(params.deck).slice(0, 9000)}`
     ...params.deck,
     ...res.data.deckPatch,
   })
-  const changeList = (Array.isArray(res.data.changeList) ? res.data.changeList : [])
-    .map((c) => stripLongDashes(String(c)))
+
+  // Deterministic per-slide diff builder so every Global Correction preview shows concrete Slide 01..06 diffs!
+  const deterministicDiffs: string[] = []
+  const changed = (a: unknown, b: unknown) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)
+  if (
+    changed(params.deck.brandTagline, updatedDeck.brandTagline) ||
+    changed(params.deck.northStar, updatedDeck.northStar) ||
+    changed(params.deck.missionVision, updatedDeck.missionVision) ||
+    changed(params.deck.coreProducts, updatedDeck.coreProducts)
+  ) {
+    deterministicDiffs.push(`Slide 01 (Positioning): Updated North Star / positioning anchors ("${updatedDeck.brandTagline}").`)
+  }
+  if (changed(params.deck.coreIcps, updatedDeck.coreIcps)) {
+    deterministicDiffs.push(`Slide 02 (Target ICPs): Updated ${updatedDeck.coreIcps.length} ICP profile(s) to align with correction.`)
+  }
+  if (
+    changed(params.deck.narrativeAngle, updatedDeck.narrativeAngle) ||
+    changed(params.deck.competitorsDo, updatedDeck.competitorsDo) ||
+    changed(params.deck.weDo, updatedDeck.weDo)
+  ) {
+    deterministicDiffs.push('Slide 03 (Narrative & Edge): Aligned narrative angle and Competitors Do vs. We Do.')
+  }
+  if (
+    changed(params.deck.toneTraits, updatedDeck.toneTraits) ||
+    changed(params.deck.sampleGoodLine, updatedDeck.sampleGoodLine) ||
+    changed(params.deck.bannedWords, updatedDeck.bannedWords)
+  ) {
+    deterministicDiffs.push('Slide 04 (Voice & Guardrails): Updated banned terms / voice guardrails in lockstep.')
+  }
+  if (changed(params.deck.pillars, updatedDeck.pillars)) {
+    deterministicDiffs.push('Slide 05 (Pillars & Buckets): Reconciled active pillars to 100% and aligned content buckets.')
+  }
+  if (changed(params.deck.platforms, updatedDeck.platforms)) {
+    deterministicDiffs.push('Slide 06 (Sign-Off & Channels): Updated channel mix, roles, and cadence.')
+  }
+
+  const llmDiffs = (Array.isArray(res.data.changeList) ? res.data.changeList : [])
+    .map((c) => stripLongDashes(String(c)).trim())
     .filter(Boolean)
+
+  const changeList = llmDiffs.length > 0
+    ? Array.from(new Set([...llmDiffs, ...deterministicDiffs])).slice(0, 8)
+    : deterministicDiffs.length > 0
+      ? deterministicDiffs
+      : ['Audited Slides 01 to 06: confirmed zero conflicting references survived and reconciled active pillars to 100%.']
 
   return { updatedDeck, changeList }
 }

@@ -551,9 +551,9 @@ export function StrategyDeckPresenter({
             <p className="text-sm font-medium">&ldquo;{deck.sampleGoodLine}&rdquo;</p>
           </section>
 
-          <section className="space-y-3">
+          <section className="space-y-3 pb-6 border-b" style={{ borderColor: 'var(--studio-border)' }}>
             <div className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-              05. Active Content Pillars ({selectedPillarCount}) &amp; Content Buckets ({selectedBucketCount})
+              05. Active Content Pillars ({selectedPillarCount} active · 100% total) &amp; Content Buckets ({selectedBucketCount})
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {deck.pillars
@@ -590,6 +590,36 @@ export function StrategyDeckPresenter({
                     )}
                   </div>
                 ))}
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
+              06. Sign-Off, Channels &amp; Posting Schedule
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(deck.platforms || []).map((pl, idx) => (
+                <div
+                  key={`${pl.name}_${idx}`}
+                  className="rounded-xl border p-3.5 space-y-1"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span>{pl.name}</span>
+                    <span className="font-mono text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {pl.cadence}
+                    </span>
+                  </div>
+                  <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                    {pl.role}
+                  </p>
+                  {pl.formats?.length > 0 && (
+                    <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                      Formats: {pl.formats.join(', ')}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           </section>
         </div>

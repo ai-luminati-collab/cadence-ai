@@ -302,14 +302,22 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
     }
   }
 
-  // Hashtag overload check
-  const allHashtags = `${input.hashtags || ''} ${combined}`.match(/#[a-zA-Z0-9_]+/g) || []
+  // Hashtag overload check (deduplicated case-insensitively and ignoring CSS hex colors like #0A0A0A)
+  const hashtagSource = [input.caption || '', input.hashtags || ''].filter(Boolean).join(' ')
+  const rawHashtags = hashtagSource.match(/(?:^|\s)(#[a-zA-Z][a-zA-Z0-9_]{1,40})\b/g) || []
+  const uniqueHashtags = Array.from(
+    new Set(
+      rawHashtags
+        .map((t) => t.trim().toLowerCase())
+        .filter((t) => !/^#[0-9a-f]{3,8}$/i.test(t))
+    )
+  )
   const maxTags = plat.includes('x') || plat.includes('twitter') ? 3 : 8
-  if (allHashtags.length > maxTags) {
+  if (uniqueHashtags.length > maxTags) {
     issues.push({
       code: 'hashtag_overload',
       severity: 'warning',
-      message: `Found ${allHashtags.length} hashtags (recommended max ${maxTags} for ${input.platform || 'social'}).`,
+      message: `Found ${uniqueHashtags.length} unique hashtags (recommended max ${maxTags} for ${input.platform || 'social'}).`,
       suggestedFix: `Trim to ${maxTags} specific niche hashtags.`,
     })
   }
@@ -421,26 +429,40 @@ export function classifyDeliverableMode(params: {
 }
 
 /**
- * Deterministic Pillar Weight Reconciler: mathematically guarantees Strategy Deck
- * Content Pillar allocations ALWAYS sum to exact 100% (never 80%, 85%, or 90%).
+ * Deterministic Pillar Weight Reconciler: mathematically guarantees ACTIVE
+ * Strategy Deck Content Pillar allocations ALWAYS sum to exact 100%
+ * (never 78%, 80%, 85%, or 90%). Inactive pillars (`selected === false`) are set to 0%.
  */
-export function reconcilePillarWeights<T extends { ratio: string }>(pillars: T[]): T[] {
+export function reconcilePillarWeights<T extends { ratio: string; selected?: boolean }>(pillars: T[]): T[] {
   if (!pillars || pillars.length === 0) return []
-  const parsed = pillars.map((p) => {
-    const m = String(p.ratio || '').match(/\d+(?:\.\d+)?/)
-    const n = m ? Math.max(5, Math.round(Number(m[0]))) : Math.round(100 / pillars.length)
+  const activeIndices: number[] = []
+  pillars.forEach((p, idx) => {
+    if (p.selected !== false) activeIndices.push(idx)
+  })
+  const targetIndices = activeIndices.length > 0 ? activeIndices : pillars.map((_, idx) => idx)
+
+  const parsed = targetIndices.map((idx) => {
+    const m = String(pillars[idx].ratio || '').match(/\d+(?:\.\d+)?/)
+    const n = m ? Math.max(5, Math.round(Number(m[0]))) : Math.round(100 / targetIndices.length)
     return n
   })
   const total = parsed.reduce((a, b) => a + b, 0)
-  if (total === 100) {
-    return pillars.map((p, i) => ({ ...p, ratio: `${parsed[i]}%` }))
-  }
-  const scaled = parsed.map((n) => Math.max(5, Math.round((n / (total || 100)) * 100)))
+  const scaled =
+    total === 100
+      ? parsed
+      : parsed.map((n) => Math.max(5, Math.round((n / (total || 100)) * 100)))
   const diff = 100 - scaled.reduce((a, b) => a + b, 0)
   if (scaled.length > 0) {
     scaled[0] = Math.max(5, scaled[0] + diff)
   }
-  return pillars.map((p, i) => ({ ...p, ratio: `${scaled[i]}%` }))
+
+  const ratioByIdx = new Map<number, string>()
+  targetIndices.forEach((idx, i) => ratioByIdx.set(idx, `${scaled[i]}%`))
+
+  return pillars.map((p, idx) => ({
+    ...p,
+    ratio: ratioByIdx.has(idx) ? ratioByIdx.get(idx)! : '0%',
+  }))
 }
 
 /**

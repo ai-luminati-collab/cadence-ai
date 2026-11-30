@@ -300,7 +300,6 @@ export default function GuidedOnboardingV2Page() {
       const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
         Promise.race([promise.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
 
-      await withTimeout(commitVerifiedResearch(createdBrandId, cleanDossier), 8000)
       setActiveBrand(createdBrandId)
       setResearchVerified(true)
       setStrategyApproved(false)
@@ -332,11 +331,14 @@ export default function GuidedOnboardingV2Page() {
       }
       setAgencyTasks([researchTask])
 
-      // Flush to Supabase with timeout guard so the button NEVER hangs indefinitely
-      await withTimeout(flushBrandSync(useBrandStore.getState().brands), 8000)
+      // Commit verified research & flush cloud sync in parallel with tight 4.5s guard (no 15-18s sequential lag or button flicker!)
+      await Promise.all([
+        withTimeout(commitVerifiedResearch(createdBrandId, cleanDossier), 4500),
+        withTimeout(flushBrandSync(useBrandStore.getState().brands), 4500),
+      ])
 
       router.push(`/studio?kickoff=fork&brandId=${encodeURIComponent(createdBrandId)}`)
-    } finally {
+    } catch {
       setCommitting(false)
     }
   }

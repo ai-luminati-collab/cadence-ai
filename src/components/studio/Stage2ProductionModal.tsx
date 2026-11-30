@@ -94,6 +94,8 @@ export function Stage2ProductionModal({
   const [activeSlideIdx, setActiveSlideIdx] = useState(0)
   const [activePlatformTab, setActivePlatformTab] = useState(platforms[0] || post.platform)
   const [blancEditPrompt, setBlancEditPrompt] = useState('')
+  const [autoFixing, setAutoFixing] = useState(false)
+  const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
@@ -253,7 +255,7 @@ export function Stage2ProductionModal({
               <span>{platforms.join(' + ')}</span>
               <span>·</span>
               <span className="px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}>
-                {post.format}
+                {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
               </span>
               <span>·</span>
               <span>{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</span>
@@ -794,19 +796,32 @@ export function Stage2ProductionModal({
                       ))}
                       <button
                         type="button"
-                        disabled={isProducing}
-                        onClick={() =>
-                          void onProduce(
-                            `Fix every flagged verification issue cleanly: ${post.verificationReport?.issues
-                              .map((i) => `${i.phrase} (${i.suggestedFix})`)
-                              .join('; ')}`
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-[11px] font-semibold hover:bg-red-500/30"
+                        disabled={isProducing || autoFixing}
+                        onClick={async () => {
+                          setAutoFixing(true)
+                          setAutoFixNotice(null)
+                          try {
+                            const blockerSummary = (post.verificationReport?.issues || [])
+                              .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
+                              .join('; ')
+                            await onProduce(
+                              `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
+                            )
+                            setAutoFixNotice('Auto-fix pass completed and re-verified.')
+                          } catch {
+                            setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
+                          } finally {
+                            setAutoFixing(false)
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-[11px] font-semibold hover:bg-red-500/30 disabled:opacity-50"
                       >
-                        {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                        Auto-Fix Flagged Issues With BLANC
+                        {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        {isProducing || autoFixing ? 'Auto-Fixing & Re-Verifying...' : 'Auto-Fix Flagged Issues With BLANC'}
                       </button>
+                      {autoFixNotice && (
+                        <div className="text-[11px] font-mono text-emerald-300">{autoFixNotice}</div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -826,7 +841,7 @@ export function Stage2ProductionModal({
                     type="text"
                     value={blancEditPrompt}
                     onChange={(e) => setBlancEditPrompt(e.target.value)}
-                    placeholder="e.g. Lead with ISO 7368 compatibility first, tighten caption to 4 lines..."
+                    placeholder="e.g. Sharpen the opening hook, tighten caption to 4 lines, or enforce a brand rule..."
                     className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                   />

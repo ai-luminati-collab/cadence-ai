@@ -619,6 +619,19 @@ interface BrandState {
   addClaimBankItems: (items: Array<Omit<VerifiedClaimItem, 'id' | 'createdAt'>>, brandId?: string) => void
   addInhibitedClaims: (claims: string[], brandId?: string) => void
   updateCalendarPostForBrand: (brandId: string, postId: string, patch: Partial<CalendarPost>) => void
+  setStrategyForBrand: (brandId: string, strategy: Strategy) => void
+  setStrategyApprovedForBrand: (brandId: string, approved: boolean) => void
+  setStrategyDeckForBrand: (brandId: string, deck: import('@/actions/agencySuite').StrategySlideDeck | null) => void
+  setOnboardingStageForBrand: (brandId: string, stage: BrandData['onboardingStage']) => void
+  setCalendarForBrand: (brandId: string, calendar: CalendarPost[]) => void
+  setCalendarPhaseForBrand: (brandId: string, phase: 'approval' | 'production') => void
+  setVisualKitForBrand: (brandId: string, kit: BrandVisualKit) => void
+  setAgencyTasksForBrand: (brandId: string, tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
+  upsertAgencyTaskForBrand: (brandId: string, task: import('@/lib/task-lifecycle').AgencyTask) => void
+  appendNiksMessageForBrand: (brandId: string, msg: NiksChatMessage) => void
+  setNetDiffBufferForBrand: (brandId: string, buffer: import('@/lib/brain-curator').NetDiffRecord[]) => void
+  addAiKnowledgeForBrand: (brandId: string, rule: string) => void
+  removeAiKnowledgeForBrand: (brandId: string, rule: string) => void
   setBlancModeActive: (active: boolean) => void
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -1374,6 +1387,173 @@ export const useBrandStore = create<BrandState>()(
         }
       }),
 
+      setStrategyForBrand: (brandId, strategy) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, strategy },
+          },
+        }
+      }),
+
+      setStrategyApprovedForBrand: (brandId, approved) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              strategyApproved: approved,
+              socialStrategyGenerated: approved ? true : brand.socialStrategyGenerated,
+            },
+          },
+        }
+      }),
+
+      setStrategyDeckForBrand: (brandId, deck) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, strategyDeck: deck },
+          },
+        }
+      }),
+
+      setOnboardingStageForBrand: (brandId, stage) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, onboardingStage: stage },
+          },
+        }
+      }),
+
+      setCalendarForBrand: (brandId, calendar) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, calendar },
+          },
+        }
+      }),
+
+      setCalendarPhaseForBrand: (brandId, phase) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, calendarPhase: phase },
+          },
+        }
+      }),
+
+      setVisualKitForBrand: (brandId, kit) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, visualKit: kit },
+          },
+        }
+      }),
+
+      setAgencyTasksForBrand: (brandId, tasks) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, agencyTasks: tasks },
+          },
+        }
+      }),
+
+      upsertAgencyTaskForBrand: (brandId, task) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        const prev = brand.agencyTasks || []
+        const exists = prev.some((t) => t.id === task.id)
+        const next = exists ? prev.map((t) => (t.id === task.id ? task : t)) : [...prev, task]
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, agencyTasks: next },
+          },
+        }
+      }),
+
+      appendNiksMessageForBrand: (brandId, msg) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        const prev = brand.niksMessages || []
+        if (prev.some((m) => m.id === msg.id)) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, niksMessages: [...prev.slice(-79), msg] },
+          },
+        }
+      }),
+
+      setNetDiffBufferForBrand: (brandId, buffer) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, netDiffBuffer: buffer },
+          },
+        }
+      }),
+
+      addAiKnowledgeForBrand: (brandId, rule) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand || !brand.brandInfo) return state
+        const clean = rule.trim()
+        if (!clean) return state
+        const prev = brand.brandInfo.aiKnowledgeBase || []
+        if (prev.some((r) => r.trim().toLowerCase() === clean.toLowerCase())) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              brandInfo: { ...brand.brandInfo, aiKnowledgeBase: [clean, ...prev].slice(0, 120) },
+            },
+          },
+        }
+      }),
+
+      removeAiKnowledgeForBrand: (brandId, rule) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand || !brand.brandInfo) return state
+        const key = rule.trim().toLowerCase()
+        const prev = brand.brandInfo.aiKnowledgeBase || []
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              brandInfo: {
+                ...brand.brandInfo,
+                aiKnowledgeBase: prev.filter((r) => r.trim().toLowerCase() !== key),
+              },
+            },
+          },
+        }
+      }),
+
       setBlancModeActive: (active) => set((state) => {
         if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
         const brand = state.brands[state.activeBrandId]
@@ -1496,6 +1676,58 @@ function isOnOnboardingRoute(): boolean {
   return window.location.pathname.startsWith('/onboarding')
 }
 
+function mergeBrandDataSafe(serverBrand: BrandData | undefined, localBrand: BrandData | undefined): BrandData {
+  if (!serverBrand) return localBrand!
+  if (!localBrand) return serverBrand
+  const mergedKb = Array.from(
+    new Set([
+      ...(localBrand.brandInfo?.aiKnowledgeBase || []),
+      ...(serverBrand.brandInfo?.aiKnowledgeBase || []),
+    ])
+  ).slice(0, 120)
+  const mergedInhibited = Array.from(
+    new Set([
+      ...(localBrand.inhibitedClaims || []),
+      ...(serverBrand.inhibitedClaims || []),
+    ])
+  ).slice(0, 80)
+  const seenClaims = new Set<string>()
+  const mergedClaims: VerifiedClaimItem[] = []
+  for (const item of [...(localBrand.claimBank || []), ...(serverBrand.claimBank || [])]) {
+    const k = item.claim.trim().toLowerCase()
+    if (k && !seenClaims.has(k)) {
+      seenClaims.add(k)
+      mergedClaims.push(item)
+    }
+  }
+  return {
+    ...serverBrand,
+    ...localBrand,
+    brandInfo: localBrand.brandInfo
+      ? { ...localBrand.brandInfo, aiKnowledgeBase: mergedKb }
+      : serverBrand.brandInfo
+        ? { ...serverBrand.brandInfo, aiKnowledgeBase: mergedKb }
+        : null,
+    strategyDeck: localBrand.strategyDeck || serverBrand.strategyDeck || null,
+    strategy: localBrand.strategy || serverBrand.strategy || null,
+    calendar: (localBrand.calendar && localBrand.calendar.length > 0) ? localBrand.calendar : serverBrand.calendar || null,
+    claimBank: mergedClaims.slice(0, 120),
+    inhibitedClaims: mergedInhibited,
+  }
+}
+
+function mergeBrandMaps(
+  serverBrands: Record<string, BrandData>,
+  localBrands: Record<string, BrandData>
+): Record<string, BrandData> {
+  const keys = new Set([...Object.keys(serverBrands || {}), ...Object.keys(localBrands || {})])
+  const out: Record<string, BrandData> = {}
+  for (const id of keys) {
+    out[id] = mergeBrandDataSafe(serverBrands?.[id], localBrands?.[id])
+  }
+  return out
+}
+
 /**
  * Merge server brands with local brands without ever losing a freshly created
  * in-memory brand created while async hydration was in flight, and NEVER
@@ -1508,10 +1740,7 @@ async function withServerState(local: any): Promise<any> {
 
   // Also preserve any brand created in memory before hydration resolved
   const liveState: BrandState | null = typeof useBrandStore !== 'undefined' ? useBrandStore.getState() : null
-  const mergedBrands: Record<string, BrandData> = {
-    ...serverBrands,
-    ...(liveState?.brands || {}),
-  }
+  const mergedBrands = mergeBrandMaps(serverBrands, liveState?.brands || {})
 
   const urlBrandId = getUrlBrandId()
   const onOnboarding = isOnOnboardingRoute()
@@ -1534,7 +1763,9 @@ async function withServerState(local: any): Promise<any> {
 
 // A teammate's concurrent edit was merged on save: show the merged copy.
 onRemoteBrand((id, data) => {
-  useBrandStore.setState((state) => ({ brands: { ...state.brands, [id]: data } }))
+  useBrandStore.setState((state) => ({
+    brands: { ...state.brands, [id]: mergeBrandDataSafe(data, state.brands[id]) },
+  }))
 })
 
 /**
@@ -1548,10 +1779,7 @@ export async function syncBrandsFromServer(): Promise<boolean> {
   if (!serverBrands) return false
 
   const latestLive = useBrandStore.getState()
-  const mergedBrands: Record<string, BrandData> = {
-    ...serverBrands,
-    ...(latestLive.brands || {}),
-  }
+  const mergedBrands = mergeBrandMaps(serverBrands, latestLive.brands || {})
 
   for (const id of Object.keys(mergedBrands)) {
     const brand = mergedBrands[id]

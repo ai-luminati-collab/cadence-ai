@@ -127,8 +127,8 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
     const splitParts = (input.subcopy || '').split(/\s+(?:vs\.?|versus|instead of)\s+|\s*\|\s*/i).map((s) => s.trim()).filter(Boolean)
     const leftText = splitParts.length >= 2 ? splitParts[0] : (input.headline || input.brandName)
     const rightText = splitParts.length >= 2 ? splitParts[1] : (input.subcopy || input.headline)
-    const leftLines = wrapLines(leftText, 22, 4)
-    const rightLines = wrapLines(rightText, 22, 4)
+    const leftLines = wrapLines(leftText, 24, 5)
+    const rightLines = wrapLines(rightText, 24, 5)
     centerMarkup = `
       ${headLines
         .map(
@@ -141,7 +141,7 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
       ${leftLines
         .map(
           (ln, i) =>
-            `<text x="${pad + 28}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="23" fill="${muted}">${escapeXml(ln)}</text>`
+            `<text x="${pad + 28}" y="${boxY + 90 + i * 32}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="21" fill="${muted}">${escapeXml(ln)}</text>`
         )
         .join('')}
 
@@ -150,7 +150,7 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
       ${rightLines
         .map(
           (ln, i) =>
-            `<text x="${pad + colW + 52}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="23" font-weight="600" fill="${ink}">${escapeXml(ln)}</text>`
+            `<text x="${pad + colW + 52}" y="${boxY + 90 + i * 32}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="21" font-weight="600" fill="${ink}">${escapeXml(ln)}</text>`
         )
         .join('')}
     `

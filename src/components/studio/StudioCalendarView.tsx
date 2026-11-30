@@ -492,7 +492,7 @@ export function StudioCalendarView({
                           >
                             <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
                               <span className="truncate font-semibold">
-                                {plats.map(shortPlatformBadge).join('+')} · {post.format}
+                                {plats.map(shortPlatformBadge).join('+')} · {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
                               </span>
                               {isProducingThis ? (
                                 <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-400 shrink-0" />
@@ -540,7 +540,7 @@ export function StudioCalendarView({
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="text-xs font-mono opacity-65 shrink-0">{post.date}</span>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }}>
-                      {plats.map(shortPlatformBadge).join('+')} · {post.format}
+                      {plats.map(shortPlatformBadge).join('+')} · {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
                     </span>
                     <div className="min-w-0">
                       <div className="text-xs font-semibold truncate">{post.topic}</div>

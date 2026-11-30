@@ -903,12 +903,27 @@ ${inhibitedList.join('\n') || '- (none)'}`
     }
   }
 
-  return {
-    reply:
-      finalReply ||
-      (toolTrace.length > 0
+  const failedTraces = toolTrace.filter((t) => t.status === 'warning')
+  const allToolsFailed = toolTrace.length > 0 && failedTraces.length === toolTrace.length
+  const anyWorkspaceMutation = deckChanged || calendarChanged || Boolean(draftedPost) || Boolean(generatedPresentation)
+
+  let safeReply = finalReply
+  if (allToolsFailed && !anyWorkspaceMutation) {
+    const reasonSummary = failedTraces.map((t) => `${t.tool}: ${t.summary}`).join('; ')
+    if (!safeReply || /\b(done|updated your workspace|swept all 6|applied)\b/i.test(safeReply)) {
+      safeReply = `Could not update your workspace yet (${reasonSummary}). Please compile your 6-slide Strategy Presentation first, then retry this command.`
+    }
+  } else if (!safeReply) {
+    safeReply =
+      toolTrace.length > 0 && anyWorkspaceMutation
         ? `Done. I ran ${toolTrace.map((t) => t.tool).join(', ')} and updated your workspace.`
-        : 'Done.'),
+        : toolTrace.length > 0
+          ? `Checked ${toolTrace.map((t) => t.tool).join(', ')}. No workspace changes were required.`
+          : 'Done.'
+  }
+
+  return {
+    reply: safeReply,
     deskLabel: `BLANC Agent (${model})`,
     modelUsed: model,
     toolTrace,

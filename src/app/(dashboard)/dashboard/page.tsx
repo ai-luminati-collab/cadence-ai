@@ -328,10 +328,18 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t flex items-center justify-between text-xs font-medium" style={{ borderColor: 'var(--studio-border)' }}>
+                  <Link
+                    href={`/studio?brandId=${encodeURIComponent(brand.id)}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setActiveBrand(brand.id)
+                    }}
+                    className="pt-3 border-t flex items-center justify-between text-xs font-medium hover:opacity-80"
+                    style={{ borderColor: 'var(--studio-border)' }}
+                  >
                     <span>Open BLANC Studio</span>
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                  </div>
+                  </Link>
                 </div>
               )
             })}

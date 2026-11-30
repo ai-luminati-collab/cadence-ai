@@ -637,7 +637,9 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - Approved 2-Line Concept: ${post.conceptSummary || post.usageStory || post.topic}
 ${growthHint}
 ${existingDraftBlock}
-${params.revisionInstruction ? `FOUNDER REVISION REQUEST (APPLY SURGICALLY WITHOUT DROPPING EXISTING VERIFIED SPECS): ${params.revisionInstruction}` : ''}
+${params.revisionInstruction ? (params.revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')
+  ? `STRICT AUTO-FIX MODE (PRIORITY #1): Completely DELETE or rewrite EVERY flagged claim, unverified number, banned guardrail term, and format issue listed below. Do NOT introduce ANY new numbers, percentages, timings, customer names, or unverified claims. Ground 100% of the copy strictly in Verified Products and Verified Claim Bank. Keep hashtags to at most 4 unique niche tags (max 2 on X). For X Text posts, strictly stay <= 260 characters total!\nISSUES TO RESOLVE:\n${params.revisionInstruction.replace(/^AUTO_FIX_VERIFICATION:\s*/i, '')}`
+  : `FOUNDER REVISION REQUEST (APPLY SURGICALLY WITHOUT DROPPING EXISTING VERIFIED SPECS): ${params.revisionInstruction}`) : ''}
 ${extraCorrection ? `\nADVERSARIAL VERIFICATION BLOCKERS TO FIX RIGHT NOW:\n${extraCorrection}` : ''}
 
 Return ONLY valid JSON matching:
