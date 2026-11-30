@@ -373,6 +373,46 @@ export async function saveBrandState(
   }
 }
 
+/**
+ * Server-side atomic field patch strictly scoped to `brandId`.
+ * Used by long-running server actions (Strategy Deck / Calendar generation)
+ * so results ALWAYS land inside the exact originating brand row in Postgres,
+ * even if the user switched brands or tabs mid-generation.
+ */
+export async function patchBrandDocumentFields(
+  brandId: string,
+  patch: Partial<BrandData>
+): Promise<Result<{ version: number }>> {
+  try {
+    const { supabase, user } = await requireUser()
+    const { data: current, error: readError } = await supabase
+      .from('brand_documents')
+      .select('data, version')
+      .eq('brand_id', brandId)
+      .maybeSingle()
+    if (readError || !current) return { ok: false, error: 'Brand document not found.' }
+    const merged = {
+      ...((current.data as Record<string, unknown>) || {}),
+      ...patch,
+      id: brandId,
+    }
+    const nextVersion = (current.version || 0) + 1
+    const { error } = await supabase
+      .from('brand_documents')
+      .update({
+        data: merged,
+        version: nextVersion,
+        updated_by: user.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('brand_id', brandId)
+    if (error) throw error
+    return { ok: true, data: { version: nextVersion } }
+  } catch (e) {
+    return fail(e)
+  }
+}
+
 /** Archive rather than delete, so a removed brand can be brought back. */
 export async function archiveBrand(brandId: string): Promise<Result<null>> {
   try {

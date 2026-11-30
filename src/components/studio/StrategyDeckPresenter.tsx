@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -33,6 +33,7 @@ import {
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
 import { convertStrategyDeckToCustomDeck } from '@/lib/presentation-agent'
+import { reconcilePillarWeights } from '@/lib/qc-gate'
 import {
   generateCustomPresentationPptxBuffer,
   generateCustomPresentationPdfBytes,
@@ -234,16 +235,20 @@ export function StrategyDeckPresenter({
     setAiSlideOpen(false)
   }
 
+  const displayPillars = useMemo(() => reconcilePillarWeights(deck.pillars || []), [deck.pillars])
+
   // Interactive Slide 05 Pillar & Bucket toggle handlers (zero typing needed!)
   const togglePillarSelected = (pillarIndex: number) => {
-    const nextPillars = deck.pillars.map((p, idx) =>
-      idx === pillarIndex ? { ...p, selected: p.selected === false ? true : false } : p
+    const nextPillars = reconcilePillarWeights(
+      displayPillars.map((p, idx) =>
+        idx === pillarIndex ? { ...p, selected: p.selected === false ? true : false } : p
+      )
     )
     onUpdateDeck({ ...deck, pillars: nextPillars }, 'Updated selected Content Pillars')
   }
 
   const toggleBucketSelected = (pillarIndex: number, bucketIndex: number) => {
-    const nextPillars = deck.pillars.map((p, pIdx) => {
+    const nextPillars = displayPillars.map((p, pIdx) => {
       if (pIdx !== pillarIndex) return p
       const buckets = (p.buckets || []).map((b, bIdx) =>
         bIdx === bucketIndex ? { ...b, selected: b.selected === false ? true : false } : b
@@ -253,8 +258,8 @@ export function StrategyDeckPresenter({
     onUpdateDeck({ ...deck, pillars: nextPillars }, 'Updated selected Content Buckets')
   }
 
-  const selectedPillarCount = deck.pillars.filter((p) => p.selected !== false).length
-  const selectedBucketCount = deck.pillars
+  const selectedPillarCount = displayPillars.filter((p) => p.selected !== false).length
+  const selectedBucketCount = displayPillars
     .filter((p) => p.selected !== false)
     .reduce((acc, p) => acc + (p.buckets || []).filter((b) => b.selected !== false).length, 0)
 
@@ -556,7 +561,7 @@ export function StrategyDeckPresenter({
               05. Active Content Pillars ({selectedPillarCount} active · 100% total) &amp; Content Buckets ({selectedBucketCount})
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {deck.pillars
+              {displayPillars
                 .filter((p) => p.selected !== false)
                 .map((p, i) => (
                   <div
@@ -1065,7 +1070,7 @@ export function StrategyDeckPresenter({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {deck.pillars.map((p, i) => {
+                    {displayPillars.map((p, i) => {
                       const isPillarOn = p.selected !== false
                       const buckets =
                         p.buckets && p.buckets.length > 0

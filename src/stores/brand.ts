@@ -1,7 +1,7 @@
 // src/stores/brand.ts
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { loadFromServer, scheduleSave, onRemoteBrand } from '@/lib/sync/brandSync'
+import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
 
 export interface Strategy {
@@ -670,14 +670,17 @@ export const useBrandStore = create<BrandState>()(
       setActiveBrand: (id) => set({ activeBrandId: id }),
       clearActiveBrand: () => set({ activeBrandId: null }),
 
-      deleteBrand: (id) => set((state) => {
-        const newBrands = { ...state.brands }
-        delete newBrands[id]
-        return {
-          brands: newBrands,
-          activeBrandId: state.activeBrandId === id ? (Object.keys(newBrands)[0] || null) : state.activeBrandId
-        }
-      }),
+      deleteBrand: (id) => {
+        void archiveBrandOnServer(id)
+        set((state) => {
+          const newBrands = { ...state.brands }
+          delete newBrands[id]
+          return {
+            brands: newBrands,
+            activeBrandId: state.activeBrandId === id ? (Object.keys(newBrands)[0] || null) : state.activeBrandId
+          }
+        })
+      },
 
       setBrandInfo: (info) => set((state) => {
         if (!state.activeBrandId) return state;

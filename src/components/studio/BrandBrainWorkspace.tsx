@@ -115,7 +115,14 @@ export function BrandBrainWorkspace({
         id: `local_${i}`,
         brandId,
         kind: 'rule' as const,
-        polarity: /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(clean) ? 'avoid' : 'do',
+        polarity:
+          !/^verified\s+(?:product|service|offering|catalog)/i.test(clean) &&
+          !/\(\s*never\s+invent\s+others\s*\)/i.test(clean) &&
+          /^(?:never|avoid|ban|forbid|don't|do not|no exclamation)\b/i.test(clean)
+            ? 'avoid'
+            : /^verified\s+/i.test(clean)
+              ? 'neutral'
+              : 'do',
         statement: clean,
         scope: {},
         confidence: 0.92,
@@ -334,7 +341,7 @@ export function BrandBrainWorkspace({
             Import from ChatGPT / Claude / MD
           </button>
           <span className="text-xs font-mono px-3 py-1.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)' }}>
-            {allBeliefs.length} Active Memories
+            {loading ? 'Syncing Brand Brain...' : `${allBeliefs.length} Active Memories`}
           </span>
         </div>
       </div>

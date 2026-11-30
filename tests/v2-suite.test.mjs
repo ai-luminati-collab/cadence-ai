@@ -690,10 +690,65 @@ test('gemini 7.3/10 phase-1 audit regressions: active pillars 100%, deduplicated
   // AUD-18: Verifier phantom-phrase grounding filter
   assert.match(verifierSrc, /existsInDraft/, 'Adversarial verifier must filter phantom tokens not present in draft text')
 
-  // AUD-19: Dashboard uses Link for Studio navigation
-  assert.match(dashSrc, /<Link\s+href=\{`\/studio\?brandId=/, 'Dashboard must use Next Link for reliable first-click Studio navigation')
+  // AUD-19: Dashboard uses native <a> / hard navigation while syncing so Server Actions never drop Click #1
+  assert.match(dashSrc, /<a\s+href=\{`\/studio\?brandId=/, 'Dashboard must use native anchor href for reliable Click #1 navigation during sync')
 
   // AUD-22a & AUD-22b: YT Short label + Document View Slide 06
   assert.match(calSrc, /includes\('youtube'\) && post\.format === 'Reel' \? 'Short'/, 'YouTube Reels must display as Short')
   assert.match(deckSrc, /06\. Sign-Off, Channels/, 'Strategy Document View must include Slide 06')
+})
+
+test('round-3 hardening regressions (AUD-23..AUD-25): zero implicit brand archiving, allowlist catalog never bans verified products like Fluso, server-side deck persistence, frame-1 URL brand lock, and non-flashing Brain badge', () => {
+  // AUD-24 (NEW-P1-1): Positive catalog allowlist containing "NEVER invent others" MUST NEVER ban verified products!
+  const flusoRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Static',
+    hook: 'Deploy Fluso and Enclave inside your private VPC.',
+    caption: 'Prem Studio and Fluso give regulated engineering teams sovereign control.\n#SovereignAI #PremAI',
+    avoidRules: [
+      'Verified Product/Service Catalog (NEVER invent others): Enclave, Fluso, Prem Studio',
+      'Never promise no hallucinations or on-device processing',
+    ],
+    coreProducts: ['Enclave', 'Fluso', 'Prem Studio'],
+  })
+  assert.equal(flusoRes.passed, true, `Verified product Fluso must NOT be flagged as banned guardrail: ${JSON.stringify(flusoRes.issues)}`)
+  assert.equal(flusoRes.issues.some((i) => i.code === 'fact_mismatch'), false)
+
+  // Still catches genuine banned phrase on the very next rule!
+  const genuineBanRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Static',
+    hook: 'Deploy Fluso with zero risk.',
+    caption: 'Prem Studio promises on-device processing with #NoHallucinations.',
+    avoidRules: [
+      'Verified Product/Service Catalog (NEVER invent others): Enclave, Fluso, Prem Studio',
+      'Never promise no hallucinations or on-device processing',
+    ],
+    coreProducts: ['Enclave', 'Fluso', 'Prem Studio'],
+  })
+  assert.equal(genuineBanRes.passed, false)
+  assert.ok(genuineBanRes.issues.some((i) => i.code === 'fact_mismatch'))
+
+  const root = process.cwd()
+  const brandSyncSrc = fs.readFileSync(path.join(root, 'src/lib/sync/brandSync.ts'), 'utf8')
+  const agencySrc = fs.readFileSync(path.join(root, 'src/actions/agencySuite.ts'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const brainSrc = fs.readFileSync(path.join(root, 'src/components/studio/BrandBrainWorkspace.tsx'), 'utf8')
+  const deckSrc = fs.readFileSync(path.join(root, 'src/components/studio/StrategyDeckPresenter.tsx'), 'utf8')
+
+  // AUD-23 (NEW-P0-1): pushChanges must NEVER implicitly call archiveBrand()
+  const pushChangesBlock = brandSyncSrc.slice(brandSyncSrc.indexOf('async function pushChanges'), brandSyncSrc.indexOf('async function saveWithMerge'))
+  assert.equal(/await\s+archiveBrand\(/.test(pushChangesBlock), false, 'pushChanges must NEVER implicitly archive brands missing from a partial local snapshot')
+  assert.match(brandSyncSrc, /export async function archiveBrandOnServer/, 'Explicit archiveBrandOnServer must exist for user-confirmed deletion only')
+
+  // AUD-13 & AUD-14: Server-side brandId persistence + frame-1 URL brand lock + hydration timeout guard
+  assert.match(agencySrc, /patchBrandDocumentFields\(brandId,/, 'generatePresentationStrategyAction must persist directly to brandId on the server')
+  assert.match(studioSrc, /const effectiveBrandId = urlBrandParam/, 'Studio must lock brand selection to ?brandId= on render frame #1')
+  assert.match(studioSrc, /const hydrateTimer = setTimeout/, 'Studio cloud hydration must have a timeout guard so loader never hangs indefinitely')
+
+  // AUD-15: StrategyDeckPresenter must reconcile active pillars on render too
+  assert.match(deckSrc, /const displayPillars = useMemo\(\(\) => reconcilePillarWeights/, 'StrategyDeckPresenter must reconcile active pillars to 100% on initial render')
+
+  // AUD-25 (NEW-P2-1): BrandBrainWorkspace must show Syncing state while loading instead of flashing stale count
+  assert.match(brainSrc, /loading \? 'Syncing Brand Brain\.\.\.'/, 'BrandBrainWorkspace badge must avoid flashing stale count before DB load finishes')
 })

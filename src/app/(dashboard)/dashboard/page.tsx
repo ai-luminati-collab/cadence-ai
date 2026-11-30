@@ -78,7 +78,13 @@ export default function DashboardPage() {
 
   const handleSelectBrand = (id: string) => {
     setActiveBrand(id)
-    router.push(`/studio?brandId=${encodeURIComponent(id)}`)
+    const targetUrl = `/studio?brandId=${encodeURIComponent(id)}`
+    // Use hard navigation while Cloud DB sync server actions are in flight so Next.js transition queue NEVER drops Click #1 (AUD-19)
+    if (initialSyncing || syncSnap.state === 'syncing') {
+      window.location.assign(targetUrl)
+      return
+    }
+    router.push(targetUrl)
   }
 
   const handleRetrySync = async () => {
@@ -328,7 +334,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <Link
+                  <a
                     href={`/studio?brandId=${encodeURIComponent(brand.id)}`}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -339,7 +345,7 @@ export default function DashboardPage() {
                   >
                     <span>Open BLANC Studio</span>
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                  </Link>
+                  </a>
                 </div>
               )
             })}

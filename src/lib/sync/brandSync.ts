@@ -196,6 +196,24 @@ export async function flushBrandSync(brands?: BrandMap): Promise<boolean> {
   return statusSnapshot.state === 'saved'
 }
 
+/**
+ * Explicit user-initiated brand deletion ONLY.
+ * Never called automatically from background sync snapshots.
+ */
+export async function archiveBrandOnServer(brandId: string): Promise<boolean> {
+  if (!brandId) return false
+  try {
+    const res = await archiveBrand(brandId)
+    if (res.ok) {
+      synced.delete(brandId)
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
 async function flush(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null }
   if (saving) { await saving; if (!latest) return }
@@ -259,17 +277,9 @@ async function pushChanges(brands: BrandMap) {
     else wroteAny = true
   }
 
-  for (const id of [...synced.keys()]) {
-    if (brands[id]) continue
-    const res = await archiveBrand(id)
-    if (res.ok) {
-      synced.delete(id)
-      wroteAny = true
-    } else {
-      console.warn(`Could not archive brand ${id}:`, res.error)
-      hadError = res.error
-    }
-  }
+  // SAFETY INVARIANT (NEW-P0-1): NEVER implicitly archive/delete brands inside pushChanges
+  // just because a local snapshot (e.g. fresh /onboarding/v2 load) does not contain them yet.
+  // Brands are ONLY archived via explicit user-confirmed `archiveBrandOnServer(id)`.
 
   if (hadError) {
     emitStatus({

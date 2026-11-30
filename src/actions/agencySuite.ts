@@ -13,6 +13,7 @@ import { guardAI } from '@/lib/auth/session'
 import { askFastStructuredAgent } from '@/lib/openai-agent'
 import { withRetry, requireParseJSON } from '@/lib/ai-resilience'
 import { listBeliefs, createBelief } from '@/actions/beliefs'
+import { patchBrandDocumentFields } from '@/actions/workspace'
 import { compileActiveBeliefsPrompt, buildResearchSeedBeliefs } from '@/lib/belief-compiler'
 import { detectSectorCartridge, buildSectorContextPrompt } from '@/lib/sector-cartridges'
 import {
@@ -589,11 +590,14 @@ Return ONLY valid JSON:
           })),
       pillars: reconcilePillarWeights(
         Array.isArray(parsedRaw.pillars) && parsedRaw.pillars.length
-          ? parsedRaw.pillars
+          ? parsedRaw.pillars.map((p: StrategyPillarOption, idx: number) => ({
+              ...p,
+              selected: typeof p.selected === 'boolean' ? p.selected : idx < 3,
+            }))
           : [
-              { title: 'Category Truth', ratio: '40%', summary: 'Call out broken habits in the market' },
-              { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples' },
-              { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and honesty' },
+              { title: 'Category Truth', ratio: '40%', summary: 'Call out broken habits in the market', selected: true },
+              { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples', selected: true },
+              { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and honesty', selected: true },
             ]
       ),
     })
@@ -619,6 +623,14 @@ Return ONLY valid JSON:
       platformPlaybooks,
       lastRefreshed: new Date().toISOString(),
     })
+
+    // Persist directly to `brandId` row on server so switching brands mid-compile NEVER loses or cross-writes the deck!
+    await patchBrandDocumentFields(brandId, {
+      strategyDeck: deck,
+      strategy,
+      strategyApproved: false,
+      onboardingStage: 'strategy',
+    }).catch(() => {})
 
     return { success: true, data: { deck, strategy } }
   } catch (err) {

@@ -25,6 +25,7 @@ import {
 import { getSelectiveSocialSkill } from './skills/social-first-skill'
 import {
   classifyDeliverableMode,
+  isAllowlistOrCatalogRule,
   normalizePlatformFormat,
   runDeterministicQC,
   type QCReport,
@@ -482,7 +483,14 @@ export async function produceStage2PostSpecialist(params: {
 
   const todayIso = new Date().toISOString().slice(0, 10)
   const avoidRules = (params.activeRules || [])
-    .filter((r) => r.polarity === 'avoid' || /\b(?:never|avoid|forbid|no exclamation|don't|do not|ban)\b/i.test(r.statement))
+    .filter(
+      (r) =>
+        !isAllowlistOrCatalogRule(r.statement) &&
+        (r.polarity === 'avoid' ||
+          (r.polarity !== 'do' &&
+            r.polarity !== 'neutral' &&
+            /^(?:never|avoid|forbid|no exclamation|don't|do not|ban)\b/i.test(r.statement.trim())))
+    )
     .map((r) => r.statement)
   const doRules = (params.activeRules || [])
     .filter((r) => r.polarity === 'do')

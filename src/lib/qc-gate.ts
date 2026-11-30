@@ -123,13 +123,36 @@ function normalizeCompact(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+/**
+ * Returns true when a Brand Brain rule is a positive allowlist / catalog rule
+ * (e.g. "Verified Product/Service Catalog (NEVER invent others): Enclave, Fluso, Prem Studio")
+ * so its items are NEVER misclassified as banned guardrail terms!
+ */
+export function isAllowlistOrCatalogRule(rule: string): boolean {
+  const s = (rule || '').trim()
+  if (!s) return false
+  return (
+    /^verified\s+(?:product|service|offering|catalog|fact)/i.test(s) ||
+    /\b(?:product\/service\s+catalog|product\s+catalog|verified\s+catalog|allowlist|verified\s+products?\s*\()/i.test(s) ||
+    /\(\s*never\s+invent\s+others\s*\)/i.test(s)
+  )
+}
+
 /** Extract concrete banned phrases from natural-language avoid rules / inhibited claims. */
-export function extractBannedNeedles(rules: string[]): Array<{ label: string; needle: string; compact: string; checkExclamation?: boolean }> {
+export function extractBannedNeedles(
+  rules: string[],
+  verifiedProducts: string[] = []
+): Array<{ label: string; needle: string; compact: string; checkExclamation?: boolean }> {
   const out: Array<{ label: string; needle: string; compact: string; checkExclamation?: boolean }> = []
   const seen = new Set<string>()
+  const allowlistedCompact = new Set(
+    verifiedProducts
+      .map((p) => normalizeCompact(p))
+      .filter((c) => c.length >= 3)
+  )
   for (const raw of rules) {
     const clean = raw.trim()
-    if (!clean) continue
+    if (!clean || isAllowlistOrCatalogRule(clean)) continue
     if (/\bno exclamation\b|\bnever use exclamation\b|\bavoid exclamation\b/i.test(clean)) {
       if (!seen.has('__excl__')) {
         seen.add('__excl__')
@@ -150,7 +173,7 @@ export function extractBannedNeedles(rules: string[]): Array<{ label: string; ne
         .trim()
       if (cleanedPart.length < 4 || cleanedPart.length > 60) continue
       const compact = normalizeCompact(cleanedPart)
-      if (compact.length < 4 || seen.has(compact)) continue
+      if (compact.length < 4 || seen.has(compact) || allowlistedCompact.has(compact)) continue
       seen.add(compact)
       out.push({ label: clean, needle: cleanedPart.toLowerCase(), compact })
     }
@@ -246,10 +269,10 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
   }
 
   // 3b. Hard Guardrail & Inhibited ("No, Skip") Claim Violation Check (catches hashtags too, e.g. #NoHallucinations)
-  const hardNeedles = extractBannedNeedles([
-    ...(input.avoidRules || []),
-    ...(input.inhibitedClaims || []),
-  ])
+  const hardNeedles = extractBannedNeedles(
+    [...(input.avoidRules || []), ...(input.inhibitedClaims || [])],
+    input.coreProducts || []
+  )
   for (const item of hardNeedles) {
     if (item.checkExclamation) {
       if (combined.includes('!')) {

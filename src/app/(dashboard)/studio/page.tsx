@@ -172,7 +172,10 @@ function defaultConnectors(): WorkspaceConnector[] {
 }
 
 function buildDeckFromLegacyStrategy(brand: BrandData): StrategySlideDeck | null {
-  if (brand.strategyDeck) return sanitizeObjectNoDashes(brand.strategyDeck)
+  if (brand.strategyDeck) {
+    const clean = sanitizeObjectNoDashes(brand.strategyDeck)
+    return { ...clean, pillars: reconcilePillarWeights(clean.pillars || []) }
+  }
   if (!brand.strategy) return null
   const s = brand.strategy
   const name = brand.brandInfo?.name || 'Brand'
@@ -588,7 +591,7 @@ function StudioInner() {
 
   const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
 
-  // Pull cloud brands on mount, honor explicit ?brandId= URL lock, and keep sync badge live
+  // Pull cloud brands on mount, honor explicit ?brandId= URL lock, and keep sync badge live (with 6s timeout guard so loader NEVER hangs)
   useEffect(() => {
     const unsub = subscribeSyncStatus(setSyncSnap)
     let cancelled = false
@@ -596,6 +599,9 @@ function StudioInner() {
     if (urlBrandId && useBrandStore.getState().brands[urlBrandId]) {
       setActiveBrand(urlBrandId)
     }
+    const hydrateTimer = setTimeout(() => {
+      if (!cancelled) setHydratingCloud(false)
+    }, 6000)
     syncBrandsFromServer()
       .then(() => {
         if (cancelled) return
@@ -606,10 +612,12 @@ function StudioInner() {
       })
       .catch(() => {})
       .finally(() => {
+        clearTimeout(hydrateTimer)
         if (!cancelled) setHydratingCloud(false)
       })
     return () => {
       cancelled = true
+      clearTimeout(hydrateTimer)
       unsub()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -623,7 +631,7 @@ function StudioInner() {
       setActiveBrand(urlBrandId)
       return
     }
-    if (!activeBrandId && !hydratingCloud) {
+    if (!urlBrandId && !activeBrandId && !hydratingCloud) {
       const firstId = Object.keys(brands)[0]
       if (firstId) setActiveBrand(firstId)
       return
@@ -637,7 +645,12 @@ function StudioInner() {
     }
   }, [mounted, hydratingCloud, activeBrandId, brands, searchParams, setActiveBrand])
 
-  const brand = activeBrandId ? brands[activeBrandId] : null
+  // Immediately honor ?brandId= on render frame #1 so ZERO previous-brand content ever flashes across switches!
+  const urlBrandParam = searchParams.get('brandId')
+  const effectiveBrandId = urlBrandParam
+    ? (brands[urlBrandParam] ? urlBrandParam : null)
+    : activeBrandId
+  const brand = effectiveBrandId ? brands[effectiveBrandId] : null
   const brandInfo = brand?.brandInfo || null
 
   const cartridge = useMemo(
