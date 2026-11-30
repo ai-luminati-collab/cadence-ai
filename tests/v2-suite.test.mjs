@@ -3,7 +3,15 @@ import assert from 'node:assert/strict'
 
 import { compileActiveBeliefsPrompt, buildResearchSeedBeliefs } from '../src/lib/belief-compiler.ts'
 import { detectSectorCartridge, buildSectorContextPrompt } from '../src/lib/sector-cartridges.ts'
-import { runDeterministicQC, shouldAutoRetryQC, MAX_QC_AUTO_RETRIES } from '../src/lib/qc-gate.ts'
+import {
+  runDeterministicQC,
+  shouldAutoRetryQC,
+  MAX_QC_AUTO_RETRIES,
+  normalizePlatformFormat,
+  classifyDeliverableMode,
+  reconcilePillarWeights,
+  selectChannelNativePlatforms,
+} from '../src/lib/qc-gate.ts'
 import {
   applyTaskRevision,
   approveTask,
@@ -308,6 +316,7 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
     'src/lib/blanc-agent.ts',
     'src/lib/agent-runtime.ts',
     'src/lib/specialist-agents.ts',
+    'src/lib/verification-agent.ts',
     'src/lib/skills/social-first-skill.ts',
     'src/lib/brain-curator.ts',
     'src/lib/visual-renderer.ts',
@@ -511,4 +520,90 @@ test('social-first-skill selects relevant case studies by platform and format wi
   const liSkill = getSelectiveSocialSkill({ platform: 'LinkedIn', format: 'Carousel' })
   assert.match(liSkill, /LINKEDIN CAROUSEL/)
   assert.equal(/[\u2014\u2013]/.test(liSkill), false)
+})
+
+test('audit regressions: blocks [link to docs], #NoHallucinations guardrail, skipped claims, reconciles 100% pillars, channel allowlist, deliverable modes, and unclipped visuals', () => {
+  // 1. Literal placeholder [link to docs] must fail QC
+  const placeholderRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Text',
+    hook: 'Verify where inference runs.',
+    caption: 'Read the full attestation architecture here: [link to docs]',
+  })
+  assert.equal(placeholderRes.passed, false)
+  assert.ok(placeholderRes.issues.some((i) => i.code === 'placeholder_leak'))
+
+  // 2. Stored hard guardrail & hashtag normalization (#NoHallucinations) must fail QC
+  const guardrailRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Carousel',
+    hook: 'Every claim links to the exact source sentence.',
+    caption: 'Clean summaries built for analysts.',
+    hashtags: '#GistApp #NoHallucinations',
+    avoidRules: ['Never promise no hallucinations or on-device processing'],
+  })
+  assert.equal(guardrailRes.passed, false)
+  assert.ok(guardrailRes.issues.some((i) => i.code === 'fact_mismatch'))
+
+  // 3. Inhibitory ("No, Skip") claim must fail QC if resurfaced
+  const inhibitedRes = runDeterministicQC({
+    platform: 'LinkedIn',
+    format: 'Text',
+    hook: 'Series-V40 ships with ISO 7368 cavity fit.',
+    caption: 'Includes full batch traceability on every valve.',
+    inhibitedClaims: ['batch traceability'],
+  })
+  assert.equal(inhibitedRes.passed, false)
+  assert.ok(inhibitedRes.issues.some((i) => i.code === 'fact_mismatch'))
+
+  // 4. Pillar weight reconciliation guarantees exact 100%
+  const reconciled = reconcilePillarWeights([
+    { title: 'A', ratio: '35%' },
+    { title: 'B', ratio: '30%' },
+    { title: 'C', ratio: '20%' },
+  ])
+  const sum = reconciled.reduce((acc, p) => acc + parseInt(p.ratio, 10), 0)
+  assert.equal(sum, 100)
+
+  // 5. Impossible platform/format combos & consumer visual channel fit
+  assert.deepEqual(normalizePlatformFormat('Instagram', 'Thread'), { platform: 'Instagram', format: 'Carousel' })
+  assert.deepEqual(normalizePlatformFormat('GitHub', 'Static'), { platform: 'LinkedIn', format: 'Static' })
+  const qsrPlatforms = selectChannelNativePlatforms('Mumbai QSR', 'Visits and orders', ['LinkedIn', 'Instagram'])
+  assert.equal(qsrPlatforms.includes('LinkedIn'), false)
+  assert.equal(qsrPlatforms.includes('Instagram'), true)
+
+  // 6. Deliverable mode honesty
+  assert.equal(classifyDeliverableMode({ platform: 'X', format: 'Thread', industry: 'B2B SaaS' }), 'text_only')
+  assert.equal(classifyDeliverableMode({ platform: 'Instagram', format: 'Static', industry: 'Mumbai QSR' }), 'photo_required')
+  assert.equal(classifyDeliverableMode({ platform: 'Instagram', format: 'Reel', industry: 'Luxury Hospitality' }), 'reel_shoot')
+  assert.equal(classifyDeliverableMode({ platform: 'LinkedIn', format: 'Static', industry: 'B2B SaaS' }), 'type_editorial')
+
+  // 7. Visual renderer: unclipped "THE ORDINARY" wordmark & zero SaaS "cluttered workflows" on Aman
+  const ordinarySvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'The Ordinary',
+      platform: 'Instagram',
+      format: 'Static',
+      headline: 'The label is the headline.',
+      subcopy: 'Plain ingredient education.',
+      layout: 'editorial_proof',
+      theme: 'white',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  assert.match(ordinarySvg, /THE ORDINARY/)
+
+  const amanSvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'Aman',
+      platform: 'Instagram',
+      format: 'Static',
+      headline: 'At the pace of the landscape.',
+      subcopy: 'Crowded resorts vs quiet architecture.',
+      layout: 'comparison_split',
+      theme: 'black',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  assert.equal(/cluttered workflows|TYPICAL NOISE/i.test(amanSvg), false)
 })

@@ -39,6 +39,7 @@ import {
 } from '@/stores/brand'
 import { flushBrandSync, subscribeSyncStatus, getSyncStatus, type SyncStatusSnapshot } from '@/lib/sync/brandSync'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
+import { reconcilePillarWeights } from '@/lib/qc-gate'
 import {
   applyTaskRevision,
   approveTask,
@@ -92,40 +93,40 @@ function defaultSchedules(brandName: string): AgencySchedule[] {
       name: 'Monthly Content Calendar Drop',
       cadence: '20th of every month',
       owner: 'Planner + BLANC',
-      nextRun: '20th at 09:00',
-      active: true,
-      pipeline: 'Compile 30-day calendar -> Drop comments -> Minor to Team / Major to BLANC -> Approve -> Schedule via API',
-      lastOutput: `Ready to sequence next full-month grid for ${brandName}.`,
+      nextRun: 'Paused (opt-in)',
+      active: false,
+      pipeline: 'Compile 30-day calendar -> Stage 1 Approval -> Stage 2 Production -> Publish',
+      lastOutput: `Ready to enable when you want monthly calendars auto-queued for ${brandName}.`,
     },
     {
       id: 'sch_trend_3d',
       name: 'Automated Industry & Trend Research',
       cadence: 'Every 3 days',
-      owner: 'Researcher + BLANC',
-      nextRun: 'In 3 days at 08:00',
-      active: true,
-      pipeline: 'Scan X, LinkedIn, Meta & Reddit -> Match Brand Brain -> Surface leverage angles inside BLANC',
-      lastOutput: '3 high-signal format trends ready inside BLANC Radar.',
+      owner: 'Growth Intel + BLANC',
+      nextRun: 'Paused (opt-in)',
+      active: false,
+      pipeline: 'Scan live web, competitors & verified Reel links -> Match Brand Brain -> Surface real angles',
+      lastOutput: 'Toggle active whenever you want recurring 3-day market scans.',
     },
     {
       id: 'sch_comp_3d',
       name: 'Automated Competitor Study',
       cadence: 'Every 3 days',
-      owner: 'Researcher + QC Gate',
-      nextRun: 'In 3 days at 08:30',
-      active: true,
-      pipeline: 'Audit direct competitors, product launches & brand ambassadors -> Propose counter-angles',
-      lastOutput: 'Tracked competitor launches and messaging gaps.',
+      owner: 'Growth Intel + Verifier',
+      nextRun: 'Paused (opt-in)',
+      active: false,
+      pipeline: 'Audit direct competitors and product launches -> Propose verified counter-angles',
+      lastOutput: 'Paused by default until opted in.',
     },
     {
       id: 'sch_brain_weekly',
       name: '3D Brand Brain Consolidation',
       cadence: 'Every Sunday',
-      owner: 'BLANC + QC Gate',
-      nextRun: 'Sunday at 18:00',
-      active: true,
+      owner: 'BLANC + Memory Curator',
+      nextRun: 'Paused (opt-in)',
+      active: false,
       pipeline: 'Synthesize approved posts, Slack @blanc notes & inline edits -> Propose permanent memory rules',
-      lastOutput: 'Brand Brain synced with zero conflicting rules.',
+      lastOutput: 'Paused by default until opted in.',
     },
   ]
 }
@@ -166,32 +167,6 @@ function defaultConnectors(): WorkspaceConnector[] {
       category: 'AI Protocol',
       connected: true,
       detail: 'Streamable HTTP JSON-RPC 2.0 server at /api/mcp so Claude Desktop can read your Brain, comment, and approve posts.',
-    },
-  ]
-}
-
-function defaultTrends(brandName: string): TrendRadarItem[] {
-  return [
-    {
-      id: 'tr_seed_1',
-      source: 'X + Reddit',
-      tag: 'Working Format',
-      headline: 'Side-by-side raw receipt / proof screenshots outperforming polished infographics by 2.4x.',
-      brandAngle: `Publish a stark black-and-white proof card showing ${brandName}'s exact real-world output vs. generic claims.`,
-    },
-    {
-      id: 'tr_seed_2',
-      source: 'LinkedIn',
-      tag: 'Category Shift',
-      headline: 'Buyers calling out bloated AI copy and praising short, verifiable founder engineering notes.',
-      brandAngle: `Turn ${brandName}'s core product truth into a 4-slide minimalist carousel with zero buzzwords.`,
-    },
-    {
-      id: 'tr_seed_3',
-      source: 'Meta / Instagram',
-      tag: 'Competitor Watch',
-      headline: 'Category competitors repeating identical template hooks with zero product specificity.',
-      brandAngle: `Anchor this week's calendar slot on one verified customer workflow inside ${brandName}.`,
     },
   ]
 }
@@ -310,6 +285,9 @@ function StudioInner() {
     setCalendarPhase,
     setGrowthIntelDigest,
     addSavedReelReference,
+    addClaimBankItems,
+    addInhibitedClaims,
+    updateCalendarPostForBrand,
     setCalendar,
     updateCalendarPost,
     addAiKnowledge,
@@ -338,6 +316,8 @@ function StudioInner() {
   const [isProducingBatch, setIsProducingBatch] = useState(false)
   const [stage2Publishing, setStage2Publishing] = useState(false)
   const [stage2PublishNotice, setStage2PublishNotice] = useState<string | null>(null)
+  const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
+  const [hydratingCloud, setHydratingCloud] = useState(true)
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)
   const [showInlineCalendarInBlanc, setShowInlineCalendarInBlanc] = useState(true)
 
@@ -533,7 +513,7 @@ function StudioInner() {
     setAgencyTasks(spawned)
     setSchedules(defaultSchedules('Gist'))
     setConnectors(defaultConnectors())
-    setTrendRadar(defaultTrends('Gist'))
+    setTrendRadar([])
     setApprovals([
       {
         id: 'app_post_1',
@@ -595,21 +575,54 @@ function StudioInner() {
 
   const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
 
-  // Pull cloud brands on mount and keep sync badge live
+  // Pull cloud brands on mount, honor explicit ?brandId= URL lock, and keep sync badge live
   useEffect(() => {
     const unsub = subscribeSyncStatus(setSyncSnap)
-    void syncBrandsFromServer().catch(() => {})
-    return unsub
+    let cancelled = false
+    const urlBrandId = searchParams.get('brandId')
+    if (urlBrandId && useBrandStore.getState().brands[urlBrandId]) {
+      setActiveBrand(urlBrandId)
+    }
+    syncBrandsFromServer()
+      .then(() => {
+        if (cancelled) return
+        const latest = useBrandStore.getState()
+        if (urlBrandId && latest.brands[urlBrandId]) {
+          setActiveBrand(urlBrandId)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setHydratingCloud(false)
+      })
+    return () => {
+      cancelled = true
+      unsub()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Ensure an active brand is selected if brands exist
+  // Keep activeBrandId locked in URL (?brandId=...) so direct browser Refresh NEVER loses or switches brand
   useEffect(() => {
     if (!mounted) return
-    if (!activeBrandId) {
+    const urlBrandId = searchParams.get('brandId')
+    if (urlBrandId && brands[urlBrandId] && activeBrandId !== urlBrandId) {
+      setActiveBrand(urlBrandId)
+      return
+    }
+    if (!activeBrandId && !hydratingCloud) {
       const firstId = Object.keys(brands)[0]
       if (firstId) setActiveBrand(firstId)
+      return
     }
-  }, [mounted, activeBrandId, brands, setActiveBrand])
+    if (activeBrandId && brands[activeBrandId] && typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      if (sp.get('brandId') !== activeBrandId) {
+        sp.set('brandId', activeBrandId)
+        window.history.replaceState(null, '', `${window.location.pathname}?${sp.toString()}`)
+      }
+    }
+  }, [mounted, hydratingCloud, activeBrandId, brands, searchParams, setActiveBrand])
 
   const brand = activeBrandId ? brands[activeBrandId] : null
   const brandInfo = brand?.brandInfo || null
@@ -647,11 +660,31 @@ function StudioInner() {
     () => (brand?.connectors?.length ? brand.connectors : defaultConnectors()),
     [brand?.connectors]
   )
-  const trendRadar = useMemo(
-    () => (brand?.trendRadar?.length ? brand.trendRadar : defaultTrends(brandInfo?.name || 'Brand')),
-    [brand?.trendRadar, brandInfo?.name]
+  const trendRadar = useMemo<TrendRadarItem[]>(
+    () => (brand?.trendRadar?.length ? brand.trendRadar : []),
+    [brand?.trendRadar]
   )
   const approvals = useMemo<PendingApproval[]>(() => brand?.approvals || [], [brand?.approvals])
+  const unifiedApprovals = useMemo<PendingApproval[]>(() => {
+    const explicit = approvals
+    const existingRefIds = new Set(explicit.filter((a) => a.refId).map((a) => a.refId as string))
+    const approvedTaskIds = new Set(postTasks.filter((t) => t.status === 'approved').map((t) => String(t.payload?.postId || t.id)))
+    const pendingPosts: PendingApproval[] = (brand?.calendar || [])
+      .filter((p) => (p.stage2Ready || Boolean(p.outerCaption)) && !approvedTaskIds.has(p.id) && !existingRefIds.has(p.id))
+      .map((p) => ({
+        id: `post_signoff_${p.id}`,
+        kind: `${p.platform} ${p.format}`,
+        title: `${p.date}: ${p.topic}`,
+        detail:
+          p.verificationReport && !p.verificationReport.passed
+            ? `Verification flagged ${p.verificationReport.issues.filter((i) => i.severity === 'blocker').length} claim/guardrail issue(s). Inspect and fix before approving.`
+            : (p.outerCaption || p.conceptSummary || 'Draft ready for founder sign-off.').slice(0, 180),
+        actionType: 'post',
+        refId: p.id,
+        resolved: false,
+      }))
+    return [...explicit, ...pendingPosts]
+  }, [approvals, brand?.calendar, postTasks])
 
   // Keep postTasks hydrated into agencyTasks if calendar existed from legacy store
   useEffect(() => {
@@ -761,8 +794,14 @@ function StudioInner() {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [brand?.niksMessages?.length, chatSending])
 
-  if (!mounted) {
-    return <div className="min-h-screen" style={{ backgroundColor: 'var(--studio-bg)' }} />
+  if (!mounted || (hydratingCloud && !brand)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}>
+        <div className="inline-flex items-center gap-2 text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading your BLANC workspace...
+        </div>
+      </div>
+    )
   }
 
   if (!brand || !brandInfo) {
@@ -799,7 +838,7 @@ function StudioInner() {
 
   const activePostTask = postTasks.find((t) => t.id === activePostTaskId) || postTasks[0] || null
   const messages = brand.niksMessages || []
-  const pendingApprovalCount = approvals.filter((a) => !a.resolved).length
+  const pendingApprovalCount = unifiedApprovals.filter((a) => !a.resolved).length
   const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
 
   const handleOpenPost = (taskId: string) => {
@@ -809,7 +848,10 @@ function StudioInner() {
   }
 
   const handleUpdateDeck = (nextDeck: StrategySlideDeck, summary: string) => {
-    const cleanDeck = sanitizeObjectNoDashes(nextDeck)
+    const cleanDeck = sanitizeObjectNoDashes({
+      ...nextDeck,
+      pillars: reconcilePillarWeights(nextDeck.pillars || []),
+    })
     setStrategyDeck(cleanDeck)
     const updatedStrategy: Strategy = sanitizeObjectNoDashes({
       ...(brand.strategy || { targetAudience: '', persona: '', coreNarratives: '' }),
@@ -889,14 +931,13 @@ function StudioInner() {
     setOnboardingStage('live')
     if (!brand.schedules?.length) setSchedules(defaultSchedules(brandInfo.name))
     if (!brand.connectors?.length) setConnectors(defaultConnectors())
-    if (!brand.trendRadar?.length) setTrendRadar(defaultTrends(brandInfo.name))
     setActiveTab('blanc')
     appendNiksMessage({
       id: `blanc_launch_${Date.now()}`,
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC',
-      content: `Onboarding is now locked and archived under Onboarding in your left rail. I have activated your 20th-of-month calendar schedule, 3-day automated industry & trend researcher (X, LinkedIn, Meta, Reddit), and 3-day competitor study. Click Complete Full-Month Calendar anytime to fill out the rest of the month.`,
+      content: `Onboarding is now locked and archived under Onboarding in your left rail. Recurring schedules are paused by default so you stay in full control (opt-in anytime under Schedules). Click Run Growth Intelligence whenever you want a live market scan.`,
       createdAt: new Date().toISOString(),
     })
     void flushBrandSync(useBrandStore.getState().brands)
@@ -1008,33 +1049,34 @@ function StudioInner() {
           mode: 'normal',
           role: 'niks',
           deskLabel: 'BLANC · Growth & Social Intelligence Agent',
-          content: `Completed a live Growth & Social Intelligence run (${digest.signals.length} high-relevance signals, ${digest.verifiedReelLinks.length} verified Reel references, running on ${digest.modelUsed}).${retroSummary}${urgentSummary} Click + Add Angle To Calendar on any card below to slot it in.`,
+          content:
+            digest.signals.length > 0
+              ? `Completed a live Growth & Social Intelligence run (${digest.signals.length} high-relevance signals, ${digest.verifiedReelLinks.length} verified Reel references, running on ${digest.modelUsed}).${retroSummary}${urgentSummary} Click + Add Angle To Calendar on any card below to slot it in.`
+              : `Completed a live Growth & Social Intelligence run on ${digest.modelUsed}. Zero verified high-relevance signals cleared the evidence bar right now (BLANC will not show fabricated placeholder trends).${retroSummary}`,
           createdAt: new Date().toISOString(),
         })
       } else {
         const res = await runTrendAndCompetitorRadarAction(brand.id, lightBrandInfo, brand.strategy)
         if (res.success && res.data && res.data.length > 0) {
           setTrendRadar(res.data)
+          appendNiksMessage({
+            id: `blanc_radar_${Date.now()}`,
+            mode: 'normal',
+            role: 'niks',
+            deskLabel: 'BLANC · Growth Intelligence',
+            content: `Completed a fresh Industry, Trend & Competitor scan for ${brandInfo.name} (${res.data.length} signals). Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
+            createdAt: new Date().toISOString(),
+          })
         } else {
-          setTrendRadar([
-            {
-              id: `tr_now_${Date.now()}`,
-              source: 'X + LinkedIn + Reddit',
-              tag: 'Fresh 3-Day Scan',
-              headline: `Live signal: Operators in ${brandInfo.industry} rewarding verifiable product receipts over hype.`,
-              brandAngle: `Publish a clean monochrome teardown showing ${brandInfo.name} solving one concrete daily pain.`,
-            },
-            ...trendRadar.slice(0, 2),
-          ])
+          appendNiksMessage({
+            id: `blanc_radar_${Date.now()}`,
+            mode: 'normal',
+            role: 'niks',
+            deskLabel: 'BLANC · Growth Intelligence',
+            content: `Live market scan returned no verified signals right now for ${brandInfo.name}. No placeholder trend cards were added.`,
+            createdAt: new Date().toISOString(),
+          })
         }
-        appendNiksMessage({
-          id: `blanc_radar_${Date.now()}`,
-          mode: 'normal',
-          role: 'niks',
-          deskLabel: 'BLANC · Growth Intelligence',
-          content: `Completed a fresh Industry, Trend & Competitor scan for ${brandInfo.name}. Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
-          createdAt: new Date().toISOString(),
-        })
       }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
@@ -1068,20 +1110,28 @@ function StudioInner() {
   }
 
   const handleProduceSinglePost = async (postId: string, revisionInstruction?: string) => {
-    const latestBrand = useBrandStore.getState().brands[brand.id]
+    const targetBrandId = brand.id
+    const latestBrand = useBrandStore.getState().brands[targetBrandId]
     const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
+    const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
+    updateCalendarPostForBrand(targetBrandId, postId, {
+      productionStatus: 'producing',
+      productionError: null,
+    })
     setProducingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]))
     setCalendarError(null)
     try {
       const lightBrandInfo: BrandInfo = { ...brandInfo, uploadedDocs: undefined }
       const res = await produceStage2PostAction({
-        brandId: brand.id,
+        brandId: targetBrandId,
         brandInfo: lightBrandInfo,
-        strategy: brand.strategy,
+        strategy: latestBrand?.strategy || brand.strategy,
         deck: resolvedDeck,
         post: targetPost,
+        claimBank: latestBrand?.claimBank || brand.claimBank || [],
+        inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
         savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
         growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
         localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
@@ -1089,14 +1139,23 @@ function StudioInner() {
       })
 
       if (!res.success || !res.data) {
-        setCalendarError(res.error || 'Could not produce Stage 2 content right now. Please retry.')
+        const errMsg = res.error || 'Could not produce Stage 2 content right now. Please retry.'
+        updateCalendarPostForBrand(targetBrandId, postId, {
+          productionStatus: 'failed',
+          productionError: errMsg,
+        })
+        setCalendarError(errMsg)
         return
       }
 
       const produced = res.data
-      updateCalendarPost(postId, {
+      updateCalendarPostForBrand(targetBrandId, postId, {
         stage1Approved: true,
         stage2Ready: true,
+        productionStatus: 'ready',
+        productionError: null,
+        deliverableMode: produced.deliverableMode,
+        assetBrief: produced.assetBrief,
         visualLayout: produced.visualLayout,
         innerCopyHeadline: produced.innerCopyHeadline,
         innerCopySubcopy: produced.innerCopySubcopy,
@@ -1106,9 +1165,10 @@ function StudioInner() {
         platformCaptions: produced.platformCaptions,
         qcScore: produced.qcReport.score,
         qcPassed: produced.qcReport.passed,
+        verificationReport: produced.verificationReport,
       })
 
-      const matchingTask = (useBrandStore.getState().brands[brand.id]?.agencyTasks || []).find(
+      const matchingTask = (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find(
         (t) => t.payload?.postId === postId || t.id === postId
       )
       if (matchingTask) {
@@ -1123,16 +1183,68 @@ function StudioInner() {
             authorRole: 'copywriter',
             changeSummary: revisionInstruction
               ? `BLANC revised post (${revisionInstruction.slice(0, 60)})`
-              : `Stage 2 specialists produced ${produced.format} + Outer Caption (${produced.modelUsed})`,
+              : `Stage 2 specialists produced ${produced.format} + Verified Caption (${produced.modelUsed})`,
             qcReport: produced.qcReport,
             nextStatus: 'needs_review',
           })
         )
       }
 
+      // Wire Stage 2 edits straight into the 5-edit net-diff Self-Learning Buffer!
+      if (revisionInstruction && revisionInstruction.trim()) {
+        const freshBrand = useBrandStore.getState().brands[targetBrandId]
+        const currentBuffer = freshBrand?.netDiffBuffer || []
+        const afterText = produced.outerCaption || produced.innerCopyHeadline || ''
+        const { nextBuffer, readyForBatchCuration } = upsertNetDiff(currentBuffer, {
+          postId,
+          platform: targetPost.platform,
+          field: 'caption',
+          originalText: beforeText,
+          finalText: `[Instruction: ${revisionInstruction.trim()}] ${afterText}`,
+        })
+        setNetDiffBuffer(nextBuffer)
+        if (readyForBatchCuration) {
+          setStage2LearningNotice('Self-learning: 5/5 distinct edits captured. Analyzing recurring taste rule...')
+          const curated = await curateNetDiffBatchAction({
+            brandId: targetBrandId,
+            brandName: brandInfo.name,
+            diffs: nextBuffer,
+            rejectedRules: freshBrand?.rejectedBrainRules || [],
+          }).catch(() => ({ success: false as const, data: undefined }))
+          setNetDiffBuffer([])
+          if (curated.success && curated.data?.proposedRule) {
+            handleProposedInsight(curated.data.proposedRule, 'Self-Learning (5-Edit Pattern)', 'permanent')
+            setStage2LearningNotice(
+              `Self-learning: 5/5 edits distilled -> 1 new rule proposed in Brand Brain & Today Approvals ("${curated.data.proposedRule.statement.slice(0, 72)}").`
+            )
+          } else {
+            setStage2LearningNotice('Self-learning: 5/5 edits reviewed (no single recurring pattern detected yet).')
+          }
+        } else {
+          setStage2LearningNotice(`Self-learning: ${nextBuffer.length}/5 distinct post edits captured toward next rule proposal.`)
+        }
+      }
+
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
       setProducingPostIds((prev) => prev.filter((id) => id !== postId))
+    }
+  }
+
+  const handleRetryFailedSlots = async () => {
+    const targetBrandId = brand.id
+    const posts = useBrandStore.getState().brands[targetBrandId]?.calendar || brand.calendar || []
+    const toRetry = posts.filter((p) => p.productionStatus === 'failed' || (!p.stage2Ready && !p.outerCaption))
+    if (toRetry.length === 0 || isProducingBatch) return
+    setIsProducingBatch(true)
+    try {
+      for (let i = 0; i < toRetry.length; i += 2) {
+        const chunk = toRetry.slice(i, i + 2)
+        await Promise.all(chunk.map((p) => handleProduceSinglePost(p.id)))
+      }
+      void flushBrandSync(useBrandStore.getState().brands)
+    } finally {
+      setIsProducingBatch(false)
     }
   }
 
@@ -1613,6 +1725,8 @@ function StudioInner() {
         strategy: brand.strategy,
         deck: resolvedDeck,
         calendarPosts: brand.calendar || [],
+        claimBank: brand.claimBank || [],
+        inhibitedClaims: brand.inhibitedClaims || [],
         localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
         rejectedRules: brand.rejectedBrainRules || [],
         recentHistory: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
@@ -2041,6 +2155,7 @@ function StudioInner() {
                   }}
                   onUpdatePostSlot={handleUpdatePostSlot}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                  onRetryFailedSlots={() => void handleRetryFailedSlots()}
                   onPreviewSampleDraft={handlePreviewSampleDraft}
                   onOpenStage2Post={handleOpenStage2Post}
                   onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -2111,47 +2226,68 @@ function StudioInner() {
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                          3-Day Automated Trend &amp; Competitor Radar (X · LinkedIn · Meta · Reddit)
+                          Growth &amp; Social Intelligence Signals (Verified Sources Only)
                         </span>
                         <span className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                          Runs automatically every 3 days
+                          {trendRadar.length > 0 ? `${trendRadar.length} live signal(s)` : 'On-demand scan'}
                         </span>
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        {trendRadar.map((item) => (
-                          <div
-                            key={item.id}
-                            className="rounded-2xl border p-4 flex flex-col justify-between space-y-3"
-                            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                          >
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between text-[10px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                                <span>{item.source}</span>
-                                <span className="px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--studio-border-strong)' }}>
-                                  {item.tag}
-                                </span>
-                              </div>
-                              <div className="text-xs font-semibold leading-snug">{item.headline}</div>
-                              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                                <strong>{brandInfo.name} Angle:</strong> {item.brandAngle}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={item.added}
-                              onClick={() => handleAddTrendToCalendar(item)}
-                              className="w-full py-1.5 rounded-lg border text-[11px] font-semibold disabled:opacity-50"
-                              style={
-                                item.added
-                                  ? { borderColor: '#22c55e', color: '#22c55e' }
-                                  : { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
-                              }
-                            >
-                              {item.added ? 'Added To Calendar' : '+ Add Angle To Calendar'}
-                            </button>
+                      {trendRadar.length === 0 ? (
+                        <div
+                          className="rounded-2xl border border-dashed p-5 flex flex-wrap items-center justify-between gap-3"
+                          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                        >
+                          <div className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                            No live market or competitor signals scanned yet for {brandInfo.name}. BLANC never displays fake placeholder trend cards.
                           </div>
-                        ))}
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRunTrendScan()}
+                            disabled={scanningTrends}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-85 disabled:opacity-50"
+                            style={{ borderColor: 'var(--studio-border-strong)' }}
+                          >
+                            {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
+                            {scanningTrends ? 'Scanning...' : 'Run First Live Scan'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          {trendRadar.map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-2xl border p-4 flex flex-col justify-between space-y-3"
+                              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between text-[10px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                                  <span>{item.source}</span>
+                                  <span className="px-1.5 py-0.5 rounded border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                                    {item.tag}
+                                  </span>
+                                </div>
+                                <div className="text-xs font-semibold leading-snug">{item.headline}</div>
+                                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                                  <strong>{brandInfo.name} Angle:</strong> {item.brandAngle}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={item.added}
+                                onClick={() => handleAddTrendToCalendar(item)}
+                                className="w-full py-1.5 rounded-lg border text-[11px] font-semibold disabled:opacity-50"
+                                style={
+                                  item.added
+                                    ? { borderColor: '#22c55e', color: '#22c55e' }
+                                    : { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
+                                }
+                              >
+                                {item.added ? 'Added To Calendar' : '+ Add Angle To Calendar'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Inline Calendar Squares */}
@@ -2239,12 +2375,26 @@ function StudioInner() {
               {activeTab === 'today' && (
                 <TodayApprovalsView
                   brandName={brandInfo.name}
-                  approvals={approvals}
+                  approvals={unifiedApprovals}
                   unapprovedPostCount={unapprovedPostsCount}
                   totalPostCount={postTasks.length}
-                  onApproveItem={handleApproveInboxItem}
+                  onApproveItem={(id, resolution) => {
+                    if (id.startsWith('post_signoff_')) {
+                      const postId = id.replace('post_signoff_', '')
+                      handleApproveStage2Post(postId)
+                      return
+                    }
+                    handleApproveInboxItem(id, resolution)
+                  }}
                   onDismissItem={handleDismissInboxItem}
-                  onOpenPost={handleOpenPost}
+                  onOpenPost={(postId) => {
+                    const calPost = (brand.calendar || []).find((p) => p.id === postId)
+                    if (calPost) {
+                      handleOpenStage2Post(postId)
+                    } else {
+                      handleOpenPost(postId)
+                    }
+                  }}
                   onOpenBlanc={() => setActiveTab('blanc')}
                   onOpenCalendar={() => {
                     setShowInlineCalendarInBlanc(true)
@@ -2283,12 +2433,17 @@ function StudioInner() {
                     ...(resolvedDeck?.weDo || []),
                     ...(resolvedDeck?.bannedWords || []).map((w) => `Never use the word "${w}"`),
                   ].filter(Boolean)}
+                  inhibitedClaims={brand.inhibitedClaims || []}
                   onAddLocalRule={(stmt) => {
                     addAiKnowledge(stmt)
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                   onRemoveLocalRule={(stmt) => {
                     removeAiKnowledge(stmt)
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
+                  onAddInhibitedClaims={(claims) => {
+                    addInhibitedClaims(claims, brand.id)
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                 />
@@ -2402,6 +2557,7 @@ function StudioInner() {
                       }}
                       onUpdatePostSlot={handleUpdatePostSlot}
                       onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                      onRetryFailedSlots={() => void handleRetryFailedSlots()}
                       onPreviewSampleDraft={handlePreviewSampleDraft}
                       onOpenStage2Post={handleOpenStage2Post}
                       onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -2452,16 +2608,20 @@ function StudioInner() {
         return (
           <Stage2ProductionModal
             brandName={brandInfo.name}
+            industry={brandInfo.industry}
+            visualDirective={brandInfo.visualDirective}
             post={activeStage2Post}
             visualKit={brand.visualKit}
             approved={Boolean(isApproved)}
             isProducing={producingPostIds.includes(activeStage2Post.id)}
             isPublishing={stage2Publishing}
             publishNotice={stage2PublishNotice}
+            learningNotice={stage2LearningNotice}
             savedReelReferences={brand.savedReelReferences || []}
             onClose={() => {
               setActiveStage2PostId(null)
               setStage2PublishNotice(null)
+              setStage2LearningNotice(null)
             }}
             onProduce={(rev) => handleProduceSinglePost(activeStage2Post.id, rev)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
@@ -2473,6 +2633,11 @@ function StudioInner() {
             onAddSavedReelRef={(url, note) => {
               addSavedReelReference({ url, note })
               void flushBrandSync(useBrandStore.getState().brands)
+            }}
+            onVerifyClaimIntoBank={(claim) => {
+              addClaimBankItems([{ claim, source: 'founder', approved: true }], brand.id)
+              void flushBrandSync(useBrandStore.getState().brands)
+              void handleProduceSinglePost(activeStage2Post.id, `Keep verified claim "${claim}" (just confirmed in Claim Bank)`)
             }}
           />
         )

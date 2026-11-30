@@ -15,7 +15,21 @@ import { withRetry, requireParseJSON } from '@/lib/ai-resilience'
 import { listBeliefs, createBelief } from '@/actions/beliefs'
 import { compileActiveBeliefsPrompt, buildResearchSeedBeliefs } from '@/lib/belief-compiler'
 import { detectSectorCartridge, buildSectorContextPrompt } from '@/lib/sector-cartridges'
-import { runFullQCGate, shouldAutoRetryQC, type QCReport } from '@/lib/qc-gate'
+import {
+  classifyDeliverableMode,
+  normalizePlatformFormat,
+  reconcilePillarWeights,
+  runFullQCGate,
+  selectChannelNativePlatforms,
+  shouldAutoRetryQC,
+  type QCReport,
+} from '@/lib/qc-gate'
+import {
+  propagateGlobalCorrectionAgent,
+  runSemanticConflictCheckAgent,
+  type SemanticConflictResult,
+} from '@/lib/verification-agent'
+import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
@@ -32,7 +46,7 @@ import {
   type Stage2ProducedAsset,
 } from '@/lib/specialist-agents'
 import type { BrainMaintenanceItem, BrainRuleEntry, NetDiffRecord } from '@/lib/brain-curator'
-import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
+import type { BrandInfo, CalendarPost, Strategy, VerifiedClaimItem } from '@/stores/brand'
 import type { BrandResearch } from '@/actions/research'
 
 function sanitizeError(err: unknown): string {
@@ -555,18 +569,33 @@ Return ONLY valid JSON:
       sampleBadLine: parsedRaw.sampleBadLine || 'Elevate your workflow with our seamless game-changing platform.',
       bannedWords: Array.isArray(parsedRaw.bannedWords) ? parsedRaw.bannedWords : cartridge.categoryClichesToBan,
       platforms: Array.isArray(parsedRaw.platforms) && parsedRaw.platforms.length
-        ? parsedRaw.platforms
-        : [
-            { name: 'Instagram', role: 'Visual proof and repeatable carousels', cadence: '3x per week', formats: ['Carousel', 'Static'] },
-            { name: 'LinkedIn', role: 'Founder POV and category teardowns', cadence: '2x per week', formats: ['Text', 'Carousel'] },
-          ],
-      pillars: Array.isArray(parsedRaw.pillars) && parsedRaw.pillars.length
-        ? parsedRaw.pillars
-        : [
-            { title: 'Category Truth', ratio: '40%', summary: 'Call out broken habits in the market' },
-            { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples' },
-            { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and honesty' },
-          ],
+        ? parsedRaw.platforms.map((pl: { name?: string; role?: string; cadence?: string; formats?: string[] }) => {
+            const normPlat = normalizePlatformFormat(pl.name || 'Instagram', 'Carousel').platform
+            const normFmts = (Array.isArray(pl.formats) && pl.formats.length ? pl.formats : ['Carousel', 'Static'])
+              .map((f) => normalizePlatformFormat(normPlat, f).format)
+              .filter((v, i, a) => a.indexOf(v) === i)
+            return {
+              name: normPlat,
+              role: pl.role || 'Build trust and conversion',
+              cadence: pl.cadence || '3x per week',
+              formats: normFmts,
+            }
+          })
+        : selectChannelNativePlatforms(brandInfo.industry, (brandInfo.primaryGoals || []).join(' '), brandInfo.platforms).map((pName) => ({
+            name: pName,
+            role: pName === 'LinkedIn' ? 'Operator POV and proof' : 'Visual discovery and demand',
+            cadence: '3x per week',
+            formats: pName === 'LinkedIn' ? ['Carousel', 'Text'] : pName === 'YouTube' ? ['Reel'] : ['Reel', 'Carousel', 'Static'],
+          })),
+      pillars: reconcilePillarWeights(
+        Array.isArray(parsedRaw.pillars) && parsedRaw.pillars.length
+          ? parsedRaw.pillars
+          : [
+              { title: 'Category Truth', ratio: '40%', summary: 'Call out broken habits in the market' },
+              { title: 'Product Proof', ratio: '35%', summary: 'Show concrete outcomes with real examples' },
+              { title: 'Founder Craft', ratio: '25%', summary: 'Behind the scenes decisions and honesty' },
+            ]
+      ),
     })
 
     const platformPlaybooks: Strategy['platformPlaybooks'] = {}
@@ -619,11 +648,11 @@ export async function generateTwoWeekSprintCalendarAction(
       return dt.toISOString().split('T')[0]
     })
 
-    const platformNames = deck?.platforms?.length
-      ? deck.platforms.map((p) => p.name)
-      : brandInfo.platforms?.length
-        ? brandInfo.platforms.slice(0, 2)
-        : ['Instagram', 'LinkedIn']
+    const platformNames = selectChannelNativePlatforms(
+      brandInfo.industry,
+      (brandInfo.primaryGoals || []).join(' '),
+      deck?.platforms?.length ? deck.platforms.map((p) => p.name) : brandInfo.platforms
+    )
 
     const selectedPillars = (deck?.pillars || []).filter((p) => p.selected !== false)
     const pillarsToUse = selectedPillars.length > 0 ? selectedPillars : deck?.pillars || []
@@ -682,29 +711,50 @@ Return ONLY raw JSON:
     const rawList = Array.isArray(rawParsed) ? rawParsed : Array.isArray(rawParsed?.posts) ? rawParsed.posts : []
     if (rawList.length === 0) throw new Error('Planner returned an empty calendar. Please retry.')
 
-    const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
+    const stages: Array<'awareness' | 'consideration' | 'conversion'> = ['awareness', 'consideration', 'conversion']
     const posts: CalendarPost[] = rawList.slice(0, 8).map((item: Record<string, unknown>, idx: number) => {
-      const fmt = typeof item.format === 'string' && validFormats.has(item.format) ? item.format : 'Carousel'
+      const rawPlat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
+      const rawFmt = typeof item.format === 'string' && item.format ? item.format : 'Carousel'
+      const norm = normalizePlatformFormat(rawPlat, rawFmt)
+      // Enforce channel-native list for visual consumer categories (never stray LinkedIn on Mumbai QSR unless in platformNames)
+      const finalPlatform = platformNames.includes(norm.platform) ? norm.platform : platformNames[idx % platformNames.length]
+      const finalNorm = normalizePlatformFormat(finalPlatform, norm.format)
       const rawUsage = typeof item.usageStory === 'string' ? item.usageStory : ''
       const rawConcept = typeof item.conceptSummary === 'string' && item.conceptSummary.trim()
         ? item.conceptSummary.trim()
         : rawUsage.replace(/^Hook:\s*/i, '').split('|')[0]?.trim().slice(0, 180) || ''
-      const plat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
+      const buyerStage = (
+        item.buyerStage === 'awareness' || item.buyerStage === 'consideration' || item.buyerStage === 'conversion'
+          ? item.buyerStage
+          : stages[idx % stages.length]
+      ) as 'awareness' | 'consideration' | 'conversion'
+      const defaultCta =
+        brandInfo.primaryGoals?.[0] ||
+        (brandInfo.website ? `Visit ${brandInfo.website}` : `Explore ${brandInfo.name}`)
       return sanitizeObjectNoDashes({
         id: `post_${Date.now()}_${idx + 1}`,
         date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
-        platform: plat,
-        platforms: Array.isArray(item.platforms) && item.platforms.length ? item.platforms.map(String) : [plat],
-        format: fmt as CalendarPost['format'],
+        platform: finalNorm.platform,
+        platforms: [finalNorm.platform],
+        format: finalNorm.format,
+        deliverableMode: classifyDeliverableMode({
+          platform: finalNorm.platform,
+          format: finalNorm.format,
+          industry: brandInfo.industry,
+        }),
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : cartridge.label,
         bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
         topic: typeof item.topic === 'string' && item.topic ? item.topic : `Post Concept ${idx + 1}`,
         conceptSummary: rawConcept,
         rationale: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
+        buyerStage,
+        cta: typeof item.cta === 'string' && item.cta.trim() ? item.cta.trim() : defaultCta,
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         usageStory: rawUsage,
+        stage1Reviewed: false,
         stage1Approved: false,
         stage2Ready: false,
+        productionStatus: 'queued' as const,
       })
     })
 
@@ -1130,20 +1180,33 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
     const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.posts) ? parsed.posts : []
     if (rawList.length === 0) throw new Error('Planner returned an empty month calendar.')
 
-    const validFormats = new Set(['Reel', 'Carousel', 'Static', 'Story', 'Text', 'Thread'])
-    const posts: CalendarPost[] = rawList.slice(0, 14).map((item: Record<string, unknown>, idx: number) =>
-      sanitizeObjectNoDashes({
+    const posts: CalendarPost[] = rawList.slice(0, 14).map((item: Record<string, unknown>, idx: number) => {
+      const rawPlat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
+      const rawFmt = typeof item.format === 'string' && item.format ? item.format : 'Carousel'
+      const norm = normalizePlatformFormat(rawPlat, rawFmt)
+      return sanitizeObjectNoDashes({
         id: `post_m_${Date.now()}_${idx + 1}`,
         date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
-        platform: typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length],
-        format: (typeof item.format === 'string' && validFormats.has(item.format) ? item.format : 'Carousel') as CalendarPost['format'],
+        platform: norm.platform,
+        platforms: [norm.platform],
+        format: norm.format,
+        deliverableMode: classifyDeliverableMode({
+          platform: norm.platform,
+          format: norm.format,
+          industry: brandInfo.industry,
+        }),
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : 'Core Narrative',
         bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
         topic: typeof item.topic === 'string' && item.topic ? item.topic : `Monthly Slot ${idx + 1}`,
+        conceptSummary: typeof item.usageStory === 'string' ? item.usageStory.replace(/^Hook:\s*/i, '').split('|')[0]?.trim().slice(0, 180) : '',
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
+        stage1Reviewed: false,
+        stage1Approved: false,
+        stage2Ready: false,
+        productionStatus: 'queued' as const,
       })
-    )
+    })
     return { success: true, data: posts }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
@@ -1279,7 +1342,11 @@ Return ONLY raw JSON:
       sampleBadLine: rawDeck.sampleBadLine || 'Elevate your workflow with our seamless platform.',
       bannedWords: Array.isArray(rawDeck.bannedWords) ? rawDeck.bannedWords : ['elevate', 'seamless', 'game-changer'],
       platforms: Array.isArray(rawDeck.platforms) && rawDeck.platforms.length ? rawDeck.platforms : [{ name: 'LinkedIn', role: 'Primary demand', cadence: '3x / week', formats: ['Carousel', 'Text'] }],
-      pillars: Array.isArray(rawDeck.pillars) && rawDeck.pillars.length ? rawDeck.pillars : [{ title: 'Core Pillar', ratio: '100%', summary: 'Founder strategy', buckets: [{ name: 'Primary Series', cadence: '4x / month', formats: ['Carousel'], angle: 'Core value' }] }],
+      pillars: reconcilePillarWeights(
+        Array.isArray(rawDeck.pillars) && rawDeck.pillars.length
+          ? rawDeck.pillars
+          : [{ title: 'Core Pillar', ratio: '100%', summary: 'Founder strategy', buckets: [{ name: 'Primary Series', cadence: '4x / month', formats: ['Carousel'], angle: 'Core value' }] }]
+      ),
     })
 
     const strategy: Strategy = sanitizeObjectNoDashes({
@@ -1315,6 +1382,8 @@ export async function runBlancAgentAction(params: {
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
   calendarPosts: CalendarPost[]
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
   localFallbackRules?: string[]
   rejectedRules?: string[]
   recentHistory: Array<{ role: 'user' | 'niks' | 'system'; content: string }>
@@ -1359,10 +1428,17 @@ export async function runBlancAgentAction(params: {
     const localRules: BrainRuleEntry[] = (params.localFallbackRules || []).map((stmt, idx) => ({
       id: `local_${idx}`,
       kind: 'rule',
-      polarity: /never|avoid|ban|don't/i.test(stmt) ? 'avoid' : 'do',
+      polarity: /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(stmt) ? 'avoid' : 'do',
       statement: stmt,
       status: 'active',
     }))
+
+    // Always merge DB rules + non-duplicate local rules so newly added rules never wipe seeded rules
+    const seenStmts = new Set(dbRules.map((r) => r.statement.trim().toLowerCase()))
+    const mergedBrainRules: BrainRuleEntry[] = [
+      ...dbRules,
+      ...localRules.filter((r) => !seenStmts.has(r.statement.trim().toLowerCase())),
+    ]
 
     const result = await runBlancAgent({
       brandId: params.brandId,
@@ -1371,7 +1447,9 @@ export async function runBlancAgentAction(params: {
       strategy: params.strategy,
       deck: params.deck,
       calendarPosts: params.calendarPosts,
-      activeBrainRules: dbRules.length > 0 ? dbRules : localRules,
+      claimBank: params.claimBank || [],
+      inhibitedClaims: params.inhibitedClaims || [],
+      activeBrainRules: mergedBrainRules,
       rejectedRules: params.rejectedRules || [],
       recentHistory: params.recentHistory,
     })
@@ -1515,6 +1593,8 @@ export async function produceStage2PostAction(params: {
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
   post: CalendarPost
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
   savedReelReferences?: Array<{ url: string; note: string }>
   growthDigest?: GrowthIntelDigest | null
   localFallbackRules?: string[]
@@ -1523,15 +1603,28 @@ export async function produceStage2PostAction(params: {
   await guardAI()
   try {
     const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
-    const activeRules = beliefRes.ok
+    const dbRules = beliefRes.ok
       ? beliefRes.data.map((b) => ({ kind: b.kind, polarity: b.polarity, statement: b.statement }))
-      : (params.localFallbackRules || []).map((s) => ({ statement: s }))
+      : []
+    const fallbackRules = (params.localFallbackRules || []).map((s) => ({
+      kind: 'rule',
+      polarity: /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(s) ? 'avoid' : 'do',
+      statement: s,
+    }))
+    // Merge DB + non-duplicate local rules so taught rules are NEVER dropped!
+    const seen = new Set(dbRules.map((r) => r.statement.trim().toLowerCase()))
+    const activeRules = [
+      ...dbRules,
+      ...fallbackRules.filter((r) => !seen.has(r.statement.trim().toLowerCase())),
+    ]
 
     const res = await produceStage2PostSpecialist({
       brandInfo: params.brandInfo,
       strategy: params.strategy,
       deck: params.deck,
       activeRules,
+      claimBank: params.claimBank,
+      inhibitedClaims: params.inhibitedClaims,
       post: params.post,
       savedReelReferences: params.savedReelReferences,
       growthDigest: params.growthDigest,
@@ -1539,6 +1632,70 @@ export async function produceStage2PostAction(params: {
     })
     if (!res.ok) return { success: false, error: sanitizeError(res.error) }
     return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * SEMANTIC CONFLICT CHECK ACTION (Memory & Taste Curator Agent)
+ * Runs deterministic + NLI-style semantic contradiction detection BEFORE saving a new rule.
+ */
+export async function checkRuleConflictAction(params: {
+  brandName: string
+  newStatement: string
+  newPolarity: 'do' | 'avoid' | 'neutral'
+  existingRules: Array<{ id: string; polarity: string; statement: string }>
+}): Promise<{ success: boolean; data?: SemanticConflictResult; error?: string }> {
+  await guardAI()
+  try {
+    const fastConflict = findConflictingRule(
+      params.newStatement,
+      params.existingRules.map((r) => ({
+        id: r.id,
+        kind: 'rule',
+        polarity: (r.polarity === 'avoid' ? 'avoid' : r.polarity === 'neutral' ? 'neutral' : 'do') as 'do' | 'avoid' | 'neutral',
+        statement: r.statement,
+        status: 'active' as const,
+      }))
+    )
+    if (fastConflict) {
+      return {
+        success: true,
+        data: {
+          hasConflict: true,
+          conflictingRuleId: fastConflict.id,
+          conflictingStatement: fastConflict.statement,
+          explanation: `Directly conflicts with existing active rule: "${fastConflict.statement}"`,
+          suggestedResolution: 'replace',
+        },
+      }
+    }
+    const sem = await runSemanticConflictCheckAgent(params)
+    return { success: true, data: sem }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * GLOBAL STRATEGY CORRECTION PROPAGATION ACTION
+ * Applies a founder's global correction across ALL 6 slides of the Strategy Deck
+ * and reconciles Pillar allocations to exact 100%.
+ */
+export async function propagateGlobalStrategyCorrectionAction(params: {
+  brandName: string
+  correction: string
+  deck: StrategySlideDeck
+}): Promise<{ success: boolean; data?: { updatedDeck: StrategySlideDeck; changeList: string[] }; error?: string }> {
+  await guardAI()
+  try {
+    const res = await propagateGlobalCorrectionAgent(params)
+    const reconciled: StrategySlideDeck = {
+      ...res.updatedDeck,
+      pillars: reconcilePillarWeights(res.updatedDeck.pillars || []),
+    }
+    return { success: true, data: { updatedDeck: reconciled, changeList: res.changeList } }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }

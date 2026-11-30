@@ -23,9 +23,21 @@ import {
   type SpecialistTraceStep,
 } from './agent-runtime'
 import { getSelectiveSocialSkill } from './skills/social-first-skill'
-import { runDeterministicQC, type QCReport } from './qc-gate'
+import {
+  classifyDeliverableMode,
+  normalizePlatformFormat,
+  runDeterministicQC,
+  type QCReport,
+} from './qc-gate'
+import { runAdversarialVerificationAgent } from './verification-agent'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
-import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
+import type {
+  BrandInfo,
+  CalendarPost,
+  Strategy,
+  VerificationReport,
+  VerifiedClaimItem,
+} from '@/stores/brand'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
 
 export interface GrowthSignalItem {
@@ -82,6 +94,8 @@ export interface ReelShootSheet {
 export interface Stage2ProducedAsset {
   postId: string
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
+  deliverableMode: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
+  assetBrief?: string
   visualLayout: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
   innerCopyHeadline: string
   innerCopySubcopy: string
@@ -90,6 +104,7 @@ export interface Stage2ProducedAsset {
   outerCaption: string
   platformCaptions?: Record<string, string>
   qcReport: QCReport
+  verificationReport: VerificationReport
   modelUsed: string
 }
 
@@ -354,24 +369,30 @@ YOUR MANDATE:
     parsed = {}
   }
 
+  const hasPublishedHistory = (params.pastPosts || []).some(
+    (p) => p.publishStatus === 'published' || Boolean(p.publishedAt) || Boolean(p.performanceMetrics)
+  )
   const rawRetro = (parsed.retrospective || {}) as Record<string, unknown>
-  const retrospective: MonthlyRetroSummary = sanitizeObjectNoDashes({
-    whatWorked: Array.isArray(rawRetro.whatWorked) && rawRetro.whatWorked.length
-      ? rawRetro.whatWorked.map(String)
-      : ['Verified product proof angles align strongly with founder voice.'],
-    whatFlopped: Array.isArray(rawRetro.whatFlopped) && rawRetro.whatFlopped.length
-      ? rawRetro.whatFlopped.map(String)
-      : ['Not enough live published engagement data yet; start logging metrics after first live posts.'],
-    nextMonthAdjustments: Array.isArray(rawRetro.nextMonthAdjustments) && rawRetro.nextMonthAdjustments.length
-      ? rawRetro.nextMonthAdjustments.map(String)
-      : ['Lead with high-save Carousels and short proof Statics before scaling Reels.'],
-    platformNotes: Array.isArray(rawRetro.platformNotes)
-      ? (rawRetro.platformNotes as Array<Record<string, unknown>>).map((n) => ({
-          platform: String(n.platform || 'LinkedIn'),
-          summary: String(n.summary || ''),
-        }))
-      : [],
-  })
+  const retrospective: MonthlyRetroSummary = hasPublishedHistory
+    ? sanitizeObjectNoDashes({
+        whatWorked: Array.isArray(rawRetro.whatWorked) ? rawRetro.whatWorked.map(String) : [],
+        whatFlopped: Array.isArray(rawRetro.whatFlopped) ? rawRetro.whatFlopped.map(String) : [],
+        nextMonthAdjustments: Array.isArray(rawRetro.nextMonthAdjustments)
+          ? rawRetro.nextMonthAdjustments.map(String)
+          : [],
+        platformNotes: Array.isArray(rawRetro.platformNotes)
+          ? (rawRetro.platformNotes as Array<Record<string, unknown>>).map((n) => ({
+              platform: String(n.platform || 'LinkedIn'),
+              summary: String(n.summary || ''),
+            }))
+          : [],
+      })
+    : {
+        whatWorked: [],
+        whatFlopped: [],
+        nextMonthAdjustments: [],
+        platformNotes: [],
+      }
 
   // Strictly enforce verified URLs ONLY (strip any hallucinated URL!)
   const rawSignals = Array.isArray(parsed.signals) ? (parsed.signals as Array<Record<string, unknown>>) : []
@@ -437,16 +458,37 @@ export async function produceStage2PostSpecialist(params: {
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
   post: CalendarPost
   savedReelReferences?: Array<{ url: string; note: string }>
   growthDigest?: GrowthIntelDigest | null
   revisionInstruction?: string
 }): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string }> {
   const { post, brandInfo } = params
-  const format = post.format || 'Static'
+  const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
+  const format = normalized.format
   const isCarousel = format === 'Carousel'
   const isReel = format === 'Reel'
-  const crossPlatforms = post.platforms && post.platforms.length > 1 ? post.platforms : [post.platform]
+  const deliverableMode = classifyDeliverableMode({
+    platform: normalized.platform,
+    format,
+    industry: brandInfo.industry,
+    hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
+  })
+  const crossPlatforms = post.platforms && post.platforms.length > 1
+    ? post.platforms.map((p) => normalizePlatformFormat(p, format).platform).filter((v, i, a) => a.indexOf(v) === i)
+    : [normalized.platform]
+
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const avoidRules = (params.activeRules || [])
+    .filter((r) => r.polarity === 'avoid' || /\b(?:never|avoid|forbid|no exclamation|don't|do not|ban)\b/i.test(r.statement))
+    .map((r) => r.statement)
+  const doRules = (params.activeRules || [])
+    .filter((r) => r.polarity === 'do')
+    .map((r) => r.statement)
+  const claimBank = params.claimBank || []
+  const inhibitedClaims = params.inhibitedClaims || []
 
   const copyBrain = buildScopedBrainContext(
     {
@@ -454,7 +496,7 @@ export async function produceStage2PostSpecialist(params: {
       strategy: params.strategy,
       deck: params.deck,
       activeRules: params.activeRules,
-      platform: post.platform,
+      platform: normalized.platform,
     },
     'copy'
   )
@@ -483,9 +525,34 @@ export async function produceStage2PostSpecialist(params: {
     ? `GROWTH INTELLIGENCE ADJUSTMENT: ${params.growthDigest.retrospective.nextMonthAdjustments.slice(0, 2).join(' | ')}`
     : ''
 
+  const claimBankBlock = claimBank.filter((c) => c.approved && c.source !== 'hypothesis').length > 0
+    ? `VERIFIED CLAIM BANK (ONLY cite numbers, specs, or case details listed here):\n${claimBank
+        .filter((c) => c.approved && c.source !== 'hypothesis')
+        .slice(0, 25)
+        .map((c) => `- ${c.claim}`)
+        .join('\n')}`
+    : `VERIFIED CLAIM BANK: Only verified products (${(brandInfo.coreProducts || [brandInfo.name]).join(', ')}) and brand profile facts. Do NOT invent statistics, percentages, outlet counts, weights, timings, customer case studies, or first-person testimonials!`
+
+  const inhibitedBlock = inhibitedClaims.length > 0
+    ? `INHIBITED / SKIPPED CLAIMS (FOUNDER EXPLICITLY EXCLUDED - NEVER MENTION, IMPLY, OR HASHTAG):\n${inhibitedClaims
+        .slice(0, 20)
+        .map((c) => `- DO NOT MENTION: ${c}`)
+        .join('\n')}`
+    : ''
+
+  const existingDraftBlock =
+    params.revisionInstruction && (post.outerCaption || post.innerCopyHeadline)
+      ? `EXISTING DRAFT TO REVISE SURGICALLY (Preserve all verified facts and details that the founder did NOT ask to remove!):\n- Current Headline: ${post.innerCopyHeadline || ''}\n- Current Subcopy: ${post.innerCopySubcopy || ''}\n- Current Slides: ${post.carouselSlides?.map((s) => `S${s.slideNum}: ${s.headline} | ${s.body}`).join(' // ') || '(none)'}\n- Current Outer Caption: ${post.outerCaption || ''}`
+      : ''
+
+  const photoBriefField =
+    deliverableMode === 'photo_required'
+      ? `  "assetBrief": "Exact 1-2 sentence real photo/product shot brief the brand needs (e.g., close-up melted cheese pull with green chutney on buttered grill, or clean clinical bottle on neutral stone; never ask for generic black text cards).",\n`
+      : ''
+
   const formatSchema = isCarousel
     ? `{
-  "visualLayout": "carousel_cover" | "editorial_proof" | "comparison_split" | "metric_receipt",
+${photoBriefField}  "visualLayout": "carousel_cover" | "editorial_proof" | "comparison_split" | "metric_receipt",
   "innerCopyHeadline": "Slide 1 cover headline (MAX 10 words, punchy)",
   "innerCopySubcopy": "Slide 1 subtitle (MAX 16 words)",
   "carouselSlides": [
@@ -493,9 +560,9 @@ export async function produceStage2PostSpecialist(params: {
     { "slideNum": 2, "headline": "Slide 2 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
     { "slideNum": 3, "headline": "Slide 3 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
     { "slideNum": 4, "headline": "Slide 4 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 5, "headline": "Payoff + CTA (max 10 words)", "body": "Max 18 words", "visualNote": "Clean branded close" }
+    { "slideNum": 5, "headline": "Payoff + concrete CTA (max 10 words)", "body": "Max 18 words", "visualNote": "Clean branded close" }
   ],
-  "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (do NOT label it 'Hook:'). Keep it tight, human, with 2-4 natural hashtags at the very end.",
+  "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (do NOT label it 'Hook:'). End with a concrete CTA and 2-4 clean hashtags that obey ALL hard guardrails.",
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted outer caption for ${p}"`).join(', ')} }
 }`
     : isReel
@@ -507,149 +574,295 @@ export async function produceStage2PostSpecialist(params: {
     "shots": [
       { "timeWindow": "0-3s (Hook)", "visualAction": "Exact physical/screen action to film", "onScreenText": "Max 6 words bold overlay", "spokenLine": "Exact natural first sentence" },
       { "timeWindow": "3-15s (Proof/Body)", "visualAction": "Exact workflow/cut sequence", "onScreenText": "Key callout text", "spokenLine": "Concise spoken script" },
-      { "timeWindow": "15-24s (Payoff & CTA)", "visualAction": "Final result frame", "onScreenText": "Clear takeaway", "spokenLine": "Direct closing line" }
+      { "timeWindow": "15-24s (Payoff & CTA)", "visualAction": "Final result frame", "onScreenText": "Clear takeaway", "spokenLine": "Direct closing line + CTA" }
     ],
     "shootSpecs": {
-      "locationAndLighting": "Exact simple setup (e.g. desk daylight or crisp screen capture)",
-      "framingAndMovement": "Camera angle & framing (e.g. chest-up eye-level or tight screen crop)",
-      "editingPace": "Cut rhythm & caption style (e.g. hard cuts every 2.5s, minimal white subtitles)"
+      "locationAndLighting": "Exact simple setup native to this brand",
+      "framingAndMovement": "Camera angle & framing",
+      "editingPace": "Cut rhythm & caption style"
     },
     "audioDirection": {
-      "voiceoverStyle": "Tone & pacing (e.g. calm conversational founder voice, zero salesy hype)",
-      "musicVibe": "Exact music direction (e.g. subtle minimal lo-fi pulse, no cheesy corporate guitar)",
+      "voiceoverStyle": "Tone & pacing",
+      "musicVibe": "Exact music direction",
       "balanceNote": "Voice at 0dB, background bed at -18dB"
     }
   },
-  "outerCaption": "ONE complete ready-to-post Reel caption. Line 1 IS the hook. Include 2-4 natural hashtags at the bottom.",
+  "outerCaption": "ONE complete ready-to-post Reel caption. Line 1 IS the hook. Include concrete CTA and 2-4 compliant hashtags at the bottom.",
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted caption for ${p}"`).join(', ')} }
 }`
     : `{
-  "visualLayout": "editorial_proof" | "comparison_split" | "metric_receipt" | "carousel_cover",
+${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "metric_receipt" | "carousel_cover",
   "innerCopyHeadline": "Text ON the image: bold headline (MAX 11 words, crisp, zero paragraphs!)",
   "innerCopySubcopy": "Text ON the image: 1 supporting proof line (MAX 20 words, NEVER a long brief!)",
-  "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (never write 'Hook:'). Short paragraphs, zero fluff, 2-4 relevant hashtags at the very bottom.",
+  "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (never write 'Hook:'). Short paragraphs, zero fluff, concrete CTA, 2-4 compliant hashtags at the bottom.",
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted caption for ${p}"`).join(', ')} }
 }`
 
   const system = `You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
-${getSelectiveSocialSkill({ platform: post.platform, format })}
+TODAY'S DATE: ${todayIso}. NEVER cite 2024 as the current year.
+${getSelectiveSocialSkill({ platform: normalized.platform, format })}
 
 ${copyBrain}
 
 ${visualBrain}
 
-CRITICAL DISCIPLINE:
+${claimBankBlock}
+
+${inhibitedBlock}
+
+HARD GUARDRAILS (MUST OBEY IN HEADLINE, SLIDES, REEL SCRIPT, CAPTION, AND HASHTAGS):
+${doRules.map((r) => `- [MUST DO] ${r}`).join('\n') || '- Lead with concrete brand value.'}
+${avoidRules.map((r) => `- [HARD BAN] ${r}`).join('\n') || '- Never fabricate claims.'}
+
+CRITICAL FACTUAL & DISCIPLINE RULES:
+- ZERO invented numbers, percentages, timings, weights, store counts, or historical ages not present in the Verified Claim Bank.
+- ZERO invented first-person customer stories or testimonials ("I tested this for 4 weeks", "A Swiss bank used us", "We timed the 3:45 PM slump").
+- ZERO unverified regulatory/clinical/absolute guarantees ("FIPS 140-2", "No hallucinations", "No irritation. Just results.", "on-device processing") unless explicitly verified in Claim Bank.
+- ZERO literal bracket placeholders like "[link to docs]" or "[URL]" and ZERO literal "\\n" text escapes.
 - NEVER put a long execution brief or paragraph onto an image ("innerCopyHeadline" <= 11 words, "innerCopySubcopy" <= 20 words).
 - ONE unified "outerCaption" (Line 1 IS the hook; never output labels like "Opening Hook:" or "Caption:").
 - Zero em-dashes, zero en-dashes, zero AI slop buzzwords.
 - Return ONLY raw valid JSON.`
 
-  const user = `PRODUCE THIS APPROVED STAGE-1 POST FOR STAGE-2 REVIEW:
+  const buildUserPrompt = (extraCorrection?: string) => `PRODUCE THIS APPROVED STAGE-1 POST FOR STAGE-2 REVIEW:
 - Date: ${post.date}
 - Platform(s): ${crossPlatforms.join(', ')}
 - Format: ${format}
+- Deliverable Mode: ${deliverableMode}
 - Pillar: ${post.pillar}
 - Content Bucket: ${post.bucketName || 'Core Series'}
+- Buyer Stage: ${post.buyerStage || 'consideration'}
+- Target CTA: ${post.cta || brandInfo.website || `Try ${brandInfo.name}`}
 - Approved Title: ${post.topic}
 - Approved 2-Line Concept: ${post.conceptSummary || post.usageStory || post.topic}
 ${growthHint}
-${params.revisionInstruction ? `FOUNDER REVISION REQUEST: ${params.revisionInstruction}` : ''}
+${existingDraftBlock}
+${params.revisionInstruction ? `FOUNDER REVISION REQUEST (APPLY SURGICALLY WITHOUT DROPPING EXISTING VERIFIED SPECS): ${params.revisionInstruction}` : ''}
+${extraCorrection ? `\nADVERSARIAL VERIFICATION BLOCKERS TO FIX RIGHT NOW:\n${extraCorrection}` : ''}
 
 Return ONLY valid JSON matching:
 ${formatSchema}`
 
+  const parseDraft = (raw: Record<string, unknown>) => {
+    const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
+    const visualLayout = (validLayouts.has(String(raw.visualLayout))
+      ? String(raw.visualLayout)
+      : isCarousel
+      ? 'carousel_cover'
+      : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
+
+    const cleanNewlines = (s: string) => stripLongDashes(s.replace(/\\n/g, '\n')).trim()
+    const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || post.topic)).slice(0, 120)
+    const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || post.conceptSummary || '')).slice(0, 180)
+    const outerCaption = cleanNewlines(String(raw.outerCaption || ''))
+    const assetBrief =
+      deliverableMode === 'photo_required'
+        ? cleanNewlines(
+            String(
+              raw.assetBrief ||
+                `Capture an authentic, high-resolution ${brandInfo.industry} photograph featuring ${(brandInfo.coreProducts || [brandInfo.name])[0]} with natural brand-aligned lighting.`
+            )
+          ).slice(0, 260)
+        : undefined
+
+    const carouselSlides: CarouselSlideItem[] | undefined =
+      isCarousel && Array.isArray(raw.carouselSlides)
+        ? (raw.carouselSlides as Array<Record<string, unknown>>).slice(0, 6).map((s, i) =>
+            sanitizeObjectNoDashes({
+              slideNum: Number(s.slideNum) || i + 1,
+              headline: cleanNewlines(String(s.headline || `Slide ${i + 1}`)).slice(0, 110),
+              body: cleanNewlines(String(s.body || '')).slice(0, 220),
+              visualNote: cleanNewlines(String(s.visualNote || 'Clean brand-native visual card')),
+            })
+          )
+        : undefined
+
+    let reelShootSheet: ReelShootSheet | undefined
+    if (isReel && raw.reelShootSheet && typeof raw.reelShootSheet === 'object') {
+      const rs = raw.reelShootSheet as Record<string, unknown>
+      const rawShots = Array.isArray(rs.shots) ? (rs.shots as Array<Record<string, unknown>>) : []
+      const specs = (rs.shootSpecs || {}) as Record<string, unknown>
+      const audio = (rs.audioDirection || {}) as Record<string, unknown>
+      reelShootSheet = sanitizeObjectNoDashes({
+        referenceLinks: verifiedRefPool.map((r) => ({ url: r.url, label: r.label, verified: true })),
+        shots: rawShots.slice(0, 5).map((sh, i) => ({
+          timeWindow: cleanNewlines(String(sh.timeWindow || `Beat ${i + 1}`)),
+          visualAction: cleanNewlines(String(sh.visualAction || '')),
+          onScreenText: cleanNewlines(String(sh.onScreenText || '')),
+          spokenLine: cleanNewlines(String(sh.spokenLine || '')),
+        })),
+        shootSpecs: {
+          locationAndLighting: cleanNewlines(String(specs.locationAndLighting || 'Clean natural lighting native to brand environment')),
+          framingAndMovement: cleanNewlines(String(specs.framingAndMovement || 'Steady eye-level or close-up product framing')),
+          editingPace: cleanNewlines(String(specs.editingPace || 'Tight cuts every 2.5 seconds, clean minimal captions')),
+        },
+        audioDirection: {
+          voiceoverStyle: cleanNewlines(String(audio.voiceoverStyle || 'Direct conversational voice')),
+          musicVibe: cleanNewlines(String(audio.musicVibe || 'Subtle brand-fit underscore')),
+          balanceNote: cleanNewlines(String(audio.balanceNote || 'Voice at 0dB, music bed at -18dB')),
+        },
+      })
+    }
+
+    const platformCaptionsRaw =
+      raw.platformCaptions && typeof raw.platformCaptions === 'object'
+        ? (raw.platformCaptions as Record<string, unknown>)
+        : {}
+    const platformCaptions: Record<string, string> = {}
+    for (const p of crossPlatforms) {
+      platformCaptions[p] = cleanNewlines(String(platformCaptionsRaw[p] || outerCaption))
+    }
+
+    return {
+      visualLayout,
+      innerCopyHeadline,
+      innerCopySubcopy,
+      assetBrief,
+      carouselSlides,
+      reelShootSheet,
+      outerCaption,
+      platformCaptions,
+    }
+  }
+
+  const runTwoLayerAudit = async (draft: ReturnType<typeof parseDraft>, retryCount: number) => {
+    const firstLine = draft.outerCaption.split('\n').find((l) => l.trim().length > 0) || draft.innerCopyHeadline
+    const slidesText = draft.carouselSlides?.map((s) => `${s.headline} ${s.body}`).join(' ') || ''
+    const reelLines = draft.reelShootSheet?.shots.map((s) => `${s.onScreenText} ${s.spokenLine}`) || []
+    const hashtags = (draft.outerCaption.match(/#[a-zA-Z0-9_]+/g) || []).join(' ')
+
+    const detQc = runDeterministicQC({
+      platform: normalized.platform,
+      format,
+      hook: firstLine,
+      caption: draft.outerCaption,
+      bodyText: `${draft.innerCopyHeadline} ${draft.innerCopySubcopy} ${slidesText} ${reelLines.join(' ')}`,
+      hashtags,
+      avoidRules,
+      inhibitedClaims,
+      coreProducts: brandInfo.coreProducts,
+      autoRetryCount: retryCount,
+    })
+
+    const adv = await runAdversarialVerificationAgent({
+      brandName: brandInfo.name,
+      industry: brandInfo.industry,
+      platform: normalized.platform,
+      format,
+      claimBank,
+      verifiedProducts: brandInfo.coreProducts || [brandInfo.name],
+      hardGuardrails: (params.activeRules || []).map((r) => ({
+        polarity: r.polarity || 'do',
+        statement: r.statement,
+      })),
+      inhibitedClaims,
+      draftPayload: {
+        innerCopyHeadline: draft.innerCopyHeadline,
+        innerCopySubcopy: draft.innerCopySubcopy,
+        carouselSlides: draft.carouselSlides?.map((s) => ({
+          slideNum: s.slideNum,
+          headline: s.headline,
+          body: s.body,
+        })),
+        reelLines,
+        outerCaption: draft.outerCaption,
+        hashtags,
+      },
+    })
+
+    // Merge deterministic blockers into verificationReport so UI shows one honest truth
+    const detBlockers = detQc.issues.map((i) => ({
+      severity: i.severity,
+      category: (i.code === 'placeholder_leak'
+        ? 'placeholder'
+        : i.code === 'fact_mismatch'
+        ? 'guardrail_violation'
+        : 'format') as VerificationReport['issues'][number]['category'],
+      phrase: i.snippet || i.code,
+      reason: i.message,
+      suggestedFix: i.suggestedFix || 'Fix flagged issue before approval.',
+    }))
+
+    const mergedIssues = [...detBlockers, ...adv.issues]
+    const hasBlocker = mergedIssues.some((i) => i.severity === 'blocker')
+    const verificationReport: VerificationReport = {
+      passed: !hasBlocker && detQc.passed && adv.passed,
+      factualPassed: adv.factualPassed,
+      guardrailPassed: adv.guardrailPassed && !detQc.issues.some((i) => i.code === 'fact_mismatch'),
+      formatPassed: detQc.passed && adv.formatPassed,
+      checkedAt: adv.checkedAt,
+      modelUsed: adv.modelUsed,
+      issues: mergedIssues,
+    }
+
+    // Never display flattering 10/10 when verification found blockers!
+    let adjustedScore = detQc.score
+    for (const iss of adv.issues) {
+      adjustedScore -= iss.severity === 'blocker' ? 2.5 : 0.7
+    }
+    adjustedScore = Math.max(1, Math.min(10, Math.round(adjustedScore * 10) / 10))
+    const mergedQc: QCReport = {
+      ...detQc,
+      passed: verificationReport.passed,
+      score: verificationReport.passed ? adjustedScore : Math.min(adjustedScore, 6.5),
+      summary: verificationReport.passed
+        ? `Verified (${adjustedScore}/10) · Claims, Guardrails & Format Clean`
+        : `Blocked (${Math.min(adjustedScore, 6.5)}/10) · ${mergedIssues.filter((i) => i.severity === 'blocker').length} claim/guardrail issue(s) need fix`,
+    }
+
+    return { qcReport: mergedQc, verificationReport }
+  }
+
   const res = await runSpecialistJson<Record<string, unknown>>({
     specialist: isReel ? 'visual_reel_director' : 'copy_narrative',
     system,
-    user,
+    user: buildUserPrompt(),
     maxTokens: 3200,
-    temperature: 0.55,
+    temperature: 0.5,
   })
 
   if (!res.ok) return { ok: false, error: res.error }
 
-  const raw = res.data
-  const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
-  const visualLayout = (validLayouts.has(String(raw.visualLayout))
-    ? String(raw.visualLayout)
-    : isCarousel
-    ? 'carousel_cover'
-    : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
+  let draft = parseDraft(res.data)
+  let audit = await runTwoLayerAudit(draft, 0)
 
-  const innerCopyHeadline = stripLongDashes(String(raw.innerCopyHeadline || post.topic)).slice(0, 120)
-  const innerCopySubcopy = stripLongDashes(String(raw.innerCopySubcopy || post.conceptSummary || '')).slice(0, 180)
-  const outerCaption = stripLongDashes(String(raw.outerCaption || '')).trim()
-
-  const carouselSlides: CarouselSlideItem[] | undefined = isCarousel && Array.isArray(raw.carouselSlides)
-    ? (raw.carouselSlides as Array<Record<string, unknown>>).slice(0, 6).map((s, i) =>
-        sanitizeObjectNoDashes({
-          slideNum: Number(s.slideNum) || i + 1,
-          headline: String(s.headline || `Slide ${i + 1}`).slice(0, 110),
-          body: String(s.body || '').slice(0, 220),
-          visualNote: String(s.visualNote || 'Clean monochrome editorial card'),
-        })
-      )
-    : undefined
-
-  let reelShootSheet: ReelShootSheet | undefined
-  if (isReel && raw.reelShootSheet && typeof raw.reelShootSheet === 'object') {
-    const rs = raw.reelShootSheet as Record<string, unknown>
-    const rawShots = Array.isArray(rs.shots) ? (rs.shots as Array<Record<string, unknown>>) : []
-    const specs = (rs.shootSpecs || {}) as Record<string, unknown>
-    const audio = (rs.audioDirection || {}) as Record<string, unknown>
-    reelShootSheet = sanitizeObjectNoDashes({
-      // Strictly verified links only (zero hallucinated URLs)
-      referenceLinks: verifiedRefPool.map((r) => ({ url: r.url, label: r.label, verified: true })),
-      shots: rawShots.slice(0, 5).map((sh, i) => ({
-        timeWindow: String(sh.timeWindow || `Beat ${i + 1}`),
-        visualAction: String(sh.visualAction || ''),
-        onScreenText: String(sh.onScreenText || ''),
-        spokenLine: String(sh.spokenLine || ''),
-      })),
-      shootSpecs: {
-        locationAndLighting: String(specs.locationAndLighting || 'Clean natural daylight or direct screen capture'),
-        framingAndMovement: String(specs.framingAndMovement || 'Eye-level chest-up framing, steady mount'),
-        editingPace: String(specs.editingPace || 'Tight cuts every 2.5 seconds, clean white captions'),
-      },
-      audioDirection: {
-        voiceoverStyle: String(audio.voiceoverStyle || 'Direct conversational operator voice'),
-        musicVibe: String(audio.musicVibe || 'Subtle low-key rhythmic underscore'),
-        balanceNote: String(audio.balanceNote || 'Voice at 0dB, music bed at -18dB'),
-      },
+  // MAX 1 AUTOMATIC PREFRONTAL SURGICAL REWRITE if blockers were caught
+  const blockers = audit.verificationReport.issues.filter((i) => i.severity === 'blocker')
+  if (blockers.length > 0) {
+    const correctionNotes = blockers
+      .map((b, idx) => `${idx + 1}. [${b.category}] Offending phrase: "${b.phrase}" -> ${b.reason}. Fix: ${b.suggestedFix}`)
+      .join('\n')
+    const retryRes = await runSpecialistJson<Record<string, unknown>>({
+      specialist: isReel ? 'visual_reel_director' : 'copy_narrative',
+      system,
+      user: buildUserPrompt(
+        `${correctionNotes}\nAlso preserve all valid parts of this previous draft:\nHeadline: ${draft.innerCopyHeadline}\nCaption: ${draft.outerCaption}`
+      ),
+      maxTokens: 3200,
+      temperature: 0.35,
     })
+    if (retryRes.ok) {
+      draft = parseDraft(retryRes.data)
+      audit = await runTwoLayerAudit(draft, 1)
+    }
   }
-
-  const platformCaptionsRaw =
-    raw.platformCaptions && typeof raw.platformCaptions === 'object'
-      ? (raw.platformCaptions as Record<string, unknown>)
-      : {}
-  const platformCaptions: Record<string, string> = {}
-  for (const p of crossPlatforms) {
-    platformCaptions[p] = stripLongDashes(String(platformCaptionsRaw[p] || outerCaption))
-  }
-
-  const firstLine = outerCaption.split('\n').find((l) => l.trim().length > 0) || innerCopyHeadline
-  const qcReport = runDeterministicQC({
-    platform: post.platform,
-    format,
-    hook: firstLine,
-    caption: outerCaption,
-    coreProducts: brandInfo.coreProducts,
-  })
 
   return {
     ok: true,
     data: {
       postId: post.id,
       format,
-      visualLayout,
-      innerCopyHeadline,
-      innerCopySubcopy,
-      carouselSlides,
-      reelShootSheet,
-      outerCaption,
-      platformCaptions,
-      qcReport,
+      deliverableMode,
+      assetBrief: draft.assetBrief,
+      visualLayout: draft.visualLayout,
+      innerCopyHeadline: draft.innerCopyHeadline,
+      innerCopySubcopy: draft.innerCopySubcopy,
+      carouselSlides: draft.carouselSlides,
+      reelShootSheet: draft.reelShootSheet,
+      outerCaption: draft.outerCaption,
+      platformCaptions: draft.platformCaptions,
+      qcReport: audit.qcReport,
+      verificationReport: audit.verificationReport,
       modelUsed: res.model,
     },
   }

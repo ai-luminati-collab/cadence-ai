@@ -1,8 +1,9 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { Plus, Search, RotateCcw, Check, Upload } from 'lucide-react'
+import { Plus, Search, RotateCcw, Check, Upload, AlertTriangle } from 'lucide-react'
 import { listBeliefs, createBelief, updateBelief, resolveReview, type Belief, type BeliefKind } from '@/actions/beliefs'
+import { checkRuleConflictAction } from '@/actions/agencySuite'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { CorticalBrain3D, type BrainNeuronItem } from './CorticalBrain3D'
 import { BrandMemoryImportModal, type CommittedImportedRule } from './BrandMemoryImportModal'
@@ -13,10 +14,12 @@ interface BrandBrainWorkspaceProps {
   industry?: string
   theme?: 'black' | 'white'
   fallbackRules?: string[]
+  inhibitedClaims?: string[]
   onAddLocalRule?: (statement: string) => void
   onRemoveLocalRule?: (statement: string) => void
+  onAddInhibitedClaims?: (claims: string[]) => void
   onBeliefMutated?: (flagged: number) => void
-  onCommitImportedMemory?: (rules: CommittedImportedRule[]) => Promise<void> | void
+  onCommitImportedMemory?: (rules: CommittedImportedRule[], skippedStatements?: string[]) => Promise<void> | void
 }
 
 const KIND_LABELS: Record<BeliefKind, string> = {
@@ -35,8 +38,10 @@ export function BrandBrainWorkspace({
   industry = 'B2B / Consumer Brand',
   theme = 'black',
   fallbackRules = [],
+  inhibitedClaims = [],
   onAddLocalRule,
   onRemoveLocalRule,
+  onAddInhibitedClaims,
   onBeliefMutated,
   onCommitImportedMemory,
 }: BrandBrainWorkspaceProps) {
@@ -51,47 +56,69 @@ export function BrandBrainWorkspace({
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [pendingConflict, setPendingConflict] = useState<{
+    statement: string
+    kind: BeliefKind
+    polarity: 'do' | 'avoid' | 'neutral'
+    conflictingRuleId: string | null
+    conflictingStatement: string
+    explanation: string
+  } | null>(null)
 
-  const load = async () => {
+  const load = async (targetId = brandId) => {
     setLoading(true)
     try {
-      const res = await listBeliefs(brandId, { status: 'all' })
-      if (res.ok) {
-        const activeList = res.data.filter((b) => b.status !== 'retired')
+      const res = await listBeliefs(targetId, { status: 'all' })
+      if (res.ok && targetId === brandId) {
+        const activeList = res.data.filter((b) => b.status !== 'retired' && b.brandId === targetId)
         setBeliefs(activeList)
-        if (!selectedId && activeList[0]) setSelectedId(activeList[0].id)
+        setSelectedId((prev) => (prev && activeList.some((b) => b.id === prev) ? prev : activeList[0]?.id || null))
       }
     } finally {
-      setLoading(false)
+      if (targetId === brandId) setLoading(false)
     }
   }
 
   useEffect(() => {
-    void load()
+    setBeliefs([])
+    setSelectedId(null)
+    setPendingConflict(null)
+    void load(brandId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [brandId])
 
+  // ALWAYS merge DB beliefs + non-duplicate seeded fallback rules so adding 1 rule turns 9 -> 10 (NEVER 9 -> 1!)
   const allBeliefs = useMemo<Belief[]>(() => {
-    if (beliefs.length > 0) return beliefs
-    return fallbackRules.map((r, i) => ({
-      id: `local_${i}`,
-      brandId,
-      kind: 'rule' as const,
-      polarity: /never|avoid|ban|don't/i.test(r) ? 'avoid' : 'do',
-      statement: stripLongDashes(r),
-      scope: {},
-      confidence: 0.92,
-      status: 'active' as const,
-      needsReview: false,
-      reviewReason: null,
-      subjectUserId: null,
-      origin: 'user' as const,
-      version: 1,
-      validFrom: new Date().toISOString(),
-      validTo: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }))
+    const dbOnly = beliefs.filter((b) => b.brandId === brandId)
+    const seen = new Set(dbOnly.map((b) => stripLongDashes(b.statement).trim().toLowerCase()))
+    const seeded: Belief[] = []
+    fallbackRules.forEach((r, i) => {
+      const clean = stripLongDashes(r).trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      seeded.push({
+        id: `local_${i}`,
+        brandId,
+        kind: 'rule' as const,
+        polarity: /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(clean) ? 'avoid' : 'do',
+        statement: clean,
+        scope: {},
+        confidence: 0.92,
+        status: 'active' as const,
+        needsReview: false,
+        reviewReason: null,
+        subjectUserId: null,
+        origin: 'user' as const,
+        version: 1,
+        validFrom: new Date().toISOString(),
+        validTo: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+    })
+    return [...dbOnly, ...seeded]
   }, [beliefs, fallbackRules, brandId])
 
   const visibleBeliefs = useMemo(() => {
@@ -121,32 +148,79 @@ export function BrandBrainWorkspace({
     ]
   }, [allBeliefs])
 
+  const persistRuleNow = async (
+    clean: string,
+    kind: BeliefKind,
+    polarity: 'do' | 'avoid' | 'neutral',
+    replaceRuleId?: string | null,
+    replaceStatement?: string | null
+  ) => {
+    if (replaceRuleId && !replaceRuleId.startsWith('local_')) {
+      await updateBelief(replaceRuleId, { status: 'retired' }, 'Replaced by newer founder guardrail').catch(() => {})
+    }
+    if (replaceStatement && onRemoveLocalRule) {
+      onRemoveLocalRule(replaceStatement)
+    }
+    const res = await createBelief(brandId, {
+      kind,
+      polarity,
+      statement: clean,
+      status: 'active',
+      origin: 'user',
+      confidence: 1.0,
+    })
+    if (onAddLocalRule) {
+      onAddLocalRule(clean)
+    }
+    if (res.ok) {
+      setNewStatement('')
+      setPendingConflict(null)
+      setNotice(replaceStatement ? 'Replaced conflicting rule and wired into 3D Brand Brain.' : 'Wired into 3D Brand Brain.')
+      await load(brandId)
+      onBeliefMutated?.(0)
+    } else if (onAddLocalRule) {
+      setNewStatement('')
+      setPendingConflict(null)
+      setNotice('Wired into 3D Brand Brain.')
+    } else {
+      setNotice(res.error || 'Could not save belief right now.')
+    }
+  }
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newStatement.trim()) return
     setSaving(true)
+    setPendingConflict(null)
     try {
       const clean = stripLongDashes(newStatement.trim())
-      const res = await createBelief(brandId, {
-        kind: newKind,
-        polarity: newPolarity,
-        statement: clean,
-        status: 'active',
-        origin: 'user',
-        confidence: 1.0,
-      })
-      if (res.ok) {
-        setNewStatement('')
-        setNotice('Wired into 3D Brand Brain.')
-        await load()
-        onBeliefMutated?.(0)
-      } else if (onAddLocalRule) {
-        onAddLocalRule(clean)
-        setNewStatement('')
-        setNotice('Wired into 3D Brand Brain.')
-      } else {
-        setNotice(res.error || 'Could not save belief right now.')
+      const activeExisting = allBeliefs
+        .filter((b) => b.status === 'active')
+        .map((b) => ({ id: b.id, polarity: b.polarity, statement: b.statement }))
+
+      if (activeExisting.length > 0) {
+        const conflictCheck = await checkRuleConflictAction({
+          brandName,
+          newStatement: clean,
+          newPolarity,
+          existingRules: activeExisting,
+        }).catch(() => ({ success: false as const, data: undefined }))
+
+        if (conflictCheck.success && conflictCheck.data?.hasConflict && conflictCheck.data.conflictingStatement) {
+          setPendingConflict({
+            statement: clean,
+            kind: newKind,
+            polarity: newPolarity,
+            conflictingRuleId: conflictCheck.data.conflictingRuleId,
+            conflictingStatement: conflictCheck.data.conflictingStatement,
+            explanation: conflictCheck.data.explanation,
+          })
+          setNotice('Contradiction detected against an existing Brand Brain rule. Choose how to resolve below.')
+          return
+        }
       }
+
+      await persistRuleNow(clean, newKind, newPolarity)
     } finally {
       setSaving(false)
     }
@@ -160,7 +234,7 @@ export function BrandBrainWorkspace({
     )
     if (res.ok) {
       setNotice(status === 'active' ? 'Approved into 3D Brand Brain.' : 'Retired from active memory.')
-      await load()
+      await load(brandId)
       onBeliefMutated?.(res.data.flagged || 0)
     }
   }
@@ -169,40 +243,55 @@ export function BrandBrainWorkspace({
     const res = await resolveReview(belief.id)
     if (res.ok) {
       setNotice('Marked verified.')
-      await load()
+      await load(brandId)
     }
   }
 
-  const handleCommitImported = async (rules: CommittedImportedRule[]) => {
+  const handleCommitImported = async (rules: CommittedImportedRule[], skippedStatements: string[] = []) => {
     setImportOpen(false)
-    if (rules.length === 0) return
+    if (skippedStatements.length > 0 && onAddInhibitedClaims) {
+      onAddInhibitedClaims(skippedStatements)
+    }
+    if (rules.length === 0) {
+      if (skippedStatements.length > 0) {
+        setNotice(`Blocked ${skippedStatements.length} skipped claim(s) from resurfacing.`)
+      }
+      return
+    }
     setSaving(true)
     try {
-      let savedCount = 0
-      for (const item of rules) {
-        const clean = stripLongDashes(item.statement.trim())
-        if (!clean) continue
-        const res = await createBelief(brandId, {
-          kind: item.kind,
-          polarity: item.polarity,
-          statement: clean,
-          status: 'active',
-          origin: 'user',
-          confidence: 0.96,
-        })
-        if (res.ok) {
-          savedCount += 1
-        }
-        if (onAddLocalRule) {
-          onAddLocalRule(clean)
-        }
+      const cleanedRules = rules
+        .map((r) => ({ ...r, statement: stripLongDashes(r.statement.trim()) }))
+        .filter((r) => r.statement.length > 0)
+
+      // Persist all accepted rules in parallel with a timeout guard so wiring NEVER hangs!
+      const writes = Promise.allSettled(
+        cleanedRules.map((item) =>
+          createBelief(brandId, {
+            kind: item.kind,
+            polarity: item.polarity,
+            statement: item.statement,
+            status: 'active',
+            origin: 'user',
+            confidence: 0.96,
+          })
+        )
+      )
+      await Promise.race([writes, new Promise((r) => setTimeout(r, 9000))])
+
+      for (const item of cleanedRules) {
+        if (onAddLocalRule) onAddLocalRule(item.statement)
       }
       if (onCommitImportedMemory) {
-        await onCommitImportedMemory(rules)
+        await Promise.resolve(onCommitImportedMemory(cleanedRules, skippedStatements)).catch(() => {})
       }
-      await load()
+      await load(brandId)
       onBeliefMutated?.(0)
-      setNotice(`Committed ${savedCount || rules.length} verified memories into your 3D Brand Brain.`)
+      const skipMsg =
+        skippedStatements.length > 0
+          ? ` Blocked ${skippedStatements.length} skipped claim(s) in Inhibitory Memory.`
+          : ''
+      setNotice(`Committed ${cleanedRules.length} verified memories into your 3D Brand Brain.${skipMsg}`)
     } finally {
       setSaving(false)
     }
@@ -387,8 +476,78 @@ export function BrandBrainWorkspace({
               className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
-              <Plus className="w-3.5 h-3.5" /> {saving ? 'Wiring...' : 'Wire Into 3D Brand Brain'}
+              <Plus className="w-3.5 h-3.5" /> {saving ? 'Checking & Wiring...' : 'Wire Into 3D Brand Brain'}
             </button>
+
+            {pendingConflict && (
+              <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Conflict Detected With Existing Rule
+                </div>
+                <p className="text-[11px] leading-relaxed text-amber-100/90">
+                  {pendingConflict.explanation}
+                </p>
+                <div className="rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] font-mono text-white/80">
+                  Existing: &ldquo;{pendingConflict.conflictingStatement}&rdquo;
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      setSaving(true)
+                      try {
+                        await persistRuleNow(
+                          pendingConflict.statement,
+                          pendingConflict.kind,
+                          pendingConflict.polarity,
+                          pendingConflict.conflictingRuleId,
+                          pendingConflict.conflictingStatement
+                        )
+                      } finally {
+                        setSaving(false)
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                  >
+                    Replace Old Rule
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      setSaving(true)
+                      try {
+                        await persistRuleNow(
+                          pendingConflict.statement,
+                          pendingConflict.kind,
+                          pendingConflict.polarity
+                        )
+                      } finally {
+                        setSaving(false)
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-white/25 text-[11px] font-medium hover:bg-white/10"
+                  >
+                    Keep Both Anyway
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingConflict(null)}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] opacity-75 hover:opacity-100"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {inhibitedClaims.length > 0 && (
+              <div className="pt-2 border-t text-[11px] font-mono" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+                Inhibitory Memory: {inhibitedClaims.length} skipped/excluded claim(s) actively blocked
+              </div>
+            )}
           </form>
 
           <div className="space-y-2.5">
@@ -467,7 +626,7 @@ export function BrandBrainWorkspace({
           brandName={brandName}
           industry={industry}
           onClose={() => setImportOpen(false)}
-          onCommitMemory={(rules) => void handleCommitImported(rules)}
+          onCommitMemory={(rules, skipped) => void handleCommitImported(rules, skipped)}
         />
       )}
     </div>

@@ -51,6 +51,7 @@ export default function GuidedOnboardingV2Page() {
   const router = useRouter()
   const {
     createBrand,
+    setActiveBrand,
     setBrandInfo,
     setResearchData,
     setResearchVerified,
@@ -58,6 +59,7 @@ export default function GuidedOnboardingV2Page() {
     setStrategyDeck,
     setOnboardingStage,
     setAgencyTasks,
+    addClaimBankItems,
     completeOnboarding,
   } = useBrandStore()
 
@@ -245,6 +247,7 @@ export default function GuidedOnboardingV2Page() {
 
   const updateDossierField = (key: keyof BrandResearch, val: string | string[]) => {
     if (!dossier) return
+    if (createdBrandId) setActiveBrand(createdBrandId)
     const next = sanitizeObjectNoDashes({ ...dossier, [key]: val })
     setDossier(next)
     setResearchData(next)
@@ -263,10 +266,42 @@ export default function GuidedOnboardingV2Page() {
   const handleApproveResearchAndBriefTeam = async () => {
     if (!dossier || !createdBrandId) return
     setCommitting(true)
+    setActiveBrand(createdBrandId)
     try {
       const cleanDossier = sanitizeObjectNoDashes(dossier)
       setResearchData(cleanDossier)
-      await commitVerifiedResearch(createdBrandId, cleanDossier).catch(() => {})
+
+      // Seed Verified Claim Bank from founder-approved research and supplied brief
+      const seededClaims: Array<{ claim: string; source: 'founder' | 'scraped' | 'hypothesis'; sourceUrl?: string; approved: boolean }> = []
+      if (goal.trim()) {
+        seededClaims.push({ claim: stripLongDashes(goal.trim()), source: 'founder', approved: true })
+      }
+      for (const prod of cleanDossier.coreProducts || []) {
+        if (prod.trim()) {
+          seededClaims.push({
+            claim: `Verified offering: ${stripLongDashes(prod.trim())}`,
+            source: cleanDossier.websiteScraped ? 'scraped' : 'founder',
+            sourceUrl: cleanDossier.websiteScraped ? website.trim() || undefined : undefined,
+            approved: true,
+          })
+        }
+      }
+      if (cleanDossier.uspHypothesis && !/\[Hypothesis/i.test(cleanDossier.uspHypothesis)) {
+        seededClaims.push({
+          claim: stripLongDashes(cleanDossier.uspHypothesis),
+          source: 'founder',
+          approved: true,
+        })
+      }
+      if (seededClaims.length > 0) {
+        addClaimBankItems(seededClaims, createdBrandId)
+      }
+
+      const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
+        Promise.race([promise.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
+
+      await withTimeout(commitVerifiedResearch(createdBrandId, cleanDossier), 8000)
+      setActiveBrand(createdBrandId)
       setResearchVerified(true)
       setStrategyApproved(false)
       setStrategyDeck(null)
@@ -297,10 +332,10 @@ export default function GuidedOnboardingV2Page() {
       }
       setAgencyTasks([researchTask])
 
-      // Flush to Supabase before transitioning so nothing is lost on refresh
-      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+      // Flush to Supabase with timeout guard so the button NEVER hangs indefinitely
+      await withTimeout(flushBrandSync(useBrandStore.getState().brands), 8000)
 
-      router.push('/studio?kickoff=fork')
+      router.push(`/studio?kickoff=fork&brandId=${encodeURIComponent(createdBrandId)}`)
     } finally {
       setCommitting(false)
     }
@@ -628,6 +663,26 @@ export default function GuidedOnboardingV2Page() {
               {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
             </button>
           </div>
+
+          {(dossier.websiteScraped === false || (dossier.evidenceGaps && dossier.evidenceGaps.length > 0)) && (
+            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 space-y-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
+                {dossier.websiteScraped === false
+                  ? 'Evidence Gap Notice: Website Was Unavailable or Placeholder'
+                  : 'Items To Verify Before Approving'}
+              </div>
+              <p className="text-xs text-white/80 leading-relaxed">
+                Any assumption marked <code className="px-1 py-0.5 rounded bg-black/40">[Hypothesis - verify]</code> was inferred without live website proof. Edit or remove anything you cannot substantiate so only verified facts enter your Claim Bank.
+              </p>
+              {dossier.evidenceGaps && dossier.evidenceGaps.length > 0 && (
+                <ul className="list-disc pl-5 text-xs text-amber-100/90 space-y-1">
+                  {dossier.evidenceGaps.slice(0, 5).map((gap, i) => (
+                    <li key={i}>{stripLongDashes(gap)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <div className="space-y-4">
             {RESEARCH_SECTIONS.map((field) => {

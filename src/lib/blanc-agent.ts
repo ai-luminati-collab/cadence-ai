@@ -43,7 +43,7 @@ import {
   type BrainMaintenanceItem,
   type BrainRuleEntry,
 } from './brain-curator'
-import type { BrandInfo, CalendarPost, Strategy } from '@/stores/brand'
+import type { BrandInfo, CalendarPost, Strategy, VerifiedClaimItem } from '@/stores/brand'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
 
 export interface AgentToolStep {
@@ -69,6 +69,8 @@ export interface BlancAgentInput {
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
   calendarPosts: CalendarPost[]
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
   activeBrainRules: BrainRuleEntry[]
   rejectedRules?: string[]
   recentHistory: Array<{ role: 'user' | 'niks' | 'system'; content: string }>
@@ -190,8 +192,10 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
               platform: { type: 'string' },
               format: { type: 'string' },
               topic: { type: 'string' },
+              conceptSummary: { type: 'string', description: 'Crisp 1-2 line Stage 1 concept summary shown in the calendar popup.' },
               pillar: { type: 'string' },
               bucketName: { type: 'string' },
+              cta: { type: 'string' },
               psychTrigger: { type: 'string' },
               usageStory: { type: 'string' },
             },
@@ -251,7 +255,7 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
     function: {
       name: 'create_presentation',
       description:
-        'Design and audit an agency-grade multi-slide presentation deck (exportable as PPTX, PDF, and Google Slides) using varied visual layouts (cover, stat_grid, two_column_compare, pillar_bars, process_timeline, spotlight_quote, action_roadmap). Call this once the topic/goal is clear; if the founder only said a vague "make me a presentation", ask 2-3 sharp scoping questions FIRST instead of guessing.',
+        'Design and audit an agency-grade multi-slide presentation deck (exportable as PPTX, PDF, and Google Slides) using varied visual layouts. ONLY call this when the user explicitly asks for a pitch deck, strategy presentation, investor deck, or PPTX/PDF slides. NEVER call create_presentation when the user asks for a social media Carousel (e.g. a 5-slide LinkedIn or Instagram carousel post); for social carousels, write the Slide 1-5 copy directly in your chat reply.',
       parameters: {
         type: 'object',
         properties: {
@@ -452,27 +456,37 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   const model = await runtime.modelPromise
   const { relevantFacts, activeVoiceRules } = partitionBrainMemory(input.activeBrainRules, input.userMessage)
   const rejectedList = (input.rejectedRules || []).slice(-10)
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const verifiedClaims = (input.claimBank || [])
+    .filter((c) => c.approved && c.source !== 'hypothesis')
+    .slice(0, 25)
+    .map((c) => `- ${c.claim}`)
+  const inhibitedList = (input.inhibitedClaims || []).slice(0, 20).map((c) => `- DO NOT MENTION OR CLAIM: ${c}`)
 
   const systemPrompt = `You are BLANC, an autonomous Creative Director Agent operating inside the BLANC Marketing OS for "${input.brandInfo.name}" (${input.brandInfo.industry}).
+TODAY'S DATE: ${todayIso}. NEVER refer to 2024 as the current year.
 ${ANTI_SLOP_CONSTITUTION}
 
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
-- When the founder asks you to CHANGE something (for example: "make 3 ICPs instead of 2", "add 2 LinkedIn posts next week", "rewrite Dec 01's hook", "check competitors and adjust our angle"), DO NOT just talk about it. ACTUALLY CALL the matching tool right now and execute it cleanly!
-- PRESENTATIONS SKILL: When the founder asks you to create a presentation or pitch deck:
-  * If their request is still open-ended (e.g., "make me a presentation" without audience, goal, or slide count), ask 3 crisp bullet questions FIRST: (1) Who is the audience and exact goal? (2) How many slides (e.g., 6-slide quick pitch vs 10-slide deep dive)? (3) Visual style: Pitch Black Editorial or Pure White Swiss?
-  * Once the topic/audience is clear (or they say "just build it"), call "create_presentation" immediately following our Presentation Director rules:
+- When the founder asks you to CHANGE a specific calendar slot (e.g., "adjust the 2026-12-02 post"), ALWAYS call "inspect_workspace" first to get the EXACT postId for that date, then call "manage_calendar_posts" with that EXACT postId updating BOTH "topic" AND "conceptSummary". Never claim you updated a different date!
+- SOCIAL CAROUSELS vs PRESENTATIONS: If the user asks for a social media Carousel (e.g., "write a 5-slide LinkedIn carousel"), write Slide 1 to 5 directly in your reply and NEVER call "create_presentation". Only call "create_presentation" for pitch decks, strategy presentations, or PPTX/PDF decks:
 ${PRESENTATION_DIRECTOR_SKILL_PROMPT}
-- When the founder changes a core narrative or strategy angle, update all coupled parts of that slide in lockstep (e.g., Narrative + What Competitors Do + How ${input.brandInfo.name} Wins).
-- NEVER invent unverified product features. Stick strictly to Verified Products: ${(input.brandInfo.coreProducts || []).join(', ') || input.brandInfo.name}.
-- Only call "propose_brain_rule" if the founder gives a genuine reusable brand rule (NEVER for one-off tweaks like "never mind" or "move this post to Tuesday", and NEVER propose anything similar to these previously rejected rules: ${rejectedList.join(' | ') || 'none'}).
-- Keep your final reply concise (2 to 4 crisp human sentences explaining exactly what you executed). Zero long dashes.
+- MANDATORY GUARDRAIL & CLAIM CHECK (BEFORE YOU OUTPUT A SINGLE WORD):
+  1. Verify every single rule under ACTIVE VOICE & GUARDRAIL RULES is obeyed in order (e.g., if a guardrail says "lead with X before Y", X MUST appear BEFORE Y in Slide 1 / Line 1!).
+  2. Verify ZERO items under INHIBITED / SKIPPED CLAIMS appear anywhere in your draft or hashtags.
+  3. NEVER invent unverified stats, timings, customer case studies, or product features. Stick strictly to Verified Products (${(input.brandInfo.coreProducts || []).join(', ') || input.brandInfo.name}) and Verified Claims below.
+- Only call "propose_brain_rule" if the founder gives a genuine reusable brand rule (NEVER for one-off tweaks, and NEVER propose anything similar to these previously rejected rules: ${rejectedList.join(' | ') || 'none'}).
+- Keep your reply concise and honest. Zero em-dashes, zero en-dashes.
 
-VERIFIED FACTS IN BRAIN:
-${relevantFacts.map((f) => `- ${f.statement}`).join('\n') || '- Use brand profile'}
+VERIFIED CLAIM BANK & FACTS:
+${[...verifiedClaims, ...relevantFacts.map((f) => `- ${f.statement}`)].join('\n') || '- Use verified brand profile only'}
 
-ACTIVE VOICE & GUARDRAIL RULES:
-${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).join('\n') || '- Plain, specific human English'}`
+ACTIVE VOICE & HARD GUARDRAILS (MUST OBEY 100%):
+${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).join('\n') || '- Plain, specific human English'}
+
+INHIBITED / SKIPPED CLAIMS (FOUNDER EXCLUDED - NEVER MENTION OR IMPLY):
+${inhibitedList.join('\n') || '- (none)'}`
 
   const messages: ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
@@ -583,6 +597,9 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
             pillar: p.pillar,
             bucketName: p.bucketName,
             topic: p.topic,
+            conceptSummary: p.conceptSummary || p.usageStory || '',
+            buyerStage: p.buyerStage,
+            cta: p.cta,
           })),
         }).slice(0, 7500)
         toolTrace.push({
@@ -633,18 +650,52 @@ ${activeVoiceRules.map((r) => `- [${r.polarity.toUpperCase()}] ${r.statement}`).
             summary: `Added ${added.length} post(s) to Calendar Squares`,
             status: 'ok',
           })
-        } else if (act === 'update' && args.postId && args.updates && typeof args.updates === 'object') {
-          const pid = String(args.postId)
+        } else if (act === 'update' && args.updates && typeof args.updates === 'object') {
+          const rawPid = String(args.postId || '').trim()
           const upd = sanitizeObjectNoDashes(args.updates as Partial<CalendarPost>)
-          workingCalendar = workingCalendar.map((p) => (p.id === pid ? { ...p, ...upd } : p))
-          calendarChanged = true
-          toolOutput = JSON.stringify({ ok: true, updatedPostId: pid })
-          toolTrace.push({
-            id: tc.id,
-            tool: 'manage_calendar_posts',
-            summary: `Updated calendar post ${pid}`,
-            status: 'ok',
-          })
+          const targetDate = typeof upd.date === 'string' ? upd.date.trim() : ''
+          const matchedPost =
+            workingCalendar.find((p) => p.id === rawPid) ||
+            (rawPid && workingCalendar.find((p) => p.date === rawPid)) ||
+            (targetDate && workingCalendar.find((p) => p.date === targetDate)) ||
+            null
+
+          if (!matchedPost) {
+            toolOutput = JSON.stringify({
+              ok: false,
+              error: `No calendar post matched postId="${rawPid}". Call inspect_workspace first to read exact post IDs and dates.`,
+            })
+            toolTrace.push({
+              id: tc.id,
+              tool: 'manage_calendar_posts',
+              summary: `Update skipped: no matching post for "${rawPid}"`,
+              status: 'warning',
+            })
+          } else {
+            const nextConcept =
+              upd.conceptSummary ||
+              (typeof upd.usageStory === 'string' && upd.usageStory.trim() ? upd.usageStory.trim().slice(0, 180) : undefined)
+            const mergedPatch: Partial<CalendarPost> = {
+              ...upd,
+              ...(nextConcept ? { conceptSummary: nextConcept } : {}),
+            }
+            workingCalendar = workingCalendar.map((p) =>
+              p.id === matchedPost.id ? { ...p, ...mergedPatch } : p
+            )
+            calendarChanged = true
+            toolOutput = JSON.stringify({
+              ok: true,
+              updatedPostId: matchedPost.id,
+              updatedDate: mergedPatch.date || matchedPost.date,
+              updatedTopic: mergedPatch.topic || matchedPost.topic,
+            })
+            toolTrace.push({
+              id: tc.id,
+              tool: 'manage_calendar_posts',
+              summary: `Updated ${matchedPost.date} (${matchedPost.platform} ${matchedPost.format})`,
+              status: 'ok',
+            })
+          }
         } else if (act === 'delete' && args.postId) {
           const pid = String(args.postId)
           workingCalendar = workingCalendar.filter((p) => p.id !== pid)

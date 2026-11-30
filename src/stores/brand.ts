@@ -256,6 +256,39 @@ export interface VisualGuardrail {
 
 export type FeedAesthetic = 'pastel' | 'bright' | 'monochrome' | 'earthy' | 'neon' | 'minimal' | null
 
+export interface VerifiedClaimItem {
+  id: string
+  claim: string
+  source: 'founder' | 'scraped' | 'hypothesis'
+  sourceUrl?: string
+  approved: boolean
+  createdAt: string
+}
+
+export interface VerificationIssue {
+  severity: 'blocker' | 'warning'
+  category:
+    | 'unsupported_claim'
+    | 'guardrail_violation'
+    | 'invented_testimonial'
+    | 'regulated_risk'
+    | 'placeholder'
+    | 'format'
+  phrase: string
+  reason: string
+  suggestedFix: string
+}
+
+export interface VerificationReport {
+  passed: boolean
+  factualPassed: boolean
+  guardrailPassed: boolean
+  formatPassed: boolean
+  checkedAt: string
+  modelUsed?: string
+  issues: VerificationIssue[]
+}
+
 export interface CalendarPost {
   id: string
   date: string // ISO Date string e.g., "toISOString().split('T')[0]"
@@ -273,8 +306,16 @@ export interface CalendarPost {
   platforms?: string[]  // Multi-platform badges e.g. ["Instagram", "LinkedIn"]
   conceptSummary?: string // Crisp 2-line concept shown in Stage 1 popup
   rationale?: string    // Optional 1-line hidden "Why this post?" note
+  buyerStage?: 'awareness' | 'consideration' | 'conversion'
+  cta?: string          // Explicit conversion or engagement CTA
+  stage1Reviewed?: boolean // Separate from bulk stage1Approved so reviewed counts are honest
   stage1Approved?: boolean
   stage2Ready?: boolean
+  productionStatus?: 'queued' | 'producing' | 'failed' | 'ready'
+  productionError?: string | null
+  deliverableMode?: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
+  assetBrief?: string   // For photo_required: exact real food/product/property shot needed
+  uploadedPhotoUrl?: string // Founder-uploaded real photo for this post
   visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
   innerCopyHeadline?: string
   innerCopySubcopy?: string
@@ -284,6 +325,7 @@ export interface CalendarPost {
   platformCaptions?: Record<string, string>
   qcScore?: number
   qcPassed?: boolean
+  verificationReport?: VerificationReport
   visualDataUrl?: string
 
   // Per-Post Marketing Intelligence (AI-generated)
@@ -482,6 +524,8 @@ export interface BrandData {
   calendarPhase?: 'approval' | 'production'
   growthIntelDigest?: import('@/lib/specialist-agents').GrowthIntelDigest | null
   savedReelReferences?: Array<{ id: string; url: string; note: string; addedAt: string }>
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
   rejectedBrainRules?: string[]
   netDiffBuffer?: import('@/lib/brain-curator').NetDiffRecord[]
   blancModeActive?: boolean
@@ -572,6 +616,9 @@ interface BrandState {
   setCalendarPhase: (phase: 'approval' | 'production') => void
   setGrowthIntelDigest: (digest: import('@/lib/specialist-agents').GrowthIntelDigest | null) => void
   addSavedReelReference: (ref: { url: string; note: string }) => void
+  addClaimBankItems: (items: Array<Omit<VerifiedClaimItem, 'id' | 'createdAt'>>, brandId?: string) => void
+  addInhibitedClaims: (claims: string[], brandId?: string) => void
+  updateCalendarPostForBrand: (brandId: string, postId: string, patch: Partial<CalendarPost>) => void
   setBlancModeActive: (active: boolean) => void
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -1265,6 +1312,68 @@ export const useBrandStore = create<BrandState>()(
         }
       }),
 
+      addClaimBankItems: (items, targetBrandId) => set((state) => {
+        const bid = targetBrandId || state.activeBrandId
+        if (!bid || !state.brands[bid]) return state
+        const brand = state.brands[bid]
+        const prev = brand.claimBank || []
+        const existingNorm = new Set(prev.map((c) => c.claim.trim().toLowerCase()))
+        const now = new Date().toISOString()
+        const additions: VerifiedClaimItem[] = []
+        items.forEach((item, idx) => {
+          const clean = item.claim.trim()
+          if (!clean || existingNorm.has(clean.toLowerCase())) return
+          existingNorm.add(clean.toLowerCase())
+          additions.push({
+            id: `claim_${Date.now()}_${idx}`,
+            claim: clean,
+            source: item.source,
+            sourceUrl: item.sourceUrl,
+            approved: item.approved,
+            createdAt: now,
+          })
+        })
+        if (additions.length === 0) return state
+        return {
+          brands: {
+            ...state.brands,
+            [bid]: { ...brand, claimBank: [...additions, ...prev].slice(0, 120) },
+          },
+        }
+      }),
+
+      addInhibitedClaims: (claims, targetBrandId) => set((state) => {
+        const bid = targetBrandId || state.activeBrandId
+        if (!bid || !state.brands[bid]) return state
+        const brand = state.brands[bid]
+        const prev = brand.inhibitedClaims || []
+        const existing = new Set(prev.map((c) => c.trim().toLowerCase()))
+        const additions = claims
+          .map((c) => c.trim())
+          .filter((c) => c.length > 2 && !existing.has(c.toLowerCase()))
+        if (additions.length === 0) return state
+        return {
+          brands: {
+            ...state.brands,
+            [bid]: { ...brand, inhibitedClaims: [...additions, ...prev].slice(0, 80) },
+          },
+        }
+      }),
+
+      updateCalendarPostForBrand: (brandId, postId, patch) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand || !brand.calendar) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              calendar: brand.calendar.map((p) => (p.id === postId ? { ...p, ...patch } : p)),
+            },
+          },
+        }
+      }),
+
       setBlancModeActive: (active) => set((state) => {
         if (!state.activeBrandId || !state.brands[state.activeBrandId]) return state
         const brand = state.brands[state.activeBrandId]
@@ -1372,9 +1481,25 @@ export const useBrandStore = create<BrandState>()(
   )
 )
 
+/** Read explicit ?brandId= from URL so multi-brand tabs and refreshes NEVER switch to Brand A. */
+function getUrlBrandId(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return new URLSearchParams(window.location.search).get('brandId')
+  } catch {
+    return null
+  }
+}
+
+function isOnOnboardingRoute(): boolean {
+  if (typeof window === 'undefined') return false
+  return window.location.pathname.startsWith('/onboarding')
+}
+
 /**
  * Merge server brands with local brands without ever losing a freshly created
- * in-memory brand created while async hydration was in flight.
+ * in-memory brand created while async hydration was in flight, and NEVER
+ * snapping activeBrandId onto Brand A while creating a new brand.
  */
 async function withServerState(local: any): Promise<any> {
   const localBrands = local?.state?.brands || {}
@@ -1388,8 +1513,13 @@ async function withServerState(local: any): Promise<any> {
     ...(liveState?.brands || {}),
   }
 
-  const candidateActive: string | null = liveState?.activeBrandId || local?.state?.activeBrandId || null
-  const firstId: string | null = Object.keys(mergedBrands)[0] || null
+  const urlBrandId = getUrlBrandId()
+  const onOnboarding = isOnOnboardingRoute()
+  const candidateActive: string | null =
+    (urlBrandId && mergedBrands[urlBrandId] ? urlBrandId : null) ||
+    liveState?.activeBrandId ||
+    (onOnboarding ? null : local?.state?.activeBrandId || null)
+  const firstId: string | null = onOnboarding ? null : Object.keys(mergedBrands)[0] || null
   const activeBrandId: string | null = candidateActive && mergedBrands[candidateActive] ? candidateActive : firstId
 
   return {
@@ -1430,8 +1560,12 @@ export async function syncBrandsFromServer(): Promise<boolean> {
     }
   }
 
-  const candidateActive = latestLive.activeBrandId
-  const firstId = Object.keys(mergedBrands)[0] || null
+  const urlBrandId = getUrlBrandId()
+  const onOnboarding = isOnOnboardingRoute()
+  const candidateActive =
+    (urlBrandId && mergedBrands[urlBrandId] ? urlBrandId : null) ||
+    latestLive.activeBrandId
+  const firstId = onOnboarding ? null : Object.keys(mergedBrands)[0] || null
   const activeBrandId = candidateActive && mergedBrands[candidateActive] ? candidateActive : firstId
 
   useBrandStore.setState({

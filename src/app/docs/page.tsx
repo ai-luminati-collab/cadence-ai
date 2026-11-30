@@ -251,9 +251,9 @@ export default function DocsPage() {
                   <td className="px-4 py-3">Called on demand by BLANC to build agency-grade 16:9 decks across 7 visual layouts, score every slide, and export to PPTX, Vector PDF, or Google Slides.</td>
                 </tr>
                 <tr>
-                  <td className="px-4 py-3 font-semibold text-white">Deterministic QC Gate</td>
-                  <td className="px-4 py-3 font-mono text-amber-400">Deterministic Code Engine (0ms)</td>
-                  <td className="px-4 py-3">Pure code (not an LLM) that programmatically blocks AI cadence cliches, banned buzzwords, placeholder leaks, and long dashes on every single output.</td>
+                  <td className="px-4 py-3 font-semibold text-white">2-Layer Verification &amp; QC Gate</td>
+                  <td className="px-4 py-3 font-mono text-amber-400">0ms Code Gate + Adversarial Verifier</td>
+                  <td className="px-4 py-3">Layer 1 deterministically blocks placeholders, long dashes, impossible formats, banned hashtags, and skipped claims in 0ms. Layer 2 runs an adversarial open-source Claim Bank &amp; Guardrail auditor that blocks publish-ready approval on unverified stats, invented testimonials, or guardrail breaches.</td>
                 </tr>
                 <tr>
                   <td className="px-4 py-3 font-semibold text-white">Visual &amp; Deck Printer</td>

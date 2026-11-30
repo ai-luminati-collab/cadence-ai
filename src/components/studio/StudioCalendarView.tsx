@@ -36,6 +36,7 @@ interface StudioCalendarViewProps {
   onSwitchPhase: (phase: 'approval' | 'production') => void
   onUpdatePostSlot: (postId: string, patch: Partial<CalendarPost>) => void
   onApproveCalendarAndProduce: () => void
+  onRetryFailedSlots?: () => void
   onPreviewSampleDraft: (postId: string) => void
   onOpenStage2Post: (postId: string) => void
   onChatWithBlancOnPost: (post: CalendarPost) => void
@@ -114,6 +115,7 @@ export function StudioCalendarView({
   onSwitchPhase,
   onUpdatePostSlot,
   onApproveCalendarAndProduce,
+  onRetryFailedSlots,
   onPreviewSampleDraft,
   onOpenStage2Post,
   onChatWithBlancOnPost,
@@ -173,10 +175,17 @@ export function StudioCalendarView({
   )
 
   const readyStage2Count = calendarPosts.filter((p) => p.stage2Ready || Boolean(p.outerCaption)).length
+  const failedStage2Count = calendarPosts.filter((p) => p.productionStatus === 'failed').length
+  const unproducedCount = calendarPosts.filter((p) => !p.stage2Ready && !p.outerCaption).length
+  const reviewedStage1Count = calendarPosts.filter((p) => p.stage1Reviewed).length
+  const approvedStage1Count = calendarPosts.filter((p) => p.stage1Approved).length
   const approvedStage2Count = calendarPosts.filter((p) => approvedTaskIds.has(p.id)).length
 
   const handleClickSquare = (post: CalendarPost) => {
     if (calendarPhase === 'approval') {
+      if (!post.stage1Reviewed) {
+        onUpdatePostSlot(post.id, { stage1Reviewed: true })
+      }
       setShowRationale(false)
       setStage1ModalPostId(post.id)
     } else {
@@ -311,17 +320,33 @@ export function StudioCalendarView({
         </div>
       </div>
 
-      {/* Live Batch Production Progress Banner */}
-      {isProducingBatch && (
+      {/* Live Batch Production Progress & Persisted Retry Banner */}
+      {isProducingBatch ? (
         <div className="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs">
           <div className="inline-flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>
-              <strong>Calendar approved.</strong> Producing your visuals, carousel slides, Reel shoot sheets, and outer captions now ({readyStage2Count}/{calendarPosts.length} ready). Click any finished square to inspect.
+              <strong>Production running.</strong> Producing visuals, slides, Reel shoot sheets, and verified captions ({readyStage2Count}/{calendarPosts.length} ready). Editing a finished post will not stop the batch.
             </span>
           </div>
         </div>
-      )}
+      ) : calendarPhase === 'production' && (failedStage2Count > 0 || unproducedCount > 0) && onRetryFailedSlots ? (
+        <div className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs">
+          <span>
+            {failedStage2Count > 0
+              ? `${failedStage2Count} slot(s) failed and ${unproducedCount} slot(s) still need production.`
+              : `${unproducedCount} of ${calendarPosts.length} slot(s) still queued for production.`}
+          </span>
+          <button
+            type="button"
+            onClick={onRetryFailedSlots}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+          >
+            <RefreshCw className="w-3 h-3" />
+            {failedStage2Count > 0 ? 'Retry Failed Slots Only' : 'Resume Production'}
+          </button>
+        </div>
+      ) : null}
 
       {/* Platform & Format Filter Pills */}
       {calendarPosts.length > 0 && (
@@ -362,7 +387,7 @@ export function StudioCalendarView({
 
           <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
             {calendarPhase === 'approval'
-              ? `${calendarPosts.filter((p) => p.stage1Approved).length}/${calendarPosts.length} concepts reviewed`
+              ? `${reviewedStage1Count}/${calendarPosts.length} inspected · ${approvedStage1Count}/${calendarPosts.length} approved`
               : `${approvedStage2Count}/${calendarPosts.length} posts approved for publishing`}
           </div>
         </div>

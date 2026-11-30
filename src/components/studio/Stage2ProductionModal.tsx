@@ -15,19 +15,26 @@ import {
   Image as ImageIcon,
   MessageSquare,
   ShieldCheck,
+  AlertTriangle,
+  Upload,
+  FileText,
 } from 'lucide-react'
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
+import { classifyDeliverableMode } from '@/lib/qc-gate'
 import type { CalendarPost, BrandVisualKit } from '@/stores/brand'
 import type { CarouselSlideItem } from '@/lib/specialist-agents'
 
 interface Stage2ProductionModalProps {
   brandName: string
+  industry?: string
+  visualDirective?: string
   post: CalendarPost
   visualKit?: BrandVisualKit
   approved: boolean
   isProducing: boolean
   isPublishing?: boolean
   publishNotice?: string | null
+  learningNotice?: string | null
   savedReelReferences?: Array<{ id: string; url: string; note: string }>
   onClose: () => void
   onProduce: (revisionInstruction?: string) => Promise<void>
@@ -36,6 +43,7 @@ interface Stage2ProductionModalProps {
   onPublishPost: (platform: string, caption: string, imageUrl?: string) => Promise<void>
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
+  onVerifyClaimIntoBank?: (claim: string) => void
 }
 
 const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
@@ -47,12 +55,15 @@ const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
 
 export function Stage2ProductionModal({
   brandName,
+  industry = '',
+  visualDirective = '',
   post,
   visualKit,
   approved,
   isProducing,
   isPublishing = false,
   publishNotice = null,
+  learningNotice = null,
   savedReelReferences = [],
   onClose,
   onProduce,
@@ -61,10 +72,24 @@ export function Stage2ProductionModal({
   onPublishPost,
   onChatWithBlanc,
   onAddSavedReelRef,
+  onVerifyClaimIntoBank,
 }: Stage2ProductionModalProps) {
   const isCarousel = post.format === 'Carousel'
   const isReel = post.format === 'Reel'
   const platforms = post.platforms && post.platforms.length > 0 ? post.platforms : [post.platform]
+  const deliverableMode =
+    post.deliverableMode ||
+    classifyDeliverableMode({
+      platform: post.platform,
+      format: post.format,
+      industry,
+      hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
+    })
+  const isTextOnly = deliverableMode === 'text_only'
+  const isPhotoRequired = deliverableMode === 'photo_required' && !post.uploadedPhotoUrl
+  const prefersLightTheme = /white space|clean white|clinical|bright|neutral|minimal light|daylight/i.test(
+    `${visualDirective} ${visualKit?.externalBrief || ''}`
+  )
 
   const [activeSlideIdx, setActiveSlideIdx] = useState(0)
   const [activePlatformTab, setActivePlatformTab] = useState(platforms[0] || post.platform)
@@ -72,6 +97,19 @@ export function Stage2ProductionModal({
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
+  const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdatePost({ uploadedPhotoUrl: reader.result, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
+      }
+    }
+    reader.readAsDataURL(file)
+  }
 
   const layout: EditorialLayout = post.visualLayout || (isCarousel ? 'carousel_cover' : 'editorial_proof')
   const slides: CarouselSlideItem[] = useMemo(() => {
@@ -108,7 +146,7 @@ export function Stage2ProductionModal({
       logoName: visualKit?.logoName,
       layout: isCarousel && activeSlideIdx > 0 ? 'editorial_proof' : layout,
       aspect: activePlatformTab.toLowerCase().includes('instagram') ? '4:5' : '1:1',
-      theme: 'black',
+      theme: prefersLightTheme ? 'white' : 'black',
     })
   }, [
     isCarousel,
@@ -127,6 +165,7 @@ export function Stage2ProductionModal({
     visualKit?.logoDataUrl,
     visualKit?.logoName,
     layout,
+    prefersLightTheme,
   ])
 
   const activeCaption =
@@ -389,12 +428,135 @@ export function Stage2ProductionModal({
                   </div>
                 )}
               </div>
+            ) : isTextOnly ? (
+              /* TEXT-ONLY DELIVERABLE (X Thread or LinkedIn Text Post, no forced graphic card) */
+              <div
+                className="rounded-2xl border p-5 space-y-4"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                    <FileText className="w-4 h-4" /> Native {post.platform} {post.format} Preview
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onProduce()}
+                    disabled={isProducing}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium"
+                    style={{ borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                    {post.stage2Ready ? 'Regenerate' : 'Generate'}
+                  </button>
+                </div>
+                <div className="rounded-xl border p-4 space-y-2.5" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                  <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                    <span>{brandName} · {post.platform}</span>
+                    <span>Text-Only Format (No Graphic Required)</span>
+                  </div>
+                  <div className="text-xs leading-relaxed whitespace-pre-wrap">
+                    {activeCaption || 'Click Generate to write this text-native post.'}
+                  </div>
+                </div>
+                {post.cta && (
+                  <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                    Target CTA: {post.cta}
+                  </div>
+                )}
+              </div>
+            ) : isPhotoRequired && !showTypePlaceholder ? (
+              /* HONEST PHOTO-REQUIRED CONCEPT (Food, Skincare packaging, Hospitality properties) */
+              <div
+                className="rounded-2xl border p-5 space-y-4"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                    <ImageIcon className="w-4 h-4" /> Real Brand Photo Required ({post.format})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowTypePlaceholder(true)}
+                    className="text-[11px] underline opacity-75 hover:opacity-100"
+                  >
+                    Preview Type-Only Placeholder
+                  </button>
+                </div>
+                <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 p-5 space-y-3">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-amber-300">
+                    Shot / Asset Brief (Do Not Publish a Generic Text Card)
+                  </div>
+                  <p className="text-xs leading-relaxed">
+                    {post.assetBrief ||
+                      `Upload an authentic real photograph for ${brandName} (${post.topic}) so this ${post.platform} post showcases real product or venue craft.`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                    >
+                      <Upload className="w-3.5 h-3.5" /> Upload Real Photo
+                      <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void onProduce()}
+                      disabled={isProducing}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-medium"
+                      style={{ borderColor: 'var(--studio-border-strong)' }}
+                    >
+                      {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                      Refresh Brief
+                    </button>
+                  </div>
+                </div>
+                {isCarousel && slides.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                    <div className="text-[11px] font-mono uppercase" style={{ color: 'var(--studio-ink-muted)' }}>
+                      Slide Copy Sequence ({slides.length} slides)
+                    </div>
+                    {slides.map((s) => (
+                      <div key={s.slideNum} className="rounded-lg border p-2.5 text-xs space-y-0.5" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                        <div className="font-semibold">Slide {s.slideNum}: {s.headline}</div>
+                        <div className="opacity-80">{s.body}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
-              /* STATIC OR CAROUSEL VISUAL + INNER COPY */
+              /* STATIC OR CAROUSEL VISUAL + INNER COPY (or Founder Uploaded Real Photo) */
               <div
                 className="rounded-2xl border p-4 space-y-4"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
+                {post.uploadedPhotoUrl && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-emerald-400">
+                      <span>Real Uploaded Brand Photo Attached</span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdatePost({ uploadedPhotoUrl: undefined })}
+                        className="underline text-white/70"
+                      >
+                        Remove Photo
+                      </button>
+                    </div>
+                    <img
+                      src={post.uploadedPhotoUrl}
+                      alt={post.topic}
+                      className="w-full max-h-[340px] object-cover rounded-xl border border-white/15"
+                    />
+                  </div>
+                )}
+                {showTypePlaceholder && isPhotoRequired && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center justify-between gap-2">
+                    <span>Type-Only Draft Placeholder (real photo recommended before publishing)</span>
+                    <button type="button" onClick={() => setShowTypePlaceholder(false)} className="underline">
+                      Back to Photo Brief
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
                     {isCarousel ? <Layers className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
@@ -501,7 +663,24 @@ export function Stage2ProductionModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold">Outer Copy (Caption)</span>
-                    {typeof post.qcScore === 'number' && (
+                    {post.verificationReport ? (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                          post.verificationReport.passed
+                            ? 'border-emerald-500/40 text-emerald-400'
+                            : 'border-red-500/50 bg-red-500/10 text-red-300'
+                        }`}
+                      >
+                        {post.verificationReport.passed ? (
+                          <ShieldCheck className="w-3 h-3" />
+                        ) : (
+                          <AlertTriangle className="w-3 h-3" />
+                        )}
+                        {post.verificationReport.passed
+                          ? `Verified (${post.qcScore ?? 10}/10)`
+                          : `Blocked (${post.verificationReport.issues.filter((i) => i.severity === 'blocker').length} Claim/Guardrail Issue)`}
+                      </span>
+                    ) : typeof post.qcScore === 'number' ? (
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                           post.qcPassed
@@ -511,7 +690,7 @@ export function Stage2ProductionModal({
                       >
                         <ShieldCheck className="w-3 h-3" /> QC {post.qcScore}/10
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
                   {platforms.length > 1 && (
@@ -563,21 +742,91 @@ export function Stage2ProductionModal({
                 )}
               </div>
 
+              {/* Honest Multi-Check Adversarial Verification Breakdown */}
+              {post.verificationReport && (
+                <div
+                  className="rounded-2xl border p-4 space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--studio-surface)',
+                    borderColor: post.verificationReport.passed ? 'var(--studio-border)' : 'rgba(239,68,68,0.45)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <span className="uppercase tracking-wider font-semibold" style={{ color: 'var(--studio-ink-muted)' }}>
+                      Adversarial Verification Gate
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={post.verificationReport.factualPassed ? 'text-emerald-400' : 'text-red-400'}>
+                        Claims: {post.verificationReport.factualPassed ? 'OK' : 'Flagged'}
+                      </span>
+                      <span className={post.verificationReport.guardrailPassed ? 'text-emerald-400' : 'text-red-400'}>
+                        Guardrails: {post.verificationReport.guardrailPassed ? 'OK' : 'Violated'}
+                      </span>
+                      <span className={post.verificationReport.formatPassed ? 'text-emerald-400' : 'text-amber-400'}>
+                        Format: {post.verificationReport.formatPassed ? 'OK' : 'Check'}
+                      </span>
+                    </div>
+                  </div>
+                  {post.verificationReport.issues.length > 0 && (
+                    <div className="space-y-2">
+                      {post.verificationReport.issues.map((iss, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-xs space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-mono text-[10px] uppercase text-red-300 font-semibold">
+                              [{iss.severity}] {iss.category.replace('_', ' ')} · &ldquo;{iss.phrase}&rdquo;
+                            </span>
+                            {onVerifyClaimIntoBank && iss.category === 'unsupported_claim' && iss.phrase && (
+                              <button
+                                type="button"
+                                onClick={() => onVerifyClaimIntoBank(iss.phrase)}
+                                className="text-[10px] underline text-emerald-300 hover:text-emerald-200"
+                              >
+                                Actually True -&gt; Add to Claim Bank
+                              </button>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-white/80">{iss.reason}</div>
+                          <div className="text-[11px] text-amber-200/80">Fix: {iss.suggestedFix}</div>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={isProducing}
+                        onClick={() =>
+                          void onProduce(
+                            `Fix every flagged verification issue cleanly: ${post.verificationReport?.issues
+                              .map((i) => `${i.phrase} (${i.suggestedFix})`)
+                              .join('; ')}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-[11px] font-semibold hover:bg-red-500/30"
+                      >
+                        {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        Auto-Fix Flagged Issues With BLANC
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Single Edit with BLANC Box */}
               <form
                 onSubmit={handleRunBlancEdit}
                 className="rounded-2xl border p-4 space-y-2.5"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
-                <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Edit This Post With BLANC (Feeds Self-Learning)
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  <span>Edit This Post With BLANC (Feeds Self-Learning)</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={blancEditPrompt}
                     onChange={(e) => setBlancEditPrompt(e.target.value)}
-                    placeholder="e.g. Make Slide 1 punchier, tighten caption to 4 lines, mention our free tier..."
+                    placeholder="e.g. Lead with ISO 7368 compatibility first, tighten caption to 4 lines..."
                     className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                   />
@@ -591,6 +840,9 @@ export function Stage2ProductionModal({
                     Apply
                   </button>
                 </div>
+                {learningNotice && (
+                  <div className="text-[11px] font-mono text-emerald-400">{learningNotice}</div>
+                )}
               </form>
             </div>
 
@@ -605,21 +857,32 @@ export function Stage2ProductionModal({
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
+                  disabled={!approved && Boolean(post.verificationReport && !post.verificationReport.passed)}
                   onClick={onApprovePost}
-                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold ${
+                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 ${
                     approved ? 'border border-emerald-500/50 bg-emerald-500/15 text-emerald-400' : ''
                   }`}
                   style={approved ? undefined : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {approved ? 'Approved for Publishing' : 'Approve This Post'}
+                  {approved
+                    ? 'Approved for Publishing'
+                    : post.verificationReport && !post.verificationReport.passed
+                    ? 'Fix Verification Blockers To Approve'
+                    : 'Approve This Post'}
                 </button>
 
                 {approved && (
                   <button
                     type="button"
                     disabled={isPublishing || !activeCaption}
-                    onClick={() => void onPublishPost(activePlatformTab, activeCaption, isReel ? undefined : renderedVisualUrl)}
+                    onClick={() =>
+                      void onPublishPost(
+                        activePlatformTab,
+                        activeCaption,
+                        isReel || isTextOnly ? undefined : post.uploadedPhotoUrl || renderedVisualUrl
+                      )
+                    }
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
                     style={{ borderColor: 'var(--studio-border-strong)' }}
                   >

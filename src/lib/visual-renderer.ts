@@ -105,12 +105,16 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
 
   const startY = layout === 'carousel_cover' ? Math.round(h * 0.30) : Math.round(h * 0.25)
 
-  // Logo block in bottom-right safe corner (real uploaded logo image OR clean monochrome monogram)
+  // Logo block in bottom-right safe corner (auto-sized wordmark pill so long names like "THE ORDINARY" NEVER clip!)
+  const brandLabelRaw = (input.brandName || 'BLANC').trim().toUpperCase().slice(0, 24)
+  const brandLabelXml = escapeXml(brandLabelRaw)
+  const badgeFontSize = brandLabelRaw.length > 16 ? 13 : brandLabelRaw.length > 11 ? 14 : 16
+  const badgeW = Math.max(130, Math.min(360, Math.round(brandLabelRaw.length * (badgeFontSize * 0.85) + 38)))
   const logoBlock = input.logoDataUrl
-    ? `<image href="${escapeXml(input.logoDataUrl)}" x="${w - pad - 96}" y="${h - pad - 54}" width="96" height="44" preserveAspectRatio="xMaxYMid meet" />`
-    : `<g transform="translate(${w - pad - 150}, ${h - pad - 42})">
-        <rect x="0" y="0" width="150" height="40" rx="8" fill="${accent}" />
-        <text x="75" y="26" text-anchor="middle" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="16" font-weight="700" letter-spacing="2.5" fill="${accentInk}">${brandUpper.slice(0, 10)}</text>
+    ? `<image href="${escapeXml(input.logoDataUrl)}" x="${w - pad - 110}" y="${h - pad - 54}" width="110" height="44" preserveAspectRatio="xMaxYMid meet" />`
+    : `<g transform="translate(${w - pad - badgeW}, ${h - pad - 42})">
+        <rect x="0" y="0" width="${badgeW}" height="40" rx="8" fill="${accent}" />
+        <text x="${Math.round(badgeW / 2)}" y="26" text-anchor="middle" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${badgeFontSize}" font-weight="700" letter-spacing="1.8" fill="${accentInk}">${brandLabelXml}</text>
       </g>`
 
   let centerMarkup = ''
@@ -119,8 +123,12 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
     const boxY = Math.round(h * 0.48)
     const boxH = Math.round(h * 0.32)
     const colW = Math.round((w - pad * 2 - 24) / 2)
-    const leftLines = wrapLines('Generic claims, unverified hype, and cluttered workflows.', 22, 4)
-    const rightLines = wrapLines(input.subcopy || input.headline, 22, 4)
+    // Split subcopy cleanly across two brand-native halves (zero hardcoded SaaS "cluttered workflows" copy!)
+    const splitParts = (input.subcopy || '').split(/\s+(?:vs\.?|versus|instead of)\s+|\s*\|\s*/i).map((s) => s.trim()).filter(Boolean)
+    const leftText = splitParts.length >= 2 ? splitParts[0] : (input.headline || input.brandName)
+    const rightText = splitParts.length >= 2 ? splitParts[1] : (input.subcopy || input.headline)
+    const leftLines = wrapLines(leftText, 22, 4)
+    const rightLines = wrapLines(rightText, 22, 4)
     centerMarkup = `
       ${headLines
         .map(
@@ -129,20 +137,20 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
         )
         .join('')}
       <rect x="${pad}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${border}" stroke-width="2" />
-      <text x="${pad + 28}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.8" fill="#EF4444">TYPICAL NOISE</text>
+      <text x="${pad + 28}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="16" font-weight="700" letter-spacing="1.8" fill="${muted}">CONTEXT</text>
       ${leftLines
         .map(
           (ln, i) =>
-            `<text x="${pad + 28}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="24" fill="${muted}">${escapeXml(ln)}</text>`
+            `<text x="${pad + 28}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="23" fill="${muted}">${escapeXml(ln)}</text>`
         )
         .join('')}
 
       <rect x="${pad + colW + 24}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${ink}" stroke-width="2.5" />
-      <text x="${pad + colW + 52}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="700" letter-spacing="1.8" fill="#22C55E">${brandUpper} PROOF</text>
+      <text x="${pad + colW + 52}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="16" font-weight="700" letter-spacing="1.8" fill="${ink}">${brandUpper.slice(0, 18)}</text>
       ${rightLines
         .map(
           (ln, i) =>
-            `<text x="${pad + colW + 52}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="24" font-weight="600" fill="${ink}">${escapeXml(ln)}</text>`
+            `<text x="${pad + colW + 52}" y="${boxY + 96 + i * 36}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="23" font-weight="600" fill="${ink}">${escapeXml(ln)}</text>`
         )
         .join('')}
     `

@@ -58,6 +58,8 @@ export interface BrandResearch {
   communicationStyle?: string
   contentFrequency?: string
   visualDirective?: string
+  websiteScraped?: boolean
+  evidenceGaps?: string[]
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -263,29 +265,44 @@ ${truncated}
     }
   }
 
-  const prompt = `You are an elite brand research analyst. Conduct a thorough research briefing on this brand.
+  const hasLiveWebsite = Boolean(scrapedWebsiteContext.trim())
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const groundingBlock = hasLiveWebsite
+    ? `GROUNDING RULE: Keep every product spec, pricing claim, and feature strictly anchored to the scraped website or founder brief. Label any market or audience inference NOT directly stated on the site with "[Hypothesis - verify]". NEVER invent customer stories, fake metrics, unstated certifications, or competitor pricing.`
+    : `STRICT EVIDENCE-GAP GROUNDING RULE (NO LIVE WEBSITE DATA WAS RETRIEVED):
+- Do NOT pretend you visited a live website or read customer interviews.
+- Preserve ONLY the exact facts supplied in the founder brief as verified facts.
+- NEVER invent buyer age/gender demographics (e.g. "male, aged 35-55"), NEVER invent competitor pricing or "lower cost" claims, NEVER invent metrics or customer anecdotes, and NEVER spin a stated absence (like "no certifications claimed") into an ideology (like "anti-bureaucracy").
+- Prefix every market, ICP, competitor, or positioning inference with "[Hypothesis - verify]".
+- Populate "evidenceGaps" with 3 to 5 crisp, specific missing facts the founder should confirm before launching campaigns.`
+
+  const prompt = `You are an elite brand research analyst. Today's date is ${todayIso}. Conduct a strictly grounded research briefing on this brand.
 
 Brand Name: ${name}
-${industry ? `Industry (user-provided): ${industry}` : 'Industry: Not provided — you MUST infer it from the brand name, website, and description below.'}
+${industry ? `Industry (user-provided): ${industry}` : 'Industry: Not provided - infer conservatively from the brand name, website, and description below.'}
 Website: ${website || 'Not provided'}
+Website Scrape Status: ${hasLiveWebsite ? 'LIVE_WEBSITE_SCRAPED' : 'UNAVAILABLE_OR_PLACEHOLDER_DOMAIN'}
 ${brandDescription ? `Brand Description (from founder): ${brandDescription}` : ''}
 
 ${scrapedWebsiteContext}
 
+${groundingBlock}
+
 FIRST: If no industry was provided, determine the industry/category from the brand name, website URL, and description. Be specific (e.g. "QSR / Quick Service Restaurants" not just "Food").
 
-Based on all available context (especially the scraped website data if provided), produce a comprehensive research dossier.
-If website data is present, anchor your psychographics, tone, and USP tightly around their exact live copy and positioning.
-If neither is provided, use your deep knowledge of the industry to make intelligent inferences.
+CHANNEL FIT RULE: Pick "suggestedPlatforms" that genuinely fit the business model and objective:
+- QSR / Food / Skincare / Beauty / Luxury Hospitality / Consumer D2C: prioritize Instagram and YouTube. Do NOT default to LinkedIn for consumer appetite, retail, or hospitality goals unless the founder explicitly asked for B2B.
+- B2B SaaS / Enterprise AI / Industrial / Developer tools: prioritize LinkedIn and X (plus YouTube if demo-heavy).
 
-CRITICAL: For the toneSamples array, write 8 sample social media captions in DIFFERENT tones, each specifically about this brand "${name}". Each caption should feel like a real Instagram/LinkedIn post. The user will pick the style that resonates.
+CRITICAL: For the toneSamples array, write 8 sample social media captions in DIFFERENT tones, each specifically about this brand "${name}". Use ONLY verified facts; never invent stats or customer stories.
 
-CRITICAL: For the coreProducts array, extract the EXACT product names, menu items, service packages, or flagship offerings that this brand ACTUALLY sells. Use the brand name, website data, and description to determine real offerings. Do NOT invent products.
+CRITICAL: For the coreProducts array, extract ONLY the exact product names, menu items, service packages, or flagship offerings supplied in the brief or scraped website. Do NOT invent products.
 
-Return STRICTLY as JSON (no markdown wrappers):
+Return STRICTLY as JSON (no markdown wrappers, zero em-dashes or en-dashes) including "evidenceGaps": string[]:
 {
-  "brandName": "The exact official name of the brand found in the research.",
+  "brandName": "The exact official name of the brand.",
   "industry": "The specific industry/category of the brand.",
+  "evidenceGaps": ["Specific missing fact 1 to verify with founder", "Specific missing fact 2"],
   "summary": "A 3-5 sentence executive summary of what this brand is, its market position, and its biggest opportunity — cite specifics from the scraped pages.",
   "discoveredAudiences": ["Specific audience segment 1 with detail", "Audience segment 2", "Audience segment 3", "Audience segment 4"],
   "audienceInsight": "An 80-120 word deep analysis of who their ideal customer likely is — demographics, psychographics, behaviors, pain points, aspirations. Anchor to evidence from their live copy.",
@@ -342,7 +359,17 @@ Be specific, not generic. Output must be 100% valid JSON.`
     if (firstBrace !== -1 && lastBrace !== -1) {
       resultText = resultText.substring(firstBrace, lastBrace + 1);
     }
-    return { success: true, data: requireParseJSON(resultText) }
+    const parsed = requireParseJSON(resultText) as BrandResearch
+    parsed.websiteScraped = hasLiveWebsite
+    if (!Array.isArray(parsed.evidenceGaps) || parsed.evidenceGaps.length === 0) {
+      parsed.evidenceGaps = hasLiveWebsite
+        ? []
+        : [
+            'No live website could be retrieved for this brand; review every [Hypothesis - verify] note carefully before approving.',
+            'Confirm exact pricing, target buyer quotes, and verified direct competitors before publishing comparative claims.',
+          ]
+    }
+    return { success: true, data: parsed }
   } catch (error: any) {
     console.error("Brand Research Failed:", error)
     return { success: false, error: sanitizeActionError(error.message) || "Failed to research brand" }

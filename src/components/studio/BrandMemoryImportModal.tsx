@@ -29,7 +29,7 @@ interface BrandMemoryImportModalProps {
   brandName: string
   industry: string
   onClose: () => void
-  onCommitMemory: (rules: CommittedImportedRule[]) => void
+  onCommitMemory: (rules: CommittedImportedRule[], skippedStatements?: string[]) => void
 }
 
 const CATEGORY_LABELS: Record<ImportedMemoryCandidate['category'], string> = {
@@ -123,8 +123,13 @@ Output clean Markdown bullet points.`
 
   const handleCommit = () => {
     const committed: CommittedImportedRule[] = []
+    const skippedStatements: string[] = []
     for (const c of candidates) {
-      if (!c.accepted || !c.statement.trim()) continue
+      if (!c.statement.trim()) continue
+      if (!c.accepted) {
+        skippedStatements.push(c.statement.trim())
+        continue
+      }
       const kind: CommittedImportedRule['kind'] =
         c.category === 'fact'
           ? 'fact'
@@ -158,11 +163,12 @@ Output clean Markdown bullet points.`
       })
     }
 
-    onCommitMemory(committed)
+    onCommitMemory(committed, skippedStatements)
     onClose()
   }
 
   const acceptedCount = candidates.filter((c) => c.accepted).length
+  const skippedCount = candidates.filter((c) => !c.accepted).length
   const answeredCount = Object.values(answers).filter((v) => v.trim().length > 0).length
 
   return (
@@ -393,7 +399,7 @@ Output clean Markdown bullet points.`
             {/* Commit Footer */}
             <div className="pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs font-mono text-white/60">
-                Ready to save: {acceptedCount} verified item(s) + {answeredCount} alignment answer(s)
+                Ready to save: {acceptedCount} verified item(s) + {answeredCount} alignment answer(s){skippedCount > 0 ? ` · ${skippedCount} skipped item(s) blocked from resurfacing` : ''}
               </div>
               <button
                 type="button"

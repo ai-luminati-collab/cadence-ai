@@ -78,7 +78,7 @@ export default function DashboardPage() {
 
   const handleSelectBrand = (id: string) => {
     setActiveBrand(id)
-    router.push('/studio')
+    router.push(`/studio?brandId=${encodeURIComponent(id)}`)
   }
 
   const handleRetrySync = async () => {

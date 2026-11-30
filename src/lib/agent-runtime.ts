@@ -36,6 +36,8 @@ export type SpecialistId =
   | 'copy_narrative'
   | 'visual_reel_director'
   | 'community_engagement'
+  | 'verification_auditor'
+  | 'memory_curator'
 
 export type BrainScopeKey =
   | 'growth_intel'

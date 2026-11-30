@@ -96,6 +96,8 @@ export interface DeterministicQCInput {
   hashtags?: string
   bodyText?: string
   extraBannedPhrases?: string[]
+  avoidRules?: string[]
+  inhibitedClaims?: string[]
   coreProducts?: string[]
   autoRetryCount?: number
 }
@@ -104,11 +106,57 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
   /\[insert[^\]]*\]/i,
   /\[your\s+[^\]]+\]/i,
   /\[brand\s*name\]/i,
+  /\[link(?:\s+to)?[^\]]*\]/i,
+  /\[url[^\]]*\]/i,
+  /\[cta[^\]]*\]/i,
+  /\[price[^\]]*\]/i,
+  /\[metric[^\]]*\]/i,
+  /\[photo[^\]]*\]/i,
+  /\[screenshot[^\]]*\]/i,
   /\{\{[^}]+\}\}/,
   /\blorem ipsum\b/i,
   /\bTBD\b/,
   /\bTODO:\b/i,
 ]
+
+function normalizeCompact(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+/** Extract concrete banned phrases from natural-language avoid rules / inhibited claims. */
+export function extractBannedNeedles(rules: string[]): Array<{ label: string; needle: string; compact: string; checkExclamation?: boolean }> {
+  const out: Array<{ label: string; needle: string; compact: string; checkExclamation?: boolean }> = []
+  const seen = new Set<string>()
+  for (const raw of rules) {
+    const clean = raw.trim()
+    if (!clean) continue
+    if (/\bno exclamation\b|\bnever use exclamation\b|\bavoid exclamation\b/i.test(clean)) {
+      if (!seen.has('__excl__')) {
+        seen.add('__excl__')
+        out.push({ label: clean, needle: '!', compact: '', checkExclamation: true })
+      }
+    }
+    // Extract quoted phrases first (e.g. Never say "no hallucinations" or 'on-device')
+    const quoted = Array.from(clean.matchAll(/["']([^"']{3,50})["']/g)).map((m) => m[1].trim())
+    // Also extract phrases after "forbidding / never claim / never say / no / avoid / ban / don't mention"
+    const stripped = clean
+      .replace(/^(?:never|avoid|do not|don't|ban|forbid|forbidding|skip|no)\s+(?:use|say|claim|mention|promise|include|write|the word|the phrase)?\s*/i, '')
+      .trim()
+    const parts = quoted.length > 0 ? quoted : stripped.split(/[,;]|\b(?:and|or)\b/i).map((p) => p.trim())
+    for (const p of parts) {
+      const cleanedPart = p
+        .replace(/^(?:claims?\s+(?:of|about)?|promises?\s+(?:of|about)?|stories?\s+(?:of|about)?)\s*/i, '')
+        .replace(/\s+(?:claims?|promises?|language|word|phrase)$/i, '')
+        .trim()
+      if (cleanedPart.length < 4 || cleanedPart.length > 60) continue
+      const compact = normalizeCompact(cleanedPart)
+      if (compact.length < 4 || seen.has(compact)) continue
+      seen.add(compact)
+      out.push({ label: clean, needle: cleanedPart.toLowerCase(), compact })
+    }
+  }
+  return out
+}
 
 /**
  * Fast, deterministic QC pass that catches AI slop, placeholders, length
@@ -118,8 +166,9 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
   const issues: QCIssue[] = []
   const slopHits: string[] = []
 
-  const combined = [input.hook, input.caption, input.bodyText].filter(Boolean).join('\n').trim()
+  const combined = [input.hook, input.caption, input.bodyText, input.hashtags].filter(Boolean).join('\n').trim()
   const lower = combined.toLowerCase()
+  const compactAll = normalizeCompact(combined)
 
   // 1. Missing core content
   if (!combined) {
@@ -172,7 +221,7 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
     })
   }
 
-  // 3. Placeholder / Template Leakage
+  // 3. Placeholder / Template Leakage + literal escaped newline check
   for (const pat of PLACEHOLDER_PATTERNS) {
     const match = combined.match(pat)
     if (match) {
@@ -182,6 +231,45 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
         message: `Unfilled template placeholder found: "${match[0]}"`,
         snippet: match[0],
         suggestedFix: 'Replace placeholder with exact verified brand/product data.',
+      })
+    }
+  }
+
+  if (/\\n/.test(combined)) {
+    issues.push({
+      code: 'placeholder_leak',
+      severity: 'warning',
+      message: 'Literal escaped newline ("\\n") found in copy.',
+      snippet: '\\n',
+      suggestedFix: 'Replace escaped "\\n" sequences with real line breaks.',
+    })
+  }
+
+  // 3b. Hard Guardrail & Inhibited ("No, Skip") Claim Violation Check (catches hashtags too, e.g. #NoHallucinations)
+  const hardNeedles = extractBannedNeedles([
+    ...(input.avoidRules || []),
+    ...(input.inhibitedClaims || []),
+  ])
+  for (const item of hardNeedles) {
+    if (item.checkExclamation) {
+      if (combined.includes('!')) {
+        issues.push({
+          code: 'fact_mismatch',
+          severity: 'blocker',
+          message: `Hard guardrail violated ("${item.label}"): exclamation mark detected.`,
+          snippet: '!',
+          suggestedFix: 'Remove all exclamation marks from copy, slides, and caption.',
+        })
+      }
+      continue
+    }
+    if (lower.includes(item.needle) || (item.compact.length >= 6 && compactAll.includes(item.compact))) {
+      issues.push({
+        code: 'fact_mismatch',
+        severity: 'blocker',
+        message: `Banned guardrail or skipped claim detected ("${item.needle}") matching rule: ${item.label}`,
+        snippet: item.needle,
+        suggestedFix: `Remove all references (including hashtags) to "${item.needle}".`,
       })
     }
   }
@@ -259,6 +347,126 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
  */
 export function shouldAutoRetryQC(report: QCReport): boolean {
   return !report.passed && report.autoRetryCount < MAX_QC_AUTO_RETRIES
+}
+
+/**
+ * Deterministic Platform x Format allowlist so impossible combos like
+ * "Instagram Thread" or "GitHub Static" can NEVER reach the calendar.
+ */
+export function normalizePlatformFormat(
+  platform: string,
+  format: string
+): { platform: string; format: 'Reel' | 'Carousel' | 'Static' | 'Story' | 'Text' | 'Thread' } {
+  const pRaw = (platform || 'Instagram').trim()
+  const p = pRaw.toLowerCase()
+  const f = (format || 'Carousel').trim().toLowerCase()
+
+  let cleanPlatform = 'Instagram'
+  if (p.includes('linkedin')) cleanPlatform = 'LinkedIn'
+  else if (p === 'x' || p.includes('twitter')) cleanPlatform = 'X'
+  else if (p.includes('youtube')) cleanPlatform = 'YouTube'
+  else if (p.includes('tiktok')) cleanPlatform = 'Instagram'
+  else if (p.includes('instagram') || p.includes('meta') || p.includes('facebook')) cleanPlatform = 'Instagram'
+  else if (p.includes('github')) cleanPlatform = 'LinkedIn'
+  else cleanPlatform = 'Instagram'
+
+  let cleanFormat: 'Reel' | 'Carousel' | 'Static' | 'Story' | 'Text' | 'Thread' = 'Carousel'
+  if (f.includes('reel') || f.includes('short') || f.includes('video')) cleanFormat = 'Reel'
+  else if (f.includes('carousel') || f.includes('slide')) cleanFormat = 'Carousel'
+  else if (f.includes('static') || f.includes('image') || f.includes('graphic')) cleanFormat = 'Static'
+  else if (f.includes('story')) cleanFormat = 'Story'
+  else if (f.includes('thread')) cleanFormat = 'Thread'
+  else if (f.includes('text') || f.includes('post')) cleanFormat = 'Text'
+
+  // Platform-specific format enforcement
+  if (cleanPlatform === 'Instagram') {
+    if (cleanFormat === 'Thread' || cleanFormat === 'Text') cleanFormat = 'Carousel'
+  } else if (cleanPlatform === 'LinkedIn') {
+    if (cleanFormat === 'Thread' || cleanFormat === 'Story') cleanFormat = 'Text'
+  } else if (cleanPlatform === 'X') {
+    if (cleanFormat === 'Reel' || cleanFormat === 'Carousel' || cleanFormat === 'Story') cleanFormat = 'Thread'
+  } else if (cleanPlatform === 'YouTube') {
+    cleanFormat = 'Reel'
+  }
+
+  return { platform: cleanPlatform, format: cleanFormat }
+}
+
+/**
+ * Deterministic visual deliverable mode classifier so BLANC NEVER pretends a
+ * black SaaS text card is finished creative for food, skincare, luxury resorts,
+ * or text-only X / LinkedIn posts.
+ */
+export function classifyDeliverableMode(params: {
+  platform: string
+  format: string
+  industry?: string
+  hasUploadedPhoto?: boolean
+}): 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot' {
+  const f = (params.format || '').toLowerCase()
+  const ind = (params.industry || '').toLowerCase()
+
+  if (f === 'reel') return 'reel_shoot'
+  if (f === 'text' || f === 'thread') return 'text_only'
+
+  const isVisualProductCategory =
+    /qsr|food|restaurant|cafe|coffee|bakery|beverage|sandwich|skincare|beauty|cosmetic|fashion|apparel|luxury|hospitality|hotel|resort|travel|real estate|interior|jewel/i.test(
+      ind
+    )
+
+  if (isVisualProductCategory && !params.hasUploadedPhoto) {
+    return 'photo_required'
+  }
+  return 'type_editorial'
+}
+
+/**
+ * Deterministic Pillar Weight Reconciler: mathematically guarantees Strategy Deck
+ * Content Pillar allocations ALWAYS sum to exact 100% (never 80%, 85%, or 90%).
+ */
+export function reconcilePillarWeights<T extends { ratio: string }>(pillars: T[]): T[] {
+  if (!pillars || pillars.length === 0) return []
+  const parsed = pillars.map((p) => {
+    const m = String(p.ratio || '').match(/\d+(?:\.\d+)?/)
+    const n = m ? Math.max(5, Math.round(Number(m[0]))) : Math.round(100 / pillars.length)
+    return n
+  })
+  const total = parsed.reduce((a, b) => a + b, 0)
+  if (total === 100) {
+    return pillars.map((p, i) => ({ ...p, ratio: `${parsed[i]}%` }))
+  }
+  const scaled = parsed.map((n) => Math.max(5, Math.round((n / (total || 100)) * 100)))
+  const diff = 100 - scaled.reduce((a, b) => a + b, 0)
+  if (scaled.length > 0) {
+    scaled[0] = Math.max(5, scaled[0] + diff)
+  }
+  return pillars.map((p, i) => ({ ...p, ratio: `${scaled[i]}%` }))
+}
+
+/**
+ * Category-native channel mix guard so QSR / Skincare / Hospitality brands do NOT
+ * get half their calendar dumped onto LinkedIn unless explicitly requested.
+ */
+export function selectChannelNativePlatforms(
+  industry?: string,
+  goal?: string,
+  requested?: string[]
+): string[] {
+  const ind = `${industry || ''} ${goal || ''}`.toLowerCase()
+  const isConsumerVisual =
+    /qsr|food|restaurant|cafe|sandwich|skincare|beauty|cosmetic|fashion|luxury|hospitality|hotel|resort|wedding|d2c/i.test(
+      ind
+    )
+  const explicitlyWantsLinkedIn = /b2b|enterprise|linkedin|franchise|investor|corporate|hiring/i.test(ind)
+
+  if (isConsumerVisual && !explicitlyWantsLinkedIn) {
+    const cleaned = (requested || []).filter((p) => !/linkedin|github/i.test(p))
+    return cleaned.length > 0 ? cleaned.slice(0, 2) : ['Instagram', 'YouTube']
+  }
+  const valid = (requested || [])
+    .map((p) => normalizePlatformFormat(p, 'Static').platform)
+    .filter((v, i, arr) => arr.indexOf(v) === i)
+  return valid.length > 0 ? valid.slice(0, 3) : ['LinkedIn', 'Instagram']
 }
 
 const VisionQCResponseSchema = z.object({
