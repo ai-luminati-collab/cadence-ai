@@ -35,7 +35,8 @@ import {
   runGrowthIntelligenceSpecialist,
   type GrowthIntelDigest,
 } from './specialist-agents'
-import { runDeterministicQC, type QCReport } from './qc-gate'
+import { reconcilePillarWeights, runDeterministicQC, type QCReport } from './qc-gate'
+import { propagateGlobalCorrectionAgent } from './verification-agent'
 import {
   detectBrainMaintenanceItems,
   findConflictingRule,
@@ -144,7 +145,7 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'edit_strategy_slide',
-      description: 'Directly mutate any structured fields of the Strategy Presentation (e.g., expand coreIcps from 2 to 3, update narrativeAngle + competitorsDo + weDo in lockstep, or update pillars & buckets).',
+      description: 'Directly mutate specific structured fields of ONE slide of the Strategy Presentation (e.g., expand coreIcps from 2 to 3, or update pillars & buckets). For global factual corrections that affect multiple sections (e.g. "we do not have a mobile app", "remove batch traceability everywhere"), call propagate_global_strategy_correction instead.',
       parameters: {
         type: 'object',
         properties: {
@@ -155,6 +156,20 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
           },
         },
         required: ['changeSummary', 'deckPatch'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propagate_global_strategy_correction',
+      description: 'Sweep ALL 6 Strategy Deck sections in lockstep (North Star, ICPs, Narrative, Voice/Guardrails, Pillars & Buckets, Sign-Off) whenever the founder issues a global factual or positioning correction (e.g. "we do not have a mobile app", "never claim clinical efficacy", "shift from B2B to D2C") and automatically reconcile pillar weights to exact 100%.',
+      parameters: {
+        type: 'object',
+        properties: {
+          correction: { type: 'string', description: 'Exact global founder correction to propagate across all 6 slides.' },
+        },
+        required: ['correction'],
       },
     },
   },
@@ -470,6 +485,7 @@ ${ANTI_SLOP_CONSTITUTION}
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
 - When the founder asks you to CHANGE a specific calendar slot (e.g., "adjust the 2026-12-02 post"), ALWAYS call "inspect_workspace" first to get the EXACT postId for that date, then call "manage_calendar_posts" with that EXACT postId updating BOTH "topic" AND "conceptSummary". Never claim you updated a different date!
+- GLOBAL STRATEGY CORRECTIONS: When the founder issues a global factual or positioning correction that impacts multiple parts of the strategy (e.g., "we do not have a mobile app", "remove batch traceability everywhere", "stop targeting enterprises"), call "propagate_global_strategy_correction" so ALL 6 strategy slides update in lockstep and pillar allocations reconcile to 100%.
 - SOCIAL CAROUSELS vs PRESENTATIONS: If the user asks for a social media Carousel (e.g., "write a 5-slide LinkedIn carousel"), write Slide 1 to 5 directly in your reply and NEVER call "create_presentation". Only call "create_presentation" for pitch decks, strategy presentations, or PPTX/PDF decks:
 ${PRESENTATION_DIRECTOR_SKILL_PROMPT}
 - MANDATORY GUARDRAIL & CLAIM CHECK (BEFORE YOU OUTPUT A SINGLE WORD):
@@ -611,7 +627,11 @@ ${inhibitedList.join('\n') || '- (none)'}`
       } else if (fnName === 'edit_strategy_slide') {
         const patch = (args.deckPatch && typeof args.deckPatch === 'object' ? args.deckPatch : {}) as Partial<StrategySlideDeck>
         if (workingDeck) {
-          workingDeck = sanitizeObjectNoDashes({ ...workingDeck, ...patch })
+          const merged = sanitizeObjectNoDashes({ ...workingDeck, ...patch })
+          workingDeck = {
+            ...merged,
+            pillars: reconcilePillarWeights(merged.pillars || []),
+          }
           deckChanged = true
           toolOutput = JSON.stringify({ ok: true, updatedKeys: Object.keys(patch) })
           toolTrace.push({
@@ -623,6 +643,45 @@ ${inhibitedList.join('\n') || '- (none)'}`
         } else {
           toolOutput = JSON.stringify({ ok: false, error: 'No Strategy Deck exists yet.' })
           toolTrace.push({ id: tc.id, tool: 'edit_strategy_slide', summary: 'No Strategy Deck found', status: 'warning' })
+        }
+      } else if (fnName === 'propagate_global_strategy_correction') {
+        const correction = String(args.correction || '').trim()
+        if (workingDeck && correction) {
+          try {
+            const propagated = await propagateGlobalCorrectionAgent({
+              brandName: input.brandInfo.name,
+              correction,
+              deck: workingDeck,
+            })
+            workingDeck = sanitizeObjectNoDashes({
+              ...propagated.updatedDeck,
+              pillars: reconcilePillarWeights(propagated.updatedDeck.pillars || []),
+            })
+            deckChanged = true
+            toolOutput = JSON.stringify({ ok: true, changeList: propagated.changeList })
+            toolTrace.push({
+              id: tc.id,
+              tool: 'propagate_global_strategy_correction',
+              summary: `Swept all 6 slides (${propagated.changeList.length} section updates)`,
+              status: 'ok',
+            })
+          } catch (err) {
+            toolOutput = JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Propagation failed' })
+            toolTrace.push({
+              id: tc.id,
+              tool: 'propagate_global_strategy_correction',
+              summary: 'Global strategy sweep failed',
+              status: 'warning',
+            })
+          }
+        } else {
+          toolOutput = JSON.stringify({ ok: false, error: 'No Strategy Deck or correction text provided.' })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'propagate_global_strategy_correction',
+            summary: 'No Strategy Deck found',
+            status: 'warning',
+          })
         }
       } else if (fnName === 'manage_calendar_posts') {
         const act = String(args.action || '')

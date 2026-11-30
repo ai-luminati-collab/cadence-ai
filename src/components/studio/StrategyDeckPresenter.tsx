@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import {
   editStrategySlideWithAIAction,
+  propagateGlobalStrategyCorrectionAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
 } from '@/actions/agencySuite'
@@ -134,12 +135,14 @@ export function StrategyDeckPresenter({
     }
   }
 
-  // Structured full-slide AI editor state
+  // Structured full-slide & global 6-slide AI editor state
   const [aiSlideOpen, setAiSlideOpen] = useState(false)
+  const [aiScope, setAiScope] = useState<'slide' | 'global'>('slide')
   const [aiPrompt, setAiPrompt] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
   const [aiPreview, setAiPreview] = useState<{
+    scope: 'slide' | 'global'
     updatedDeck: StrategySlideDeck
     explanation: string
     previewHighlights: string[]
@@ -164,19 +167,46 @@ export function StrategyDeckPresenter({
     setAiLoading(true)
     setAiError(null)
     try {
-      const res = await editStrategySlideWithAIAction({
-        brandId,
-        brandName,
-        industry,
-        slideIdx,
-        deck: aiPreview?.updatedDeck || deck,
-        userSuggestion: aiPrompt.trim(),
-      })
-      if (res.success && res.data) {
-        setAiPreview(res.data)
-        setAiPrompt('')
+      if (aiScope === 'global') {
+        const res = await propagateGlobalStrategyCorrectionAction({
+          brandName,
+          correction: aiPrompt.trim(),
+          deck: aiPreview?.updatedDeck || deck,
+        })
+        if (res.success && res.data) {
+          setAiPreview({
+            scope: 'global',
+            updatedDeck: res.data.updatedDeck,
+            explanation: `Propagated global correction across all 6 slides and reconciled pillar weights to 100%.`,
+            previewHighlights:
+              res.data.changeList.length > 0
+                ? res.data.changeList
+                : ['Swept all 6 strategy sections in lockstep.'],
+            learnedInsight: {
+              kind: 'fact',
+              polarity: 'avoid',
+              statement: aiPrompt.trim(),
+            },
+          })
+          setAiPrompt('')
+        } else {
+          setAiError(res.error || 'Could not propagate this global correction right now.')
+        }
       } else {
-        setAiError(res.error || 'Could not update this slide right now.')
+        const res = await editStrategySlideWithAIAction({
+          brandId,
+          brandName,
+          industry,
+          slideIdx,
+          deck: aiPreview?.updatedDeck || deck,
+          userSuggestion: aiPrompt.trim(),
+        })
+        if (res.success && res.data) {
+          setAiPreview({ ...res.data, scope: 'slide' })
+          setAiPrompt('')
+        } else {
+          setAiError(res.error || 'Could not update this slide right now.')
+        }
       }
     } catch {
       setAiError('Could not reach BLANC right now. Please try again.')
@@ -187,12 +217,18 @@ export function StrategyDeckPresenter({
 
   const handleApplySlideAI = () => {
     if (!aiPreview) return
-    onUpdateDeck(
-      aiPreview.updatedDeck,
-      `Refined Slide ${currentSlide.num} (${currentSlide.title}) with AI: ${aiPreview.explanation}`
-    )
+    const summaryLabel =
+      aiPreview.scope === 'global'
+        ? `Applied global correction across all 6 slides: ${aiPreview.previewHighlights.slice(0, 2).join('; ')}`
+        : `Refined Slide ${currentSlide.num} (${currentSlide.title}) with AI: ${aiPreview.explanation}`
+    onUpdateDeck(aiPreview.updatedDeck, summaryLabel)
     if (aiPreview.learnedInsight && onProposedInsight) {
-      onProposedInsight(aiPreview.learnedInsight, `Slide ${currentSlide.num}: ${currentSlide.title}`)
+      onProposedInsight(
+        aiPreview.learnedInsight,
+        aiPreview.scope === 'global'
+          ? 'Global Strategy Correction'
+          : `Slide ${currentSlide.num}: ${currentSlide.title}`
+      )
     }
     setAiPreview(null)
     setAiSlideOpen(false)
@@ -316,6 +352,21 @@ export function StrategyDeckPresenter({
 
           <button
             type="button"
+            onClick={() => {
+              setAiScope('global')
+              setAiPreview(null)
+              setAiError(null)
+              setAiSlideOpen(true)
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+            title="Propagate a factual or positioning correction across all 6 strategy sections in lockstep"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Global Correction
+          </button>
+
+          <button
+            type="button"
             onClick={() => onDiscussSlide(viewMode === 'slides' ? currentSlide.title : 'Full Strategy Document')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
@@ -353,6 +404,86 @@ export function StrategyDeckPresenter({
           <button type="button" onClick={() => setExportNotice(null)} className="underline text-[11px]">
             Dismiss
           </button>
+        </div>
+      )}
+
+      {/* GLOBAL / SLIDE AI CORRECTION PANEL WHEN IN DOCUMENT VIEW */}
+      {viewMode === 'document' && aiSlideOpen && (
+        <div
+          className="rounded-2xl border p-4 space-y-3"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Global Correction Across All 6 Strategy Sections</span>
+            </div>
+            <button type="button" onClick={() => setAiSlideOpen(false)} aria-label="Close global correction editor">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {aiPreview && (
+            <div
+              className="rounded-xl border p-3.5 space-y-2.5"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+            >
+              <div className="text-[11px] uppercase tracking-wider font-semibold text-emerald-500">
+                Proposed Global Update (All 6 Slides Reconciled)
+              </div>
+              <p className="text-xs font-medium leading-relaxed">{aiPreview.explanation}</p>
+              <ul className="space-y-1 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                {aiPreview.previewHighlights.map((h, idx) => (
+                  <li key={idx}>• {h}</li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setAiPreview(null)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-medium"
+                  style={{ borderColor: 'var(--studio-border-strong)' }}
+                >
+                  <RotateCcw className="w-3 h-3" /> Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplySlideAI}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                >
+                  <Check className="w-3.5 h-3.5" /> Apply To All 6 Slides
+                </button>
+              </div>
+            </div>
+          )}
+
+          {aiError && (
+            <div className="text-xs px-3 py-2 rounded-lg border border-red-500/40 bg-red-500/10 text-red-400">
+              {aiError}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleRunSlideAI(e)} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              placeholder='e.g. "We do not have a mobile app and never promise clinical efficacy. Sweep all 6 sections."'
+              className="flex-1 rounded-xl border px-3.5 py-2 text-xs focus:outline-none"
+              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={aiLoading || !aiPrompt.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-45 shrink-0"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+            >
+              {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {aiLoading ? 'Sweeping 6 Slides...' : 'Preview 6-Slide Sweep'}
+            </button>
+          </form>
         </div>
       )}
 
@@ -509,7 +640,13 @@ export function StrategyDeckPresenter({
                 <button
                   type="button"
                   onClick={() => {
-                    setAiSlideOpen((v) => !v)
+                    if (aiSlideOpen && aiScope === 'slide') {
+                      setAiSlideOpen(false)
+                    } else {
+                      setAiScope('slide')
+                      setAiPreview(null)
+                      setAiSlideOpen(true)
+                    }
                     setAiError(null)
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:opacity-85"
@@ -528,20 +665,61 @@ export function StrategyDeckPresenter({
               </div>
             </div>
 
-            {/* FULL-SLIDE STRUCTURED AI EDITOR (No pedantic questions; updates whole slide!) */}
+            {/* FULL-SLIDE OR GLOBAL 6-SLIDE AI EDITOR */}
             {aiSlideOpen && (
               <div
                 className="mt-4 rounded-2xl border p-4 space-y-3"
                 style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Edit Slide {currentSlide.num}: {currentSlide.title}</span>
+                    <span>
+                      {aiScope === 'global'
+                        ? 'Global Correction (Sweep All 6 Slides)'
+                        : `Edit Slide ${currentSlide.num}: ${currentSlide.title}`}
+                    </span>
                   </div>
-                  <button type="button" onClick={() => setAiSlideOpen(false)} aria-label="Close AI slide editor">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="inline-flex rounded-lg border p-0.5 text-[11px]"
+                      style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiScope('slide')
+                          setAiPreview(null)
+                        }}
+                        className="px-2 py-0.5 rounded-md font-medium"
+                        style={
+                          aiScope === 'slide'
+                            ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                            : { color: 'var(--studio-ink-muted)' }
+                        }
+                      >
+                        This Slide
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiScope('global')
+                          setAiPreview(null)
+                        }}
+                        className="px-2 py-0.5 rounded-md font-medium"
+                        style={
+                          aiScope === 'global'
+                            ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                            : { color: 'var(--studio-ink-muted)' }
+                        }
+                      >
+                        All 6 Slides
+                      </button>
+                    </div>
+                    <button type="button" onClick={() => setAiSlideOpen(false)} aria-label="Close AI slide editor">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {aiPreview && (
@@ -550,7 +728,9 @@ export function StrategyDeckPresenter({
                     style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
                   >
                     <div className="text-[11px] uppercase tracking-wider font-semibold text-emerald-500">
-                      Proposed Full-Slide Update
+                      {aiPreview.scope === 'global'
+                        ? 'Proposed Global Update Across All 6 Slides'
+                        : 'Proposed Full-Slide Update'}
                     </div>
                     <p className="text-xs font-medium leading-relaxed">{aiPreview.explanation}</p>
                     <ul className="space-y-1 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
@@ -582,7 +762,8 @@ export function StrategyDeckPresenter({
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold"
                         style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
-                        <Check className="w-3.5 h-3.5" /> Apply To Slide
+                        <Check className="w-3.5 h-3.5" />
+                        {aiPreview.scope === 'global' ? 'Apply To All 6 Slides' : 'Apply To Slide'}
                       </button>
                     </div>
                   </div>
@@ -600,11 +781,13 @@ export function StrategyDeckPresenter({
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value)}
                     placeholder={
-                      slideIdx === 1
-                        ? 'e.g. Make 3 ICPs instead of 2: add enterprise legal teams...'
-                        : slideIdx === 2
-                          ? 'e.g. Shift our narrative to focus on privacy and update Competitors Do + How We Win...'
-                          : 'Tell BLANC how to edit this entire slide...'
+                      aiScope === 'global'
+                        ? 'e.g. We do not have a mobile app and never promise clinical efficacy. Sweep all 6 sections...'
+                        : slideIdx === 1
+                          ? 'e.g. Make 3 ICPs instead of 2: add enterprise legal teams...'
+                          : slideIdx === 2
+                            ? 'e.g. Shift our narrative to focus on privacy and update Competitors Do + How We Win...'
+                            : 'Tell BLANC how to edit this entire slide...'
                     }
                     className="flex-1 rounded-xl border px-3.5 py-2 text-xs focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
@@ -617,7 +800,15 @@ export function StrategyDeckPresenter({
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                   >
                     {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                    {aiLoading ? 'Updating Slide...' : aiPreview ? 'Refine Further' : 'Preview Slide Update'}
+                    {aiLoading
+                      ? aiScope === 'global'
+                        ? 'Sweeping 6 Slides...'
+                        : 'Updating Slide...'
+                      : aiPreview
+                        ? 'Refine Further'
+                        : aiScope === 'global'
+                          ? 'Preview 6-Slide Sweep'
+                          : 'Preview Slide Update'}
                   </button>
                 </form>
               </div>
