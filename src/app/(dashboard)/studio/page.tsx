@@ -1991,14 +1991,13 @@ function StudioInner() {
           {/* Brand Switcher & Monochrome Theme Toggle */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => router.push('/dashboard')}
+              <a
+                href="/dashboard"
                 className="inline-flex items-center gap-1 text-[11px] hover:opacity-75"
                 style={{ color: 'var(--studio-ink-muted)' }}
               >
                 <ArrowLeft className="w-3 h-3" /> Brands
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
@@ -2755,6 +2754,7 @@ function StudioInner() {
             visualDirective={brandInfo.visualDirective}
             post={activeStage2Post}
             visualKit={brand.visualKit}
+            claimBank={brand.claimBank || []}
             approved={Boolean(isApproved)}
             isProducing={producingPostIds.includes(activeStage2Post.id)}
             isPublishing={stage2Publishing}

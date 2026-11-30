@@ -11,17 +11,24 @@ import {
   ExternalLink,
   Plus,
   Film,
-  Layers,
   Image as ImageIcon,
   MessageSquare,
   ShieldCheck,
   AlertTriangle,
   Upload,
   FileText,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Wand2,
 } from 'lucide-react'
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
 import { classifyDeliverableMode } from '@/lib/qc-gate'
-import type { CalendarPost, BrandVisualKit } from '@/stores/brand'
+import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
+import { FAL_ENGINE_CATALOG, type FalEngineId } from '@/lib/fal-visual-router'
+import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
+import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
+import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
 import type { CarouselSlideItem } from '@/lib/specialist-agents'
 
 interface Stage2ProductionModalProps {
@@ -30,6 +37,7 @@ interface Stage2ProductionModalProps {
   visualDirective?: string
   post: CalendarPost
   visualKit?: BrandVisualKit
+  claimBank?: VerifiedClaimItem[]
   approved: boolean
   isProducing: boolean
   isPublishing?: boolean
@@ -59,6 +67,7 @@ export function Stage2ProductionModal({
   visualDirective = '',
   post,
   visualKit,
+  claimBank = [],
   approved,
   isProducing,
   isPublishing = false,
@@ -86,7 +95,7 @@ export function Stage2ProductionModal({
       hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
     })
   const isTextOnly = deliverableMode === 'text_only'
-  const isPhotoRequired = deliverableMode === 'photo_required' && !post.uploadedPhotoUrl
+  const isPhotoRequired = deliverableMode === 'photo_required' && !post.uploadedPhotoUrl && !post.generatedImageUrl
   const prefersLightTheme = /white space|clean white|clinical|bright|neutral|minimal light|daylight/i.test(
     `${visualDirective} ${visualKit?.externalBrief || ''}`
   )
@@ -96,10 +105,28 @@ export function Stage2ProductionModal({
   const [blancEditPrompt, setBlancEditPrompt] = useState('')
   const [autoFixing, setAutoFixing] = useState(false)
   const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
+  const [showVerificationDetails, setShowVerificationDetails] = useState(false)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
   const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
+
+  // Phase 2: 3-Tier Visual Studio state (Code Artboard | AI Photo fal.ai | Real Photo / Hybrid)
+  const [visualTierTab, setVisualTierTab] = useState<'code' | 'fal' | 'photo'>(() =>
+    post.codeArtboardHtml ? 'code' : post.generatedImageUrl ? 'fal' : isPhotoRequired || post.uploadedPhotoUrl ? 'photo' : 'code'
+  )
+  const [codeAspect, setCodeAspect] = useState<ArtboardAspect>(
+    post.codeArtboardAspect || (post.platform.toLowerCase().includes('x') ? '16:9' : '4:5')
+  )
+  const [codeEditPrompt, setCodeEditPrompt] = useState('')
+  const [codeGenerating, setCodeGenerating] = useState(false)
+  const [codeError, setCodeError] = useState<string | null>(null)
+
+  const [falEngine, setFalEngine] = useState<FalEngineId>('auto')
+  const [falPrompt, setFalPrompt] = useState(post.assetBrief || post.topic || '')
+  const [falTextFree, setFalTextFree] = useState(true)
+  const [falGenerating, setFalGenerating] = useState(false)
+  const [falError, setFalError] = useState<string | null>(null)
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -108,9 +135,92 @@ export function Stage2ProductionModal({
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         onUpdatePost({ uploadedPhotoUrl: reader.result, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
+        setVisualTierTab('photo')
       }
     }
     reader.readAsDataURL(file)
+  }
+
+  const handleGenerateCodeArtboard = async (editInstruction?: string) => {
+    if (codeGenerating) return
+    setCodeGenerating(true)
+    setCodeError(null)
+    try {
+      const res = await generateBespokeCodeVisualAction({
+        brandName,
+        industry,
+        platform: post.platform,
+        format: post.format,
+        pillar: post.pillar,
+        topic: post.topic,
+        headline: post.innerCopyHeadline || post.topic,
+        subcopy: post.innerCopySubcopy || post.conceptSummary || '',
+        caption: post.outerCaption || '',
+        aspect: codeAspect,
+        visualKit,
+        claimBank,
+        existingHtml: editInstruction ? post.codeArtboardHtml : undefined,
+        editInstruction,
+      })
+      if (!res.success || !res.data) {
+        setCodeError(res.error || 'Could not generate bespoke code artboard right now.')
+        return
+      }
+      onUpdatePost(
+        {
+          codeArtboardHtml: res.data.html,
+          codeArtboardAspect: res.data.aspect,
+          codeArtboardDesignType: res.data.designType,
+        },
+        editInstruction ? `Edited bespoke code artboard (${editInstruction.slice(0, 50)})` : `Generated ${res.data.designType} code artboard`
+      )
+      setCodeEditPrompt('')
+      setVisualTierTab('code')
+    } catch {
+      setCodeError('Could not reach BLANC Design-to-Code specialist. Please retry.')
+    } finally {
+      setCodeGenerating(false)
+    }
+  }
+
+  const handleGenerateFalVisual = async () => {
+    if (falGenerating) return
+    setFalGenerating(true)
+    setFalError(null)
+    try {
+      const refs: string[] = []
+      if (post.uploadedPhotoUrl) refs.push(post.uploadedPhotoUrl)
+      for (const shot of visualKit?.productShots || []) {
+        if (shot.dataUrl && refs.length < 4) refs.push(shot.dataUrl)
+      }
+      if (visualKit?.logoDataUrl && refs.length < 4) refs.push(visualKit.logoDataUrl)
+      const res = await generateFalVisualAction({
+        brandName,
+        industry,
+        subjectPrompt: falPrompt.trim() || post.assetBrief || post.topic,
+        requestedEngine: falEngine,
+        aspect: codeAspect,
+        visualKit,
+        referenceImageUrls: refs,
+        preferTextFree: falTextFree,
+      })
+      if (!res.success || !res.data) {
+        setFalError(res.error || 'Could not generate fal.ai visual right now.')
+        return
+      }
+      onUpdatePost(
+        {
+          generatedImageUrl: res.data.imageUrl,
+          generatedImageModel: res.data.engineLabel,
+        },
+        `Generated visual via ${res.data.engineLabel}`
+      )
+      setVisualTierTab('fal')
+    } catch {
+      setFalError('Could not reach fal.ai right now. Please retry.')
+    } finally {
+      setFalGenerating(false)
+    }
   }
 
   const layout: EditorialLayout = post.visualLayout || (isCarousel ? 'carousel_cover' : 'editorial_proof')
@@ -502,6 +612,17 @@ export function Stage2ProductionModal({
                     </label>
                     <button
                       type="button"
+                      onClick={() => {
+                        setShowTypePlaceholder(true)
+                        setVisualTierTab('fal')
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                      style={{ borderColor: 'var(--studio-border-strong)' }}
+                    >
+                      <Wand2 className="w-3.5 h-3.5" /> AI Photo (fal.ai)
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void onProduce()}
                       disabled={isProducing}
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-medium"
@@ -527,103 +648,383 @@ export function Stage2ProductionModal({
                 )}
               </div>
             ) : (
-              /* STATIC OR CAROUSEL VISUAL + INNER COPY (or Founder Uploaded Real Photo) */
+              /* 3-TIER VISUAL STUDIO: Code Artboard | AI Photo (fal.ai) | Real Photo / Hybrid */
               <div
                 className="rounded-2xl border p-4 space-y-4"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
-                {post.uploadedPhotoUrl && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[11px] font-mono text-emerald-400">
-                      <span>Real Uploaded Brand Photo Attached</span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdatePost({ uploadedPhotoUrl: undefined })}
-                        className="underline text-white/70"
-                      >
-                        Remove Photo
-                      </button>
-                    </div>
-                    <img
-                      src={post.uploadedPhotoUrl}
-                      alt={post.topic}
-                      className="w-full max-h-[340px] object-cover rounded-xl border border-white/15"
-                    />
-                  </div>
-                )}
-                {showTypePlaceholder && isPhotoRequired && (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center justify-between gap-2">
-                    <span>Type-Only Draft Placeholder (real photo recommended before publishing)</span>
-                    <button type="button" onClick={() => setShowTypePlaceholder(false)} className="underline">
-                      Back to Photo Brief
+                {/* Clean 3-Tier Visual Mode Switcher */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="inline-flex rounded-xl border p-0.5 text-[11px]"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setVisualTierTab('code')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
+                      style={
+                        visualTierTab === 'code'
+                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                          : { color: 'var(--studio-ink-muted)' }
+                      }
+                    >
+                      <Code2 className="w-3 h-3" /> Code Artboard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisualTierTab('fal')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
+                      style={
+                        visualTierTab === 'fal'
+                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                          : { color: 'var(--studio-ink-muted)' }
+                      }
+                    >
+                      <Wand2 className="w-3 h-3" /> AI Photo (fal.ai)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisualTierTab('photo')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
+                      style={
+                        visualTierTab === 'photo'
+                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                          : { color: 'var(--studio-ink-muted)' }
+                      }
+                    >
+                      <Upload className="w-3 h-3" /> Real Photo / Hybrid
                     </button>
                   </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                    {isCarousel ? <Layers className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
-                    {isCarousel ? `Carousel Slides (${slides.length})` : 'Visual & Inner Copy'}
-                  </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={layout}
-                      onChange={(e) => onUpdatePost({ visualLayout: e.target.value as EditorialLayout })}
-                      className="rounded-lg border px-2 py-1 text-[11px]"
+                  <select
+                    value={codeAspect}
+                    onChange={(e) => setCodeAspect(e.target.value as ArtboardAspect)}
+                    className="rounded-lg border px-2 py-1 text-[11px] font-mono"
+                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                    aria-label="Aspect ratio"
+                  >
+                    <option value="4:5">4:5 (1080x1350)</option>
+                    <option value="1:1">1:1 (1080x1080)</option>
+                    <option value="16:9">16:9 (1200x675)</option>
+                    <option value="9:16">9:16 (1080x1920)</option>
+                  </select>
+                </div>
+
+                {/* TIER 1: BESPOKE CODE-RENDERED GRAPHICS + INSTANT EDITORIAL TEMPLATES */}
+                {visualTierTab === 'code' && (
+                  <div className="space-y-3.5">
+                    {showTypePlaceholder && isPhotoRequired && (
+                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center justify-between gap-2">
+                        <span>Type-Only Draft Placeholder (real photo recommended before publishing)</span>
+                        <button type="button" onClick={() => setShowTypePlaceholder(false)} className="underline">
+                          Back to Photo Brief
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={codeGenerating}
+                        onClick={() => void handleGenerateCodeArtboard()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        {codeGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Code2 className="w-3.5 h-3.5" />}
+                        {codeGenerating
+                          ? 'Coding Pixel-Exact Graphic...'
+                          : post.codeArtboardHtml
+                            ? 'Regenerate Custom-Coded Graphic'
+                            : 'Generate Custom-Coded Graphic'}
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        {post.codeArtboardHtml && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdatePost({ codeArtboardHtml: undefined })}
+                            className="text-[11px] underline opacity-75 hover:opacity-100"
+                          >
+                            Use Simple Card
+                          </button>
+                        )}
+                        <select
+                          value={layout}
+                          onChange={(e) => onUpdatePost({ visualLayout: e.target.value as EditorialLayout, codeArtboardHtml: undefined })}
+                          className="rounded-lg border px-2 py-1 text-[11px]"
+                          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                        >
+                          {LAYOUT_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {codeError && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        {codeError}
+                      </div>
+                    )}
+
+                    {post.codeArtboardHtml ? (
+                      <div className="space-y-3">
+                        <CodeArtboardPreview
+                          html={post.codeArtboardHtml}
+                          aspect={post.codeArtboardAspect || codeAspect}
+                          title={post.topic}
+                          designType={post.codeArtboardDesignType}
+                        />
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            if (codeEditPrompt.trim()) void handleGenerateCodeArtboard(codeEditPrompt.trim())
+                          }}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={codeEditPrompt}
+                            onChange={(e) => setCodeEditPrompt(e.target.value)}
+                            placeholder="Edit code layout (e.g. make a 3-column table, light cream bg, larger metric)..."
+                            className="flex-1 rounded-xl border px-3 py-1.5 text-xs focus:outline-none"
+                            style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                          />
+                          <button
+                            type="submit"
+                            disabled={codeGenerating || !codeEditPrompt.trim()}
+                            className="px-3 py-1.5 rounded-xl border text-xs font-medium disabled:opacity-45"
+                            style={{ borderColor: 'var(--studio-border-strong)' }}
+                          >
+                            Update Code
+                          </button>
+                        </form>
+                      </div>
+                    ) : (
+                      <>
+                        {isCarousel && slides.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {slides.map((s, idx) => (
+                              <button
+                                key={s.slideNum}
+                                type="button"
+                                onClick={() => setActiveSlideIdx(idx)}
+                                className="px-3 py-1 rounded-lg border text-[11px] font-mono font-medium"
+                                style={
+                                  activeSlideIdx === idx
+                                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                                    : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
+                                }
+                              >
+                                Slide {idx + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={renderedVisualUrl} alt={post.topic} className="w-full h-auto block" />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* TIER 2: FAL.AI 4-ENGINE VISUAL ROUTER */}
+                {visualTierTab === 'fal' && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={falEngine}
+                        onChange={(e) => setFalEngine(e.target.value as FalEngineId)}
+                        className="rounded-xl border px-3 py-2 text-xs"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        <option value="auto">Auto (Creative Director Router)</option>
+                        {Object.values(FAL_ENGINE_CATALOG).map((eng) => (
+                          <option key={eng.id} value={eng.id}>
+                            {eng.label}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
+                        <input
+                          type="checkbox"
+                          checked={falTextFree}
+                          onChange={(e) => setFalTextFree(e.target.checked)}
+                        />
+                        <span>Text-free (for Hybrid Overlay)</span>
+                      </label>
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      value={falPrompt}
+                      onChange={(e) => setFalPrompt(e.target.value)}
+                      placeholder="Describe the exact scene, subject, lighting, or product shot..."
+                      className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
                       style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                    >
-                      {LAYOUT_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>{opt.label}</option>
-                      ))}
-                    </select>
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={falGenerating}
+                        onClick={() => void handleGenerateFalVisual()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        {falGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                        {falGenerating ? 'Rendering on fal.ai...' : 'Generate Visual on fal.ai'}
+                      </button>
+                      {post.uploadedPhotoUrl && (
+                        <span className="text-[11px] font-mono text-emerald-400">
+                          Reference photo anchored automatically
+                        </span>
+                      )}
+                    </div>
+
+                    {falError && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200 leading-relaxed">
+                        {falError}
+                      </div>
+                    )}
+
+                    {post.generatedImageUrl && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                          <span>{post.generatedImageModel || 'fal.ai Visual'}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdatePost({ hybridOverlayEnabled: !post.hybridOverlayEnabled })
+                            }}
+                            className="underline text-emerald-400"
+                          >
+                            {post.hybridOverlayEnabled ? 'Show Clean Photo' : 'Add Pixel-Exact Code Overlay (Hybrid)'}
+                          </button>
+                        </div>
+                        {post.hybridOverlayEnabled ? (
+                          <CodeArtboardPreview
+                            html={
+                              buildHybridPhotoOverlayHtml({
+                                photoUrl: post.generatedImageUrl,
+                                brandName,
+                                platform: post.platform,
+                                format: post.format,
+                                pillar: post.pillar,
+                                headline: post.innerCopyHeadline || post.topic,
+                                subcopy: post.innerCopySubcopy || '',
+                                aspect: codeAspect,
+                                logoDataUrl: visualKit?.logoDataUrl,
+                              }).html
+                            }
+                            aspect={codeAspect}
+                            title={`${post.topic}-hybrid`}
+                            designType="Hybrid Photo + Code"
+                            showCodeToggle={false}
+                          />
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={post.generatedImageUrl}
+                            alt={post.topic}
+                            className="w-full max-h-[420px] object-cover rounded-xl border border-white/15"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TIER 3: REAL BRAND PHOTO + PIXEL-EXACT HYBRID CODE OVERLAY */}
+                {visualTierTab === 'photo' && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Upload className="w-3.5 h-3.5" /> {post.uploadedPhotoUrl ? 'Replace Brand Photo' : 'Upload Real Brand Photo'}
+                        <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                      </label>
+                      {post.uploadedPhotoUrl && (
+                        <div className="flex items-center gap-3 text-[11px] font-mono">
+                          <button
+                            type="button"
+                            onClick={() => onUpdatePost({ hybridOverlayEnabled: !post.hybridOverlayEnabled })}
+                            className="underline text-emerald-400"
+                          >
+                            {post.hybridOverlayEnabled ? 'Clean Photo Only' : 'Add Pixel-Exact Code Overlay'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUpdatePost({ uploadedPhotoUrl: undefined, hybridOverlayEnabled: false })}
+                            className="underline opacity-70"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {post.uploadedPhotoUrl ? (
+                      post.hybridOverlayEnabled ? (
+                        <CodeArtboardPreview
+                          html={
+                            buildHybridPhotoOverlayHtml({
+                              photoUrl: post.uploadedPhotoUrl,
+                              brandName,
+                              platform: post.platform,
+                              format: post.format,
+                              pillar: post.pillar,
+                              headline: post.innerCopyHeadline || post.topic,
+                              subcopy: post.innerCopySubcopy || '',
+                              aspect: codeAspect,
+                              logoDataUrl: visualKit?.logoDataUrl,
+                            }).html
+                          }
+                          aspect={codeAspect}
+                          title={`${post.topic}-hybrid`}
+                          designType="Hybrid Real Photo + Code"
+                          showCodeToggle={false}
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={post.uploadedPhotoUrl}
+                          alt={post.topic}
+                          className="w-full max-h-[380px] object-cover rounded-xl border border-white/15"
+                        />
+                      )
+                    ) : (
+                      <div className="rounded-xl border border-dashed p-5 text-xs space-y-1.5" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}>
+                        <div className="font-semibold" style={{ color: 'var(--studio-ink)' }}>Shot Brief</div>
+                        <p className="leading-relaxed">
+                          {post.assetBrief || `Upload an authentic photo for ${brandName} (${post.topic}), then toggle Hybrid Code Overlay for pixel-exact typography on top.`}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Inner Copy Editor (Text ON the graphic / Hybrid overlay) */}
+                <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                  <div className="flex items-center justify-between">
+                    <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {isCarousel ? `Slide ${activeSlideIdx + 1} Inner Copy (On Image)` : 'Inner Copy (Text On Image)'}
+                    </div>
                     <button
                       type="button"
                       onClick={() => void onProduce()}
                       disabled={isProducing}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium"
                       style={{ borderColor: 'var(--studio-border-strong)' }}
                     >
-                      {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                      {post.stage2Ready ? 'Regenerate' : 'Generate'}
+                      {isProducing ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <RefreshCw className="w-2.5 h-2.5" />}
+                      Refresh Copy
                     </button>
-                  </div>
-                </div>
-
-                {/* Carousel Slide 1..5 Switcher */}
-                {isCarousel && slides.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {slides.map((s, idx) => (
-                      <button
-                        key={s.slideNum}
-                        type="button"
-                        onClick={() => setActiveSlideIdx(idx)}
-                        className="px-3 py-1 rounded-lg border text-[11px] font-mono font-medium"
-                        style={
-                          activeSlideIdx === idx
-                            ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                            : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
-                        }
-                      >
-                        Slide {idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Live Rendered Card Preview */}
-                <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={renderedVisualUrl}
-                    alt={post.topic}
-                    className="w-full h-auto block"
-                  />
-                </div>
-
-                {/* Inline Inner Copy Editor (Text ON the graphic) */}
-                <div className="space-y-2.5 pt-1">
-                  <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {isCarousel ? `Slide ${activeSlideIdx + 1} Inner Copy (On Image)` : 'Inner Copy (Text On Image)'}
                   </div>
                   <input
                     type="text"
@@ -670,7 +1071,7 @@ export function Stage2ProductionModal({
                         className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                           post.verificationReport.passed
                             ? 'border-emerald-500/40 text-emerald-400'
-                            : 'border-red-500/50 bg-red-500/10 text-red-300'
+                            : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
                         }`}
                       >
                         {post.verificationReport.passed ? (
@@ -680,7 +1081,7 @@ export function Stage2ProductionModal({
                         )}
                         {post.verificationReport.passed
                           ? `Verified (${post.qcScore ?? 10}/10)`
-                          : `Blocked (${post.verificationReport.issues.filter((i) => i.severity === 'blocker').length} Claim/Guardrail Issue)`}
+                          : `${post.verificationReport.issues.filter((i) => i.severity === 'blocker').length} check(s) needed`}
                       </span>
                     ) : typeof post.qcScore === 'number' ? (
                       <span
@@ -744,56 +1145,25 @@ export function Stage2ProductionModal({
                 )}
               </div>
 
-              {/* Honest Multi-Check Adversarial Verification Breakdown */}
-              {post.verificationReport && (
+              {/* Calm, Scannable 1-Row Verification Bar (Collapsed by Default; Zero Angry Red Walls of Text!) */}
+              {post.verificationReport && !post.verificationReport.passed && post.verificationReport.issues.length > 0 && (
                 <div
-                  className="rounded-2xl border p-4 space-y-2.5"
+                  className="rounded-2xl border px-4 py-3 space-y-2.5"
                   style={{
                     backgroundColor: 'var(--studio-surface)',
-                    borderColor: post.verificationReport.passed ? 'var(--studio-border)' : 'rgba(239,68,68,0.45)',
+                    borderColor: 'rgba(245,158,11,0.35)',
                   }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                    <span className="uppercase tracking-wider font-semibold" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Adversarial Verification Gate
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className={post.verificationReport.factualPassed ? 'text-emerald-400' : 'text-red-400'}>
-                        Claims: {post.verificationReport.factualPassed ? 'OK' : 'Flagged'}
-                      </span>
-                      <span className={post.verificationReport.guardrailPassed ? 'text-emerald-400' : 'text-red-400'}>
-                        Guardrails: {post.verificationReport.guardrailPassed ? 'OK' : 'Violated'}
-                      </span>
-                      <span className={post.verificationReport.formatPassed ? 'text-emerald-400' : 'text-amber-400'}>
-                        Format: {post.verificationReport.formatPassed ? 'OK' : 'Check'}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="font-medium">
+                        {post.verificationReport.issues.filter((i) => i.severity === 'blocker').length || post.verificationReport.issues.length}{' '}
+                        claim check(s) before approving
                       </span>
                     </div>
-                  </div>
-                  {post.verificationReport.issues.length > 0 && (
-                    <div className="space-y-2">
-                      {post.verificationReport.issues.map((iss, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-xs space-y-1.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className="font-mono text-[10px] uppercase text-red-300 font-semibold">
-                              [{iss.severity}] {iss.category.replace('_', ' ')} · &ldquo;{iss.phrase}&rdquo;
-                            </span>
-                            {onVerifyClaimIntoBank && iss.category === 'unsupported_claim' && iss.phrase && (
-                              <button
-                                type="button"
-                                onClick={() => onVerifyClaimIntoBank(iss.phrase)}
-                                className="text-[10px] underline text-emerald-300 hover:text-emerald-200"
-                              >
-                                Actually True -&gt; Add to Claim Bank
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-white/80">{iss.reason}</div>
-                          <div className="text-[11px] text-amber-200/80">Fix: {iss.suggestedFix}</div>
-                        </div>
-                      ))}
+
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={isProducing || autoFixing}
@@ -807,21 +1177,72 @@ export function Stage2ProductionModal({
                             await onProduce(
                               `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
                             )
-                            setAutoFixNotice('Auto-fix pass completed and re-verified.')
+                            setAutoFixNotice('Auto-fix completed and re-verified.')
                           } catch {
                             setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
                           } finally {
                             setAutoFixing(false)
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 text-[11px] font-semibold hover:bg-red-500/30 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
                         {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                        {isProducing || autoFixing ? 'Auto-Fixing & Re-Verifying...' : 'Auto-Fix Flagged Issues With BLANC'}
+                        {isProducing || autoFixing ? 'Auto-fixing...' : 'Auto-fix'}
                       </button>
-                      {autoFixNotice && (
-                        <div className="text-[11px] font-mono text-emerald-300">{autoFixNotice}</div>
-                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowVerificationDetails((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] hover:opacity-85"
+                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                      >
+                        {showVerificationDetails ? 'Hide' : `Details (${post.verificationReport.issues.length})`}
+                        {showVerificationDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {autoFixNotice && (
+                    <div className="text-[11px] font-mono text-emerald-400">{autoFixNotice}</div>
+                  )}
+
+                  {showVerificationDetails && (
+                    <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
+                      {post.verificationReport.issues.map((iss, idx) => (
+                        <div
+                          key={idx}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs"
+                          style={{ backgroundColor: 'var(--studio-bg)' }}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium truncate">&ldquo;{iss.phrase}&rdquo;</span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300 shrink-0">
+                                {iss.category === 'unsupported_claim'
+                                  ? 'Unverified'
+                                  : iss.category === 'guardrail_violation'
+                                    ? 'Guardrail'
+                                    : iss.category === 'regulated_risk'
+                                      ? 'Compliance'
+                                      : 'Check'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
+                              {iss.suggestedFix || iss.reason}
+                            </div>
+                          </div>
+                          {onVerifyClaimIntoBank && iss.category === 'unsupported_claim' && iss.phrase && (
+                            <button
+                              type="button"
+                              onClick={() => onVerifyClaimIntoBank(iss.phrase)}
+                              className="text-[11px] font-medium text-emerald-400 hover:underline shrink-0"
+                            >
+                              Mark true
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

@@ -87,8 +87,8 @@ export default function DocsPage() {
               },
               {
                 step: 'STEP 04',
-                title: 'Stage 2: Content Production',
-                body: 'Click Approve Calendar & Produce Content. Every square fills with clean deliverables: Visual + Inner Copy (Static), Slide 1-5 Switcher (Carousel), or 1-Page Reel Shoot Sheet on the left; ONLY the final Outer Caption + Publish button on the right.',
+                title: 'Stage 2: 3-Tier Visual Studio',
+                body: 'Produce every slot with our 3-Tier Visual Studio (Tier 1 Bespoke Code-Rendered HTML/CSS/SVG + 2x PNG export, Tier 2 fal.ai 4-Engine Router, Tier 3 Hybrid Real Photo + Code Overlay) alongside a calm 1-row Verification Bar and clean Outer Caption.',
               },
             ].map((item) => (
               <div key={item.step} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-2">

@@ -80,7 +80,7 @@ STRICT AUDIT RULES:
    - Check every DO guardrail (e.g. "lead with data sovereignty before model speed" MUST appear BEFORE speed claims in Slide 1 / opening line).
    - Check every INHIBITED / SKIPPED CLAIM: if the draft mentions anything the founder skipped/banned, mark blocker.
    - CRITICAL GROUNDING RULE: Every "phrase" you flag MUST be copied VERBATIM from the DRAFT TO AUDIT below (never invent random words, acronyms, or codes that do not appear in the draft).
-4. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, or clearly framed questions/CTAs without fake numbers.
+4. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, clearly framed questions/CTAs without fake numbers, OR minor rephrasings/synonyms that already obey the spirit of the active guardrails (never be pedantic when a statement aligns with verified facts and guardrails).
 
 Return ONLY raw JSON (zero em-dashes, zero en-dashes):
 {

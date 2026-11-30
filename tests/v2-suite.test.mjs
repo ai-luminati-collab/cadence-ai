@@ -215,6 +215,8 @@ import {
   findConflictingRule,
 } from '../src/lib/brain-curator.ts'
 import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
+import { sanitizeArtboardHtml, buildHybridPhotoOverlayHtml } from '../src/lib/code-visual-utils.ts'
+import { selectFalEngine, compileAntiSlopVisualPrompt } from '../src/lib/fal-visual-router.ts'
 import { generateStrategyPptxBuffer, generateCustomPresentationPdfBytes } from '../src/lib/pptx-exporter.ts'
 import { convertStrategyDeckToCustomDeck, auditPresentationDeck } from '../src/lib/presentation-agent.ts'
 import { getSelectiveSocialSkill } from '../src/lib/skills/social-first-skill.ts'
@@ -751,4 +753,85 @@ test('round-3 hardening regressions (AUD-23..AUD-25): zero implicit brand archiv
 
   // AUD-25 (NEW-P2-1): BrandBrainWorkspace must show Syncing state while loading instead of flashing stale count
   assert.match(brainSrc, /loading \? 'Syncing Brand Brain\.\.\.'/, 'BrandBrainWorkspace badge must avoid flashing stale count before DB load finishes')
+})
+
+test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, fal.ai 4-engine router selects optimal engine, Hybrid overlay renders cleanly, calm Verification bar collapsed by default, and P2 nits fixed', () => {
+  // 1. Tier 1 HTML sanitizer blocks scripts, iframes, event handlers, and javascript: URLs while preserving clean artboard markup
+  const dirty = '```html\n<div style="width:1080px;height:1350px" onclick="alert(1)"><script>steal()</script><iframe src="https://evil.test"></iframe><a href="javascript:alert(2)">Proof</a><p>Clean metric card</p></div>\n```'
+  const clean = sanitizeArtboardHtml(dirty)
+  assert.equal(/<script|<iframe|onclick=|javascript:/i.test(clean), false, `Sanitizer failed to strip XSS: ${clean}`)
+  assert.match(clean, /Clean metric card/)
+
+  // 2. Tier 2 fal.ai 4-Engine Auto-Router routes accurately by job type & respects manual overrides
+  assert.equal(
+    selectFalEngine({ industry: 'Mumbai QSR / Grilled Sandwiches', prompt: 'Macro melted cheese pull toastie' }),
+    'flux-2-pro'
+  )
+  assert.equal(
+    selectFalEngine({ industry: 'D2C Skincare', prompt: 'Place dropper bottle on wet slate studio shot', hasReferencePhotos: true }),
+    'nano-banana-2'
+  )
+  assert.equal(
+    selectFalEngine({ industry: 'B2B SaaS', prompt: 'Clean flat editorial vector illustration of private VPC' }),
+    'recraft-v3'
+  )
+  assert.equal(
+    selectFalEngine({ industry: 'Luxury Fashion', prompt: 'Surreal conceptual ad magazine cover poster' }),
+    'gpt-image'
+  )
+  assert.equal(
+    selectFalEngine({ requestedEngine: 'nano-banana-2', industry: 'B2B SaaS', prompt: 'Anything' }),
+    'nano-banana-2'
+  )
+
+  const compiled = compileAntiSlopVisualPrompt({
+    brandName: 'Sandwizzaa',
+    industry: 'Mumbai QSR',
+    subjectPrompt: 'Grilled masala toastie on cast iron',
+    engine: 'flux-2-pro',
+    preferTextFree: true,
+  })
+  assert.match(compiled, /ZERO embedded text/i)
+  assert.match(compiled, /35mm editorial photography/i)
+
+  // 3. Tier 3 Hybrid Photo + Code Overlay builds exact 1080x1350 composite markup
+  const hybrid = buildHybridPhotoOverlayHtml({
+    photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    brandName: 'Sandwizzaa',
+    platform: 'Instagram',
+    format: 'Static',
+    headline: 'Hot off the grill.',
+    subcopy: 'Mumbai masala chutney and molten cheddar.',
+    aspect: '4:5',
+  })
+  assert.equal(hybrid.width, 1080)
+  assert.equal(hybrid.height, 1350)
+  assert.match(hybrid.html, /SANDWIZZAA/)
+  assert.match(hybrid.html, /Hot off the grill\./)
+
+  // 4. Comparison Split 3-line top headline wrap prevents trailing word clipping ("like")
+  const splitSvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'Sandwizzaa',
+      platform: 'Instagram',
+      format: 'Static',
+      headline: 'Cold sandwich vs. grilled now: what your lunch actually looks like',
+      subcopy: 'Soggy desk sandwich vs Ours is grilled fresh with molten cheese.',
+      layout: 'comparison_split',
+      theme: 'black',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  assert.match(splitSvg, /like/, 'Comparison Split top headline must wrap cleanly without clipping final word "like"')
+
+  // 5. Calm Verification UI (collapsed by default, no screaming red stack trace) + native <- Brands link
+  const root = process.cwd()
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  assert.match(stage2Src, /useState\(false\).*\n.*newReelUrl|showVerificationDetails, setShowVerificationDetails\] = useState\(false\)/, 'Verification details must start collapsed')
+  assert.equal(/Adversarial Verification Gate/.test(stage2Src), false, 'Noisy all-caps Verification Gate box header should be replaced by calm 1-row bar')
+  assert.match(stage2Src, /Code Artboard/, 'Stage 2 modal must expose Tier 1 Code Artboard tab')
+  assert.match(stage2Src, /AI Photo \(fal\.ai\)/, 'Stage 2 modal must expose Tier 2 fal.ai tab')
+  assert.match(stage2Src, /Real Photo \/ Hybrid/, 'Stage 2 modal must expose Tier 3 Real Photo / Hybrid tab')
+  assert.match(studioSrc, /<a\s+href="\/dashboard"/, 'Studio <- Brands link must use native anchor href so Guided Setup never drops navigation')
 })

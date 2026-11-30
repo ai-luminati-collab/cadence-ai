@@ -38,6 +38,7 @@ export type SpecialistId =
   | 'community_engagement'
   | 'verification_auditor'
   | 'memory_curator'
+  | 'design_to_code'
 
 export type BrainScopeKey =
   | 'growth_intel'

@@ -316,6 +316,12 @@ export interface CalendarPost {
   deliverableMode?: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
   assetBrief?: string   // For photo_required: exact real food/product/property shot needed
   uploadedPhotoUrl?: string // Founder-uploaded real photo for this post
+  codeArtboardHtml?: string // Phase 2 Tier 1: Bespoke custom-coded HTML/CSS/SVG artboard
+  codeArtboardAspect?: '4:5' | '1:1' | '16:9' | '9:16'
+  codeArtboardDesignType?: string
+  generatedImageUrl?: string // Phase 2 Tier 2: fal.ai 4-Engine generated image URL
+  generatedImageModel?: string
+  hybridOverlayEnabled?: boolean // Phase 2 Tier 3: Real/AI photo + pixel-exact code typography overlay
   visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
   innerCopyHeadline?: string
   innerCopySubcopy?: string
@@ -438,6 +444,7 @@ export interface BrandVisualKit {
   styleScreenshots: Array<{ id: string; name: string; dataUrl?: string }>
   directionMode: 'hunt' | 'prompt'
   externalBrief?: string
+  palette?: string[]
   sampleVisualApproved?: boolean
 }
 

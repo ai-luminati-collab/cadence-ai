@@ -30,6 +30,16 @@ import {
   runSemanticConflictCheckAgent,
   type SemanticConflictResult,
 } from '@/lib/verification-agent'
+import {
+  generateBespokeCodeArtboard,
+  type ArtboardAspect,
+  type BespokeCodeVisualResult,
+} from '@/lib/code-visual-engine'
+import {
+  generateFalVisual,
+  type FalEngineId,
+  type FalVisualGenerationResult,
+} from '@/lib/fal-visual-router'
 import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
@@ -1768,6 +1778,69 @@ export async function extractImportedMemoryAction(params: {
     }
     const res = await extractImportedBrandMemory(params)
     if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * PHASE 2 TIER 1: BESPOKE CODE-RENDERED VISUAL ARTBOARD ACTION
+ * Generates or surgically edits pixel-exact HTML + inline CSS + inline SVG artboards
+ * (1080x1350, 1080x1080, 1200x675, 1080x1920) on Scaleway open-source LLM ($0 fal.ai spend).
+ */
+export async function generateBespokeCodeVisualAction(params: {
+  brandName: string
+  industry: string
+  platform: string
+  format: string
+  pillar: string
+  topic: string
+  headline: string
+  subcopy: string
+  caption?: string
+  aspect?: ArtboardAspect
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
+  claimBank?: VerifiedClaimItem[]
+  existingHtml?: string
+  editInstruction?: string
+}): Promise<{ success: boolean; data?: BespokeCodeVisualResult; error?: string }> {
+  await guardAI()
+  try {
+    const res = await generateBespokeCodeArtboard(params)
+    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
+    return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * PHASE 2 TIER 2: FAL.AI 4-ENGINE VISUAL ROUTER ACTION
+ * Routes photorealistic humans/food/skincare/luxury (flux-2-pro), product-in-scene
+ * (nano-banana-2), conceptual ads (gpt-image), and flat editorial illustrations (recraft-v3)
+ * through a single FAL_KEY with reference-photo anchoring.
+ */
+export async function generateFalVisualAction(params: {
+  brandName: string
+  industry: string
+  subjectPrompt: string
+  requestedEngine?: FalEngineId
+  aspect?: ArtboardAspect
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
+  referenceImageUrls?: string[]
+  preferTextFree?: boolean
+}): Promise<{ success: boolean; data?: FalVisualGenerationResult; error?: string; needsApiKey?: boolean }> {
+  await guardAI()
+  try {
+    const res = await generateFalVisual(params)
+    if (!res.ok) {
+      return {
+        success: false,
+        error: res.needsApiKey ? res.error : sanitizeError(res.error),
+        needsApiKey: res.needsApiKey,
+      }
+    }
     return { success: true, data: res.data }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }

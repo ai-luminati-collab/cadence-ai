@@ -120,7 +120,10 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
   let centerMarkup = ''
 
   if (layout === 'comparison_split') {
-    const boxY = Math.round(h * 0.48)
+    const splitHeadLines = wrapLines(input.headline || input.brandName, 32, 3)
+    const splitHeadSize = splitHeadLines.length >= 3 ? 44 : 52
+    const splitHeadLH = Math.round(splitHeadSize * 1.16)
+    const boxY = Math.round(h * (splitHeadLines.length >= 3 ? 0.48 : 0.44))
     const boxH = Math.round(h * 0.32)
     const colW = Math.round((w - pad * 2 - 24) / 2)
     // Split subcopy cleanly across two brand-native halves (zero hardcoded SaaS "cluttered workflows" copy!)
@@ -130,10 +133,10 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
     const leftLines = wrapLines(leftText, 24, 5)
     const rightLines = wrapLines(rightText, 24, 5)
     centerMarkup = `
-      ${headLines
+      ${splitHeadLines
         .map(
           (ln, i) =>
-            `<text x="${pad}" y="${Math.round(h * 0.22) + i * Math.round(headFontSize * 1.08)}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${Math.round(headFontSize * 0.85)}" font-weight="700" letter-spacing="-1.5" fill="${ink}">${escapeXml(ln)}</text>`
+            `<text x="${pad}" y="${Math.round(h * 0.21) + i * splitHeadLH}" font-family="Inter, -apple-system, Helvetica, sans-serif" font-size="${splitHeadSize}" font-weight="700" letter-spacing="-1.2" fill="${ink}">${escapeXml(ln)}</text>`
         )
         .join('')}
       <rect x="${pad}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${border}" stroke-width="2" />
