@@ -7,6 +7,24 @@ export async function extractWebsiteContent(url: string): Promise<string | null>
     finalUrl = 'https://' + finalUrl;
   }
 
+  // Skip reserved placeholder/test TLDs (RFC 2606) so Jina does not log 422 noise
+  try {
+    const host = new URL(finalUrl).hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === 'example.com' ||
+      host.endsWith('.example') ||
+      host.endsWith('.invalid') ||
+      host.endsWith('.test') ||
+      host.endsWith('.localhost')
+    ) {
+      console.log(`Skipping scrape for placeholder domain: ${host}`);
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
@@ -25,7 +43,7 @@ export async function extractWebsiteContent(url: string): Promise<string | null>
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      console.error(`Jina API error: ${response.status} ${response.statusText}`);
+      console.warn(`Jina Reader skipped (${response.status} ${response.statusText}) for ${finalUrl}`);
       return null;
     }
 

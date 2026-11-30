@@ -222,13 +222,31 @@ export async function researchBrand(
   await guardAI()
   
   let scrapedWebsiteContext = ''
-  if (website) {
+  const isPlaceholderUrl = (() => {
+    if (!website) return false
+    try {
+      const normalized = /^https?:\/\//i.test(website.trim()) ? website.trim() : `https://${website.trim()}`
+      const host = new URL(normalized).hostname.toLowerCase()
+      return (
+        host === 'localhost' ||
+        host === 'example.com' ||
+        host.endsWith('.example') ||
+        host.endsWith('.invalid') ||
+        host.endsWith('.test') ||
+        host.endsWith('.localhost')
+      )
+    } catch {
+      return true
+    }
+  })()
+
+  if (website && !isPlaceholderUrl) {
     // Deep multi-page scrape via Jina (homepage + about/products/menu/pricing
     // subpages), then Apify fallback (bypasses Cloudflare/bot protection)
     let scrapedText = await extractWebsiteDeep(website, 3)
 
     if (!scrapedText || scrapedText.length < 200) {
-      console.log('⚠️ Jina deep scrape failed or returned too little content — trying Apify fallback...')
+      console.log('Jina deep scrape returned minimal content, trying Apify fallback...')
       const apifyText = await extractWebsiteContentWithApify(website)
       if (apifyText) scrapedText = apifyText
     }

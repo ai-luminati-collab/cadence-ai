@@ -1,11 +1,12 @@
 import OpenAI from 'openai'
+import { isOpenModelsOnlyMode } from './zdr-provider'
 
 /**
- * Deep Research Client — OpenAI Responses API
+ * Deep Research Client - OpenAI Responses API
  *
- * Launches a comprehensive, multi-step research agent that browses the web,
- * reads pages, and synthesizes a full brand intelligence report.
- * Takes 2-10 minutes. Must run in background mode.
+ * Only active when ALLOW_CLOSED_MODEL_FALLBACK=true.
+ * In default Open-Source Only mode, returns immediately so onboarding
+ * routes straight to Scaleway open-weight research synthesis with zero errors.
  */
 
 const DEEP_RESEARCH_MODEL = 'o3-deep-research'
@@ -34,6 +35,11 @@ export async function startDeepResearch(query: string): Promise<{
   interactionId?: string
   error?: string
 }> {
+  if (isOpenModelsOnlyMode()) {
+    console.log('🔓 Open-Source Only mode active: skipping OpenAI o3-deep-research and routing directly to Scaleway research.')
+    return { success: false, error: 'Open-Source Only mode active' }
+  }
+
   try {
     const client = createClient()
 
