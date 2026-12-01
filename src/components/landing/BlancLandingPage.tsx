@@ -53,10 +53,10 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
         }}
       >
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2.5">
+          <Link href="/" className="inline-flex items-center gap-2.5 shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/blanc-logo.svg" alt="BLANC" className="w-8 h-8 rounded-lg border" style={{ borderColor: borderStrong }} />
-            <span className="text-sm font-semibold tracking-[0.18em]">BLANC</span>
+            <span className="text-sm font-semibold tracking-[0.12em] sm:tracking-[0.18em]">BLANC</span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-xs" style={{ color: muted }}>
@@ -72,11 +72,12 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
+              aria-label={isBlack ? 'Switch to white' : 'Switch to black'}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono"
               style={{ borderColor: borderStrong, backgroundColor: surface }}
             >
               {isBlack ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {isBlack ? 'White' : 'Black'}
+              <span className="hidden sm:inline">{isBlack ? 'White' : 'Black'}</span>
             </button>
 
             {isSignedIn ? (
@@ -98,10 +99,10 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
                 </Link>
                 <Link
                   href="/dashboard"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold"
                   style={{ backgroundColor: ink, color: bg }}
                 >
-                  Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                  <span className="sm:hidden">Start</span><span className="hidden sm:inline">Open Dashboard</span> <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </>
             )}
@@ -125,7 +126,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
             </h1>
 
             <p className="text-base sm:text-lg leading-relaxed max-w-xl" style={{ color: muted }}>
-              BLANC researches your market, pitches a 6-slide strategy with real Content Pillars &amp; Buckets, renders agency-grade visuals with your real logo, learns your taste in a 3D Brand Brain, and waits for your 60-second morning approval before anything publishes.
+              BLANC researches your market, pitches a 6-slide strategy with real Content Pillars &amp; Buckets, renders agency-grade visuals with your real logo, learns your taste in a 3D Brand Brain, and waits for your approval before anything publishes.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -149,7 +150,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
               {[
                 ['Zero Auto-Posts', 'Every post needs your explicit click'],
                 ['Real Tool Agents', 'Reads Brain, searches web, edits live'],
-                ['60-Sec Morning Ping', 'Approve weekly work from one inbox'],
+                ['One Review Inbox', 'See what is waiting in one place'],
               ].map(([t, d]) => (
                 <div key={t} className="space-y-0.5">
                   <div className="text-xs font-semibold">{t}</div>
@@ -173,7 +174,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
             >
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider" style={{ color: muted }}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Terminal className="w-3 h-3" /> Live BLANC Agent Tool Trace
+                  <Terminal className="w-3 h-3" /> Example BLANC tool trace
                 </span>
                 <span className="text-emerald-500">4 tools executed</span>
               </div>
@@ -181,7 +182,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
                 <div>1. read_brand_brain -&gt; 6 verified facts, 14 voice rules</div>
                 <div>2. search_live_web -&gt; scanned competitor launches</div>
                 <div>3. manage_calendar_posts -&gt; updated Dec 03 proof slot</div>
-                <div>4. draft_and_qc_post -&gt; QC 10/10 (zero slop, zero dashes)</div>
+                <div>4. draft_and_qc_post -&gt; checked against your Brain</div>
               </div>
             </div>
           </div>
@@ -191,7 +192,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
         <section id="problem" className="py-16 sm:py-20 space-y-8 border-b" style={{ borderColor: border }}>
           <div className="max-w-2xl space-y-2">
             <div className="text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-              Why 95% of AI Marketing Tools Get Cancelled In 60 Days
+              Why AI Marketing Tools Get Cancelled
             </div>
             <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
               Founders do not quit AI tools because they are slow. They quit because the output is embarrassing.
@@ -306,7 +307,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
                 step: 'STEP 04',
                 icon: Bell,
                 title: 'Morning Approvals & Publish',
-                desc: 'Every 20th your next month calendar drops. Every 3 days trend radar scans your sector. Approve in 60 seconds and publish.',
+                desc: 'Turn on monthly planning and 3-day market scans if you want them. Review, approve, then publish now or pick a time.',
               },
             ].map((w) => (
               <div
@@ -375,7 +376,7 @@ export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
               ],
               [
                 'Can my team tag BLANC in Slack or connect Claude via MCP?',
-                'Yes. BLANC ships with a native Streamable HTTP MCP Server (/api/mcp) for Claude Desktop and a Slack @blanc events webhook.',
+                'Yes. Create a workspace token to connect an MCP client such as Claude, or link a Slack workspace so @blanc mentions become proposals you approve.',
               ],
               [
                 'Why do the static visuals look cleaner than normal AI image generators?',

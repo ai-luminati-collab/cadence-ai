@@ -110,3 +110,23 @@ Guards: `tests/truth-pass-followup.test.mjs` (A to M) and `tests/browser/truth-p
 | AUD-63 | P1 | LinkedIn could cut off or reject posts with characters such as ( ) [ ] @ _ | Reserved characters were not escaped. Fixed with `escapeLinkedInCommentary` per LinkedIn's little text format | Test L |
 | AUD-64 | P1 | "Verified" shown without proof: saved passes with no fingerprint, Performance table, old Workbench QC panel; malformed checker issues crashed production | Fixed in `getVerificationStatus`, `StudioPerformanceView`, `StudioPostWorkbench`, `isValidVerificationSchema` | Tests K, K2 |
 | AUD-65 | P2 | HTTP 408 and temporary Meta errors counted as rejections; 'tracking' posts counted as unpublished; "future" used UTC; connector cards overclaimed | Fixed in `publish-service`, `publish-contract`, connector wording | Tests H, J3, M |
+
+---
+
+## Round 10: End-to-end completion
+Guards: `tests/end-to-end.test.mjs`, `supabase/tests/publishing_rls.test.mjs`.
+
+| ID | Severity | Bug Summary | Root Cause & Fix |
+| :--- | :--- | :--- | :--- |
+| AUD-66 | P0 | A second tab or device overwrote newer work, including "published" marks | Local copy replaced the server copy. Three-way `mergeBrandThreeWay` |
+| AUD-67 | P0 | Two devices could publish the same post | No server record. `publish_ledger` with a unique claim |
+| AUD-68 | P0 | Connecting Meta silently took the first Page, so a brand could post on another business's account | All Pages are kept and the founder chooses |
+| AUD-69 | P0 | MCP queried tables and columns that do not exist, and one token covered every customer | Rewritten with one hashed token per workspace |
+| AUD-70 | P0 | "Expand full month" deleted finished posts; a failed expand invented posts | Adds only, and reports errors |
+| AUD-71 | P1 | Meta deletion and deauthorize deleted nothing | Signed requests delete the stored connection |
+| AUD-72 | P1 | Schedules, trend cron, Slack and morning ping did nothing or reported made-up numbers | Real routines, signed Slack proposals, real counts |
+| AUD-73 | P1 | Images were dropped, carousels never sent, dates ignored | `publish-platforms`, `publish-media`, scheduler |
+| AUD-74 | P1 | Text inside graphics was never checked | Artboard text and vision reading are part of the check and the fingerprint |
+| AUD-75 | P1 | Work of one account could reach the next person on a shared browser | Per-account storage, nothing stored while signed out |
+| AUD-76 | P1 | Connections lived in one browser's cookies, and publish permission was not checked | Encrypted per brand on the server, `ws_can(publish)` |
+| AUD-77 | P2 | Saves waited behind AI work; theme reset on reload; "SLIDE 01 / 05" on every deck; phone header cut the name; unsourced and untrue site claims; robots and sitemap redirected | Fixed |

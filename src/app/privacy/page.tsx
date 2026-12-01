@@ -72,8 +72,7 @@ export default function PrivacyPolicyPage() {
           <h2 className="text-lg font-semibold">3. Data Sharing &amp; Model Privacy</h2>
           <p className="text-sm text-white/75 leading-relaxed">
             We never sell, rent, or trade your personal information, OAuth tokens, or Meta/LinkedIn platform data to
-            data brokers or third-party advertisers. OAuth access tokens are stored exclusively in encrypted{' '}
-            <code className="text-white">httpOnly</code> server cookies and server-side infrastructure solely to fulfill
+            data brokers or third-party advertisers. OAuth access tokens are encrypted and stored on our servers, readable by no browser, solely to fulfill
             actions you initiate. We do not use Meta or LinkedIn platform data to train public foundation models.
           </p>
         </section>

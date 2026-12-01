@@ -37,7 +37,7 @@ export function StudioPerformanceView({
     calendarById.set(p.id, p)
   }
 
-  const publishedCount = (brand.calendar || []).filter((p) => p.publishStatus === 'published').length
+  const publishedCount = (brand.calendar || []).filter((p) => p.publishStatus === 'published' || p.publishStatus === 'tracking').length
 
   const platformCounts: Record<string, number> = {}
   for (const t of postTasks) {
@@ -50,7 +50,7 @@ export function StudioPerformanceView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            Sprint Health &amp; Quality Telemetry
+            Results &amp; Quality
           </div>
           <h1 className="text-2xl font-semibold tracking-tight mt-0.5">
             {brand.brandInfo?.name || 'Brand'} Performance
@@ -160,6 +160,9 @@ export function StudioPerformanceView({
                           <div className="text-xs font-semibold">{task.title}</div>
                           <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
                             {String(task.payload?.platform || '')} / {String(task.payload?.format || '')}
+                            {calPost?.performanceMetrics
+                              ? ` · ${calPost.performanceMetrics.likes} likes, ${calPost.performanceMetrics.comments} comments${calPost.performanceMetrics.reach ? `, ${calPost.performanceMetrics.reach} reached` : ''}`
+                              : ''}
                           </div>
                         </button>
                       </td>

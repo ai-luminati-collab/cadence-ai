@@ -41,7 +41,7 @@ Every specialist runs on the shared open-source runtime (`src/lib/agent-runtime.
 1. **Clean-Room Brand Brain Import (`BrandMemoryImportModal.tsx`)**: Distraction-free Pitch Black window inside Brand Brain with 1-click ChatGPT/Claude export prompt, `.md`/`.txt` upload or paste, explicit **Yes, Save / No, Skip** toggles per extracted fact, and MCQ/short/long clarifying questions before committing to Supabase.
 2. **Stage 1: Calendar Approval (`StudioCalendarView.tsx`)**: Clean Mon-Sun calendar squares, Platform/Format filters, lightweight 2-line concept popup, **Chat with BLANC** pre-loaded with exact slot context, **Preview 1 Draft**, and one CTA: **Approve Calendar & Produce Content**.
 3. **Stage 2: Content Production (`Stage2ProductionModal.tsx`)**: Clean 2-column modal. Left = Visual + Inner Copy (Static), Slide 1 to 5 Switcher (Carousel), or 1-Page Reel Shoot Sheet (Reel). Right = ONLY Outer Caption (with platform tabs) + **Edit with BLANC** + **Approve** + **Publish Live**.
-4. **Live Publishing & Connectors**: Official LinkedIn OAuth 2.0 + versioned `/rest/posts`, Meta Unified Login (Instagram & Facebook Pages) + public `/privacy`, `/terms`, `/data-deletion` + HMAC callbacks, Slack `@blanc` webhook (`/api/webhooks/slack`), and native JSON-RPC 2.0 MCP server (`/api/mcp`).
+4. **Live Publishing & Connectors**: Official LinkedIn OAuth 2.0 + versioned `/rest/posts`, Meta Unified Login (Instagram & Facebook Pages) + public `/privacy`, `/terms`, `/data-deletion` + HMAC callbacks, images and carousels, scheduled publishing, Slack `@blanc` proposals, and an MCP server with one token per workspace.
 
 ---
 
@@ -61,8 +61,8 @@ bash .git/hooks/pre-push
 This verifies:
 - `eslint` across all active UI, agent, runtime, sync, and API files (0 errors)
 - `npx tsc --noEmit` (0 TypeScript errors)
-- `npm run test:db` (44/44 Supabase RLS and persistence tests)
-- `npm run test:v2` (13/13 logic, skill, PPTX/PDF, and dynamic directory-wide hygiene tests)
+- `npm run test:db` (65 database security tests)
+- `npm run test:v2` (logic, publishing, scheduling and hygiene tests)
 - `npx next build --webpack` (full production compilation)
 
 ### Required Production Environment Variables
@@ -70,4 +70,9 @@ This verifies:
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
 - `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`
 - `META_APP_ID`, `META_CONFIG_ID`, `META_APP_SECRET`
-- `CRON_SECRET`, `SLACK_SIGNING_SECRET`, `BLANC_MCP_TOKEN`
+- `CRON_SECRET` (background jobs and scheduled posts), `SLACK_SIGNING_SECRET` (only for Slack)
+- Optional: `CONNECTION_ENC_KEY`, `SCALEWAY_VISION_MODEL`, `MORNING_PING_EMAIL`, `SLACK_WEBHOOK_URL`, `RESEND_API_KEY`
+
+### Database setup (once, in Supabase > SQL Editor)
+1. `supabase/migrations/20261202_publishing.sql`
+2. `supabase/migrations/20261202_scheduler_timer.sql` (put your `CRON_SECRET` in it first)

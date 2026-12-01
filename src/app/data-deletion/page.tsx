@@ -37,7 +37,7 @@ export default async function DataDeletionPage({
               Deletion Request Logged
             </div>
             <p className="text-sm text-white/90">
-              Your Meta data deletion callback was received and processed. Confirmation code:{' '}
+              Keep this data deletion confirmation code:{' '}
               <code className="px-2 py-0.5 rounded bg-black/50 text-emerald-200 font-mono">{confirmationCode}</code>
             </p>
           </div>

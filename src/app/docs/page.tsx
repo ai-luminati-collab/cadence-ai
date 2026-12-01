@@ -117,7 +117,7 @@ export default function DocsPage() {
                 tag: 'BUILDING 1 · SOURCE VAULT',
                 name: 'GitHub',
                 role: 'Stores every line of code, agent rules, and automated QA checks.',
-                detail: 'Every push to main is checked by ESLint, TypeScript strict mode, 44 database security tests, and build verification before going live.',
+                detail: 'Every push to main is checked by ESLint, TypeScript strict mode, 65 database security tests, and build verification before going live.',
               },
               {
                 tag: 'BUILDING 2 · OFFICE & RUNTIME',
@@ -341,23 +341,23 @@ export default function DocsPage() {
             {[
               {
                 name: 'LinkedIn OAuth 2.0 + Versioned /rest/posts',
-                status: 'Live (Public Self-Serve)',
+                status: 'Live',
                 detail: 'Connects any LinkedIn profile via OpenID Connect + w_member_social and publishes directly to LinkedIn Posts API (Linkedin-Version: 202611).',
               },
               {
                 name: 'Meta Unified Login (Instagram & Facebook Pages)',
-                status: 'Live (App Roles / Ready for App Review)',
+                status: 'Live for invited testers until Meta App Review',
                 detail: 'System-user OAuth flow with /privacy, /terms, /data-deletion, and HMAC-verified deletion callback ready for public Meta App Review.',
               },
               {
                 name: 'Native BLANC MCP Server (/api/mcp)',
-                status: 'Live (JSON-RPC 2.0)',
-                detail: 'Streamable HTTP MCP server letting external AI clients inspect your Brand Brain, review posts, and queue approvals.',
+                status: 'Live with a workspace token',
+                detail: 'Lets an AI client read the brains and calendars of one workspace, propose rules, comment, and approve posts that passed their check.',
               },
               {
                 name: 'Slack @blanc Events Webhook (/api/webhooks/slack)',
-                status: 'Live (HMAC Verified)',
-                detail: 'Captures team @blanc mentions in Slack, verifies HMAC signatures, deduplicates retries, and queues Brand Brain proposals.',
+                status: 'Available once your Slack app is set up',
+                detail: 'Turns @blanc mentions into Brand Brain proposals. Every request is signature checked, and a person approves each one.',
               },
             ].map((c) => (
               <div key={c.name} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-1.5">
