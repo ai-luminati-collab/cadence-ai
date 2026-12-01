@@ -33,6 +33,7 @@ import {
   isFuturePostDate,
   unknownConfirmationMessage,
 } from '@/lib/publish-contract'
+import type { PublishVisual } from '@/lib/publish-media'
 import { getPublishText, getVisibleCaption } from '@/lib/post-copy'
 import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
 import type { PublishNoticeBanner } from './Stage2ProductionModal'
@@ -65,8 +66,8 @@ interface StudioPostWorkbenchProps {
   onAskBlanc: (task: AgencyTask) => void
   onApproveAndNext: (task: AgencyTask) => void
   onVerifyPost?: (postId: string) => Promise<void>
-  onPublishPost?: (postId: string, platform: string, imageUrl?: string) => Promise<void>
-  onConfirmUnknownPublish?: (postId: string, platform: string, isLive: boolean, imageUrl?: string) => Promise<void>
+  onPublishPost?: (postId: string, platform: string, visuals: PublishVisual[]) => Promise<void>
+  onConfirmUnknownPublish?: (postId: string, platform: string, isLive: boolean, visuals: PublishVisual[]) => Promise<void>
   onDismissPublishNotice?: () => void
 }
 
@@ -117,6 +118,7 @@ export function StudioPostWorkbench({
   const visualDirective = str(p.visualDirective)
   const visuals = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
   const latestImg = visuals[0]
+  const publishVisuals: PublishVisual[] = latestImg ? [{ src: latestImg }] : []
   const publishText = calendarPost ? getPublishText(calendarPost, platform) : ''
 
   const verifStatus = getVerificationStatus(calendarPost)
@@ -204,7 +206,7 @@ export function StudioPostWorkbench({
 
   const triggerPublishNow = async () => {
     if (!calendarPostId || !onPublishPost || !canApproveOrPublish) return
-    await onPublishPost(calendarPostId, platform, latestImg)
+    await onPublishPost(calendarPostId, platform, publishVisuals)
   }
 
   const handleClickPublishNow = () => {
@@ -369,7 +371,7 @@ export function StudioPostWorkbench({
             <button
               type="button"
               disabled={isPublishing}
-              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, true, latestImg)}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, true, publishVisuals)}
               className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
               style={{
                 borderColor: 'var(--studio-ok-border)',
@@ -382,7 +384,7 @@ export function StudioPostWorkbench({
             <button
               type="button"
               disabled={isPublishing || !canApproveOrPublish}
-              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, false, latestImg)}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, false, publishVisuals)}
               className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
               style={{
                 borderColor: 'var(--studio-border-strong)',

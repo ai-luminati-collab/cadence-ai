@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   X,
   CheckCircle2,
@@ -42,6 +42,9 @@ import {
   markVerificationStale,
 } from '@/lib/verification-status'
 import { getVisibleCaption } from '@/lib/post-copy'
+import type { PublishVisual } from '@/lib/publish-media'
+import type { ScheduledPost } from '@/lib/schedule-contract'
+import { PublishSchedule } from '@/components/studio/PublishSchedule'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
@@ -73,8 +76,11 @@ interface Stage2ProductionModalProps {
   onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
   onApprovePost: () => void
-  onPublishPost: (platform: string, imageUrl?: string) => Promise<void>
-  onConfirmUnknownPublish: (platform: string, isLive: boolean, imageUrl?: string) => Promise<void>
+  onPublishPost: (platform: string, visuals: PublishVisual[]) => Promise<void>
+  onConfirmUnknownPublish: (platform: string, isLive: boolean, visuals: PublishVisual[]) => Promise<void>
+  schedules?: ScheduledPost[]
+  onSchedule?: (platform: string, runAt: string, visuals: PublishVisual[]) => Promise<string | null>
+  onCancelSchedule?: (id: string) => Promise<string | null>
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
   onVerifyClaimIntoBank?: (claim: string) => void
@@ -109,6 +115,9 @@ export function Stage2ProductionModal({
   onApprovePost,
   onPublishPost,
   onConfirmUnknownPublish,
+  schedules = [],
+  onSchedule,
+  onCancelSchedule,
   onChatWithBlanc,
   onAddSavedReelRef,
   onVerifyClaimIntoBank,
@@ -333,51 +342,55 @@ export function Stage2ProductionModal({
 
   const currentSlide = slides[activeSlideIdx] || slides[0]
 
-  const renderedVisualUrl = useMemo(() => {
-    const headline = isCarousel && currentSlide
-      ? currentSlide.headline
-      : post.innerCopyHeadline || post.topic
-    const subcopy = isCarousel && currentSlide
-      ? currentSlide.body
-      : post.innerCopySubcopy || post.conceptSummary || ''
-    return renderEditorialVisualSvgDataUrl({
-      brandName,
-      platform: activePlatformTab,
-      format: isCarousel ? `Slide ${activeSlideIdx + 1}/${Math.max(1, slides.length)}` : post.format,
-      slide: isCarousel ? { number: activeSlideIdx + 1, total: Math.max(1, slides.length) } : undefined,
-      pillar: post.pillar,
-      bucketName: post.bucketName,
-      headline: headline.slice(0, 110),
-      subcopy: subcopy.slice(0, 175),
-      logoDataUrl: visualKit?.logoDataUrl,
-      logoName: visualKit?.logoName,
-      layout: isCarousel && activeSlideIdx > 0 ? 'editorial_proof' : layout,
-      aspect: activePlatformTab.toLowerCase().includes('instagram') ? '4:5' : '1:1',
-      theme: prefersLightTheme ? 'white' : 'black',
-    })
-  }, [
-    isCarousel,
-    currentSlide,
-    post.innerCopyHeadline,
-    post.topic,
-    post.innerCopySubcopy,
-    post.conceptSummary,
-    post.format,
-    post.pillar,
-    post.bucketName,
-    brandName,
-    activePlatformTab,
-    activeSlideIdx,
-    slides.length,
-    visualKit?.logoDataUrl,
-    visualKit?.logoName,
-    layout,
-    prefersLightTheme,
-  ])
+  const renderSlide = useCallback(
+    (idx: number) => {
+      const slide = isCarousel ? slides[idx] || slides[0] : undefined
+      return renderEditorialVisualSvgDataUrl({
+        brandName,
+        platform: activePlatformTab,
+        format: isCarousel ? `Slide ${idx + 1}/${Math.max(1, slides.length)}` : post.format,
+        slide: isCarousel ? { number: idx + 1, total: Math.max(1, slides.length) } : undefined,
+        pillar: post.pillar,
+        bucketName: post.bucketName,
+        headline: (slide ? slide.headline : post.innerCopyHeadline || post.topic).slice(0, 110),
+        subcopy: (slide ? slide.body : post.innerCopySubcopy || post.conceptSummary || '').slice(0, 175),
+        logoDataUrl: visualKit?.logoDataUrl,
+        logoName: visualKit?.logoName,
+        layout: isCarousel && idx > 0 ? 'editorial_proof' : layout,
+        aspect: activePlatformTab.toLowerCase().includes('instagram') ? '4:5' : '1:1',
+        theme: prefersLightTheme ? 'white' : 'black',
+      })
+    },
+    [
+      isCarousel, slides, brandName, activePlatformTab, post.format, post.pillar, post.bucketName, post.innerCopyHeadline,
+      post.topic, post.innerCopySubcopy, post.conceptSummary, visualKit?.logoDataUrl, visualKit?.logoName, layout, prefersLightTheme,
+    ]
+  )
+  const renderedVisualUrl = useMemo(() => renderSlide(activeSlideIdx), [renderSlide, activeSlideIdx])
+
+  /** Exactly the pictures this screen shows, in order. The first is the open tab's visual. */
+  const publishVisuals = (): PublishVisual[] => {
+    if (isReel || isTextOnly) return []
+    const photo = visualTierTab === 'photo' ? post.uploadedPhotoUrl : visualTierTab === 'fal' ? post.generatedImageUrl : undefined
+    const first: PublishVisual = photo
+      ? post.hybridOverlayEnabled
+        ? {
+            html: buildHybridPhotoOverlayHtml({
+              photoUrl: photo, brandName, platform: post.platform, format: post.format, pillar: post.pillar,
+              headline: post.innerCopyHeadline || post.topic, subcopy: post.innerCopySubcopy || '', aspect: codeAspect, logoDataUrl: visualKit?.logoDataUrl,
+            }).html,
+            aspect: codeAspect,
+          }
+        : { src: photo }
+      : visualTierTab === 'code' && post.codeArtboardHtml
+        ? { html: post.codeArtboardHtml, aspect: post.codeArtboardAspect || codeAspect }
+        : { src: renderSlide(0) }
+    const rest = isCarousel ? slides.slice(1).map((_, i): PublishVisual => ({ src: renderSlide(i + 1) })) : []
+    return [first, ...rest]
+  }
+  const imageCount = isReel || isTextOnly ? 0 : isCarousel ? Math.max(1, slides.length) : 1
 
   const activeCaption = getVisibleCaption(post, activePlatformTab)
-  const publishImageUrl =
-    isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
 
   const handleCaptionChange = (nextVal: string) => {
     const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
@@ -1561,7 +1574,7 @@ export function Stage2ProductionModal({
                       type="button"
                       disabled={isPublishing}
                       onClick={() =>
-                        void onConfirmUnknownPublish(activePlatformTab, true, publishImageUrl)
+                        void onConfirmUnknownPublish(activePlatformTab, true, publishVisuals())
                       }
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
                       style={{
@@ -1576,7 +1589,7 @@ export function Stage2ProductionModal({
                       type="button"
                       disabled={isPublishing || !canApproveOrPublish}
                       onClick={() =>
-                        void onConfirmUnknownPublish(activePlatformTab, false, publishImageUrl)
+                        void onConfirmUnknownPublish(activePlatformTab, false, publishVisuals())
                       }
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
                       style={{
@@ -1610,7 +1623,7 @@ export function Stage2ProductionModal({
                       disabled={isPublishing || !canApproveOrPublish}
                       onClick={() => {
                         setPendingFutureConfirm(false)
-                        void onPublishPost(activePlatformTab, publishImageUrl)
+                        void onPublishPost(activePlatformTab, publishVisuals())
                       }}
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold"
                       style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
@@ -1632,6 +1645,25 @@ export function Stage2ProductionModal({
                   </div>
                 </div>
               )}
+
+              {onSchedule && onCancelSchedule && activeCaption && activePublishEntry?.status !== 'published' && (
+                <PublishSchedule
+                  key={`${post.id}:${activePlatformTab}`}
+                  platform={activePlatformTab}
+                  defaultDate={post.date}
+                  schedules={schedules}
+                  disabled={!canApproveOrPublish || isPublishing}
+                  onSchedule={(runAt) => onSchedule(activePlatformTab, runAt, publishVisuals())}
+                  onCancel={onCancelSchedule}
+                />
+              )}
+              <p className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                {isReel
+                  ? 'Reels are filmed and posted by you. BLANC publishes the caption only where text posts are allowed.'
+                  : imageCount === 0
+                    ? `Publishes to ${activePlatformLabel} as text.`
+                    : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
+              </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
@@ -1714,7 +1746,7 @@ export function Stage2ProductionModal({
                             setPendingFutureConfirm(true)
                             return
                           }
-                          void onPublishPost(activePlatformTab, publishImageUrl)
+                          void onPublishPost(activePlatformTab, publishVisuals())
                         }}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
                         style={{ borderColor: 'var(--studio-border-strong)' }}

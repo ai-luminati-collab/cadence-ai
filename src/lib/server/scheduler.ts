@@ -1,0 +1,85 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { BrandData, CalendarPost } from '@/stores/brand'
+import { getPublishText } from '@/lib/post-copy'
+import { mergeCalendarPublishResult, normalizePublishPlatformKey, type CalendarPublishEntry, type PublishResult } from '@/lib/publish-contract'
+import { executePublishRequest, type PublishServiceDeps } from '@/lib/publish-service'
+import { MAX_LATE_MS } from '@/lib/schedule-contract'
+import { approveTask, getTaskPostId } from '@/lib/task-lifecycle'
+import { getVerificationStatus } from '@/lib/verification-status'
+import { sha256 } from './secret-box'
+
+export interface DueRow {
+  id: string
+  brand_id: string
+  post_id: string
+  platform: string
+  run_at: string
+  text_hash: string
+  image_urls: string[]
+  created_by: string | null
+}
+
+export interface SchedulerDeps {
+  readBrand: (brandId: string) => Promise<BrandData | null>
+  updateBrand: (brandId: string, change: (doc: BrandData) => BrandData | null) => Promise<boolean>
+  mayPublish: (row: DueRow) => Promise<boolean>
+  publish: Pick<PublishServiceDeps, 'readBrandCookie' | 'claim' | 'finish' | 'fetchImpl'>
+  finishRow: (id: string, patch: { status: string; note: string | null; url: string | null }) => Promise<void>
+  now?: () => number
+}
+
+export const scheduleHash = (post: CalendarPost, platform: string) => sha256(getPublishText(post, platform))
+
+/** Publish one due post, but only if it is still exactly what was checked and scheduled. */
+export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promise<string> {
+  const now = deps.now ? deps.now() : Date.now()
+  const stop = async (note: string) => {
+    await deps.finishRow(row.id, { status: 'needs_attention', note, url: null })
+    return 'needs_attention'
+  }
+  if (now - Date.parse(row.run_at) > MAX_LATE_MS) return stop('The scheduled time was missed, so it was not sent late. Choose a new time.')
+  const brand = await deps.readBrand(row.brand_id)
+  const post = brand?.calendar?.find((p) => p.id === row.post_id)
+  if (!post) return stop('This post is no longer in the calendar.')
+  if (scheduleHash(post, row.platform) !== row.text_hash) return stop('The text changed after it was scheduled. Check it and schedule again.')
+  if (getVerificationStatus(post) !== 'passed') return stop('The post needs a fresh check before it can go out.')
+  if (!(await deps.mayPublish(row))) return stop('The person who scheduled this may no longer publish for this brand.')
+
+  const { body } = await executePublishRequest(
+    { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
+    { ...deps.publish, authenticate: async () => ({ userId: row.created_by }) }
+  )
+  if ('error' in body) return stop(body.error)
+  const result: PublishResult = body
+  if (result.status === 'not_connected' || result.status === 'needs_media') return stop(result.message)
+
+  const entry: CalendarPublishEntry =
+    result.status === 'published'
+      ? { status: 'published', at: new Date(now).toISOString(), externalId: result.externalId, url: result.url }
+      : { status: result.status, at: new Date(now).toISOString() }
+  await deps.updateBrand(row.brand_id, (doc) => ({
+    ...doc,
+    calendar: (doc.calendar || []).map((p) => (p.id === row.post_id ? { ...p, ...mergeCalendarPublishResult(p, row.platform, entry) } : p)),
+    agencyTasks: (doc.agencyTasks || []).map((t) => (result.status === 'published' && getTaskPostId(t) === row.post_id ? approveTask(t) : t)),
+  }))
+  await deps.finishRow(row.id, { status: result.status, note: result.message, url: result.status === 'published' ? result.url : null })
+  return result.status
+}
+
+/** Take due rows one at a time; the status change makes sure no two runs take the same one. */
+export async function takeDueRow(admin: SupabaseClient, nowIso: string): Promise<DueRow | null> {
+  const { data: due } = await admin.from('scheduled_posts').select('id').eq('status', 'scheduled').lte('run_at', nowIso).order('run_at').limit(5)
+  for (const { id } of due || []) {
+    const { data } = await admin
+      .from('scheduled_posts')
+      .update({ status: 'running', updated_at: nowIso })
+      .eq('id', id)
+      .eq('status', 'scheduled')
+      .select('id, brand_id, post_id, platform, run_at, text_hash, image_urls, created_by')
+      .maybeSingle()
+    if (data) return data as DueRow
+  }
+  return null
+}
+
+export { normalizePublishPlatformKey }

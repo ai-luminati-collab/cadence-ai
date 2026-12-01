@@ -1,0 +1,54 @@
+import { NextRequest, NextResponse } from 'next/server'
+import type { BrandData } from '@/stores/brand'
+import { getAdmin } from '@/lib/server/admin'
+import { updateBrandDocument } from '@/lib/server/brand-document'
+import { getConnection } from '@/lib/server/connections'
+import { refuseUnlessCron } from '@/lib/server/cron-auth'
+import { claimPublish, finishPublish } from '@/lib/server/ledger'
+import { runScheduledPost, takeDueRow } from '@/lib/server/scheduler'
+
+export const maxDuration = 300
+export const dynamic = 'force-dynamic'
+
+/** Publishes posts whose time has come. Called every few minutes. */
+export async function GET(req: NextRequest) {
+  const refused = refuseUnlessCron(req)
+  if (refused) return refused
+  const admin = getAdmin()
+  if (!admin) return NextResponse.json({ error: 'Not configured.' }, { status: 503 })
+
+  // A run that was cut off leaves its post "running": it may be live, so a person must look
+  await admin
+    .from('scheduled_posts')
+    .update({ status: 'unknown', note: 'Publishing was interrupted. Check the account before trying again.', updated_at: new Date().toISOString() })
+    .eq('status', 'running')
+    .lt('updated_at', new Date(Date.now() - 10 * 60_000).toISOString())
+
+  const results: Record<string, string> = {}
+  const started = Date.now()
+  while (Date.now() - started < 170_000) {
+    const row = await takeDueRow(admin, new Date().toISOString())
+    if (!row) break
+    try {
+      results[row.id] = await runScheduledPost(row, {
+        readBrand: async (id) => ((await admin.from('brand_documents').select('data').eq('brand_id', id).maybeSingle()).data?.data as BrandData) || null,
+        updateBrand: updateBrandDocument,
+        mayPublish: async (r) => {
+          const { data: brand } = await admin.from('brands').select('workspace_id, archived_at').eq('id', r.brand_id).maybeSingle()
+          if (!brand || brand.archived_at || !r.created_by) return false
+          const { data: m } = await admin.from('workspace_members').select('role, can_publish').eq('workspace_id', brand.workspace_id).eq('user_id', r.created_by).maybeSingle()
+          return Boolean(m && (m.role === 'admin' || (m.role === 'marketer' && m.can_publish)))
+        },
+        publish: { readBrandCookie: (provider, id) => getConnection(id, provider), claim: claimPublish, finish: finishPublish },
+        finishRow: async (id, patch) => {
+          await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
+        },
+      })
+    } catch (err) {
+      console.error('Scheduled publish failed:', err)
+      results[row.id] = 'unknown'
+      await admin.from('scheduled_posts').update({ status: 'unknown', note: 'Something went wrong. Check the account before trying again.', updated_at: new Date().toISOString() }).eq('id', row.id)
+    }
+  }
+  return NextResponse.json({ ok: true, results })
+}

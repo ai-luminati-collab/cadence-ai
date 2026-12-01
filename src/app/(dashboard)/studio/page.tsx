@@ -89,6 +89,8 @@ import {
 import { describeKeptPosts, mergeAgentCalendar, needsFreshCheck, type CalendarMergeResult } from '@/lib/agent-calendar-merge'
 import { addPlannedPosts, nextFreeDate } from '@/lib/brand-merge'
 import { useStudioTheme } from '@/hooks/useStudioTheme'
+import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
+import type { ScheduledPost } from '@/lib/schedule-contract'
 import { runPublishAttempt } from '@/lib/publish-attempt'
 import { backfillCaptionsFromTasks, buildPostCopyPatch, composeCaption } from '@/lib/post-copy'
 import {
@@ -380,6 +382,7 @@ function StudioInner() {
   const [stage2PublishNotice, setStage2PublishNotice] = useState<PublishNoticeBanner | null>(null)
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
   const publishLocksRef = useRef<Set<string>>(new Set())
+  const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [hydratingCloud, setHydratingCloud] = useState(true)
   const [storeHydrated, setStoreHydrated] = useState(() =>
     typeof window !== 'undefined' ? useBrandStore.persist.hasHydrated() : false
@@ -812,6 +815,20 @@ function StudioInner() {
     const backfilled = backfillCaptionsFromTasks(brand.calendar, brand.agencyTasks || [])
     if (backfilled) setCalendarForBrand(brand.id, backfilled)
   }, [brand, setAgencyTasks, setCalendarForBrand])
+
+  // What BLANC will publish later, or tried to, for this brand
+  const scheduleBrandId = brand?.id
+  useEffect(() => {
+    if (!scheduleBrandId) return
+    let active = true
+    fetch(`/api/schedule?brandId=${encodeURIComponent(scheduleBrandId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => active && setScheduledPosts(json?.items || []))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [scheduleBrandId])
 
   /**
    * Write back a calendar an AI call built from a snapshot, keeping everything that happened meanwhile:
@@ -1764,7 +1781,12 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handlePublishPost = async (postId: string, platform: string, imageUrl?: string) => {
+  const handlePublishPost = async (
+    postId: string,
+    platform: string,
+    visuals: PublishVisual[],
+    opts: { confirmedNotLive?: boolean } = {}
+  ) => {
     const targetBrandId = brand.id
     const lockKey = `${targetBrandId}:${postId}:${normalizePublishPlatformKey(platform)}`
     if (publishLocksRef.current.has(lockKey)) return
@@ -1772,6 +1794,15 @@ function StudioInner() {
     setStage2Publishing(true)
     setStage2PublishNotice(null)
     try {
+      let imageUrls: string[]
+      try {
+        imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
+      } catch {
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setStage2PublishNotice({ tone: 'failed', message: 'Could not prepare the images. Nothing was sent. Please retry.' })
+        }
+        return
+      }
       await runPublishAttempt({
         platform,
         readPost: () =>
@@ -1796,7 +1827,14 @@ function StudioInner() {
             fetch('/api/publish', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ brandId: targetBrandId, platform, caption: text, imageUrl, postId }),
+              body: JSON.stringify({
+                brandId: targetBrandId,
+                platform,
+                caption: text,
+                imageUrls,
+                postId,
+                confirmedNotLive: opts.confirmedNotLive === true,
+              }),
             }).then(async (r) => ({ status: r.status, ok: r.ok, body: await r.text() })),
             PUBLISH_CLIENT_TIMEOUT_MS,
             'Publishing timed out.'
@@ -1812,11 +1850,40 @@ function StudioInner() {
     }
   }
 
+  const handleSchedulePost = async (postId: string, platform: string, runAt: string, visuals: PublishVisual[]): Promise<string | null> => {
+    const targetBrandId = brand.id
+    try {
+      // The server checks and schedules the SAVED post, so save first
+      await withClientTimeout(flushBrandSync(useBrandStore.getState().brands), PUBLISH_SAVE_TIMEOUT_MS, 'Saving timed out.')
+      const imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
+      const res = await fetch('/api/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId: targetBrandId, postId, platform, runAt, imageUrls }),
+      })
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; item?: ScheduledPost }
+      if (!json.ok || !json.item) return json.error || 'Could not schedule. Please retry.'
+      const item = json.item
+      if (useBrandStore.getState().activeBrandId === targetBrandId) setScheduledPosts((prev) => [item, ...prev])
+      return null
+    } catch {
+      return 'Could not prepare this post for scheduling. Nothing was scheduled.'
+    }
+  }
+
+  const handleCancelSchedule = async (id: string): Promise<string | null> => {
+    const res = await fetch(`/api/schedule?brandId=${encodeURIComponent(brand.id)}&id=${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null)
+    const json = (await res?.json().catch(() => ({}))) as { ok?: boolean; error?: string } | undefined
+    if (!json?.ok) return json?.error || 'Could not cancel. Please retry.'
+    setScheduledPosts((prev) => prev.filter((x) => x.id !== id))
+    return null
+  }
+
   const handleConfirmUnknownPublish = async (
     postId: string,
     platform: string,
     isLive: boolean,
-    imageUrl?: string
+    visuals: PublishVisual[]
   ) => {
     const targetBrandId = brand.id
     const lockKey = `${targetBrandId}:${postId}:${normalizePublishPlatformKey(platform)}`
@@ -1836,6 +1903,11 @@ function StudioInner() {
         })
       )
       recordPostApprovalForBrand(targetBrandId, postId)
+      void fetch('/api/publish', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId: targetBrandId, postId, platform }),
+      }).catch(() => {})
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
         setStage2PublishNotice({
@@ -1847,7 +1919,7 @@ function StudioInner() {
     }
 
     updateCalendarPostForBrand(targetBrandId, postId, restorePublishEntry(targetPost, platform, null))
-    await handlePublishPost(postId, platform, imageUrl)
+    await handlePublishPost(postId, platform, visuals, { confirmedNotLive: true })
   }
 
   const handleAddTrendToCalendar = (item: TrendRadarItem) => {
@@ -2772,9 +2844,9 @@ function StudioInner() {
               onAskBlanc={(t) => openChatWithScope(t.title)}
               onApproveAndNext={handleApprovePost}
               onVerifyPost={(pid) => handleVerifyPost(pid)}
-              onPublishPost={(pid, plat, img) => handlePublishPost(pid, plat, img)}
-              onConfirmUnknownPublish={(pid, plat, isLive, img) =>
-                handleConfirmUnknownPublish(pid, plat, isLive, img)
+              onPublishPost={(pid, plat, visuals) => handlePublishPost(pid, plat, visuals)}
+              onConfirmUnknownPublish={(pid, plat, isLive, visuals) =>
+                handleConfirmUnknownPublish(pid, plat, isLive, visuals)
               }
               onDismissPublishNotice={() => setStage2PublishNotice(null)}
             />
@@ -3361,10 +3433,13 @@ function StudioInner() {
             onVerifyPost={() => handleVerifyPost(activeStage2Post.id)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
             onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}
-            onPublishPost={(platform, imageUrl) => handlePublishPost(activeStage2Post.id, platform, imageUrl)}
-            onConfirmUnknownPublish={(platform, isLive, imageUrl) =>
-              handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, imageUrl)
+            onPublishPost={(platform, visuals) => handlePublishPost(activeStage2Post.id, platform, visuals)}
+            onConfirmUnknownPublish={(platform, isLive, visuals) =>
+              handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, visuals)
             }
+            schedules={scheduledPosts.filter((x) => x.post_id === activeStage2Post.id)}
+            onSchedule={(platform, runAt, visuals) => handleSchedulePost(activeStage2Post.id, platform, runAt, visuals)}
+            onCancelSchedule={handleCancelSchedule}
             onChatWithBlanc={handleChatWithBlancOnPost}
             onAddSavedReelRef={(url, note) => {
               addSavedReelReference({ url, note })
