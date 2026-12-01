@@ -136,7 +136,7 @@ export function TodayApprovalsView({
                       </span>
                     </div>
                     <div className="text-sm font-semibold">{item.title}</div>
-                    <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
+                    <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--studio-ink-muted)' }}>
                       {item.detail}
                     </p>
                   </div>
@@ -153,7 +153,19 @@ export function TodayApprovalsView({
                       </button>
                     )}
 
-                    {item.conflictWithStatement ? (
+                    {item.blockedByVerification ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.refId && onOpenPost) onOpenPost(item.refId)
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-semibold hover:bg-amber-500/20"
+                        title="Resolve flagged verification checks before approving this post"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Open To Fix
+                      </button>
+                    ) : item.conflictWithStatement ? (
                       <>
                         <button
                           type="button"

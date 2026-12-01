@@ -286,10 +286,21 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
           3D Volumetric Cortex · Drag To Rotate
         </span>
         <span
-          className="px-3 py-1 rounded-full border text-[11px]"
+          className="inline-flex items-center gap-3 px-3 py-1 rounded-full border text-[11px]"
           style={{ backgroundColor: pillBg, borderColor: cardBorder, color: pillMuted }}
         >
-          Facts · Do Playbook · Avoid Guardrails
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: pillInk }} />
+            Facts
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full inline-block bg-emerald-400" />
+            Do Playbook
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full inline-block bg-red-500" />
+            Avoid Guardrails
+          </span>
         </span>
       </div>
     </div>

@@ -606,8 +606,27 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted caption for ${p}"`).join(', ')} }
 }`
 
+  const canonicalHost = (() => {
+    const raw = (brandInfo.website || '').trim()
+    if (!raw || /\.example\b/i.test(raw)) return ''
+    try {
+      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+      return u.hostname.replace(/^www\./, '')
+    } catch {
+      return ''
+    }
+  })()
+
+  const conciseCta = (() => {
+    const rawCta = (post.cta || '').trim()
+    if (rawCta && rawCta.length <= 48 && !/^build\s+high-trust\s+demand/i.test(rawCta)) return rawCta
+    if (canonicalHost) return `Explore ${canonicalHost}`
+    return `Learn more about ${brandInfo.name}`
+  })()
+
   const system = `You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
 TODAY'S DATE: ${todayIso}. NEVER cite 2024 as the current year.
+${canonicalHost ? `CANONICAL BRAND DOMAIN: ${canonicalHost} (If referencing the website or a product URL, use ONLY ${canonicalHost}. NEVER invent or mutate domains like hyphenated .com variants!)` : ''}
 ${getSelectiveSocialSkill({ platform: normalized.platform, format })}
 
 ${copyBrain}
@@ -640,8 +659,9 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - Pillar: ${post.pillar}
 - Content Bucket: ${post.bucketName || 'Core Series'}
 - Buyer Stage: ${post.buyerStage || 'consideration'}
-- Target CTA: ${post.cta || brandInfo.website || `Try ${brandInfo.name}`}
+- Target CTA (concise): ${conciseCta}
 - Approved Title: ${post.topic}
+${(normalized.platform === 'X' && format === 'Text') ? '- HARD X TEXT LIMIT: Total outerCaption including hashtags MUST be strictly <= 265 characters and use at most 2 hashtags!' : ''}
 - Approved 2-Line Concept: ${post.conceptSummary || post.usageStory || post.topic}
 ${growthHint}
 ${existingDraftBlock}
@@ -751,6 +771,8 @@ ${formatSchema}`
       avoidRules,
       inhibitedClaims,
       coreProducts: brandInfo.coreProducts,
+      brandName: brandInfo.name,
+      canonicalWebsite: brandInfo.website,
       autoRetryCount: retryCount,
     })
 
@@ -823,11 +845,12 @@ ${formatSchema}`
     return { qcReport: mergedQc, verificationReport }
   }
 
+  const stage2MaxTokens = isCarousel || isReel ? 2800 : 2100
   const res = await runSpecialistJson<Record<string, unknown>>({
     specialist: isReel ? 'visual_reel_director' : 'copy_narrative',
     system,
     user: buildUserPrompt(),
-    maxTokens: 3200,
+    maxTokens: stage2MaxTokens,
     temperature: 0.5,
   })
 

@@ -56,12 +56,12 @@ interface StrategyDeckPresenterProps {
 }
 
 const SLIDES = [
-  { id: 0, num: '01', title: 'Positioning & North Star', icon: Sparkles },
-  { id: 1, num: '02', title: 'Target ICPs & Triggers', icon: Target },
-  { id: 2, num: '03', title: 'Narrative & Market Edge', icon: Swords },
-  { id: 3, num: '04', title: 'Voice & Anti-Slop Rules', icon: Volume2 },
-  { id: 4, num: '05', title: 'Pillars & Content Buckets', icon: Layers },
-  { id: 5, num: '06', title: 'Sign-Off & Visual Kit', icon: Rocket },
+  { id: 0, num: '01', title: 'Positioning', icon: Sparkles },
+  { id: 1, num: '02', title: 'Target ICPs', icon: Target },
+  { id: 2, num: '03', title: 'Narrative & Edge', icon: Swords },
+  { id: 3, num: '04', title: 'Voice & Rules', icon: Volume2 },
+  { id: 4, num: '05', title: 'Pillars & Buckets', icon: Layers },
+  { id: 5, num: '06', title: 'Sign-Off & Kit', icon: Rocket },
 ] as const
 
 export function StrategyDeckPresenter({

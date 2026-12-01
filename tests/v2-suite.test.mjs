@@ -835,3 +835,77 @@ test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, f
   assert.match(stage2Src, /Real Photo \/ Hybrid/, 'Stage 2 modal must expose Tier 3 Real Photo / Hybrid tab')
   assert.match(studioSrc, /<a\s+href="\/dashboard"/, 'Studio <- Brands link must use native anchor href so Guided Setup never drops navigation')
 })
+
+test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export + proxy allowlist, verification loopholes closed, sequential Stage 2 + mutually exclusive counts, canonical brand domain guard, and UI polish', () => {
+  // AUD-29: Canonical Brand Domain Guard flags lookalike mutated brand domain (prem-ai.com vs premai.io)
+  const mutatedDomainRes = runDeterministicQC({
+    platform: 'X',
+    format: 'Text',
+    brandName: 'PremAI',
+    canonicalWebsite: 'https://premai.io',
+    hook: 'Deploy sovereign models with Enclave.',
+    caption: 'Run encrypted GPU inference today at https://prem-ai.com/enclave #SovereignAI',
+  })
+  assert.equal(mutatedDomainRes.passed, false, 'Mutated lookalike domain prem-ai.com MUST be blocked when canonical website is premai.io')
+  assert.ok(
+    mutatedDomainRes.issues.some((i) => i.code === 'fact_mismatch' && /prem-ai\.com/i.test(i.message) && /premai\.io/i.test(i.message)),
+    `Expected canonical domain mismatch issue, got: ${JSON.stringify(mutatedDomainRes.issues)}`
+  )
+
+  // Canonical website & subpaths MUST pass cleanly
+  const validDomainRes = runDeterministicQC({
+    platform: 'X',
+    format: 'Text',
+    brandName: 'PremAI',
+    canonicalWebsite: 'https://premai.io',
+    hook: 'Deploy sovereign models with Enclave.',
+    caption: 'Run encrypted GPU inference inside your VPC at premai.io/enclave #SovereignAI',
+  })
+  assert.equal(validDomainRes.passed, true, `Canonical domain premai.io/enclave must pass: ${JSON.stringify(validDomainRes.issues)}`)
+
+  const root = process.cwd()
+  const proxySrc = fs.readFileSync(path.join(root, 'src/app/api/proxy-image/route.ts'), 'utf8')
+  const previewSrc = fs.readFileSync(path.join(root, 'src/components/studio/CodeArtboardPreview.tsx'), 'utf8')
+  const approvalsSrc = fs.readFileSync(path.join(root, 'src/components/studio/TodayApprovalsView.tsx'), 'utf8')
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const calSrc = fs.readFileSync(path.join(root, 'src/components/studio/StudioCalendarView.tsx'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const agencySrc = fs.readFileSync(path.join(root, 'src/actions/agencySuite.ts'), 'utf8')
+  const deckSrc = fs.readFileSync(path.join(root, 'src/components/studio/StrategyDeckPresenter.tsx'), 'utf8')
+  const brain3dSrc = fs.readFileSync(path.join(root, 'src/components/studio/CorticalBrain3D.tsx'), 'utf8')
+  const brainWsSrc = fs.readFileSync(path.join(root, 'src/components/studio/BrandBrainWorkspace.tsx'), 'utf8')
+  const dashSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/dashboard/page.tsx'), 'utf8')
+
+  // AUD-26: True 2x raster PNG export via html2canvas + authenticated /api/proxy-image allowlist
+  assert.match(proxySrc, /requireAuth/, '/api/proxy-image must require authentication')
+  assert.match(proxySrc, /fal\.media/, '/api/proxy-image must allowlist fal.media hosts')
+  assert.match(previewSrc, /import\('html2canvas'\)/, 'CodeArtboardPreview must use html2canvas for true raster PNG export')
+  assert.match(previewSrc, /\/api\/proxy-image\?url=/, 'CodeArtboardPreview must proxy cross-origin images before canvas export')
+  assert.equal(/\.html`/.test(previewSrc), false, 'CodeArtboardPreview must NOT silently fall back to downloading .html files')
+
+  // AUD-27: Verification governance loopholes closed + Escape key + aligned count
+  assert.match(approvalsSrc, /item\.blockedByVerification/, 'TodayApprovalsView must gate Approve behind blockedByVerification')
+  assert.match(approvalsSrc, /Open To Fix/, 'TodayApprovalsView must render Open To Fix CTA for unverified posts')
+  assert.match(approvalsSrc, /line-clamp-2/, 'TodayApprovalsView must cleanly clamp detail snippets')
+  assert.match(stage2Src, /manualEditDirty/, 'Stage2ProductionModal must track manual edits as unverified until re-verified')
+  assert.match(stage2Src, /Edited · Re-verify/, 'Stage2ProductionModal must show Edited · Re-verify badge on manual edit')
+  assert.match(stage2Src, /e\.key === 'Escape'/, 'Stage2ProductionModal must close on Escape key')
+  assert.match(calSrc, /e\.key === 'Escape'/, 'StudioCalendarView Stage 1 popup must close on Escape key')
+
+  // AUD-28: Sequential Stage 2 batch + 75s timeout + mutually exclusive counts + channel-aware copy
+  assert.match(studioSrc, /75000/, 'Stage 2 production timeout must be bumped to 75000ms')
+  assert.match(calSrc, /const readyStage2Count/, 'StudioCalendarView must compute mutually exclusive ready/failed/queued counts')
+  assert.match(calSrc, /const hasReelsInCalendar/, 'StudioCalendarView batch copy must be channel-aware for Reels')
+  assert.match(calSrc, /cell\.posts\.length > 1/, 'Calendar date cells must omit stray count badge when only 1 post is scheduled')
+
+  // AUD-29: Concise default CTA + deck-bound platform formats
+  assert.match(agencySrc, /function buildConciseDefaultCta/, 'agencySuite must synthesize concise CTA instead of leaking raw onboarding goals')
+  assert.match(agencySrc, /function coerceFormatToDeckPlatform/, 'agencySuite must respect deck.platforms allowed formats')
+
+  // AUD-30..33: UI polish regressions
+  assert.match(studioSrc, /sticky top-0 h-screen overflow-y-auto/, 'Studio left rail must stay sticky during long Document View scrolls')
+  assert.match(deckSrc, /title: 'Positioning'/, 'Strategy slide tabs must use concise non-truncating titles')
+  assert.match(brain3dSrc, /bg-emerald-400/, 'CorticalBrain3D legend must show colored swatches')
+  assert.match(brainWsSrc, /Rule Polarity/, 'BrandBrainWorkspace must label Polarity and Kind dropdowns')
+  assert.match(dashSrc, /Loading workspace name/, 'Dashboard must show skeleton instead of flashing BLANC WORKSPACE before sync')
+})

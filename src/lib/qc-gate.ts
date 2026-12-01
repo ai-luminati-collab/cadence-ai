@@ -99,6 +99,8 @@ export interface DeterministicQCInput {
   avoidRules?: string[]
   inhibitedClaims?: string[]
   coreProducts?: string[]
+  brandName?: string
+  canonicalWebsite?: string
   autoRetryCount?: number
 }
 
@@ -294,6 +296,40 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
         snippet: item.needle,
         suggestedFix: `Remove all references (including hashtags) to "${item.needle}".`,
       })
+    }
+  }
+
+  // 3c. Canonical Brand Domain Guard (catches hallucinated lookalike domains like prem-ai.com vs premai.io)
+  if (input.canonicalWebsite) {
+    try {
+      const normalizedUrl = /^https?:\/\//i.test(input.canonicalWebsite)
+        ? input.canonicalWebsite
+        : `https://${input.canonicalWebsite}`
+      const canonicalHost = new URL(normalizedUrl).hostname.toLowerCase().replace(/^www\./, '')
+      if (canonicalHost && !canonicalHost.endsWith('.example')) {
+        const canonicalStem = canonicalHost.split('.')[0].replace(/[^a-z0-9]/g, '')
+        const brandStem = (input.brandName || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+        const domainMatches = combined.match(/\b([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|io|ai|app|co|org|net|dev|xyz))\b/gi) || []
+        for (const rawDomain of domainMatches) {
+          const foundHost = rawDomain.toLowerCase().replace(/^www\./, '')
+          if (foundHost === canonicalHost || foundHost.endsWith(`.${canonicalHost}`)) continue
+          const foundStem = foundHost.split('.')[0].replace(/[^a-z0-9]/g, '')
+          const looksLikeMutatedBrandDomain =
+            (canonicalStem.length >= 4 && (foundStem === canonicalStem || foundStem.includes(canonicalStem))) ||
+            (brandStem.length >= 4 && (foundStem === brandStem || foundStem.includes(brandStem)))
+          if (looksLikeMutatedBrandDomain) {
+            issues.push({
+              code: 'fact_mismatch',
+              severity: 'blocker',
+              message: `Hallucinated brand domain "${foundHost}" does not match canonical website "${canonicalHost}".`,
+              snippet: foundHost,
+              suggestedFix: `Replace "${foundHost}" with "${canonicalHost}".`,
+            })
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed website strings
     }
   }
 

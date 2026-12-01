@@ -697,18 +697,22 @@ function StudioInner() {
     const approvedTaskIds = new Set(postTasks.filter((t) => t.status === 'approved').map((t) => String(t.payload?.postId || t.id)))
     const pendingPosts: PendingApproval[] = (brand?.calendar || [])
       .filter((p) => (p.stage2Ready || Boolean(p.outerCaption)) && !approvedTaskIds.has(p.id) && !existingRefIds.has(p.id))
-      .map((p) => ({
-        id: `post_signoff_${p.id}`,
-        kind: `${p.platform} ${p.format}`,
-        title: `${p.date}: ${p.topic}`,
-        detail:
-          p.verificationReport && !p.verificationReport.passed
-            ? `Verification flagged ${p.verificationReport.issues.filter((i) => i.severity === 'blocker').length} claim/guardrail issue(s). Inspect and fix before approving.`
+      .map((p) => {
+        const isBlocked = Boolean(p.verificationReport && !p.verificationReport.passed)
+        const issueCount = p.verificationReport?.issues.length || 0
+        return {
+          id: `post_signoff_${p.id}`,
+          kind: `${p.platform} ${p.format}`,
+          title: `${p.date}: ${p.topic}`,
+          detail: isBlocked
+            ? `Verification flagged ${issueCount} check(s). Open and auto-fix before approving.`
             : (p.outerCaption || p.conceptSummary || 'Draft ready for founder sign-off.').slice(0, 180),
-        actionType: 'post',
-        refId: p.id,
-        resolved: false,
-      }))
+          actionType: 'post' as const,
+          refId: p.id,
+          blockedByVerification: isBlocked,
+          resolved: false,
+        }
+      })
     return [...explicit, ...pendingPosts]
   }, [approvals, brand?.calendar, postTasks])
 
@@ -1222,7 +1226,7 @@ function StudioInner() {
           revisionInstruction,
         }),
         new Promise<{ success: false; error: string }>((resolve) =>
-          setTimeout(() => resolve({ success: false, error: 'Stage 2 production timed out after 45s. Please retry.' }), 45000)
+          setTimeout(() => resolve({ success: false, error: 'Stage 2 production timed out after 75s. Please retry.' }), 75000)
         ),
       ])
 
@@ -1340,9 +1344,9 @@ function StudioInner() {
     if (toRetry.length === 0 || isProducingBatch) return
     setIsProducingBatch(true)
     try {
-      for (let i = 0; i < toRetry.length; i += 2) {
-        const chunk = toRetry.slice(i, i + 2)
-        await Promise.all(chunk.map((p) => handleProduceSinglePost(p.id)))
+      // Run slots sequentially so Scaleway open-source endpoints never contend or hit batch timeouts
+      for (const p of toRetry) {
+        await handleProduceSinglePost(p.id)
       }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
@@ -1368,21 +1372,23 @@ function StudioInner() {
       return
     }
 
+    const hasReels = toProduce.some((p) => p.format === 'Reel')
     setIsProducingBatch(true)
     appendNiksMessageForBrand(targetBrandId, {
       id: `blanc_stage2_start_${Date.now()}`,
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC · Copy & Visual Directors',
-      content: `Calendar approved! Moving to Stage 2 Content Production for ${toProduce.length} posts (Static visuals + Inner Copy, Carousel Slides 1 to 5, Reel 1-Page Shoot Sheets, and clean Outer Captions). Click any square as it turns green to review or publish.`,
+      content: hasReels
+        ? `Calendar approved! Moving to Stage 2 Content Production for ${toProduce.length} posts (visuals + inner copy, carousel slides, Reel shoot sheets, and verified captions). Click any square as it turns green to review or publish.`
+        : `Calendar approved! Moving to Stage 2 Content Production for ${toProduce.length} posts (visuals + inner copy, carousel slides, and verified captions). Click any square as it turns green to review or publish.`,
       createdAt: new Date().toISOString(),
     })
 
     try {
-      // Run in parallel chunks of 2 so open-source Scaleway stays fast and never hits Vercel timeouts
-      for (let i = 0; i < toProduce.length; i += 2) {
-        const chunk = toProduce.slice(i, i + 2)
-        await Promise.all(chunk.map((p) => handleProduceSinglePost(p.id)))
+      // Run slots sequentially so open-source Scaleway never contends on concurrent calls
+      for (const p of toProduce) {
+        await handleProduceSinglePost(p.id)
       }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
@@ -1982,9 +1988,9 @@ function StudioInner() {
       className="min-h-screen flex"
       style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
     >
-      {/* LEFT RAIL */}
+      {/* LEFT RAIL (Sticky so long Document Views never leave an empty black sidebar column) */}
       <aside
-        className="w-60 shrink-0 border-r hidden md:flex flex-col justify-between"
+        className="w-60 shrink-0 border-r hidden md:flex flex-col justify-between sticky top-0 h-screen overflow-y-auto"
         style={{ backgroundColor: 'var(--studio-rail)', borderColor: 'var(--studio-border)' }}
       >
         <div className="p-4 space-y-5">
@@ -2361,18 +2367,8 @@ function StudioInner() {
                           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
                         >
                           <div className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                            No live market or competitor signals scanned yet for {brandInfo.name}. BLANC never displays fake placeholder trend cards.
+                            No live market or competitor signals scanned yet for {brandInfo.name}. Use <strong>Run Growth Intelligence</strong> above whenever you want a verified market scan (BLANC never displays fake placeholder trend cards).
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleRunTrendScan()}
-                            disabled={scanningTrends}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-85 disabled:opacity-50"
-                            style={{ borderColor: 'var(--studio-border-strong)' }}
-                          >
-                            {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
-                            {scanningTrends ? 'Scanning...' : 'Run First Live Scan'}
-                          </button>
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -2751,6 +2747,7 @@ function StudioInner() {
           <Stage2ProductionModal
             brandName={brandInfo.name}
             industry={brandInfo.industry}
+            website={brandInfo.website}
             visualDirective={brandInfo.visualDirective}
             post={activeStage2Post}
             visualKit={brand.visualKit}

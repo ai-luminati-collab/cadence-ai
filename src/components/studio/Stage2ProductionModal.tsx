@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   X,
   CheckCircle2,
@@ -23,7 +23,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
-import { classifyDeliverableMode } from '@/lib/qc-gate'
+import { classifyDeliverableMode, runDeterministicQC } from '@/lib/qc-gate'
 import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
 import { FAL_ENGINE_CATALOG, type FalEngineId } from '@/lib/fal-visual-router'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
@@ -34,6 +34,7 @@ import type { CarouselSlideItem } from '@/lib/specialist-agents'
 interface Stage2ProductionModalProps {
   brandName: string
   industry?: string
+  website?: string
   visualDirective?: string
   post: CalendarPost
   visualKit?: BrandVisualKit
@@ -64,6 +65,7 @@ const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
 export function Stage2ProductionModal({
   brandName,
   industry = '',
+  website = '',
   visualDirective = '',
   post,
   visualKit,
@@ -106,10 +108,27 @@ export function Stage2ProductionModal({
   const [autoFixing, setAutoFixing] = useState(false)
   const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
   const [showVerificationDetails, setShowVerificationDetails] = useState(false)
+  const [manualEditDirty, setManualEditDirty] = useState(false)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
   const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
+
+  // Close Stage 2 modal on Escape key (matching standard keyboard UX)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  // Reset local manual-edit dirty flag when switching to a different post
+  useEffect(() => {
+    setManualEditDirty(false)
+    setShowVerificationDetails(false)
+    setAutoFixNotice(null)
+  }, [post.id])
 
   // Phase 2: 3-Tier Visual Studio state (Code Artboard | AI Photo fal.ai | Real Photo / Hybrid)
   const [visualTierTab, setVisualTierTab] = useState<'code' | 'fal' | 'photo'>(() =>
@@ -287,10 +306,46 @@ export function Stage2ProductionModal({
 
   const handleCaptionChange = (nextVal: string) => {
     const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
+    const liveQc = runDeterministicQC({
+      caption: nextVal,
+      hook: post.innerCopyHeadline || post.topic,
+      platform: activePlatformTab,
+      format: post.format,
+      brandName,
+      canonicalWebsite: website,
+    })
+    const liveIssues = liveQc.issues.map((iss) => ({
+      severity: iss.severity === 'blocker' ? ('blocker' as const) : ('warning' as const),
+      category:
+        iss.code === 'fact_mismatch'
+          ? ('unsupported_claim' as const)
+          : iss.code === 'placeholder_leak'
+            ? ('placeholder' as const)
+            : iss.code === 'length_violation' ||
+                iss.code === 'hashtag_overload' ||
+                iss.code === 'long_dash' ||
+                iss.code === 'missing_field'
+              ? ('format' as const)
+              : ('guardrail_violation' as const),
+      phrase: nextVal.slice(0, 64),
+      reason: iss.message,
+      suggestedFix: iss.message,
+    }))
+    setManualEditDirty(true)
     onUpdatePost(
       {
         outerCaption: activePlatformTab === post.platform ? nextVal : post.outerCaption || nextVal,
         platformCaptions: nextMap,
+        qcScore: liveQc.score,
+        qcPassed: liveQc.passed && liveIssues.length === 0,
+        verificationReport: {
+          passed: false,
+          factualPassed: !liveIssues.some((i) => i.category === 'unsupported_claim'),
+          guardrailPassed: !liveIssues.some((i) => i.category === 'guardrail_violation'),
+          formatPassed: !liveIssues.some((i) => i.category === 'format'),
+          issues: liveIssues,
+          checkedAt: new Date().toISOString(),
+        },
       },
       'Edited outer caption'
     )
@@ -298,6 +353,7 @@ export function Stage2ProductionModal({
 
   const handleSlideFieldChange = (field: 'headline' | 'body', value: string) => {
     const nextSlides = slides.map((s, i) => (i === activeSlideIdx ? { ...s, [field]: value } : s))
+    setManualEditDirty(true)
     onUpdatePost(
       {
         carouselSlides: nextSlides,
@@ -314,6 +370,24 @@ export function Stage2ProductionModal({
     const instruction = blancEditPrompt.trim()
     setBlancEditPrompt('')
     await onProduce(instruction)
+    setManualEditDirty(false)
+  }
+
+  const handleReverifyManualEdit = async () => {
+    if (isProducing || autoFixing) return
+    setAutoFixing(true)
+    setAutoFixNotice(null)
+    try {
+      await onProduce(
+        `VERIFY_MANUAL_EDIT: Re-verify the founder's current caption and inner copy against the Brand Brain and Claim Bank. Preserve their exact voice and phrasing where valid, and only fix any unverified claim, mutated domain, or platform rule violation. Current caption:\n${activeCaption}`
+      )
+      setManualEditDirty(false)
+      setAutoFixNotice('Manual edit re-verified against Brand Brain.')
+    } catch {
+      setAutoFixNotice('Could not re-verify right now. Please retry.')
+    } finally {
+      setAutoFixing(false)
+    }
   }
 
   const handleSaveReelRef = (e: React.FormEvent) => {
@@ -728,25 +802,25 @@ export function Stage2ProductionModal({
                         type="button"
                         disabled={codeGenerating}
                         onClick={() => void handleGenerateCodeArtboard()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                         style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
                         {codeGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Code2 className="w-3.5 h-3.5" />}
                         {codeGenerating
-                          ? 'Coding Pixel-Exact Graphic...'
+                          ? 'Coding Graphic...'
                           : post.codeArtboardHtml
-                            ? 'Regenerate Custom-Coded Graphic'
-                            : 'Generate Custom-Coded Graphic'}
+                            ? 'Regenerate Graphic'
+                            : 'Generate Custom Graphic'}
                       </button>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2 shrink-0">
                         {post.codeArtboardHtml && (
                           <button
                             type="button"
                             onClick={() => onUpdatePost({ codeArtboardHtml: undefined })}
-                            className="text-[11px] underline opacity-75 hover:opacity-100"
+                            className="text-[11px] underline opacity-80 hover:opacity-100 whitespace-nowrap"
                           >
-                            Use Simple Card
+                            Simple Card
                           </button>
                         )}
                         <select
@@ -754,6 +828,7 @@ export function Stage2ProductionModal({
                           onChange={(e) => onUpdatePost({ visualLayout: e.target.value as EditorialLayout, codeArtboardHtml: undefined })}
                           className="rounded-lg border px-2 py-1 text-[11px]"
                           style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                          aria-label="Simple card layout"
                         >
                           {LAYOUT_OPTIONS.map((opt) => (
                             <option key={opt.id} value={opt.id}>{opt.label}</option>
@@ -1017,7 +1092,9 @@ export function Stage2ProductionModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void onProduce()}
+                      onClick={() => {
+                        void onProduce().then(() => setManualEditDirty(false))
+                      }}
                       disabled={isProducing}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium"
                       style={{ borderColor: 'var(--studio-border-strong)' }}
@@ -1029,11 +1106,14 @@ export function Stage2ProductionModal({
                   <input
                     type="text"
                     value={isCarousel ? currentSlide?.headline || '' : post.innerCopyHeadline || post.topic}
-                    onChange={(e) =>
-                      isCarousel
-                        ? handleSlideFieldChange('headline', e.target.value)
-                        : onUpdatePost({ innerCopyHeadline: e.target.value }, 'Edited inner copy headline')
-                    }
+                    onChange={(e) => {
+                      if (isCarousel) {
+                        handleSlideFieldChange('headline', e.target.value)
+                      } else {
+                        setManualEditDirty(true)
+                        onUpdatePost({ innerCopyHeadline: e.target.value }, 'Edited inner copy headline')
+                      }
+                    }}
                     placeholder="Short bold headline on graphic (max 11 words)"
                     className="w-full rounded-xl border px-3 py-2 text-xs font-semibold"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
@@ -1041,11 +1121,14 @@ export function Stage2ProductionModal({
                   <textarea
                     rows={2}
                     value={isCarousel ? currentSlide?.body || '' : post.innerCopySubcopy || ''}
-                    onChange={(e) =>
-                      isCarousel
-                        ? handleSlideFieldChange('body', e.target.value)
-                        : onUpdatePost({ innerCopySubcopy: e.target.value }, 'Edited inner copy subcopy')
-                    }
+                    onChange={(e) => {
+                      if (isCarousel) {
+                        handleSlideFieldChange('body', e.target.value)
+                      } else {
+                        setManualEditDirty(true)
+                        onUpdatePost({ innerCopySubcopy: e.target.value }, 'Edited inner copy subcopy')
+                      }
+                    }}
                     placeholder="Short supporting line on graphic (max 20 words)"
                     className="w-full rounded-xl border px-3 py-2 text-xs"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
@@ -1066,7 +1149,12 @@ export function Stage2ProductionModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold">Outer Copy (Caption)</span>
-                    {post.verificationReport ? (
+                    {manualEditDirty ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300">
+                        <AlertTriangle className="w-3 h-3" />
+                        Edited · Re-verify
+                      </span>
+                    ) : post.verificationReport ? (
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                           post.verificationReport.passed
@@ -1081,7 +1169,7 @@ export function Stage2ProductionModal({
                         )}
                         {post.verificationReport.passed
                           ? `Verified (${post.qcScore ?? 10}/10)`
-                          : `${post.verificationReport.issues.filter((i) => i.severity === 'blocker').length} check(s) needed`}
+                          : `${post.verificationReport.issues.length} check(s) needed`}
                       </span>
                     ) : typeof post.qcScore === 'number' ? (
                       <span
@@ -1146,7 +1234,7 @@ export function Stage2ProductionModal({
               </div>
 
               {/* Calm, Scannable 1-Row Verification Bar (Collapsed by Default; Zero Angry Red Walls of Text!) */}
-              {post.verificationReport && !post.verificationReport.passed && post.verificationReport.issues.length > 0 && (
+              {(manualEditDirty || (post.verificationReport && !post.verificationReport.passed)) && (
                 <div
                   className="rounded-2xl border px-4 py-3 space-y-2.5"
                   style={{
@@ -1158,48 +1246,65 @@ export function Stage2ProductionModal({
                     <div className="flex items-center gap-2 text-xs">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span className="font-medium">
-                        {post.verificationReport.issues.filter((i) => i.severity === 'blocker').length || post.verificationReport.issues.length}{' '}
-                        claim check(s) before approving
+                        {manualEditDirty && (post.verificationReport?.issues.length || 0) === 0
+                          ? 'Manual edit pending verification'
+                          : `${post.verificationReport?.issues.length || 1} claim check(s) before approving`}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isProducing || autoFixing}
-                        onClick={async () => {
-                          setAutoFixing(true)
-                          setAutoFixNotice(null)
-                          try {
-                            const blockerSummary = (post.verificationReport?.issues || [])
-                              .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
-                              .join('; ')
-                            await onProduce(
-                              `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
-                            )
-                            setAutoFixNotice('Auto-fix completed and re-verified.')
-                          } catch {
-                            setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
-                          } finally {
-                            setAutoFixing(false)
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                      >
-                        {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                        {isProducing || autoFixing ? 'Auto-fixing...' : 'Auto-fix'}
-                      </button>
+                      {manualEditDirty && (post.verificationReport?.issues.length || 0) === 0 ? (
+                        <button
+                          type="button"
+                          disabled={isProducing || autoFixing}
+                          onClick={() => void handleReverifyManualEdit()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        >
+                          {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
+                          {isProducing || autoFixing ? 'Re-verifying...' : 'Re-verify'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isProducing || autoFixing}
+                          onClick={async () => {
+                            setAutoFixing(true)
+                            setAutoFixNotice(null)
+                            try {
+                              const blockerSummary = (post.verificationReport?.issues || [])
+                                .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
+                                .join('; ')
+                              await onProduce(
+                                `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
+                              )
+                              setManualEditDirty(false)
+                              setAutoFixNotice('Auto-fix completed and re-verified.')
+                            } catch {
+                              setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
+                            } finally {
+                              setAutoFixing(false)
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        >
+                          {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                          {isProducing || autoFixing ? 'Auto-fixing...' : 'Auto-fix'}
+                        </button>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => setShowVerificationDetails((v) => !v)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] hover:opacity-85"
-                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
-                      >
-                        {showVerificationDetails ? 'Hide' : `Details (${post.verificationReport.issues.length})`}
-                        {showVerificationDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                      </button>
+                      {(post.verificationReport?.issues.length || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowVerificationDetails((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] hover:opacity-85"
+                          style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                        >
+                          {showVerificationDetails ? 'Hide' : `Details (${post.verificationReport?.issues.length || 0})`}
+                          {showVerificationDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1207,7 +1312,7 @@ export function Stage2ProductionModal({
                     <div className="text-[11px] font-mono text-emerald-400">{autoFixNotice}</div>
                   )}
 
-                  {showVerificationDetails && (
+                  {showVerificationDetails && post.verificationReport && post.verificationReport.issues.length > 0 && (
                     <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
                       {post.verificationReport.issues.map((iss, idx) => (
                         <div
@@ -1293,7 +1398,7 @@ export function Stage2ProductionModal({
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
-                  disabled={!approved && Boolean(post.verificationReport && !post.verificationReport.passed)}
+                  disabled={!approved && (manualEditDirty || Boolean(post.verificationReport && !post.verificationReport.passed))}
                   onClick={onApprovePost}
                   className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 ${
                     approved ? 'border border-emerald-500/50 bg-emerald-500/15 text-emerald-400' : ''
@@ -1303,9 +1408,11 @@ export function Stage2ProductionModal({
                   <CheckCircle2 className="w-4 h-4" />
                   {approved
                     ? 'Approved for Publishing'
-                    : post.verificationReport && !post.verificationReport.passed
-                    ? 'Fix Verification Blockers To Approve'
-                    : 'Approve This Post'}
+                    : manualEditDirty
+                      ? 'Re-verify Edit To Approve'
+                      : post.verificationReport && !post.verificationReport.passed
+                        ? 'Fix Verification Blockers To Approve'
+                        : 'Approve This Post'}
                 </button>
 
                 {approved && (

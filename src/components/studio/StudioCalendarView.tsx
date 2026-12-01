@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   Calendar as CalendarIcon,
   ArrowRight,
@@ -174,12 +174,26 @@ export function StudioCalendarView({
     [stage1ModalPostId, calendarPosts]
   )
 
-  const readyStage2Count = calendarPosts.filter((p) => p.stage2Ready || Boolean(p.outerCaption)).length
+  // Mutually exclusive slot math so failed + queued + ready ALWAYS reconcile to calendarPosts.length
+  const readyStage2Count = calendarPosts.filter(
+    (p) => (p.stage2Ready || Boolean(p.outerCaption)) && p.productionStatus !== 'failed'
+  ).length
   const failedStage2Count = calendarPosts.filter((p) => p.productionStatus === 'failed').length
-  const unproducedCount = calendarPosts.filter((p) => !p.stage2Ready && !p.outerCaption).length
+  const queuedStage2Count = Math.max(0, calendarPosts.length - readyStage2Count - failedStage2Count)
+  const hasReelsInCalendar = calendarPosts.some((p) => p.format === 'Reel')
   const reviewedStage1Count = calendarPosts.filter((p) => p.stage1Reviewed).length
   const approvedStage1Count = calendarPosts.filter((p) => p.stage1Approved).length
   const approvedStage2Count = calendarPosts.filter((p) => approvedTaskIds.has(p.id)).length
+
+  // Escape key closes Stage 1 concept popup cleanly
+  useEffect(() => {
+    if (!stage1ModalPostId) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStage1ModalPostId(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [stage1ModalPostId])
 
   const handleClickSquare = (post: CalendarPost) => {
     if (calendarPhase === 'approval') {
@@ -326,16 +340,22 @@ export function StudioCalendarView({
           <div className="inline-flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>
-              <strong>Production running.</strong> Producing visuals, slides, Reel shoot sheets, and verified captions ({readyStage2Count}/{calendarPosts.length} ready). Editing a finished post will not stop the batch.
+              <strong>Production running.</strong>{' '}
+              {hasReelsInCalendar
+                ? 'Producing visuals, slides, Reel shoot sheets, and verified captions'
+                : 'Producing visuals, slides, and verified captions'}{' '}
+              ({readyStage2Count}/{calendarPosts.length} ready). Editing a finished post will not stop the batch.
             </span>
           </div>
         </div>
-      ) : calendarPhase === 'production' && (failedStage2Count > 0 || unproducedCount > 0) && onRetryFailedSlots ? (
+      ) : calendarPhase === 'production' && (failedStage2Count > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
         <div className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs">
           <span>
-            {failedStage2Count > 0
-              ? `${failedStage2Count} slot(s) failed and ${unproducedCount} slot(s) still need production.`
-              : `${unproducedCount} of ${calendarPosts.length} slot(s) still queued for production.`}
+            {failedStage2Count > 0 && queuedStage2Count > 0
+              ? `${readyStage2Count}/${calendarPosts.length} ready · ${failedStage2Count} failed · ${queuedStage2Count} queued.`
+              : failedStage2Count > 0
+                ? `${readyStage2Count}/${calendarPosts.length} ready · ${failedStage2Count} slot(s) failed production.`
+                : `${readyStage2Count}/${calendarPosts.length} ready · ${queuedStage2Count} slot(s) still queued.`}
           </span>
           <button
             type="button"
@@ -348,10 +368,13 @@ export function StudioCalendarView({
         </div>
       ) : null}
 
-      {/* Platform & Format Filter Pills */}
+      {/* Platform & Format Filter Pills (Explicitly Labeled) */}
       {calendarPosts.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-mono uppercase tracking-wider mr-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
+              Channel:
+            </span>
             {uniquePlatforms.map((pl) => (
               <button
                 key={pl}
@@ -368,6 +391,9 @@ export function StudioCalendarView({
               </button>
             ))}
             <span className="mx-1 opacity-30">|</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider mr-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
+              Format:
+            </span>
             {uniqueFormats.map((fmt) => (
               <button
                 key={fmt}
@@ -467,8 +493,8 @@ export function StudioCalendarView({
                       <span className="text-[11px] font-mono font-semibold" style={{ color: 'var(--studio-ink-muted)' }}>
                         {String(cell.day).padStart(2, '0')}
                       </span>
-                      {cell.posts.length > 0 && (
-                        <span className="text-[9px] font-mono opacity-60">{cell.posts.length}</span>
+                      {cell.posts.length > 1 && (
+                        <span className="text-[9px] font-mono opacity-60">{cell.posts.length} posts</span>
                       )}
                     </div>
 

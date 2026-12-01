@@ -419,8 +419,8 @@ export function BrandBrainWorkspace({
                       <button
                         type="button"
                         onClick={() => void handleStatusChange(selected, 'retired')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
-                        style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-85"
+                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
                       >
                         <RotateCcw className="w-3 h-3" /> Revert / Retire
                       </button>
@@ -433,8 +433,8 @@ export function BrandBrainWorkspace({
                           onRemoveLocalRule(selected.statement)
                           setNotice('Reverted & retired rule from 3D Brand Brain.')
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
-                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-85"
+                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
                       >
                         <RotateCcw className="w-3 h-3" /> Revert / Retire
                       </button>
@@ -458,29 +458,49 @@ export function BrandBrainWorkspace({
             <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
               Teach New Memory
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={newPolarity}
-                onChange={(e) => setNewPolarity(e.target.value as 'do' | 'avoid' | 'neutral')}
-                className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
-                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-              >
-                <option value="do">DO Playbook</option>
-                <option value="avoid">AVOID Guardrail</option>
-                <option value="neutral">Verified Fact</option>
-              </select>
-              <select
-                value={newKind}
-                onChange={(e) => setNewKind(e.target.value as BeliefKind)}
-                className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
-                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-              >
-                <option value="rule">Guardrail</option>
-                <option value="fact">Verified Fact</option>
-                <option value="constitution">Constitution</option>
-                <option value="audience_trait">ICP &amp; Psych</option>
-                <option value="lesson">Learned Lesson</option>
-              </select>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="brain-rule-polarity"
+                  className="block text-[10px] font-mono uppercase tracking-wider"
+                  style={{ color: 'var(--studio-ink-muted)' }}
+                >
+                  Rule Polarity
+                </label>
+                <select
+                  id="brain-rule-polarity"
+                  value={newPolarity}
+                  onChange={(e) => setNewPolarity(e.target.value as 'do' | 'avoid' | 'neutral')}
+                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                >
+                  <option value="do">DO Playbook</option>
+                  <option value="avoid">AVOID Guardrail</option>
+                  <option value="neutral">Verified Fact</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="brain-memory-kind"
+                  className="block text-[10px] font-mono uppercase tracking-wider"
+                  style={{ color: 'var(--studio-ink-muted)' }}
+                >
+                  Memory Kind
+                </label>
+                <select
+                  id="brain-memory-kind"
+                  value={newKind}
+                  onChange={(e) => setNewKind(e.target.value as BeliefKind)}
+                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                >
+                  <option value="rule">Guardrail</option>
+                  <option value="fact">Verified Fact</option>
+                  <option value="constitution">Constitution</option>
+                  <option value="audience_trait">ICP &amp; Psych</option>
+                  <option value="lesson">Learned Lesson</option>
+                </select>
+              </div>
             </div>
             <textarea
               rows={2}
@@ -493,8 +513,12 @@ export function BrandBrainWorkspace({
             <button
               type="submit"
               disabled={saving || !newStatement.trim()}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold border transition-opacity disabled:opacity-65 disabled:cursor-not-allowed"
+              style={{
+                backgroundColor: 'var(--studio-accent)',
+                color: 'var(--studio-bg)',
+                borderColor: 'var(--studio-border-strong)',
+              }}
             >
               <Plus className="w-3.5 h-3.5" /> {saving ? 'Checking & Wiring...' : 'Wire Into 3D Brand Brain'}
             </button>

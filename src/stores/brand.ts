@@ -470,6 +470,7 @@ export interface PendingApproval {
   scope?: 'permanent' | 'platform' | 'campaign'
   conflictWithRuleId?: string | null
   conflictWithStatement?: string | null
+  blockedByVerification?: boolean
   resolved: boolean
 }
 

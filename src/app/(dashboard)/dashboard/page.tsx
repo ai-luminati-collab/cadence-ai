@@ -207,9 +207,13 @@ export default function DashboardPage() {
       {/* Main Content */}
       <main className="flex-1 max-w-6xl mx-auto w-full px-6 sm:px-10 py-10 space-y-8">
         <div className="space-y-1">
-          <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            {syncSnap.workspaceName || 'BLANC Workspace'}
-          </div>
+          {initialSyncing && !syncSnap.workspaceName ? (
+            <div className="h-4 w-36 rounded animate-pulse bg-white/10" aria-label="Loading workspace name" />
+          ) : (
+            <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
+              {syncSnap.workspaceName || 'BLANC Workspace'}
+            </div>
+          )}
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Your Brands</h1>
           <p className="text-sm" style={{ color: 'var(--studio-ink-muted)' }}>
             Every brand, strategy deck, Brand Brain rule, and calendar post syncs automatically to your cloud database.

@@ -66,63 +66,74 @@ export function CodeArtboardPreview({
     if (exporting) return
     setExporting(true)
     setExportNote(null)
+    let offscreenHost: HTMLDivElement | null = null
     try {
-      const exportScale = 2
-      const canvas = document.createElement('canvas')
-      canvas.width = dims.width * exportScale
-      canvas.height = dims.height * exportScale
-      const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('Canvas unavailable')
+      const { default: html2canvas } = await import('html2canvas')
 
-      // Serialize sanitized XHTML cleanly into an SVG foreignObject for crisp 2x Retina rasterization
-      const wrapper = document.createElement('div')
-      wrapper.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
-      wrapper.style.width = `${dims.width}px`
-      wrapper.style.height = `${dims.height}px`
-      wrapper.style.margin = '0'
-      wrapper.style.padding = '0'
-      wrapper.innerHTML = safeHtml
-      const xhtml = new XMLSerializer().serializeToString(wrapper)
+      // Mount a full-size 1:1 offscreen clone so html2canvas renders exact crisp 2x Retina pixels
+      offscreenHost = document.createElement('div')
+      offscreenHost.style.position = 'fixed'
+      offscreenHost.style.left = '-12000px'
+      offscreenHost.style.top = '0'
+      offscreenHost.style.width = `${dims.width}px`
+      offscreenHost.style.height = `${dims.height}px`
+      offscreenHost.style.overflow = 'hidden'
+      offscreenHost.style.pointerEvents = 'none'
+      offscreenHost.style.background = '#09090B'
+      offscreenHost.innerHTML = safeHtml
+      document.body.appendChild(offscreenHost)
 
-      const svgDoc = `<svg xmlns="http://www.w3.org/2000/svg" width="${dims.width}" height="${dims.height}" viewBox="0 0 ${dims.width} ${dims.height}"><foreignObject width="100%" height="100%">${xhtml}</foreignObject></svg>`
-      const blob = new Blob([svgDoc], { type: 'image/svg+xml;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
+      // Proxy any external https:// photo URLs (e.g. fal.media) through our same-origin proxy so canvas is never tainted
+      const imgs = Array.from(offscreenHost.querySelectorAll('img'))
+      await Promise.all(
+        imgs.map(async (img) => {
+          const src = img.getAttribute('src') || ''
+          if (/^https:\/\//i.test(src)) {
+            img.crossOrigin = 'anonymous'
+            img.src = `/api/proxy-image?url=${encodeURIComponent(src)}`
+          }
+          if (!img.complete) {
+            await new Promise<void>((resolve) => {
+              img.onload = () => resolve()
+              img.onerror = () => resolve()
+              setTimeout(resolve, 8000)
+            })
+          }
+        })
+      )
 
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve()
-        img.onerror = () => reject(new Error('PNG rasterization blocked by cross-origin image'))
-        img.src = url
+      const targetEl = (offscreenHost.firstElementChild as HTMLElement) || offscreenHost
+      const canvas = await html2canvas(targetEl, {
+        width: dims.width,
+        height: dims.height,
+        windowWidth: dims.width,
+        windowHeight: dims.height,
+        scale: 2,
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: '#09090B',
+        logging: false,
       })
-      ctx.scale(exportScale, exportScale)
-      ctx.drawImage(img, 0, 0, dims.width, dims.height)
-      URL.revokeObjectURL(url)
 
-      const pngUrl = canvas.toDataURL('image/png')
-      const a = document.createElement('a')
-      const slug = (title || 'blanc-graphic').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'blanc-graphic'
-      a.href = pngUrl
-      a.download = `${slug}-${dims.width * 2}x${dims.height * 2}.png`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      setExportNote(`Exported ${dims.width * 2}x${dims.height * 2}px Retina PNG.`)
-    } catch {
-      // Fallback: download clean standalone HTML file if cross-origin photo tainted canvas
-      const htmlDoc = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0;background:#000;display:flex;align-items:center;justify-content:center;">${safeHtml}</body></html>`
-      const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' })
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!blob) throw new Error('PNG blob generation failed')
+
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       const slug = (title || 'blanc-graphic').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'blanc-graphic'
       a.href = url
-      a.download = `${slug}-${dims.width}x${dims.height}.html`
+      a.download = `${slug}-${dims.width * 2}x${dims.height * 2}.png`
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
-      setTimeout(() => URL.revokeObjectURL(url), 1500)
-      setExportNote('Downloaded standalone HTML artboard (cross-origin photo prevented direct PNG canvas export).')
+      setTimeout(() => URL.revokeObjectURL(url), 2500)
+      setExportNote(`Exported ${dims.width * 2}x${dims.height * 2}px Retina PNG.`)
+    } catch {
+      setExportNote('Could not rasterize PNG right now. Please retry.')
     } finally {
+      if (offscreenHost && offscreenHost.parentNode) {
+        offscreenHost.parentNode.removeChild(offscreenHost)
+      }
       setExporting(false)
     }
   }

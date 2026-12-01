@@ -648,6 +648,38 @@ Return ONLY valid JSON:
   }
 }
 
+function buildConciseDefaultCta(brandInfo: BrandInfo): string {
+  const rawWebsite = (brandInfo.website || '').trim()
+  if (rawWebsite) {
+    try {
+      const url = new URL(/^https?:\/\//i.test(rawWebsite) ? rawWebsite : `https://${rawWebsite}`)
+      const host = url.hostname.replace(/^www\./i, '')
+      if (host) return `Explore ${host}`
+    } catch {
+      const cleaned = rawWebsite.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0]
+      if (cleaned) return `Explore ${cleaned}`
+    }
+  }
+  return `Explore ${brandInfo.name || 'more'}`
+}
+
+function coerceFormatToDeckPlatform(
+  platform: string,
+  format: CalendarPost['format'],
+  deck?: StrategySlideDeck | null
+): CalendarPost['format'] {
+  if (!deck?.platforms?.length) return format
+  const platLower = platform.toLowerCase()
+  const match = deck.platforms.find((p) => {
+    const n = (p.name || '').toLowerCase()
+    return n === platLower || n.includes(platLower) || platLower.includes(n)
+  })
+  if (!match || !Array.isArray(match.formats) || match.formats.length === 0) return format
+  const allowedNormalized = match.formats.map((f) => normalizePlatformFormat(platform, f).format)
+  if (allowedNormalized.includes(format)) return format
+  return allowedNormalized[0] || format
+}
+
 /**
  * Generate a crisp, reliable 2-Week Social Calendar (8 posts) in ONE fast pass.
  */
@@ -676,6 +708,11 @@ export async function generateTwoWeekSprintCalendarAction(
       deck?.platforms?.length ? deck.platforms.map((p) => p.name) : brandInfo.platforms
     )
 
+    const platformFormatGuide = (deck?.platforms || [])
+      .filter((p) => platformNames.some((pn) => pn.toLowerCase() === (p.name || '').toLowerCase()))
+      .map((p) => `${p.name}: ONLY ${(p.formats || []).join(', ')}`)
+      .join(' | ')
+
     const selectedPillars = (deck?.pillars || []).filter((p) => p.selected !== false)
     const pillarsToUse = selectedPillars.length > 0 ? selectedPillars : deck?.pillars || []
     const bucketGuide = pillarsToUse
@@ -695,7 +732,7 @@ TARGET ICPS: ${icpGuide || strategy.targetAudience}
 VOICE: ${strategy.persona}
 SELECTED CONTENT PILLARS & BUCKETS (ONLY use these selected themes and formats):
 ${bucketGuide || strategy.coreNarratives}
-PLATFORMS TO USE: ${platformNames.join(', ')}
+PLATFORMS TO USE: ${platformNames.join(', ')}${platformFormatGuide ? `\nALLOWED FORMATS PER PLATFORM (STRICTLY OBEY): ${platformFormatGuide}` : ''}
 VERIFIED PRODUCTS: ${(brandInfo.coreProducts || []).join(', ') || brandInfo.name}
 EXACT DATES TO FILL (8 posts): ${dates.join(', ')}
 
@@ -703,7 +740,7 @@ ${brainPrompt}
 
 DEPTH RULES (NO SURFACE-LEVEL TITLES):
 - Exactly 8 posts matching those 8 dates in chronological order, balanced across the selected Content Pillars & Buckets.
-- Formats allowed ONLY: "Carousel", "Static", "Text", "Thread", "Reel".
+- Formats allowed ONLY: "Carousel", "Static", "Text", "Thread", "Reel" (and strictly inside each platform's allowed formats above).
 - Every post MUST include:
   1. "bucketName": exact name of the selected Content Bucket it belongs to.
   2. "topic": sharp, plain-English concept title (specific scenario, zero generic advice).
@@ -734,6 +771,7 @@ Return ONLY raw JSON:
     if (rawList.length === 0) throw new Error('Planner returned an empty calendar. Please retry.')
 
     const stages: Array<'awareness' | 'consideration' | 'conversion'> = ['awareness', 'consideration', 'conversion']
+    const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
     const posts: CalendarPost[] = rawList.slice(0, 8).map((item: Record<string, unknown>, idx: number) => {
       const rawPlat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
       const rawFmt = typeof item.format === 'string' && item.format ? item.format : 'Carousel'
@@ -741,6 +779,7 @@ Return ONLY raw JSON:
       // Enforce channel-native list for visual consumer categories (never stray LinkedIn on Mumbai QSR unless in platformNames)
       const finalPlatform = platformNames.includes(norm.platform) ? norm.platform : platformNames[idx % platformNames.length]
       const finalNorm = normalizePlatformFormat(finalPlatform, norm.format)
+      const deckBoundFormat = coerceFormatToDeckPlatform(finalNorm.platform, finalNorm.format, deck)
       const rawUsage = typeof item.usageStory === 'string' ? item.usageStory : ''
       const rawConcept = typeof item.conceptSummary === 'string' && item.conceptSummary.trim()
         ? item.conceptSummary.trim()
@@ -750,18 +789,15 @@ Return ONLY raw JSON:
           ? item.buyerStage
           : stages[idx % stages.length]
       ) as 'awareness' | 'consideration' | 'conversion'
-      const defaultCta =
-        brandInfo.primaryGoals?.[0] ||
-        (brandInfo.website ? `Visit ${brandInfo.website}` : `Explore ${brandInfo.name}`)
       return sanitizeObjectNoDashes({
         id: `post_${Date.now()}_${idx + 1}`,
         date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
         platform: finalNorm.platform,
         platforms: [finalNorm.platform],
-        format: finalNorm.format,
+        format: deckBoundFormat,
         deliverableMode: classifyDeliverableMode({
           platform: finalNorm.platform,
-          format: finalNorm.format,
+          format: deckBoundFormat,
           industry: brandInfo.industry,
         }),
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : cartridge.label,
@@ -770,7 +806,7 @@ Return ONLY raw JSON:
         conceptSummary: rawConcept,
         rationale: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         buyerStage,
-        cta: typeof item.cta === 'string' && item.cta.trim() ? item.cta.trim() : defaultCta,
+        cta: typeof item.cta === 'string' && item.cta.trim() && item.cta.trim().length <= 65 ? item.cta.trim() : conciseDefaultCta,
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         usageStory: rawUsage,
         stage1Reviewed: false,
@@ -1202,25 +1238,28 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
     const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.posts) ? parsed.posts : []
     if (rawList.length === 0) throw new Error('Planner returned an empty month calendar.')
 
+    const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
     const posts: CalendarPost[] = rawList.slice(0, 14).map((item: Record<string, unknown>, idx: number) => {
       const rawPlat = typeof item.platform === 'string' && item.platform ? item.platform : platformNames[idx % platformNames.length]
       const rawFmt = typeof item.format === 'string' && item.format ? item.format : 'Carousel'
       const norm = normalizePlatformFormat(rawPlat, rawFmt)
+      const deckBoundFormat = coerceFormatToDeckPlatform(norm.platform, norm.format, deck)
       return sanitizeObjectNoDashes({
         id: `post_m_${Date.now()}_${idx + 1}`,
         date: typeof item.date === 'string' && item.date ? item.date : dates[idx] || dates[0],
         platform: norm.platform,
         platforms: [norm.platform],
-        format: norm.format,
+        format: deckBoundFormat,
         deliverableMode: classifyDeliverableMode({
           platform: norm.platform,
-          format: norm.format,
+          format: deckBoundFormat,
           industry: brandInfo.industry,
         }),
         pillar: typeof item.pillar === 'string' && item.pillar ? item.pillar : 'Core Narrative',
         bucketName: typeof item.bucketName === 'string' && item.bucketName ? item.bucketName : undefined,
         topic: typeof item.topic === 'string' && item.topic ? item.topic : `Monthly Slot ${idx + 1}`,
         conceptSummary: typeof item.usageStory === 'string' ? item.usageStory.replace(/^Hook:\s*/i, '').split('|')[0]?.trim().slice(0, 180) : '',
+        cta: typeof item.cta === 'string' && item.cta.trim() && item.cta.trim().length <= 65 ? item.cta.trim() : conciseDefaultCta,
         psychTrigger: typeof item.psychTrigger === 'string' ? item.psychTrigger : '',
         usageStory: typeof item.usageStory === 'string' ? item.usageStory : '',
         stage1Reviewed: false,
