@@ -105,18 +105,21 @@ export function StrategyDeckPresenter({
     if (exportingFormat) return
     setExportingFormat(format)
     setExportNotice(null)
+    // Open Google Slides synchronously inside the click gesture so Chrome's popup blocker never blocks it
+    const slidesPopup =
+      format === 'slides' ? window.open('https://docs.google.com/presentation/u/0/create', '_blank') : null
     try {
       const customDeck = convertStrategyDeckToCustomDeck({
         brandName,
         industry,
         sectorLabel,
         deck,
-        theme: 'black',
+        theme: 'white',
       })
       if (format === 'pdf') {
         const bytes = generateCustomPresentationPdfBytes(customDeck)
         triggerDownload(bytes, 'application/pdf', 'pdf')
-        setExportNotice(`Exported 7-slide PDF (Presentation Director Craft Score ${customDeck.audit.score}/10).`)
+        setExportNotice(`Exported 7-slide PDF (clean light editorial layout, Craft Score ${customDeck.audit.score}/10).`)
       } else {
         const bytes = await generateCustomPresentationPptxBuffer(customDeck)
         triggerDownload(
@@ -125,8 +128,11 @@ export function StrategyDeckPresenter({
           'pptx'
         )
         if (format === 'slides') {
-          window.open('https://docs.google.com/presentation/u/0/create', '_blank', 'noopener,noreferrer')
-          setExportNotice('Downloaded .pptx and opened Google Slides. Click File -> Import slides (or upload to Drive) to edit live.')
+          setExportNotice(
+            slidesPopup
+              ? 'Downloaded your .pptx file and opened Google Slides in a new tab. Inside Google Slides, click File -> Import slides -> Upload and select the downloaded .pptx.'
+              : 'Downloaded your .pptx file. Open slides.new and click File -> Import slides -> Upload to edit in Google Slides.'
+          )
         } else {
           setExportNotice(`Exported 7-slide editable PowerPoint (.pptx, Craft Score ${customDeck.audit.score}/10).`)
         }

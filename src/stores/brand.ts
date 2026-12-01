@@ -436,6 +436,15 @@ export interface NiksChatMessage {
   createdAt: string
 }
 
+export interface BrandChatThread {
+  id: string
+  title: string
+  scopeLabel?: string
+  messages: NiksChatMessage[]
+  createdAt: string
+  updatedAt: string
+}
+
 export interface BrandVisualKit {
   logoName?: string
   logoDataUrl?: string
@@ -539,6 +548,8 @@ export interface BrandData {
   blancModeActive?: boolean
   agencyTasks?: import('@/lib/task-lifecycle').AgencyTask[]
   niksMessages?: NiksChatMessage[]
+  chatThreads?: BrandChatThread[]
+  activeChatThreadId?: string | null
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)
@@ -637,6 +648,10 @@ interface BrandState {
   setAgencyTasksForBrand: (brandId: string, tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTaskForBrand: (brandId: string, task: import('@/lib/task-lifecycle').AgencyTask) => void
   appendNiksMessageForBrand: (brandId: string, msg: NiksChatMessage) => void
+  createChatThreadForBrand: (brandId: string, opts?: { id?: string; title?: string; scopeLabel?: string; initialMessages?: NiksChatMessage[] }) => string
+  setActiveChatThreadForBrand: (brandId: string, threadId: string | null) => void
+  appendMessageToChatThread: (brandId: string, threadId: string, msg: NiksChatMessage) => void
+  deleteChatThreadForBrand: (brandId: string, threadId: string) => void
   setNetDiffBufferForBrand: (brandId: string, buffer: import('@/lib/brain-curator').NetDiffRecord[]) => void
   addAiKnowledgeForBrand: (brandId: string, rule: string) => void
   removeAiKnowledgeForBrand: (brandId: string, rule: string) => void
@@ -1612,6 +1627,102 @@ export const useBrandStore = create<BrandState>()(
               niksMessages: [...(brand.niksMessages || []), msg].slice(-120)
             }
           }
+        }
+      }),
+
+      createChatThreadForBrand: (brandId, opts) => {
+        const newId = opts?.id || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        const now = new Date().toISOString()
+        set((state) => {
+          const brand = state.brands[brandId]
+          if (!brand) return state
+          const thread: BrandChatThread = {
+            id: newId,
+            title: (opts?.title || 'New Chat').slice(0, 64),
+            scopeLabel: opts?.scopeLabel,
+            messages: opts?.initialMessages || [],
+            createdAt: now,
+            updatedAt: now,
+          }
+          const existing = brand.chatThreads || []
+          return {
+            brands: {
+              ...state.brands,
+              [brandId]: {
+                ...brand,
+                chatThreads: [thread, ...existing].slice(0, 40),
+                activeChatThreadId: newId,
+              },
+            },
+          }
+        })
+        return newId
+      },
+
+      setActiveChatThreadForBrand: (brandId, threadId) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, activeChatThreadId: threadId },
+          },
+        }
+      }),
+
+      appendMessageToChatThread: (brandId, threadId, msg) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        const existing = brand.chatThreads || []
+        const now = new Date().toISOString()
+        const hasThread = existing.some((t) => t.id === threadId)
+        const nextThreads = hasThread
+          ? existing.map((t) => {
+              if (t.id !== threadId) return t
+              const nextMessages = [...t.messages, msg].slice(-80)
+              const autoTitle =
+                (t.title === 'New Chat' || t.title.startsWith('Chat ')) && msg.role === 'user'
+                  ? msg.content.trim().slice(0, 48)
+                  : t.title
+              return { ...t, title: autoTitle, messages: nextMessages, updatedAt: now }
+            })
+          : [
+              {
+                id: threadId,
+                title: msg.role === 'user' ? msg.content.trim().slice(0, 48) : 'New Chat',
+                messages: [msg],
+                createdAt: now,
+                updatedAt: now,
+              },
+              ...existing,
+            ].slice(0, 40)
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              chatThreads: nextThreads,
+              activeChatThreadId: threadId,
+            },
+          },
+        }
+      }),
+
+      deleteChatThreadForBrand: (brandId, threadId) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        const nextThreads = (brand.chatThreads || []).filter((t) => t.id !== threadId)
+        const nextActive =
+          brand.activeChatThreadId === threadId ? (nextThreads[0]?.id || null) : brand.activeChatThreadId
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: {
+              ...brand,
+              chatThreads: nextThreads,
+              activeChatThreadId: nextActive,
+            },
+          },
         }
       }),
     }),

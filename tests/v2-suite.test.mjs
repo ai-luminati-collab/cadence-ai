@@ -909,3 +909,56 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   assert.match(brainWsSrc, /Rule Polarity/, 'BrandBrainWorkspace must label Polarity and Kind dropdowns')
   assert.match(dashSrc, /Loading workspace name/, 'Dashboard must show skeleton instead of flashing BLANC WORKSPACE before sync')
 })
+
+test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId preservation, fal.ai /edit ref routing, launch calendar rebuild + drawer deck rendering, PPTX normAutofit + sync Google Slides, and Calendar-first home + Chats sidebar', () => {
+  const root = process.cwd()
+  const metaConnectSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/meta/connect/route.ts'), 'utf8')
+  const metaCallbackSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/meta/callback/route.ts'), 'utf8')
+  const liConnectSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/linkedin/connect/route.ts'), 'utf8')
+  const liCallbackSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/linkedin/callback/route.ts'), 'utf8')
+  const connSrc = fs.readFileSync(path.join(root, 'src/components/studio/ConnectorsMcpView.tsx'), 'utf8')
+  const falSrc = fs.readFileSync(path.join(root, 'src/lib/fal-visual-router.ts'), 'utf8')
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const agentSrc = fs.readFileSync(path.join(root, 'src/lib/blanc-agent.ts'), 'utf8')
+  const pptxSrc = fs.readFileSync(path.join(root, 'src/lib/pptx-exporter.ts'), 'utf8')
+  const deckSrc = fs.readFileSync(path.join(root, 'src/components/studio/StrategyDeckPresenter.tsx'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const brandStoreSrc = fs.readFileSync(path.join(root, 'src/stores/brand.ts'), 'utf8')
+
+  // AUD-34: Meta & LinkedIn OAuth preserve brandId via cookie + ConnectorsMcpView flushes sync + Studio strips stale kickoff
+  assert.match(metaConnectSrc, /blanc_oauth_brand_id/, 'Meta OAuth connect must save brandId cookie')
+  assert.match(metaCallbackSrc, /blanc_oauth_brand_id/, 'Meta OAuth callback must restore brandId in redirect URL')
+  assert.match(liConnectSrc, /blanc_oauth_brand_id/, 'LinkedIn OAuth connect must save brandId cookie')
+  assert.match(liCallbackSrc, /blanc_oauth_brand_id/, 'LinkedIn OAuth callback must restore brandId in redirect URL')
+  assert.match(connSrc, /flushBrandSync/, 'ConnectorsMcpView must flush Cloud DB sync before OAuth redirect')
+  assert.match(connSrc, /\?brandId=\$\{encodeURIComponent\(brandId\)\}/, 'ConnectorsMcpView must pass brandId to OAuth connect URL')
+  assert.match(studioSrc, /sp\.delete\('kickoff'\)/, 'Studio must strip stale ?kickoff= param so reloads never reset to Strategy Fork')
+  assert.match(studioSrc, /const returningFromOAuth/, 'Studio must stay in live stage when returning from Meta/LinkedIn OAuth')
+
+  // AUD-35: fal.ai routes reference-backed jobs to real /edit endpoints + Stage 2 includes styleScreenshots + visible thumbnail strip
+  assert.match(falSrc, /fal-ai\/nano-banana-2\/edit/, 'fal-visual-router must call fal-ai/nano-banana-2/edit for reference images')
+  assert.match(falSrc, /fal-ai\/flux-2-pro\/edit/, 'fal-visual-router must call fal-ai/flux-2-pro/edit for reference images')
+  assert.equal(
+    selectFalEngine({ industry: 'B2B SaaS & Tech', prompt: 'Clean modern launch visual', hasReferencePhotos: true }),
+    'nano-banana-2',
+    'Auto router must pick reference-capable nano-banana-2 when reference images are attached'
+  )
+  assert.match(stage2Src, /visualKit\?\.styleScreenshots/, 'Stage2ProductionModal must attach visualKit.styleScreenshots to fal.ai')
+  assert.match(stage2Src, /Reference Images \(/, 'Stage2ProductionModal must render live reference thumbnail strip in fal.ai tab')
+
+  // AUD-36: BLANC agent supports replace_all calendar rebuild + guards create_presentation + Chat Drawer renders PresentationPreviewCard
+  assert.match(agentSrc, /act === 'replace_all'/, 'blanc-agent must support replace_all calendar rebuilds for launch sequences')
+  assert.match(agentSrc, /const explicitlyAskedForDeck/, 'blanc-agent must guard create_presentation unless user explicitly requested a deck')
+  const drawerIdx = studioSrc.indexOf('SLIDE-OVER BLANC DRAWER')
+  assert.ok(drawerIdx > 0 && studioSrc.slice(drawerIdx).includes('<PresentationPreviewCard'), 'Slide-over Chat Drawer must render PresentationPreviewCard')
+
+  // AUD-37: PPTX has normAutofit + clampCopy + Google Slides popup opens synchronously before await
+  assert.match(pptxSrc, /<a:normAutofit\/>/, 'PPTX shapes must include <a:normAutofit/> to prevent text box overflow')
+  assert.match(pptxSrc, /function clampCopy/, 'PPTX exporter must clamp long strings cleanly')
+  assert.match(deckSrc, /const slidesPopup =\s*\n\s*format === 'slides' \? window\.open/, 'Google Slides popup must open synchronously in click gesture')
+
+  // AUD-38: Calendar-first live home + persisted chatThreads + left-rail Chats section under Onboarding
+  assert.match(brandStoreSrc, /export interface BrandChatThread/, 'brand store must define persisted BrandChatThread')
+  assert.match(studioSrc, /return 'calendar'/, 'Live workspace default tab must be calendar (not chat wall)')
+  assert.match(studioSrc, /Dedicated Multi-Thread Chats Section/, 'Left rail must render Chats section with + New button under Onboarding')
+})

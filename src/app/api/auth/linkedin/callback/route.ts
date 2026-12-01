@@ -12,30 +12,39 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code')
   const state = req.nextUrl.searchParams.get('state')
   const errorDesc = req.nextUrl.searchParams.get('error_description') || req.nextUrl.searchParams.get('error')
+  const savedBrandId = (req.cookies.get('blanc_oauth_brand_id')?.value || '').trim()
+
+  const buildStudioUrl = (extraParams: Record<string, string>) => {
+    const url = new URL('/studio', origin)
+    if (savedBrandId) url.searchParams.set('brandId', savedBrandId)
+    url.searchParams.set('tab', 'connectors')
+    for (const [k, v] of Object.entries(extraParams)) {
+      url.searchParams.set(k, v)
+    }
+    return url
+  }
 
   if (errorDesc) {
-    return NextResponse.redirect(
-      new URL(`/studio?tab=connectors&li_error=${encodeURIComponent(stripLongDashes(errorDesc))}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ li_error: stripLongDashes(errorDesc) }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   const expectedState = req.cookies.get('blanc_linkedin_oauth_state')?.value
   if (!code || !state || !expectedState || state !== expectedState) {
-    return NextResponse.redirect(
-      new URL('/studio?tab=connectors&li_error=' + encodeURIComponent('LinkedIn OAuth verification failed. Please retry.'), origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ li_error: 'LinkedIn OAuth verification failed. Please retry.' }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const clientSecret = process.env.LINKEDIN_CLIENT_SECRET?.trim()
   if (!clientId || !clientSecret) {
-    return NextResponse.redirect(
-      new URL(
-        '/studio?tab=connectors&li_error=' +
-          encodeURIComponent('Missing LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET in Vercel.'),
-        origin
-      )
+    const res = NextResponse.redirect(
+      buildStudioUrl({ li_error: 'Missing LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET in Vercel.' })
     )
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   try {
@@ -56,9 +65,9 @@ export async function GET(req: NextRequest) {
     const tokenJson = await tokenRes.json().catch(() => ({}))
     if (!tokenRes.ok || !tokenJson?.access_token) {
       const msg = tokenJson?.error_description || tokenJson?.error || 'Could not exchange LinkedIn authorization code.'
-      return NextResponse.redirect(
-        new URL(`/studio?tab=connectors&li_error=${encodeURIComponent(stripLongDashes(msg))}`, origin)
-      )
+      const res = NextResponse.redirect(buildStudioUrl({ li_error: stripLongDashes(msg) }))
+      res.cookies.delete('blanc_oauth_brand_id')
+      return res
     }
 
     const accessToken = String(tokenJson.access_token)
@@ -91,10 +100,9 @@ export async function GET(req: NextRequest) {
       connectedAt: new Date().toISOString(),
     })
 
-    const res = NextResponse.redirect(
-      new URL(`/studio?tab=connectors&linkedin=connected&li=${encodeURIComponent(memberName)}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ linkedin: 'connected', li: memberName }))
     res.cookies.delete('blanc_linkedin_oauth_state')
+    res.cookies.delete('blanc_oauth_brand_id')
     res.cookies.set('blanc_linkedin_conn', Buffer.from(payload, 'utf8').toString('base64'), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -105,8 +113,8 @@ export async function GET(req: NextRequest) {
     return res
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'LinkedIn connection failed.'
-    return NextResponse.redirect(
-      new URL(`/studio?tab=connectors&li_error=${encodeURIComponent(stripLongDashes(msg))}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ li_error: stripLongDashes(msg) }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 }

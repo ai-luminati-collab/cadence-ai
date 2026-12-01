@@ -1,8 +1,9 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Plug, Send, Terminal, ShieldCheck, ExternalLink } from 'lucide-react'
-import type { WorkspaceConnector } from '@/stores/brand'
+import { Check, Copy, Plug, Send, Terminal, ShieldCheck, ExternalLink, Loader2 } from 'lucide-react'
+import { useBrandStore, type WorkspaceConnector } from '@/stores/brand'
+import { flushBrandSync } from '@/lib/sync/brandSync'
 
 interface ConnectorsMcpViewProps {
   brandId: string
@@ -83,6 +84,22 @@ export function ConnectorsMcpView({
       active = false
     }
   }, [])
+
+  const [connectingProvider, setConnectingProvider] = useState<'meta' | 'linkedin' | null>(null)
+
+  const handleStartOAuth = async (provider: 'meta' | 'linkedin') => {
+    if (connectingProvider) return
+    setConnectingProvider(provider)
+    try {
+      // Flush all pending calendar/strategy/live-stage edits to Cloud DB BEFORE leaving for OAuth
+      await Promise.race([
+        flushBrandSync(useBrandStore.getState().brands).catch(() => {}),
+        new Promise((r) => setTimeout(r, 2500)),
+      ])
+    } finally {
+      window.location.assign(`/api/auth/${provider}/connect?brandId=${encodeURIComponent(brandId)}`)
+    }
+  }
 
   const handleMetaDisconnect = async () => {
     await fetch('/api/auth/meta/status', { method: 'DELETE' }).catch(() => {})
@@ -226,13 +243,16 @@ export function ConnectorsMcpView({
                     <Plug className="w-3.5 h-3.5" /> Disconnect Meta
                   </button>
                 ) : (
-                  <a
-                    href="/api/auth/meta/connect"
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                  <button
+                    type="button"
+                    disabled={connectingProvider !== null}
+                    onClick={() => void handleStartOAuth('meta')}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Connect via Meta Unified Login
-                  </a>
+                    {connectingProvider === 'meta' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                    {connectingProvider === 'meta' ? 'Saving & Opening Meta...' : 'Connect via Meta Unified Login'}
+                  </button>
                 )
               ) : isLinkedIn ? (
                 isConnected ? (
@@ -245,13 +265,16 @@ export function ConnectorsMcpView({
                     <Plug className="w-3.5 h-3.5" /> Disconnect LinkedIn
                   </button>
                 ) : (
-                  <a
-                    href="/api/auth/linkedin/connect"
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                  <button
+                    type="button"
+                    disabled={connectingProvider !== null}
+                    onClick={() => void handleStartOAuth('linkedin')}
+                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Connect via LinkedIn OAuth
-                  </a>
+                    {connectingProvider === 'linkedin' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                    {connectingProvider === 'linkedin' ? 'Saving & Opening LinkedIn...' : 'Connect via LinkedIn OAuth'}
+                  </button>
                 )
               ) : (
                 <button

@@ -115,21 +115,27 @@ function emu(inches: number): number {
   return Math.round(inches * INCH)
 }
 
+function clampCopy(raw: string, maxChars: number): string {
+  const clean = cleanText(raw)
+  if (clean.length <= maxChars) return clean
+  return `${clean.slice(0, Math.max(12, maxChars - 3)).trimEnd()}...`
+}
+
 function renderShapeXml(box: ShapeBox): string {
   const fillXml = box.fillHex
     ? `<a:solidFill><a:srgbClr val="${box.fillHex}"/></a:solidFill>`
     : '<a:noFill/>'
   const lineXml = box.borderHex
-    ? `<a:ln w="12700"><a:solidFill><a:srgbClr val="${box.borderHex}"/></a:solidFill></a:ln>`
+    ? `<a:ln w="9525"><a:solidFill><a:srgbClr val="${box.borderHex}"/></a:solidFill></a:ln>`
     : '<a:ln><a:noFill/></a:ln>'
   const geomXml =
     box.radius === 'none'
       ? '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
-      : `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${box.radius === 'sm' ? 2500 : 4500}"/></a:avLst></a:prstGeom>`
+      : `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${box.radius === 'sm' ? 2200 : 3800}"/></a:avLst></a:prstGeom>`
 
   const pXml = (box.paragraphs || [])
     .map((p) => {
-      const sz = Math.round((p.fontSize ?? 12.5) * 100)
+      const sz = Math.round((p.fontSize ?? 11.5) * 100)
       const bold = p.bold ? ' b="1"' : ' b="0"'
       const clr = p.color ?? 'FFFFFF'
       const algn = p.align ? ` algn="${p.align}"` : ''
@@ -137,13 +143,14 @@ function renderShapeXml(box: ShapeBox): string {
         p.spaceAfter !== undefined
           ? `<a:spcAft><a:spcPts val="${Math.round(p.spaceAfter * 100)}"/></a:spcAft>`
           : ''
+      const lnSpc = '<a:lnSpc><a:spcPct val="115000"/></a:lnSpc>'
       const bullet = p.bullet ? '<a:buChar char="•"/>' : '<a:buNone/>'
-      const pPr = `<a:pPr${algn} marL="${p.bullet ? 210000 : 0}" indent="${p.bullet ? -155000 : 0}">${spcAft}${bullet}</a:pPr>`
+      const pPr = `<a:pPr${algn} marL="${p.bullet ? 195000 : 0}" indent="${p.bullet ? -145000 : 0}">${lnSpc}${spcAft}${bullet}</a:pPr>`
       const lines = xmlEscape(p.text).split('\n')
       const runs = lines
         .map(
           (line, idx) =>
-            `${idx > 0 ? '<a:br/>' : ''}<a:r><a:rPr lang="en-US" sz="${sz}"${bold} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="Helvetica Neue"/></a:rPr><a:t>${line}</a:t></a:r>`
+            `${idx > 0 ? '<a:br/>' : ''}<a:r><a:rPr lang="en-US" sz="${sz}"${bold} dirty="0"><a:solidFill><a:srgbClr val="${clr}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${line}</a:t></a:r>`
         )
         .join('')
       return `<a:p>${pPr}${runs}</a:p>`
@@ -166,7 +173,9 @@ function renderShapeXml(box: ShapeBox): string {
     ${lineXml}
   </p:spPr>
   <p:txBody>
-    <a:bodyPr wrap="square" lIns="140000" tIns="105000" rIns="140000" bIns="105000" anchor="${box.valign ?? 't'}"/>
+    <a:bodyPr wrap="square" lIns="165000" tIns="120000" rIns="165000" bIns="120000" anchor="${box.valign ?? 't'}">
+      <a:normAutofit/>
+    </a:bodyPr>
     <a:lstStyle/>
     ${pXml || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}
   </p:txBody>
@@ -265,16 +274,18 @@ function buildShapesForSlide(
       ],
     })
 
+    const coverTitleText = clampCopy(slide.headline, 72)
+    const coverTitleSize = coverTitleText.length > 44 ? 30 : coverTitleText.length > 28 ? 36 : 40
     shapes.push({
       id: id(),
       name: 'CoverTitle',
       x: 0.72,
-      y: 1.55,
-      w: 11.8,
-      h: 1.55,
+      y: 1.45,
+      w: 11.4,
+      h: 1.85,
       paragraphs: [
-        { text: slide.headline, fontSize: 46, bold: true, color: pal.ink, spaceAfter: 8 },
-        ...(slide.subtitle ? [{ text: slide.subtitle, fontSize: 19, color: pal.muted }] : []),
+        { text: coverTitleText, fontSize: coverTitleSize, bold: true, color: pal.ink, spaceAfter: 8 },
+        ...(slide.subtitle ? [{ text: clampCopy(slide.subtitle, 130), fontSize: 15, color: pal.muted }] : []),
       ],
     })
 
@@ -283,7 +294,7 @@ function buildShapesForSlide(
         id: id(),
         name: 'CoverThesisAccent',
         x: 0.72,
-        y: 3.55,
+        y: 3.6,
         w: 0.08,
         h: 1.75,
         fillHex: pal.positive,
@@ -292,16 +303,16 @@ function buildShapesForSlide(
       shapes.push({
         id: id(),
         name: 'CoverThesisCard',
-        x: 0.88,
-        y: 3.55,
-        w: 11.75,
+        x: 0.9,
+        y: 3.6,
+        w: 11.73,
         h: 1.75,
         fillHex: pal.surface,
         borderHex: pal.border,
         valign: 'ctr',
         paragraphs: [
-          { text: 'CORE THESIS', fontSize: 9.5, bold: true, color: pal.positive, spaceAfter: 8 },
-          { text: slide.callout, fontSize: 18, bold: true, color: pal.ink },
+          { text: 'CORE THESIS', fontSize: 9, bold: true, color: pal.positive, spaceAfter: 6 },
+          { text: clampCopy(slide.callout, 210), fontSize: 15, bold: true, color: pal.ink },
         ],
       })
     }
@@ -311,14 +322,14 @@ function buildShapesForSlide(
         id: id(),
         name: 'CoverTags',
         x: 0.72,
-        y: 5.65,
+        y: 5.7,
         w: 11.9,
-        h: 0.8,
+        h: 0.75,
         fillHex: pal.surfaceAlt,
         borderHex: pal.border,
         valign: 'ctr',
         paragraphs: [
-          { text: slide.tags.join('   ·   '), fontSize: 11, bold: true, color: pal.muted },
+          { text: slide.tags.slice(0, 5).map((t) => clampCopy(t, 28)).join('   ·   '), fontSize: 10.5, bold: true, color: pal.muted },
         ],
       })
     }
@@ -328,41 +339,43 @@ function buildShapesForSlide(
       id: id(),
       name: 'SlideKicker',
       x: 0.65,
-      y: 0.36,
+      y: 0.34,
       w: 9.5,
-      h: 0.32,
-      paragraphs: [{ text: `${slide.num}  |  ${slide.kicker}`, fontSize: 9.5, bold: true, color: pal.subtle }],
+      h: 0.3,
+      paragraphs: [{ text: `${slide.num}  |  ${clampCopy(slide.kicker, 56)}`, fontSize: 9, bold: true, color: pal.subtle }],
     })
     shapes.push({
       id: id(),
       name: 'BrandTagTopRight',
       x: 10.4,
-      y: 0.36,
+      y: 0.34,
       w: 2.3,
-      h: 0.32,
-      paragraphs: [{ text: deck.brandName.toUpperCase(), fontSize: 9.5, bold: true, color: pal.muted, align: 'r' }],
+      h: 0.3,
+      paragraphs: [{ text: deck.brandName.toUpperCase(), fontSize: 9, bold: true, color: pal.muted, align: 'r' }],
     })
+    const headText = clampCopy(slide.headline, 86)
+    const headSize = headText.length > 56 ? 19 : 22
     shapes.push({
       id: id(),
       name: 'SlideHeadline',
       x: 0.65,
-      y: 0.68,
+      y: 0.66,
       w: 12.05,
-      h: 0.65,
-      paragraphs: [{ text: slide.headline, fontSize: 25, bold: true, color: pal.ink }],
+      h: 0.72,
+      paragraphs: [{ text: headText, fontSize: headSize, bold: true, color: pal.ink }],
     })
     shapes.push({
       id: id(),
       name: 'HeaderDivider',
       x: 0.65,
-      y: 1.38,
+      y: 1.44,
       w: 12.05,
       h: 0.02,
       fillHex: pal.border,
       radius: 'none',
     })
 
-    let bodyTop = 1.58
+    let bodyTop = 1.62
 
     if (slide.callout) {
       shapes.push({
@@ -371,13 +384,13 @@ function buildShapesForSlide(
         x: 0.65,
         y: bodyTop,
         w: 12.05,
-        h: 0.95,
+        h: 0.92,
         fillHex: pal.surfaceAlt,
         borderHex: pal.border,
         valign: 'ctr',
-        paragraphs: [{ text: slide.callout, fontSize: 13.5, bold: true, color: pal.ink }],
+        paragraphs: [{ text: clampCopy(slide.callout, 185), fontSize: 12, bold: true, color: pal.ink }],
       })
-      bodyTop += 1.15
+      bodyTop += 1.1
     } else if (slide.subtitle) {
       shapes.push({
         id: id(),
@@ -385,21 +398,23 @@ function buildShapesForSlide(
         x: 0.65,
         y: bodyTop,
         w: 12.05,
-        h: 0.55,
-        paragraphs: [{ text: slide.subtitle, fontSize: 11.5, color: pal.muted }],
+        h: 0.56,
+        paragraphs: [{ text: clampCopy(slide.subtitle, 165), fontSize: 11, color: pal.muted }],
       })
       bodyTop += 0.68
     }
 
-    const bodyH = Math.max(2.6, 6.72 - bodyTop)
+    const bodyH = Math.max(2.6, 6.7 - bodyTop)
 
     // Layout 1: stat_grid
     if (slide.layout === 'stat_grid' && slide.stats?.length) {
       const items = slide.stats.slice(0, 4)
-      const gap = 0.22
+      const gap = 0.24
       const w = (12.05 - gap * (items.length - 1)) / items.length
       items.forEach((st, idx) => {
         const x = 0.65 + idx * (w + gap)
+        const valText = clampCopy(st.value, 32)
+        const valFont = valText.length > 14 ? 15 : valText.length > 8 ? 20 : 25
         shapes.push({
           id: id(),
           name: `StatAccent_${idx}`,
@@ -420,9 +435,9 @@ function buildShapesForSlide(
           fillHex: pal.surface,
           borderHex: pal.border,
           paragraphs: [
-            { text: st.value, fontSize: 28, bold: true, color: idx === 0 ? pal.positive : pal.ink, spaceAfter: 8 },
-            { text: st.label, fontSize: 13.5, bold: true, color: pal.ink, spaceAfter: 10 },
-            ...(st.detail ? [{ text: st.detail, fontSize: 11, color: pal.muted }] : []),
+            { text: valText, fontSize: valFont, bold: true, color: idx === 0 ? pal.positive : pal.ink, spaceAfter: 8 },
+            { text: clampCopy(st.label, 52), fontSize: 12.5, bold: true, color: pal.ink, spaceAfter: 8 },
+            ...(st.detail ? [{ text: clampCopy(st.detail, 175), fontSize: 10.5, color: pal.muted }] : []),
           ],
         })
       })
@@ -462,13 +477,13 @@ function buildShapesForSlide(
           fillHex: pal.surface,
           borderHex: borderClr,
           paragraphs: [
-            { text: col.heading.toUpperCase(), fontSize: 10.5, bold: true, color: accentClr, spaceAfter: 10 },
+            { text: clampCopy(col.heading, 46).toUpperCase(), fontSize: 10, bold: true, color: accentClr, spaceAfter: 8 },
             ...col.bullets.slice(0, 5).map((b) => ({
-              text: b,
-              fontSize: 12.5,
+              text: clampCopy(b, 130),
+              fontSize: 11,
               color: col.accent === 'negative' ? pal.muted : pal.ink,
               bullet: true,
-              spaceAfter: 8,
+              spaceAfter: 6,
             })),
           ],
         })
@@ -477,11 +492,12 @@ function buildShapesForSlide(
     // Layout 3: pillar_bars (real visual horizontal bar chart)
     else if (slide.layout === 'pillar_bars' && slide.bars?.length) {
       const items = slide.bars.slice(0, 5)
-      const rowH = Math.min(1.02, (bodyH - 0.1 * (items.length - 1)) / items.length)
+      const rowGap = 0.12
+      const rowH = Math.min(1.06, (bodyH - rowGap * (items.length - 1)) / items.length)
       items.forEach((bar, idx) => {
-        const y = bodyTop + idx * (rowH + 0.1)
-        const trackW = 5.4
-        const fillW = Math.max(0.4, (trackW * Math.max(10, Math.min(100, bar.percent))) / 100)
+        const y = bodyTop + idx * (rowH + rowGap)
+        const trackW = 5.0
+        const fillW = Math.max(0.35, (trackW * Math.max(8, Math.min(100, bar.percent))) / 100)
         shapes.push({
           id: id(),
           name: `BarRow_${idx}`,
@@ -497,15 +513,15 @@ function buildShapesForSlide(
           id: id(),
           name: `BarLabel_${idx}`,
           x: 0.82,
-          y: y + 0.06,
-          w: 5.8,
-          h: rowH - 0.12,
+          y: y + 0.05,
+          w: 6.2,
+          h: rowH - 0.1,
           valign: 'ctr',
           paragraphs: [
-            { text: `${bar.label}  (${bar.percent}%)`, fontSize: 12.5, bold: true, color: pal.ink, spaceAfter: 2 },
+            { text: `${clampCopy(bar.label, 38)}  (${bar.percent}%)`, fontSize: 11.5, bold: true, color: pal.ink, spaceAfter: 2 },
             {
-              text: `${bar.detail}${bar.tags?.length ? ` · ${bar.tags.join(', ')}` : ''}`,
-              fontSize: 9.5,
+              text: clampCopy(`${bar.detail}${bar.tags?.length ? ` · ${bar.tags.slice(0, 2).join(', ')}` : ''}`, 95),
+              fontSize: 9,
               color: pal.muted,
             },
           ],
@@ -514,10 +530,10 @@ function buildShapesForSlide(
         shapes.push({
           id: id(),
           name: `BarTrack_${idx}`,
-          x: 6.95,
-          y: y + rowH / 2 - 0.12,
+          x: 7.35,
+          y: y + rowH / 2 - 0.11,
           w: trackW,
-          h: 0.24,
+          h: 0.22,
           fillHex: pal.barTrack,
           radius: 'sm',
         })
@@ -525,10 +541,10 @@ function buildShapesForSlide(
         shapes.push({
           id: id(),
           name: `BarFill_${idx}`,
-          x: 6.95,
-          y: y + rowH / 2 - 0.12,
+          x: 7.35,
+          y: y + rowH / 2 - 0.11,
           w: fillW,
-          h: 0.24,
+          h: 0.22,
           fillHex: idx === 0 ? pal.positive : pal.barFill,
           radius: 'sm',
         })

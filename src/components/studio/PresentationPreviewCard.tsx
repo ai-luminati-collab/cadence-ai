@@ -34,7 +34,7 @@ function triggerFileDownload(bytes: Uint8Array, mime: string, filename: string) 
 
 export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck }) {
   const [idx, setIdx] = useState(0)
-  const [theme, setTheme] = useState<'black' | 'white'>(deck.theme || 'black')
+  const [theme, setTheme] = useState<'black' | 'white'>(deck.theme || 'white')
   const [busy, setBusy] = useState<'pptx' | 'pdf' | 'slides' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -78,6 +78,7 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
 
   const handleOpenGoogleSlides = async () => {
     setBusy('slides')
+    const slidesPopup = window.open('https://docs.google.com/presentation/u/0/create', '_blank')
     try {
       const bytes = await generateCustomPresentationPptxBuffer(themedDeck)
       triggerFileDownload(
@@ -85,8 +86,11 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
         'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         `${slug}.pptx`
       )
-      window.open('https://docs.google.com/presentation/u/0/create', '_blank', 'noopener,noreferrer')
-      setNotice('Downloaded .pptx and opened Google Slides. Click File -> Import slides (or upload to Drive) to edit live.')
+      setNotice(
+        slidesPopup
+          ? 'Downloaded .pptx and opened Google Slides. Click File -> Import slides -> Upload and select the downloaded .pptx.'
+          : 'Downloaded .pptx. Open slides.new and click File -> Import slides -> Upload to edit in Google Slides.'
+      )
     } finally {
       setBusy(null)
     }

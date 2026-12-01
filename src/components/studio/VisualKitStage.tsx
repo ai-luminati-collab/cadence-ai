@@ -13,10 +13,38 @@ interface VisualKitStageProps {
   onSaveAndContinue: (kit: BrandVisualKit) => void
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
+function readFileAsDataUrl(file: File, maxDim = 1024): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onload = () => {
+      const raw = String(reader.result || '')
+      if (!raw.startsWith('data:image/') || raw.startsWith('data:image/svg')) {
+        resolve(raw)
+        return
+      }
+      const img = new Image()
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(raw)
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        try {
+          resolve(canvas.toDataURL('image/jpeg', 0.86))
+        } catch {
+          resolve(raw)
+        }
+      }
+      img.onerror = () => resolve(raw)
+      img.src = raw
+    }
     reader.onerror = reject
     reader.readAsDataURL(file)
   })
@@ -302,7 +330,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
                     : 'Optional Accuracy Boost: Upload 1 to 3 Visual Style Screenshots'}
                 </div>
                 <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Instagram and LinkedIn block automated scrapers behind login walls. Uploading 2 to 4 actual screenshots lets GPT Image 2 lock exact framing, lighting, and typography.
+                  Instagram and LinkedIn block automated scrapers behind login walls. Uploading 2 to 4 actual screenshots lets fal.ai multi-reference /edit models (Nano Banana 2 &amp; FLUX.2 Pro) lock your exact framing, lighting, and visual aesthetic.
                 </p>
               </div>
               <label

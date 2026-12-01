@@ -23,6 +23,7 @@ export interface FalEngineSpec {
   id: ResolvedFalEngineId
   label: string
   endpoint: string
+  editEndpoint?: string
   bestFor: string
   approxCostUsd: string
   supportsRefImages: boolean
@@ -33,15 +34,17 @@ export const FAL_ENGINE_CATALOG: Record<ResolvedFalEngineId, FalEngineSpec> = {
     id: 'flux-2-pro',
     label: 'FLUX.2 Pro (Open-Weight Photorealism)',
     endpoint: 'fal-ai/flux-2-pro',
+    editEndpoint: 'fal-ai/flux-2-pro/edit',
     bestFor: 'Humans, portraits, food, skincare, luxury architecture, multi-photo consistency',
     approxCostUsd: '~$0.03 to $0.05 / image',
     supportsRefImages: true,
   },
   'nano-banana-2': {
     id: 'nano-banana-2',
-    label: 'Nano Banana 2 (Product & Scene Edits)',
+    label: 'Nano Banana 2 (Reference & Scene Conditioning)',
     endpoint: 'fal-ai/nano-banana-2',
-    bestFor: 'Product-in-scene placement, exact instruction following, fast ad composites',
+    editEndpoint: 'fal-ai/nano-banana-2/edit',
+    bestFor: 'Exact visual reference matching, product/UI placement, style transfer, ad composites',
     approxCostUsd: '~$0.067 / image',
     supportsRefImages: true,
   },
@@ -66,6 +69,9 @@ export const FAL_ENGINE_CATALOG: Record<ResolvedFalEngineId, FalEngineSpec> = {
 /**
  * Creative Director Auto-Router: picks the optimal fal.ai model by job type
  * while always honoring an explicit user override.
+ * IMPORTANT: Whenever real reference images are attached and requestedEngine === 'auto',
+ * ALWAYS route to a true multi-reference `/edit` engine (`nano-banana-2` or `flux-2-pro`)
+ * so reference photos/moodboards are ACTUALLY seen by the model instead of silently ignored!
  */
 export function selectFalEngine(params: {
   requestedEngine?: FalEngineId
@@ -79,6 +85,21 @@ export function selectFalEngine(params: {
   }
   const combined = `${params.industry || ''} ${params.prompt || ''}`.toLowerCase()
 
+  // When reference images exist, prioritize true multi-reference conditioning models!
+  if (params.hasReferencePhotos) {
+    if (
+      /\b(human|founder|portrait|person|people|food|sandwich|chai|coffee|restaurant|qsr|skincare|skin|serum|luxury|hotel|resort|architecture|interior|lifestyle|fashion)\b/i.test(
+        combined
+      ) &&
+      !/\b(place|put|composite|scene|bottle on|product on|studio shot|packaging|edit|ui|screenshot|style)\b/i.test(
+        combined
+      )
+    ) {
+      return 'flux-2-pro'
+    }
+    return 'nano-banana-2'
+  }
+
   if (/\b(illustration|vector|flat art|isometric|icon|editorial art|line art|minimalist drawing)\b/i.test(combined)) {
     return 'recraft-v3'
   }
@@ -89,20 +110,11 @@ export function selectFalEngine(params: {
     return 'gpt-image'
   }
   if (
-    params.hasReferencePhotos &&
-    /\b(place|put|composite|scene|bottle on|product on|studio shot|packaging|edit)\b/i.test(combined)
-  ) {
-    return 'nano-banana-2'
-  }
-  if (
     /\b(human|founder|portrait|person|people|food|sandwich|chai|coffee|restaurant|qsr|skincare|skin|serum|luxury|hotel|resort|architecture|interior|lifestyle|fashion)\b/i.test(
       combined
     )
   ) {
     return 'flux-2-pro'
-  }
-  if (params.hasReferencePhotos) {
-    return 'nano-banana-2'
   }
   return 'recraft-v3'
 }
@@ -180,7 +192,15 @@ export async function generateFalVisual(params: {
   preferTextFree?: boolean
 }): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
-  const refs = (params.referenceImageUrls || []).filter((u) => /^https?:\/\//i.test(u) || /^data:image\//i.test(u)).slice(0, 4)
+  // Only pass raster images (png/jpeg/webp/https) to fal.ai edit endpoints; SVG data URLs are rejected by vision encoders
+  const refs = (params.referenceImageUrls || [])
+    .filter((u) => {
+      if (!u || typeof u !== 'string') return false
+      if (/^https?:\/\//i.test(u)) return !/\.svg(\?|$)/i.test(u)
+      if (/^data:image\/(png|jpe?g|webp);base64,/i.test(u)) return true
+      return false
+    })
+    .slice(0, 6)
 
   const engine = selectFalEngine({
     requestedEngine: params.requestedEngine,
@@ -190,7 +210,10 @@ export async function generateFalVisual(params: {
     preferTextFreeForHybrid: params.preferTextFree,
   })
   const spec = FAL_ENGINE_CATALOG[engine]
-  const compiledPrompt = compileAntiSlopVisualPrompt({
+  const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
+  const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
+
+  const basePrompt = compileAntiSlopVisualPrompt({
     brandName: params.brandName,
     industry: params.industry,
     subjectPrompt: params.subjectPrompt,
@@ -198,12 +221,17 @@ export async function generateFalVisual(params: {
     visualKit: params.visualKit,
     preferTextFree: params.preferTextFree,
   })
+  const compiledPrompt = useEditEndpoint
+    ? stripLongDashes(
+        `CRITICAL VISUAL REFERENCE MATCH: Study the ${refs.length} attached reference image(s) closely and faithfully preserve their exact aesthetic direction, product/UI craft, composition restraint, lighting, surface texture, and palette. Do NOT invent generic stock imagery that ignores the references. ${basePrompt}`
+      )
+    : basePrompt
 
   if (!apiKey) {
     return {
       ok: false,
       needsApiKey: true,
-      error: `FAL_KEY is not configured yet. Routed to ${spec.label} (${spec.endpoint}). Add FAL_KEY in Vercel / .env.local to render live fal.ai visuals, or use Code Artboard / Upload Real Photo right now.`,
+      error: `FAL_KEY is not configured yet. Routed to ${spec.label} (${resolvedEndpoint}). Add FAL_KEY in Vercel / .env.local to render live fal.ai visuals, or use Code Artboard / Upload Real Photo right now.`,
     }
   }
 
@@ -219,17 +247,20 @@ export async function generateFalVisual(params: {
     prompt: compiledPrompt,
     num_images: 1,
     aspect_ratio: sizing.aspect_ratio,
-    image_size: sizing.image_size,
+    output_format: 'png',
   }
-  if (spec.supportsRefImages && refs.length > 0) {
+  if (engine === 'flux-2-pro' || engine === 'recraft-v3') {
+    payload.image_size = sizing.image_size
+  }
+  if (useEditEndpoint) {
     payload.image_urls = refs
   }
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 45000)
+  const timeout = setTimeout(() => controller.abort(), 55000)
 
   try {
-    const response = await fetch(`https://fal.run/${spec.endpoint}`, {
+    const response = await fetch(`https://fal.run/${resolvedEndpoint}`, {
       method: 'POST',
       headers: {
         Authorization: `Key ${apiKey}`,
@@ -243,7 +274,7 @@ export async function generateFalVisual(params: {
       const errText = await response.text().catch(() => '')
       return {
         ok: false,
-        error: `fal.ai (${spec.label}) returned ${response.status}: ${stripLongDashes(errText.slice(0, 180) || 'Generation failed.')}`,
+        error: `fal.ai (${spec.label} via ${resolvedEndpoint}) returned ${response.status}: ${stripLongDashes(errText.slice(0, 220) || 'Generation failed.')}`,
       }
     }
 
@@ -267,16 +298,16 @@ export async function generateFalVisual(params: {
       data: {
         imageUrl,
         engine,
-        engineLabel: spec.label,
-        endpoint: spec.endpoint,
+        engineLabel: useEditEndpoint ? `${spec.label} (${refs.length} ref${refs.length === 1 ? '' : 's'} active)` : spec.label,
+        endpoint: resolvedEndpoint,
         compiledPrompt,
         approxCostUsd: spec.approxCostUsd,
-        usedReferenceCount: spec.supportsRefImages ? refs.length : 0,
+        usedReferenceCount: useEditEndpoint ? refs.length : 0,
       },
     }
   } catch (err) {
     const msg = err instanceof Error && err.name === 'AbortError'
-      ? `fal.ai (${spec.label}) timed out after 45s. Please retry.`
+      ? `fal.ai (${spec.label}) timed out after 55s. Please retry.`
       : stripLongDashes(err instanceof Error ? err.message : 'fal.ai generation failed.')
     return { ok: false, error: msg }
   } finally {

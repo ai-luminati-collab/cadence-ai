@@ -146,6 +146,51 @@ export function Stage2ProductionModal({
   const [falTextFree, setFalTextFree] = useState(true)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
+  const [extraFalRefs, setExtraFalRefs] = useState<Array<{ id: string; name: string; dataUrl: string }>>([])
+
+  const attachedFalRefs = useMemo(() => {
+    const list: Array<{ id: string; label: string; url: string }> = []
+    const isRaster = (u?: string) =>
+      Boolean(u && (/^https?:\/\//i.test(u) || /^data:image\/(png|jpe?g|webp);base64,/i.test(u)))
+    if (isRaster(post.uploadedPhotoUrl)) {
+      list.push({ id: 'post_photo', label: 'Post Photo', url: post.uploadedPhotoUrl! })
+    }
+    for (const ref of extraFalRefs) {
+      if (isRaster(ref.dataUrl)) {
+        list.push({ id: ref.id, label: ref.name, url: ref.dataUrl })
+      }
+    }
+    for (const shot of visualKit?.styleScreenshots || []) {
+      if (isRaster(shot.dataUrl)) {
+        list.push({ id: `style_${shot.id}`, label: `Style: ${shot.name}`, url: shot.dataUrl! })
+      }
+    }
+    for (const shot of visualKit?.productShots || []) {
+      if (isRaster(shot.dataUrl)) {
+        list.push({ id: `prod_${shot.id}`, label: `Product: ${shot.name}`, url: shot.dataUrl! })
+      }
+    }
+    if (isRaster(visualKit?.logoDataUrl)) {
+      list.push({ id: 'brand_logo', label: 'Brand Logo', url: visualKit!.logoDataUrl! })
+    }
+    return list.slice(0, 6)
+  }, [post.uploadedPhotoUrl, extraFalRefs, visualKit])
+
+  const handleAddFalReferenceFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 4)
+    files.forEach((file, idx) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setExtraFalRefs((prev) => [
+            ...prev,
+            { id: `fal_ref_${Date.now()}_${idx}`, name: file.name, dataUrl: reader.result as string },
+          ].slice(0, 4))
+        }
+      }
+      reader.readAsDataURL(file)
+    })
+  }
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -207,12 +252,7 @@ export function Stage2ProductionModal({
     setFalGenerating(true)
     setFalError(null)
     try {
-      const refs: string[] = []
-      if (post.uploadedPhotoUrl) refs.push(post.uploadedPhotoUrl)
-      for (const shot of visualKit?.productShots || []) {
-        if (shot.dataUrl && refs.length < 4) refs.push(shot.dataUrl)
-      }
-      if (visualKit?.logoDataUrl && refs.length < 4) refs.push(visualKit.logoDataUrl)
+      const refs = attachedFalRefs.map((r) => r.url)
       const res = await generateFalVisualAction({
         brandName,
         industry,
@@ -942,6 +982,57 @@ export function Stage2ProductionModal({
                       style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                     />
 
+                    {/* Live Reference Images Strip (Sent directly to fal.ai /edit multi-reference endpoints) */}
+                    <div
+                      className="rounded-xl border p-3 space-y-2"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                          Reference Images ({attachedFalRefs.length}/6 active for fal.ai /edit)
+                        </span>
+                        <label className="inline-flex items-center gap-1 underline cursor-pointer text-[11px] font-medium">
+                          <Upload className="w-3 h-3" /> + Attach Reference
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleAddFalReferenceFiles}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                      {attachedFalRefs.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {attachedFalRefs.map((ref) => (
+                            <div
+                              key={ref.id}
+                              className="relative group flex items-center gap-1.5 pr-2 rounded-lg border overflow-hidden text-[10px]"
+                              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={ref.url} alt={ref.label} className="w-9 h-9 object-cover shrink-0" />
+                              <span className="max-w-[96px] truncate">{ref.label}</span>
+                              {ref.id.startsWith('fal_ref_') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExtraFalRefs((prev) => prev.filter((x) => x.id !== ref.id))}
+                                  className="opacity-60 hover:opacity-100"
+                                  aria-label={`Remove ${ref.label}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                          No raster reference images attached yet. Upload style/product screenshots in Visual Kit or click &quot;+ Attach Reference&quot; above so fal.ai matches your exact brand look.
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
@@ -951,11 +1042,15 @@ export function Stage2ProductionModal({
                         style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                       >
                         {falGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-                        {falGenerating ? 'Rendering on fal.ai...' : 'Generate Visual on fal.ai'}
+                        {falGenerating
+                          ? 'Rendering on fal.ai...'
+                          : attachedFalRefs.length > 0
+                            ? `Generate With ${attachedFalRefs.length} Reference${attachedFalRefs.length === 1 ? '' : 's'}`
+                            : 'Generate Visual on fal.ai'}
                       </button>
-                      {post.uploadedPhotoUrl && (
+                      {attachedFalRefs.length > 0 && (
                         <span className="text-[11px] font-mono text-emerald-400">
-                          Reference photo anchored automatically
+                          Multi-ref /edit mode active
                         </span>
                       )}
                     </div>
@@ -1415,7 +1510,7 @@ export function Stage2ProductionModal({
                         : 'Approve This Post'}
                 </button>
 
-                {approved && (
+                {activeCaption && (
                   <button
                     type="button"
                     disabled={isPublishing || !activeCaption}
@@ -1423,7 +1518,7 @@ export function Stage2ProductionModal({
                       void onPublishPost(
                         activePlatformTab,
                         activeCaption,
-                        isReel || isTextOnly ? undefined : post.uploadedPhotoUrl || renderedVisualUrl
+                        isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"

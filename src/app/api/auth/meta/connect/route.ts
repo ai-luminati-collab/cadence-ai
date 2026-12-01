@@ -9,6 +9,7 @@ export async function GET(req: NextRequest) {
   const appId = process.env.META_APP_ID?.trim() || '4780941765525594'
   const configId = process.env.META_CONFIG_ID?.trim() || '29316594238006051'
   const origin = req.nextUrl.origin
+  const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
 
   const redirectUri = `${origin}/api/auth/meta/callback`
   const state = crypto.randomBytes(16).toString('hex')
@@ -30,5 +31,14 @@ export async function GET(req: NextRequest) {
     path: '/',
     maxAge: 600,
   })
+  if (brandId) {
+    res.cookies.set('blanc_oauth_brand_id', brandId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 600,
+    })
+  }
   return res
 }

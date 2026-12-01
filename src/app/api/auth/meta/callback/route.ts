@@ -12,26 +12,39 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code')
   const state = req.nextUrl.searchParams.get('state')
   const errorDesc = req.nextUrl.searchParams.get('error_description') || req.nextUrl.searchParams.get('error')
+  const savedBrandId = (req.cookies.get('blanc_oauth_brand_id')?.value || '').trim()
+
+  const buildStudioUrl = (extraParams: Record<string, string>) => {
+    const url = new URL('/studio', origin)
+    if (savedBrandId) url.searchParams.set('brandId', savedBrandId)
+    url.searchParams.set('tab', 'connectors')
+    for (const [k, v] of Object.entries(extraParams)) {
+      url.searchParams.set(k, v)
+    }
+    return url
+  }
 
   if (errorDesc) {
-    return NextResponse.redirect(
-      new URL(`/studio?tab=connectors&meta_error=${encodeURIComponent(stripLongDashes(errorDesc))}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ meta_error: stripLongDashes(errorDesc) }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   const expectedState = req.cookies.get('blanc_meta_oauth_state')?.value
   if (!code || !state || !expectedState || state !== expectedState) {
-    return NextResponse.redirect(
-      new URL('/studio?tab=connectors&meta_error=' + encodeURIComponent('Meta OAuth verification failed. Please retry.'), origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ meta_error: 'Meta OAuth verification failed. Please retry.' }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   const appId = process.env.META_APP_ID?.trim() || '4780941765525594'
   const appSecret = process.env.META_APP_SECRET?.trim()
   if (!appSecret) {
-    return NextResponse.redirect(
-      new URL('/studio?tab=connectors&meta_error=' + encodeURIComponent('Add META_APP_SECRET in Vercel Environment Variables and redeploy.'), origin)
+    const res = NextResponse.redirect(
+      buildStudioUrl({ meta_error: 'Add META_APP_SECRET in Vercel Environment Variables and redeploy.' })
     )
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 
   try {
@@ -46,9 +59,9 @@ export async function GET(req: NextRequest) {
     const tokenJson = await tokenRes.json()
     if (!tokenRes.ok || !tokenJson?.access_token) {
       const msg = tokenJson?.error?.message || 'Could not exchange Meta authorization code.'
-      return NextResponse.redirect(
-        new URL(`/studio?tab=connectors&meta_error=${encodeURIComponent(stripLongDashes(msg))}`, origin)
-      )
+      const res = NextResponse.redirect(buildStudioUrl({ meta_error: stripLongDashes(msg) }))
+      res.cookies.delete('blanc_oauth_brand_id')
+      return res
     }
 
     const accessToken = String(tokenJson.access_token)
@@ -93,10 +106,9 @@ export async function GET(req: NextRequest) {
     })
 
     const label = igUsername ? `@${igUsername}` : pageName || 'Meta Account'
-    const res = NextResponse.redirect(
-      new URL(`/studio?tab=connectors&meta=connected&ig=${encodeURIComponent(label)}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ meta: 'connected', ig: label }))
     res.cookies.delete('blanc_meta_oauth_state')
+    res.cookies.delete('blanc_oauth_brand_id')
     res.cookies.set('blanc_meta_conn', Buffer.from(payload, 'utf8').toString('base64'), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -107,8 +119,8 @@ export async function GET(req: NextRequest) {
     return res
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Meta connection failed.'
-    return NextResponse.redirect(
-      new URL(`/studio?tab=connectors&meta_error=${encodeURIComponent(stripLongDashes(msg))}`, origin)
-    )
+    const res = NextResponse.redirect(buildStudioUrl({ meta_error: stripLongDashes(msg) }))
+    res.cookies.delete('blanc_oauth_brand_id')
+    return res
   }
 }

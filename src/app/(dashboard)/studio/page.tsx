@@ -23,11 +23,14 @@ import {
   Palette,
   Settings,
   BarChart3,
+  Plus,
+  Trash2,
 } from 'lucide-react'
 import {
   useBrandStore,
   syncBrandsFromServer,
   type AgencySchedule,
+  type BrandChatThread,
   type BrandData,
   type BrandInfo,
   type BrandVisualKit,
@@ -81,7 +84,7 @@ import { PresentationPreviewCard } from '@/components/studio/PresentationPreview
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type LiveWorkspaceTab = 'blanc' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type LiveWorkspaceTab = 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
 type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
@@ -313,17 +316,22 @@ function StudioInner() {
     setAgencyTasks,
     upsertAgencyTask,
     appendNiksMessage,
+    createChatThreadForBrand,
+    setActiveChatThreadForBrand,
+    appendMessageToChatThread,
+    deleteChatThreadForBrand,
     deleteBrand,
   } = useBrandStore()
 
   // Stark Monochrome theme: Default Pitch Black (#000000), 1-click Pure White (#FFFFFF)
   const [theme, setTheme] = useState<'black' | 'white'>('black')
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
-    const t = searchParams.get('tab') as LiveWorkspaceTab | null
-    if (t && ['blanc', 'today', 'schedules', 'brain', 'connectors', 'onboarding'].includes(t)) {
-      return t
+    const t = searchParams.get('tab')
+    if (t === 'blanc') return 'calendar'
+    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding'].includes(t)) {
+      return t as LiveWorkspaceTab
     }
-    return 'blanc'
+    return 'calendar'
   })
   const [onboardingSubTab, setOnboardingSubTab] = useState<OnboardingSubTab>('strategy')
   const [activePostTaskId, setActivePostTaskId] = useState<string | null>(null)
@@ -335,7 +343,6 @@ function StudioInner() {
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
   const [hydratingCloud, setHydratingCloud] = useState(true)
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)
-  const [showInlineCalendarInBlanc, setShowInlineCalendarInBlanc] = useState(true)
 
   // Operational states
   const [briefingPhase, setBriefingPhase] = useState<'strategy' | 'calendar' | null>(null)
@@ -672,11 +679,21 @@ function StudioInner() {
 
   const effectiveStage = useMemo<NonNullable<BrandData['onboardingStage']>>(() => {
     if (!brand) return 'fork'
+    const urlTab = searchParams.get('tab')
+    const returningFromOAuth =
+      urlTab === 'connectors' ||
+      Boolean(searchParams.get('meta')) ||
+      Boolean(searchParams.get('meta_error')) ||
+      Boolean(searchParams.get('linkedin')) ||
+      Boolean(searchParams.get('li_error'))
+    if (returningFromOAuth && (brand.onboardingStage === 'live' || postTasks.length > 0 || Boolean(resolvedDeck))) {
+      return 'live'
+    }
     if (brand.onboardingStage) return brand.onboardingStage
     if (brand.strategyApproved && postTasks.length > 0) return 'live'
     if (resolvedDeck) return 'strategy'
     return 'fork'
-  }, [brand, postTasks.length, resolvedDeck])
+  }, [brand, postTasks.length, resolvedDeck, searchParams])
 
   const schedules = useMemo(
     () => (brand?.schedules?.length ? brand.schedules : defaultSchedules(brandInfo?.name || 'Brand')),
@@ -840,16 +857,28 @@ function StudioInner() {
     }
   }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, setCalendarForBrand, setAgencyTasksForBrand, setOnboardingStageForBrand, appendNiksMessageForBrand])
 
-  // Honor ?kickoff=fork or ?kickoff=briefing when landing fresh from Guided Brand Kickoff
+  // Honor ?kickoff=fork or ?kickoff=briefing ONLY for brand-new brands, then strip stale ?kickoff= from URL immediately
   useEffect(() => {
     if (!mounted || !brand || !brandInfo) return
     const kickoff = searchParams.get('kickoff')
+    if (!kickoff) return
     if (kickoff === 'fork' && autoKickoffRanRef.current !== `${brand.id}_fork`) {
       autoKickoffRanRef.current = `${brand.id}_fork`
-      setOnboardingStage('fork')
+      if (!resolvedDeck && !(brand.calendar && brand.calendar.length > 0)) {
+        setOnboardingStage('fork')
+      }
     } else if (kickoff === 'briefing' && !resolvedDeck && autoKickoffRanRef.current !== brand.id) {
       autoKickoffRanRef.current = brand.id
       void runStrategyBriefing()
+    }
+    // Strip stale kickoff param from URL so future reloads / OAuth redirects never bounce back to fork
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      if (sp.has('kickoff')) {
+        sp.delete('kickoff')
+        sp.set('brandId', brand.id)
+        window.history.replaceState(null, '', `${window.location.pathname}?${sp.toString()}`)
+      }
     }
   }, [mounted, brand, brandInfo, searchParams, resolvedDeck, setOnboardingStage, runStrategyBriefing])
 
@@ -911,7 +940,24 @@ function StudioInner() {
   }
 
   const activePostTask = postTasks.find((t) => t.id === activePostTaskId) || postTasks[0] || null
-  const messages = brand.niksMessages || []
+  const legacyMessages = brand.niksMessages || []
+  const chatThreads: BrandChatThread[] =
+    brand.chatThreads && brand.chatThreads.length > 0
+      ? brand.chatThreads
+      : legacyMessages.length > 0
+        ? [
+            {
+              id: 'legacy_main',
+              title: legacyMessages.find((m) => m.role === 'user')?.content?.slice(0, 44) || 'BLANC Thread',
+              messages: legacyMessages,
+              createdAt: legacyMessages[0]?.createdAt || new Date().toISOString(),
+              updatedAt: legacyMessages[legacyMessages.length - 1]?.createdAt || new Date().toISOString(),
+            },
+          ]
+        : []
+  const activeChatThread =
+    chatThreads.find((t) => t.id === brand.activeChatThreadId) || chatThreads[0] || null
+  const messages = activeChatThread ? activeChatThread.messages : legacyMessages
   const pendingApprovalCount = unifiedApprovals.filter((a) => !a.resolved).length
   const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
 
@@ -1009,7 +1055,7 @@ function StudioInner() {
     } else if (effectiveStage !== 'live') {
       setOnboardingStageForBrand(targetBrandId, 'calendar')
     } else {
-      setActiveTab('blanc')
+      setActiveTab('calendar')
     }
     void flushBrandSync(useBrandStore.getState().brands)
   }
@@ -1018,13 +1064,13 @@ function StudioInner() {
     setOnboardingStage('live')
     if (!brand.schedules?.length) setSchedules(defaultSchedules(brandInfo.name))
     if (!brand.connectors?.length) setConnectors(defaultConnectors())
-    setActiveTab('blanc')
+    setActiveTab('calendar')
     appendNiksMessage({
       id: `blanc_launch_${Date.now()}`,
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC',
-      content: `Onboarding is now locked and archived under Onboarding in your left rail. Recurring schedules are paused by default so you stay in full control (opt-in anytime under Schedules). Click Run Growth Intelligence whenever you want a live market scan.`,
+      content: `Onboarding is now locked and archived under Onboarding in your left rail. Your Calendar is your home command center and runs autonomously. Start a new chat anytime under Chats in the left panel.`,
       createdAt: new Date().toISOString(),
     })
     void flushBrandSync(useBrandStore.getState().brands)
@@ -1414,15 +1460,28 @@ function StudioInner() {
     }
   }
 
+  const handleStartNewChat = (opts?: { title?: string; scopeLabel?: string; starter?: string }) => {
+    const newId = createChatThreadForBrand(brand.id, {
+      title: opts?.title || 'New Chat',
+      scopeLabel: opts?.scopeLabel,
+    })
+    setActiveChatThreadForBrand(brand.id, newId)
+    setChatScopeLabel(opts?.scopeLabel || null)
+    if (opts?.starter) setChatInput(opts.starter)
+    else setChatInput('')
+    if (effectiveStage === 'live') {
+      setActiveTab('chat')
+    } else {
+      setChatDrawerOpen(true)
+    }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
   const handleChatWithBlancOnPost = (post: CalendarPost) => {
     setActiveStage2PostId(null)
-    setChatScopeLabel(`${post.date} · ${post.platform} ${post.format}: ${post.topic}`)
-    setChatInput(`Let's adjust the ${post.date} ${post.platform} ${post.format} post ("${post.topic}"): `)
-    if (effectiveStage !== 'live') {
-      setChatDrawerOpen(true)
-    } else {
-      setActiveTab('blanc')
-    }
+    const label = `${post.date} · ${post.platform} ${post.format}: ${post.topic}`
+    const starter = `Let's adjust the ${post.date} ${post.platform} ${post.format} post ("${post.topic}"): `
+    handleStartNewChat({ title: post.topic.slice(0, 44), scopeLabel: label, starter })
   }
 
   const handleApproveStage2Post = (postId: string) => {
@@ -1804,9 +1863,11 @@ function StudioInner() {
   }
 
   const openChatWithScope = (label: string, starter?: string) => {
-    setChatScopeLabel(label)
-    if (starter) setChatInput(starter)
-    if (effectiveStage !== 'live' || activeTab !== 'blanc') {
+    if (effectiveStage === 'live') {
+      handleStartNewChat({ title: label.slice(0, 44), scopeLabel: label, starter })
+    } else {
+      setChatScopeLabel(label)
+      if (starter) setChatInput(starter)
       setChatDrawerOpen(true)
     }
   }
@@ -1820,15 +1881,33 @@ function StudioInner() {
     setChatInput('')
     setChatSending(true)
 
-    appendNiksMessageForBrand(targetBrandId, {
+    // Ensure a real persisted chat thread exists for this conversation
+    let threadId = brand.activeChatThreadId || ''
+    const hasExistingThread = (brand.chatThreads || []).some((t) => t.id === threadId)
+    if (!hasExistingThread) {
+      threadId = createChatThreadForBrand(targetBrandId, {
+        title: text.slice(0, 48),
+        scopeLabel: chatScopeLabel || undefined,
+      })
+    }
+
+    const userMsg = {
       id: `u_${Date.now()}`,
-      mode: 'normal',
-      role: 'user',
+      mode: 'normal' as const,
+      role: 'user' as const,
       content: text,
       createdAt: new Date().toISOString(),
-    })
+    }
+    appendMessageToChatThread(targetBrandId, threadId, userMsg)
+    appendNiksMessageForBrand(targetBrandId, userMsg)
 
     try {
+      const threadHistory =
+        (useBrandStore.getState().brands[targetBrandId]?.chatThreads || [])
+          .find((t) => t.id === threadId)
+          ?.messages.slice(-8)
+          .map((m) => ({ role: m.role, content: m.content })) || []
+
       const res = await runBlancAgentAction({
         brandId: targetBrandId,
         userMessage: text,
@@ -1840,7 +1919,7 @@ function StudioInner() {
         inhibitedClaims: brand.inhibitedClaims || [],
         localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
         rejectedRules: brand.rejectedBrainRules || [],
-        recentHistory: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        recentHistory: threadHistory,
       })
 
       if (res.success && res.data) {
@@ -1895,25 +1974,29 @@ function StudioInner() {
             )
           }
         }
-        appendNiksMessageForBrand(targetBrandId, {
+        const replyMsg = {
           id: `b_${Date.now()}`,
-          mode: 'normal',
-          role: 'niks',
+          mode: 'normal' as const,
+          role: 'niks' as const,
           deskLabel: data.deskLabel || 'BLANC Agent',
           content: data.reply,
           toolTrace: data.toolTrace,
           generatedPresentation: data.generatedPresentation || null,
           createdAt: new Date().toISOString(),
-        })
+        }
+        appendMessageToChatThread(targetBrandId, threadId, replyMsg)
+        appendNiksMessageForBrand(targetBrandId, replyMsg)
         void flushBrandSync(useBrandStore.getState().brands)
       } else {
-        appendNiksMessageForBrand(targetBrandId, {
+        const errMsg = {
           id: `err_${Date.now()}`,
-          mode: 'normal',
-          role: 'system',
+          mode: 'normal' as const,
+          role: 'system' as const,
           content: res.error || 'BLANC could not reply right now. Please try again.',
           createdAt: new Date().toISOString(),
-        })
+        }
+        appendMessageToChatThread(targetBrandId, threadId, errMsg)
+        appendNiksMessageForBrand(targetBrandId, errMsg)
       }
     } finally {
       setChatSending(false)
@@ -1940,13 +2023,13 @@ function StudioInner() {
   }
 
   const liveNavItems: Array<{
-    id: Exclude<LiveWorkspaceTab, 'post'>
+    id: Exclude<LiveWorkspaceTab, 'post' | 'chat'>
     label: string
     icon: React.ComponentType<{ className?: string }>
     badge?: string
   }> = [
-    { id: 'blanc', label: 'BLANC', icon: MessageSquare },
-    { id: 'today', label: 'Today & Approvals', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
+    { id: 'calendar', label: 'Calendar', icon: Calendar },
+    { id: 'today', label: 'Today & Queue', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
     { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
     { id: 'brain', label: 'Brand Brain', icon: Brain },
     { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
@@ -2059,48 +2142,122 @@ function StudioInner() {
               })}
             </div>
           ) : (
-            /* CONSOLIDATED 6-ITEM POST-ONBOARDING WORKSPACE RAIL */
-            <nav className="space-y-1">
-              <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                Workspace
-              </div>
-              {liveNavItems.map((item) => {
-                const active = activeTab === item.id || (activeTab === 'post' && item.id === 'blanc')
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setBriefingPhase(null)
-                      setActiveTab(item.id)
-                    }}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors"
-                    style={
-                      active
-                        ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
-                        : { color: 'var(--studio-ink-muted)' }
-                    }
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <item.icon className="w-3.5 h-3.5" />
-                      {item.label}
-                    </span>
-                    {item.badge && (
-                      <span
-                        className="text-[10px] font-mono px-1.5 py-0.5 rounded-md border"
-                        style={
-                          active
-                            ? { borderColor: 'var(--studio-bg)', color: 'var(--studio-bg)' }
-                            : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }
-                        }
-                      >
-                        {item.badge}
+            /* CONSOLIDATED WORKSPACE RAIL + DEDICATED CHATS SECTION UNDER ONBOARDING */
+            <div className="space-y-4">
+              <nav className="space-y-1">
+                <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                  Workspace
+                </div>
+                {liveNavItems.map((item) => {
+                  const active = activeTab === item.id || (activeTab === 'post' && item.id === 'calendar')
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setBriefingPhase(null)
+                        setActiveTab(item.id)
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors"
+                      style={
+                        active
+                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                          : { color: 'var(--studio-ink-muted)' }
+                      }
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <item.icon className="w-3.5 h-3.5" />
+                        {item.label}
                       </span>
-                    )}
+                      {item.badge && (
+                        <span
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded-md border"
+                          style={
+                            active
+                              ? { borderColor: 'var(--studio-bg)', color: 'var(--studio-bg)' }
+                              : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }
+                          }
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </nav>
+
+              {/* Dedicated Multi-Thread Chats Section (like ChatGPT / Claude / Antigravity) */}
+              <div className="pt-3 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
+                <div className="px-2 flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                    Chats
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleStartNewChat()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium hover:opacity-85"
+                    style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
+                  >
+                    <Plus className="w-3 h-3" /> New
                   </button>
-                )
-              })}
-            </nav>
+                </div>
+
+                {chatThreads.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleStartNewChat()}
+                    className="w-full text-left px-3 py-2 rounded-xl border border-dashed text-[11px] hover:opacity-85"
+                    style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
+                  >
+                    + Start a new BLANC chat
+                  </button>
+                ) : (
+                  <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5">
+                    {chatThreads.map((t) => {
+                      const isCurrentChat = activeTab === 'chat' && activeChatThread?.id === t.id
+                      return (
+                        <div
+                          key={t.id}
+                          className="group flex items-center gap-1 rounded-xl transition-colors"
+                          style={
+                            isCurrentChat
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                              : { color: 'var(--studio-ink-muted)' }
+                          }
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBriefingPhase(null)
+                              setActiveChatThreadForBrand(brand.id, t.id)
+                              setChatScopeLabel(t.scopeLabel || null)
+                              setActiveTab('chat')
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-2 px-3 py-1.5 text-left text-xs font-medium truncate"
+                          >
+                            <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
+                            <span className="truncate">{t.title || 'New Chat'}</span>
+                          </button>
+                          {t.id !== 'legacy_main' && (
+                            <button
+                              type="button"
+                              aria-label={`Delete chat ${t.title}`}
+                              onClick={() => {
+                                deleteChatThreadForBrand(brand.id, t.id)
+                                void flushBrandSync(useBrandStore.getState().brands)
+                              }}
+                              className="p-1.5 opacity-0 group-hover:opacity-75 hover:!opacity-100 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
 
@@ -2154,7 +2311,7 @@ function StudioInner() {
             </button>
             {effectiveStage === 'live' && (
               <select
-                value={activeTab === 'post' ? 'blanc' : activeTab}
+                value={activeTab === 'post' ? 'calendar' : activeTab}
                 onChange={(e) => setActiveTab(e.target.value as LiveWorkspaceTab)}
                 className="rounded-lg border px-2 py-1 text-xs"
                 style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
@@ -2164,6 +2321,7 @@ function StudioInner() {
                     {it.label}
                   </option>
                 ))}
+                <option value="chat">Chats</option>
               </select>
             )}
           </div>
@@ -2193,7 +2351,7 @@ function StudioInner() {
               busy={postBusy}
               busyLabel={postBusyLabel}
               error={postError}
-              onBackToCalendar={() => setActiveTab(effectiveStage === 'live' ? 'blanc' : 'onboarding')}
+              onBackToCalendar={() => setActiveTab(effectiveStage === 'live' ? 'calendar' : 'onboarding')}
               onDraftCopy={(t) => void handleDraftCopy(t)}
               onGenerateVisual={(t) => void handleGenerateVisual(t)}
               onSaveProgrammaticVisual={handleSaveProgrammaticVisual}
@@ -2298,38 +2456,28 @@ function StudioInner() {
           ) : (
             /* POST-ONBOARDING CONSOLIDATED LIVE WORKSPACE */
             <>
-              {activeTab === 'blanc' && (
+              {activeTab === 'calendar' && (
                 <div className="flex flex-col min-h-screen">
-                  {/* Top BLANC Command Strip */}
+                  {/* Clean Autonomous Calendar Home Header (Zero chat clutter on home screen) */}
                   <div
                     className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3"
                     style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
                   >
                     <div>
                       <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                        Creative Director Command Room
+                        Autonomous Content Calendar
                       </div>
-                      <h1 className="text-lg font-semibold tracking-tight">BLANC · {brandInfo.name}</h1>
+                      <h1 className="text-lg font-semibold tracking-tight">{brandInfo.name} · Command Center</h1>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowInlineCalendarInBlanc((v) => !v)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium"
-                        style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-                      >
-                        <Calendar className="w-3.5 h-3.5" />
-                        {showInlineCalendarInBlanc ? 'Hide Calendar Squares' : 'Show Calendar Squares'}
-                      </button>
-
                       {!brand.calendarExpandedToMonth && (
                         <button
                           type="button"
                           onClick={() => void handleExpandFullMonth()}
                           disabled={expandingMonth}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold disabled:opacity-50"
-                          style={{ borderColor: 'var(--studio-ink)', backgroundColor: 'var(--studio-bg)' }}
+                          style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
                         >
                           <CalendarPlus className="w-3.5 h-3.5" />
                           {expandingMonth ? 'Building Full Month...' : 'Complete Full-Month Calendar'}
@@ -2340,37 +2488,36 @@ function StudioInner() {
                         type="button"
                         onClick={() => void handleRunTrendScan()}
                         disabled={scanningTrends}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium disabled:opacity-50"
+                        style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
                       >
                         {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
-                        {scanningTrends ? 'Scanning...' : 'Run Growth Intelligence'}
+                        {scanningTrends ? 'Scanning...' : 'Growth Intelligence'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStartNewChat({ title: `${brandInfo.name} Calendar`, scopeLabel: `${brandInfo.name} Calendar` })}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> New Chat
                       </button>
                     </div>
                   </div>
 
-                  {/* Full-Screen BLANC Conversation + Live 3-Day Radar + Inline Calendar Squares */}
                   <div className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-6 space-y-6">
-                    {/* 3-Day Automated Industry & Trend Radar Cards */}
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                          Growth &amp; Social Intelligence Signals (Verified Sources Only)
-                        </span>
-                        <span className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                          {trendRadar.length > 0 ? `${trendRadar.length} live signal(s)` : 'On-demand scan'}
-                        </span>
-                      </div>
-                      {trendRadar.length === 0 ? (
-                        <div
-                          className="rounded-2xl border border-dashed p-5 flex flex-wrap items-center justify-between gap-3"
-                          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                        >
-                          <div className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                            No live market or competitor signals scanned yet for {brandInfo.name}. Use <strong>Run Growth Intelligence</strong> above whenever you want a verified market scan (BLANC never displays fake placeholder trend cards).
-                          </div>
+                    {/* Verified Growth Signals Strip (only shown when live signals exist) */}
+                    {trendRadar.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                            Live Growth &amp; Competitor Signals
+                          </span>
+                          <span className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+                            {trendRadar.length} verified signal(s)
+                          </span>
                         </div>
-                      ) : (
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                           {trendRadar.map((item) => (
                             <div
@@ -2406,84 +2553,171 @@ function StudioInner() {
                             </div>
                           ))}
                         </div>
-                      )}
-                    </div>
-
-                    {/* Inline Calendar Squares */}
-                    {showInlineCalendarInBlanc && (
-                      <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
-                        <StudioCalendarView
-                          brandName={brandInfo.name}
-                          calendarPosts={brand.calendar || []}
-                          postTasks={postTasks}
-                          calendarPhase={brand.calendarPhase || 'approval'}
-                          producingPostIds={producingPostIds}
-                          isGenerating={false}
-                          isProducingBatch={isProducingBatch}
-                          isExpandingMonth={expandingMonth}
-                          expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
-                          error={calendarError}
-                          onSwitchPhase={(phase) => {
-                            setCalendarPhase(phase)
-                            void flushBrandSync(useBrandStore.getState().brands)
-                          }}
-                          onUpdatePostSlot={handleUpdatePostSlot}
-                          onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
-                          onPreviewSampleDraft={handlePreviewSampleDraft}
-                          onOpenStage2Post={handleOpenStage2Post}
-                          onChatWithBlancOnPost={handleChatWithBlancOnPost}
-                          onGenerateCalendar={() => void runCalendarBriefing()}
-                          onExpandFullMonth={() => void handleExpandFullMonth()}
-                          onDiscussCalendar={() => setChatInput('Review our current calendar balance across Pillars and Buckets.')}
-                        />
                       </div>
                     )}
 
-                    {/* BLANC Chat Stream */}
-                    <div className="space-y-3">
-                      <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                        BLANC Live Feed
-                      </div>
-                      {messages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`rounded-2xl border p-4 max-w-3xl text-xs leading-relaxed ${m.role === 'user' ? 'ml-auto' : ''}`}
-                          style={
-                            m.role === 'user'
-                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                              : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }
-                          }
-                        >
-                          {m.role !== 'user' && (
-                            <div className="text-[10px] font-mono uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                              {m.deskLabel || 'BLANC'}
-                            </div>
-                          )}
-                          {m.toolTrace && m.toolTrace.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 mb-2">
-                              {m.toolTrace.map((t) => (
-                                <span
-                                  key={t.id}
-                                  className="px-2 py-0.5 rounded-md border text-[10px] font-mono"
-                                  style={{
-                                    borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
-                                    backgroundColor: 'var(--studio-bg)',
-                                    color: 'var(--studio-ink-muted)',
-                                  }}
-                                >
-                                  {t.tool}: {t.summary}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <div className="whitespace-pre-wrap">{m.content}</div>
-                          {m.generatedPresentation && (
-                            <PresentationPreviewCard deck={m.generatedPresentation} />
-                          )}
-                        </div>
-                      ))}
-                      <div ref={chatBottomRef} />
+                    {/* Full-Width Autonomous Calendar Squares */}
+                    <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
+                      <StudioCalendarView
+                        brandName={brandInfo.name}
+                        calendarPosts={brand.calendar || []}
+                        postTasks={postTasks}
+                        calendarPhase={brand.calendarPhase || 'production'}
+                        producingPostIds={producingPostIds}
+                        isGenerating={false}
+                        isProducingBatch={isProducingBatch}
+                        isExpandingMonth={expandingMonth}
+                        expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
+                        error={calendarError}
+                        onSwitchPhase={(phase) => {
+                          setCalendarPhase(phase)
+                          void flushBrandSync(useBrandStore.getState().brands)
+                        }}
+                        onUpdatePostSlot={handleUpdatePostSlot}
+                        onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
+                        onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                        onPreviewSampleDraft={handlePreviewSampleDraft}
+                        onOpenStage2Post={handleOpenStage2Post}
+                        onChatWithBlancOnPost={handleChatWithBlancOnPost}
+                        onGenerateCalendar={() => void runCalendarBriefing()}
+                        onExpandFullMonth={() => void handleExpandFullMonth()}
+                        onDiscussCalendar={() =>
+                          handleStartNewChat({
+                            title: 'Calendar Strategy Chat',
+                            scopeLabel: `${brandInfo.name} Calendar`,
+                            starter: 'Redo our calendar around a strong brand launch sequence (pre-launch teaser, launch day reveal, and follow-up proof posts).',
+                          })
+                        }
+                      />
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'chat' && (
+                <div className="flex flex-col min-h-screen">
+                  {/* Dedicated Chat Thread Top Bar */}
+                  <div
+                    className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10"
+                    style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                        BLANC Chat Thread · {brandInfo.name}
+                      </div>
+                      <h1 className="text-base font-semibold tracking-tight truncate">
+                        {activeChatThread?.title || 'New Chat'}
+                      </h1>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('calendar')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium"
+                        style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                      >
+                        <Calendar className="w-3.5 h-3.5" /> View Calendar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStartNewChat()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> New Chat
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Thread Message Stream */}
+                  <div className="flex-1 max-w-4xl w-full mx-auto px-5 sm:px-8 py-6 space-y-4">
+                    {messages.length === 0 ? (
+                      <div
+                        className="rounded-3xl border border-dashed p-10 text-center space-y-4 my-8"
+                        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        <MessageSquare className="w-6 h-6 mx-auto opacity-70" />
+                        <div className="space-y-1">
+                          <h2 className="text-base font-semibold">Start a fresh conversation with BLANC</h2>
+                          <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--studio-ink-muted)' }}>
+                            Ask BLANC to rebuild your calendar for a brand launch, rewrite specific posts, run market research, or generate a presentation deck.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-2 pt-2">
+                          {[
+                            `Redo ${brandInfo.name}'s calendar around a proper brand launch sequence`,
+                            `Write a 5-slide LinkedIn carousel introducing ${brandInfo.name}`,
+                            `Scan competitors and suggest 3 sharper angles for this month`,
+                          ].map((promptText) => (
+                            <button
+                              key={promptText}
+                              type="button"
+                              onClick={() => setChatInput(promptText)}
+                              className="px-3 py-1.5 rounded-xl border text-xs hover:opacity-85"
+                              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                            >
+                              {promptText}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      messages.map((m) => {
+                        const updatedCalendarTrace = m.toolTrace?.some((t) => t.tool === 'manage_calendar_posts' && t.status === 'ok')
+                        return (
+                          <div
+                            key={m.id}
+                            className={`rounded-2xl border p-4 max-w-3xl text-xs leading-relaxed ${m.role === 'user' ? 'ml-auto' : ''}`}
+                            style={
+                              m.role === 'user'
+                                ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                                : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }
+                            }
+                          >
+                            {m.role !== 'user' && (
+                              <div className="text-[10px] font-mono uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
+                                {m.deskLabel || 'BLANC'}
+                              </div>
+                            )}
+                            {m.toolTrace && m.toolTrace.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 mb-2">
+                                {m.toolTrace.map((t) => (
+                                  <span
+                                    key={t.id}
+                                    className="px-2 py-0.5 rounded-md border text-[10px] font-mono"
+                                    style={{
+                                      borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
+                                      backgroundColor: 'var(--studio-bg)',
+                                      color: 'var(--studio-ink-muted)',
+                                    }}
+                                  >
+                                    {t.tool}: {t.summary}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div className="whitespace-pre-wrap">{m.content}</div>
+                            {updatedCalendarTrace && (
+                              <div className="pt-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('calendar')}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold"
+                                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                                >
+                                  <Calendar className="w-3.5 h-3.5" /> Open Updated Calendar
+                                </button>
+                              </div>
+                            )}
+                            {m.generatedPresentation && (
+                              <PresentationPreviewCard deck={m.generatedPresentation} />
+                            )}
+                          </div>
+                        )
+                      })
+                    )}
+                    <div ref={chatBottomRef} />
                   </div>
 
                   {/* Sticky Bottom Composer */}
@@ -2514,11 +2748,8 @@ function StudioInner() {
                       handleOpenPost(postId)
                     }
                   }}
-                  onOpenBlanc={() => setActiveTab('blanc')}
-                  onOpenCalendar={() => {
-                    setShowInlineCalendarInBlanc(true)
-                    setActiveTab('blanc')
-                  }}
+                  onOpenBlanc={() => handleStartNewChat()}
+                  onOpenCalendar={() => setActiveTab('calendar')}
                 />
               )}
 
@@ -2637,7 +2868,7 @@ function StudioInner() {
                       onProposedInsight={handleProposedInsight}
                       onDiscussSlide={(slide) => openChatWithScope(slide)}
                       onApproveAndContinue={() => setOnboardingSubTab('visual_kit')}
-                      onOpenCalendar={() => setActiveTab('blanc')}
+                      onOpenCalendar={() => setActiveTab('calendar')}
                     />
                   ) : (
                     <div className="max-w-xl mx-auto my-12 rounded-3xl border p-8 text-center space-y-4" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}>
@@ -2711,10 +2942,7 @@ function StudioInner() {
                       postTasks={postTasks}
                       onMarkPublished={handleMarkPublished}
                       onOpenPost={handleOpenPost}
-                      onOpenCalendar={() => {
-                        setShowInlineCalendarInBlanc(true)
-                        setActiveTab('blanc')
-                      }}
+                      onOpenCalendar={() => setActiveTab('calendar')}
                     />
                   )}
 
@@ -2805,17 +3033,37 @@ function StudioInner() {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {messages.slice(-10).map((m) => (
+              {messages.slice(-15).map((m) => (
                 <div
                   key={m.id}
-                  className="rounded-xl border p-3 text-xs leading-relaxed"
+                  className="rounded-xl border p-3 text-xs leading-relaxed space-y-2"
                   style={
                     m.role === 'user'
                       ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
                       : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
                   }
                 >
-                  {m.content}
+                  {m.toolTrace && m.toolTrace.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {m.toolTrace.map((t) => (
+                        <span
+                          key={t.id}
+                          className="px-1.5 py-0.5 rounded border text-[10px] font-mono"
+                          style={{
+                            borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
+                            backgroundColor: 'var(--studio-surface)',
+                            color: 'var(--studio-ink-muted)',
+                          }}
+                        >
+                          {t.tool}: {t.summary}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="whitespace-pre-wrap">{m.content}</div>
+                  {m.generatedPresentation && (
+                    <PresentationPreviewCard deck={m.generatedPresentation} />
+                  )}
                 </div>
               ))}
             </div>

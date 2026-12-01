@@ -9,15 +9,17 @@ import { NextRequest, NextResponse } from 'next/server'
 export async function GET(req: NextRequest) {
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const origin = req.nextUrl.origin
+  const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
 
   if (!clientId) {
-    return NextResponse.redirect(
-      new URL(
-        '/studio?tab=connectors&li_error=' +
-          encodeURIComponent('Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel Environment Variables first.'),
-        origin
-      )
+    const errUrl = new URL('/studio', origin)
+    if (brandId) errUrl.searchParams.set('brandId', brandId)
+    errUrl.searchParams.set('tab', 'connectors')
+    errUrl.searchParams.set(
+      'li_error',
+      'Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel Environment Variables first.'
     )
+    return NextResponse.redirect(errUrl)
   }
 
   const redirectUri = `${origin}/api/auth/linkedin/callback`
@@ -39,5 +41,14 @@ export async function GET(req: NextRequest) {
     path: '/',
     maxAge: 600,
   })
+  if (brandId) {
+    res.cookies.set('blanc_oauth_brand_id', brandId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 600,
+    })
+  }
   return res
 }

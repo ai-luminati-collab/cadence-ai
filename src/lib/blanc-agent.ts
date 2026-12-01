@@ -177,23 +177,26 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'manage_calendar_posts',
-      description: 'Add new posts, update existing posts, reschedule dates, or remove posts in the Content Calendar.',
+      description:
+        'Add new posts, update existing posts, delete posts, OR completely rebuild/replace the entire Content Calendar (`action: "replace_all"`) when the founder asks to redo the calendar around a brand launch, pre-launch sequence, product drop, or campaign pivot.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['add', 'update', 'delete'] },
+          action: { type: 'string', enum: ['add', 'update', 'delete', 'replace_all'] },
           postId: { type: 'string', description: 'Required for update or delete.' },
           postsToAdd: {
             type: 'array',
+            description: 'Posts to add (for action: "add") OR the complete replacement calendar array (6 to 14 posts in chronological order for action: "replace_all").',
             items: {
               type: 'object',
               properties: {
-                date: { type: 'string' },
+                date: { type: 'string', description: 'ISO date YYYY-MM-DD' },
                 platform: { type: 'string' },
                 format: { type: 'string', enum: ['Carousel', 'Static', 'Text', 'Thread', 'Reel', 'Story'] },
                 pillar: { type: 'string' },
                 bucketName: { type: 'string' },
                 topic: { type: 'string' },
+                conceptSummary: { type: 'string', description: 'Crisp 1-2 line Stage 1 concept summary.' },
                 psychTrigger: { type: 'string' },
                 usageStory: { type: 'string' },
               },
@@ -484,9 +487,10 @@ ${ANTI_SLOP_CONSTITUTION}
 
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
+- CALENDAR REBUILDS & BRAND LAUNCHES: When the founder asks to launch their brand properly, build a launch rollout (Pre-Launch Teaser -> Launch Day Reveal -> Proof Wave -> Follow-Up), or redo/restructure the calendar around a campaign, IMMEDIATELY call "manage_calendar_posts" with action "replace_all" and supply the complete rebuilt calendar array (8 to 12 chronological posts starting from ${todayIso} or tomorrow) using their active platforms. Do NOT call "create_presentation" for a launch calendar!
 - When the founder asks you to CHANGE a specific calendar slot (e.g., "adjust the 2026-12-02 post"), ALWAYS call "inspect_workspace" first to get the EXACT postId for that date, then call "manage_calendar_posts" with that EXACT postId updating BOTH "topic" AND "conceptSummary". Never claim you updated a different date!
 - GLOBAL STRATEGY CORRECTIONS: When the founder issues a global factual or positioning correction that impacts multiple parts of the strategy (e.g., "we do not have a mobile app", "remove batch traceability everywhere", "stop targeting enterprises"), call "propagate_global_strategy_correction" so ALL 6 strategy slides update in lockstep and pillar allocations reconcile to 100%.
-- SOCIAL CAROUSELS vs PRESENTATIONS: If the user asks for a social media Carousel (e.g., "write a 5-slide LinkedIn carousel"), write Slide 1 to 5 directly in your reply and NEVER call "create_presentation". Only call "create_presentation" for pitch decks, strategy presentations, or PPTX/PDF decks:
+- SOCIAL CAROUSELS vs PRESENTATIONS: NEVER call "create_presentation" unless the founder EXPLICITLY asks for a presentation, pitch deck, investor deck, PPTX, or PDF slide deck. If the founder asks about launch posts, calendar changes, or social Carousels, use "manage_calendar_posts" or reply directly. Only when explicitly asked for a slide deck:
 ${PRESENTATION_DIRECTOR_SKILL_PROMPT}
 - MANDATORY GUARDRAIL & CLAIM CHECK (BEFORE YOU OUTPUT A SINGLE WORD):
   1. Verify every single rule under ACTIVE VOICE & GUARDRAIL RULES is obeyed in order (e.g., if a guardrail says "lead with X before Y", X MUST appear BEFORE Y in Slide 1 / Line 1!).
@@ -755,6 +759,48 @@ ${inhibitedList.join('\n') || '- (none)'}`
               status: 'ok',
             })
           }
+        } else if (act === 'replace_all' && Array.isArray(args.postsToAdd) && args.postsToAdd.length > 0) {
+          const rebuilt: CalendarPost[] = (args.postsToAdd as Array<Record<string, unknown>>).slice(0, 14).map((p, idx) => {
+            const rawPlat = String(p.platform || input.brandInfo.platforms?.[0] || 'LinkedIn')
+            const rawFmt = String(p.format || 'Carousel') as CalendarPost['format']
+            const topic = stripLongDashes(String(p.topic || `Launch Post ${idx + 1}`))
+            const usage = stripLongDashes(String(p.usageStory || ''))
+            const summary = stripLongDashes(
+              String(p.conceptSummary || usage.replace(/^Hook:\s*/i, '').split('|')[0] || topic).slice(0, 180)
+            )
+            return {
+              id: `post_agent_${Date.now()}_${idx + 1}`,
+              date: String(p.date || todayIso),
+              platform: rawPlat,
+              platforms: [rawPlat],
+              format: (['Carousel', 'Static', 'Text', 'Thread', 'Reel', 'Story'].includes(rawFmt)
+                ? rawFmt
+                : 'Carousel') as CalendarPost['format'],
+              pillar: stripLongDashes(String(p.pillar || 'Brand Launch')),
+              bucketName: p.bucketName ? stripLongDashes(String(p.bucketName)) : 'Launch Sequence',
+              topic,
+              conceptSummary: summary,
+              psychTrigger: stripLongDashes(String(p.psychTrigger || 'First-impression launch momentum')),
+              usageStory: usage,
+              stage1Reviewed: false,
+              stage1Approved: false,
+              stage2Ready: false,
+              productionStatus: 'queued' as const,
+            }
+          })
+          workingCalendar = rebuilt
+          calendarChanged = true
+          toolOutput = JSON.stringify({
+            ok: true,
+            replacedCount: rebuilt.length,
+            dates: rebuilt.map((r) => `${r.date}: ${r.platform} ${r.format} - ${r.topic}`),
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'manage_calendar_posts',
+            summary: `Rebuilt entire Calendar (${rebuilt.length} chronological posts ready)`,
+            status: 'ok',
+          })
         } else if (act === 'delete' && args.postId) {
           const pid = String(args.postId)
           workingCalendar = workingCalendar.filter((p) => p.id !== pid)
@@ -839,27 +885,44 @@ ${inhibitedList.join('\n') || '- (none)'}`
           status: 'ok',
         })
       } else if (fnName === 'create_presentation') {
-        generatedPresentation = normalizeCustomPresentationDeck({
-          raw: args,
-          brandName: input.brandInfo.name,
-          theme: args.theme === 'white' ? 'white' : 'black',
-          audience: typeof args.audience === 'string' ? args.audience : undefined,
-          goal: typeof args.goal === 'string' ? args.goal : undefined,
-        })
-        toolOutput = JSON.stringify({
-          ok: true,
-          slideCount: generatedPresentation.slides.length,
-          craftScore: generatedPresentation.audit.score,
-          layoutVarietyCount: generatedPresentation.audit.layoutVarietyCount,
-          checks: generatedPresentation.audit.checks,
-          warnings: generatedPresentation.audit.warnings,
-        })
-        toolTrace.push({
-          id: tc.id,
-          tool: 'create_presentation',
-          summary: `Built ${generatedPresentation.slides.length}-slide deck (Presentation Director Craft ${generatedPresentation.audit.score}/10)`,
-          status: generatedPresentation.audit.passed ? 'ok' : 'warning',
-        })
+        const explicitlyAskedForDeck = /\b(presentation|slide\s*deck|pitch\s*deck|investor\s*deck|deck|slides|pptx|powerpoint|pdf\s*deck)\b/i.test(
+          input.userMessage
+        )
+        if (!explicitlyAskedForDeck) {
+          toolOutput = JSON.stringify({
+            ok: false,
+            error:
+              'The founder did NOT ask for a slide presentation. If they asked about a launch rollout or calendar change, call manage_calendar_posts with action "replace_all" right now instead.',
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'create_presentation',
+            summary: 'Skipped unwanted slide deck (routing to Calendar action instead)',
+            status: 'warning',
+          })
+        } else {
+          generatedPresentation = normalizeCustomPresentationDeck({
+            raw: args,
+            brandName: input.brandInfo.name,
+            theme: args.theme === 'black' ? 'black' : 'white',
+            audience: typeof args.audience === 'string' ? args.audience : undefined,
+            goal: typeof args.goal === 'string' ? args.goal : undefined,
+          })
+          toolOutput = JSON.stringify({
+            ok: true,
+            slideCount: generatedPresentation.slides.length,
+            craftScore: generatedPresentation.audit.score,
+            layoutVarietyCount: generatedPresentation.audit.layoutVarietyCount,
+            checks: generatedPresentation.audit.checks,
+            warnings: generatedPresentation.audit.warnings,
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'create_presentation',
+            summary: `Built ${generatedPresentation.slides.length}-slide deck (Presentation Director Craft ${generatedPresentation.audit.score}/10)`,
+            status: generatedPresentation.audit.passed ? 'ok' : 'warning',
+          })
+        }
       } else if (fnName === 'consult_growth_intelligence') {
         const intel = await runGrowthIntelligenceSpecialist({
           brandInfo: input.brandInfo,
