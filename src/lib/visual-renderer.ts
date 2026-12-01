@@ -73,6 +73,17 @@ function getDimensions(aspect: VisualAspect): { w: number; h: number } {
   }
 }
 
+function sanitizeEditorialKicker(raw?: string, fallback = 'EDITORIAL'): string {
+  const cleaned = (raw || '')
+    .replace(/\[[^\]]*\]/g, '') // Strip internal bracketed tags like [SCREEN RECORDING/STATIC PROOF CARD]
+    .replace(/\b(?:instagram|linkedin|twitter|facebook|youtube|static|carousel|thread|reel|story)\b/gi, '')
+    .replace(/[|/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const chosen = cleaned || fallback
+  return chosen.length > 28 ? `${chosen.slice(0, 26).trimEnd()}..` : chosen
+}
+
 export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInput): string {
   const theme = input.theme || 'black'
   const aspect = input.aspect || '4:5'
@@ -88,9 +99,8 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
   const accentInk = theme === 'black' ? '#000000' : '#FFFFFF'
 
   const pad = Math.round(w * 0.075)
-  const eyebrow = escapeXml(
-    `${(input.pillar || input.platform || 'BRAND').toUpperCase()}  /  ${(input.bucketName || input.format || 'POST').toUpperCase()}`
-  )
+  // CMO Craft Rule: NEVER stamp internal taxonomy (INSTAGRAM · STATIC, [SCREEN RECORDING], or long bucket strings) onto customer-facing artboards!
+  const eyebrow = escapeXml(sanitizeEditorialKicker(input.pillar, input.brandName || 'BRAND').toUpperCase())
   const brandUpper = escapeXml((input.brandName || 'BLANC').toUpperCase())
 
   const isLongHeadline = (input.headline || '').length > 72
@@ -126,10 +136,43 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
     const boxY = Math.round(h * (splitHeadLines.length >= 3 ? 0.48 : 0.44))
     const boxH = Math.round(h * 0.32)
     const colW = Math.round((w - pad * 2 - 24) / 2)
-    // Split subcopy cleanly across two brand-native halves (zero hardcoded SaaS "cluttered workflows" copy!)
-    const splitParts = (input.subcopy || '').split(/\s+(?:vs\.?|versus|instead of)\s+|\s*\|\s*/i).map((s) => s.trim()).filter(Boolean)
-    const leftText = splitParts.length >= 2 ? splitParts[0] : (input.headline || input.brandName)
-    const rightText = splitParts.length >= 2 ? splitParts[1] : (input.subcopy || input.headline)
+    // Split subcopy cleanly into two DISTINCT slots so Left NEVER duplicates the top headline!
+    const rawSub = (input.subcopy || '').trim()
+    const headNorm = (input.headline || '').trim().toLowerCase()
+    const explicitParts = rawSub
+      .split(/\s+(?:vs\.?|versus|instead of)\s+|\s*\|\s*/i)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const sentenceParts = rawSub
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    let leftText = ''
+    let rightText = ''
+    if (explicitParts.length >= 2 && rawSub.toLowerCase() !== headNorm) {
+      leftText = explicitParts[0]
+      rightText = explicitParts.slice(1).join(' ')
+    } else if (sentenceParts.length >= 2 && rawSub.toLowerCase() !== headNorm) {
+      leftText = sentenceParts[0]
+      rightText = sentenceParts.slice(1).join(' ')
+    } else {
+      leftText = 'The default approach leaves quality and proof to guesswork.'
+      rightText =
+        rawSub && rawSub.toLowerCase() !== headNorm
+          ? rawSub
+          : `Built to show concrete proof with ${input.brandName}.`
+    }
+    if (!leftText || headNorm.includes(leftText.trim().toLowerCase())) {
+      leftText = 'The default approach leaves quality and proof to guesswork.'
+    }
+    if (
+      !rightText ||
+      headNorm.includes(rightText.trim().toLowerCase()) ||
+      rightText.trim().toLowerCase() === leftText.trim().toLowerCase()
+    ) {
+      rightText = `Verified side-by-side proof with ${input.brandName}.`
+    }
     const leftLines = wrapLines(leftText, 24, 5)
     const rightLines = wrapLines(rightText, 24, 5)
     centerMarkup = `
@@ -140,7 +183,7 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
         )
         .join('')}
       <rect x="${pad}" y="${boxY}" width="${colW}" height="${boxH}" rx="20" fill="${surface}" stroke="${border}" stroke-width="2" />
-      <text x="${pad + 28}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="16" font-weight="700" letter-spacing="1.8" fill="${muted}">CONTEXT</text>
+      <text x="${pad + 28}" y="${boxY + 46}" font-family="ui-monospace, Menlo, monospace" font-size="16" font-weight="700" letter-spacing="1.8" fill="${muted}">BEFORE</text>
       ${leftLines
         .map(
           (ln, i) =>
@@ -207,6 +250,8 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
     `
   }
 
+  const footerLeft = layout === 'carousel_cover' ? 'SWIPE TO READ' : brandUpper
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <rect width="${w}" height="${h}" fill="${bg}" />
   <rect x="28" y="28" width="${w - 56}" height="${h - 56}" rx="28" fill="none" stroke="${border}" stroke-width="1.5" />
@@ -214,7 +259,7 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
   <line x1="${pad}" y1="${pad + 34}" x2="${w - pad}" y2="${pad + 34}" stroke="${border}" stroke-width="1.2" />
   ${centerMarkup}
   <line x1="${pad}" y1="${h - pad - 72}" x2="${w - pad}" y2="${h - pad - 72}" stroke="${border}" stroke-width="1.2" />
-  <text x="${pad}" y="${h - pad - 18}" font-family="ui-monospace, Menlo, monospace" font-size="18" letter-spacing="1.5" fill="${muted}">${escapeXml(input.platform.toUpperCase())} · ${escapeXml(input.format.toUpperCase())}</text>
+  <text x="${pad}" y="${h - pad - 18}" font-family="ui-monospace, Menlo, monospace" font-size="16" letter-spacing="1.8" fill="${muted}">${footerLeft}</text>
   ${logoBlock}
 </svg>`
 

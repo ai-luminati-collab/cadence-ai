@@ -216,11 +216,12 @@ export function StudioCalendarView({
           <div className="inline-flex items-center rounded-xl border p-0.5 gap-1" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}>
             <button
               type="button"
+              data-studio-active={calendarPhase === 'approval' ? 'true' : undefined}
               onClick={() => onSwitchPhase('approval')}
-              className="px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors"
+              className="px-3 py-1 rounded-lg text-[11px] font-semibold"
               style={
                 calendarPhase === 'approval'
-                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
                   : { color: 'var(--studio-ink-muted)' }
               }
             >
@@ -228,11 +229,12 @@ export function StudioCalendarView({
             </button>
             <button
               type="button"
+              data-studio-active={calendarPhase === 'production' ? 'true' : undefined}
               onClick={() => onSwitchPhase('production')}
-              className="px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors"
+              className="px-3 py-1 rounded-lg text-[11px] font-semibold"
               style={
                 calendarPhase === 'production'
-                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
                   : { color: 'var(--studio-ink-muted)' }
               }
             >
@@ -379,11 +381,12 @@ export function StudioCalendarView({
               <button
                 key={pl}
                 type="button"
+                data-studio-active={platformFilter === pl ? 'true' : undefined}
                 onClick={() => setPlatformFilter(pl)}
                 className="px-2.5 py-1 rounded-full border text-[11px] font-medium"
                 style={
                   platformFilter === pl
-                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)', borderColor: 'var(--studio-accent)' }
                     : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
                 }
               >
@@ -398,11 +401,12 @@ export function StudioCalendarView({
               <button
                 key={fmt}
                 type="button"
+                data-studio-active={formatFilter === fmt ? 'true' : undefined}
                 onClick={() => setFormatFilter(fmt)}
                 className="px-2.5 py-1 rounded-full border text-[11px] font-mono"
                 style={
                   formatFilter === fmt
-                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)', borderColor: 'var(--studio-accent)' }
                     : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }
                 }
               >

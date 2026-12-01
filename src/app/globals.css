@@ -67,7 +67,8 @@
 
 /* Pure Architectural Monochrome Tokens: Pitch Black (#000000) Default OR Pure White (#FFFFFF). Zero Beige. */
 :root,
-:root[data-studio-theme='black'] {
+:root[data-studio-theme='black'],
+[data-studio-theme='black'] {
   color-scheme: dark;
   --studio-bg: #000000;
   --studio-surface: #0A0A0A;
@@ -75,14 +76,16 @@
   --studio-border: #202020;
   --studio-border-strong: #383838;
   --studio-ink: #FFFFFF;
-  --studio-ink-muted: #9A9A9A;
+  --studio-ink-muted: #A1A1AA;
   --studio-accent: #FFFFFF;
+  --studio-accent-ink: #000000;
   --studio-accent-soft: #141414;
   --studio-blanc: #FFFFFF;
   --studio-blanc-bg: #141414;
 }
 
-:root[data-studio-theme='white'] {
+:root[data-studio-theme='white'],
+[data-studio-theme='white'] {
   color-scheme: light;
   --studio-bg: #FFFFFF;
   --studio-surface: #FFFFFF;
@@ -90,11 +93,25 @@
   --studio-border: #E5E5E5;
   --studio-border-strong: #C4C4C4;
   --studio-ink: #000000;
-  --studio-ink-muted: #666666;
+  --studio-ink-muted: #52525B;
   --studio-accent: #000000;
+  --studio-accent-ink: #FFFFFF;
   --studio-accent-soft: #F4F4F4;
   --studio-blanc: #000000;
   --studio-blanc-bg: #F4F4F4;
+}
+
+/* Hard-guaranteed active pill contrast across instant theme flips (no stale transition color bleed) */
+[data-studio-theme='white'] [data-studio-active='true'] {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+  border-color: #000000 !important;
+}
+
+[data-studio-theme='black'] [data-studio-active='true'] {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+  border-color: #FFFFFF !important;
 }
 
 :root.dark {

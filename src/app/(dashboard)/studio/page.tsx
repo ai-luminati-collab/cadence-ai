@@ -342,6 +342,9 @@ function StudioInner() {
   const [stage2PublishNotice, setStage2PublishNotice] = useState<string | null>(null)
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
   const [hydratingCloud, setHydratingCloud] = useState(true)
+  const [storeHydrated, setStoreHydrated] = useState(() =>
+    typeof window !== 'undefined' ? useBrandStore.persist.hasHydrated() : false
+  )
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false)
 
   // Operational states
@@ -364,6 +367,22 @@ function StudioInner() {
 
   const autoKickoffRanRef = useRef<string | null>(null)
   const chatBottomRef = useRef<HTMLDivElement | null>(null)
+
+  // Wait for IndexedDB Zustand persist hydration so direct navigation NEVER flashes "No brand selected"
+  useEffect(() => {
+    if (useBrandStore.persist.hasHydrated()) {
+      setStoreHydrated(true)
+      return
+    }
+    const unsubHydrate = useBrandStore.persist.onFinishHydration(() => {
+      setStoreHydrated(true)
+    })
+    const safety = setTimeout(() => setStoreHydrated(true), 2500)
+    return () => {
+      clearTimeout(safety)
+      unsubHydrate()
+    }
+  }, [])
 
   // Apply data-studio-theme on document root
   useEffect(() => {
@@ -897,9 +916,13 @@ function StudioInner() {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [brand?.niksMessages?.length, chatSending])
 
-  if (!mounted || (hydratingCloud && !brand)) {
+  if (!mounted || !storeHydrated || (hydratingCloud && !brand)) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}>
+      <div
+        data-studio-theme={theme}
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
+      >
         <div className="inline-flex items-center gap-2 text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
           <Loader2 className="w-4 h-4 animate-spin" /> Loading your BLANC workspace...
         </div>
@@ -1287,6 +1310,14 @@ function StudioInner() {
       }
 
       const produced = res.data
+      const latestSlotBeforeWrite = (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find(
+        (p) => p.id === postId
+      )
+      const userEditedCaptionInFlight =
+        !revisionInstruction &&
+        Boolean(latestSlotBeforeWrite?.outerCaption) &&
+        latestSlotBeforeWrite?.outerCaption !== targetPost.outerCaption
+
       updateCalendarPostForBrand(targetBrandId, postId, {
         stage1Approved: true,
         stage2Ready: true,
@@ -1299,11 +1330,15 @@ function StudioInner() {
         innerCopySubcopy: produced.innerCopySubcopy,
         carouselSlides: produced.carouselSlides,
         reelShootSheet: produced.reelShootSheet,
-        outerCaption: produced.outerCaption,
-        platformCaptions: produced.platformCaptions,
-        qcScore: produced.qcReport.score,
-        qcPassed: produced.qcReport.passed,
-        verificationReport: produced.verificationReport,
+        ...(userEditedCaptionInFlight
+          ? {}
+          : {
+              outerCaption: produced.outerCaption,
+              platformCaptions: produced.platformCaptions,
+              qcScore: produced.qcReport.score,
+              qcPassed: produced.qcReport.passed,
+              verificationReport: produced.verificationReport,
+            }),
       })
 
       const matchingTask = (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find(
@@ -1821,11 +1856,17 @@ function StudioInner() {
   const handleRunScheduleNow = async (sch: AgencySchedule) => {
     setRunningScheduleId(sch.id)
     try {
-      if (sch.id.includes('trend') || sch.id.includes('comp')) {
-        await handleRunTrendScan()
-      } else if (sch.id.includes('cal')) {
-        await handleExpandFullMonth()
-      }
+      const runner = (async () => {
+        if (sch.id.includes('trend') || sch.id.includes('comp')) {
+          await handleRunTrendScan()
+        } else if (sch.id.includes('cal')) {
+          await handleExpandFullMonth()
+        }
+      })()
+      await Promise.race([
+        runner,
+        new Promise<void>((resolve) => setTimeout(resolve, 35000)),
+      ])
       setSchedules(
         schedules.map((s) =>
           s.id === sch.id
@@ -1863,13 +1904,9 @@ function StudioInner() {
   }
 
   const openChatWithScope = (label: string, starter?: string) => {
-    if (effectiveStage === 'live') {
-      handleStartNewChat({ title: label.slice(0, 44), scopeLabel: label, starter })
-    } else {
-      setChatScopeLabel(label)
-      if (starter) setChatInput(starter)
-      setChatDrawerOpen(true)
-    }
+    setChatScopeLabel(label)
+    if (starter) setChatInput(starter)
+    setChatDrawerOpen(true)
   }
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -1881,9 +1918,12 @@ function StudioInner() {
     setChatInput('')
     setChatSending(true)
 
+    // Always read live Zustand state (never stale React closure!) so inspect_workspace & calendar stay 100% in sync
+    const liveBrandStart = useBrandStore.getState().brands[targetBrandId] || brand
+
     // Ensure a real persisted chat thread exists for this conversation
-    let threadId = brand.activeChatThreadId || ''
-    const hasExistingThread = (brand.chatThreads || []).some((t) => t.id === threadId)
+    let threadId = liveBrandStart.activeChatThreadId || ''
+    const hasExistingThread = (liveBrandStart.chatThreads || []).some((t) => t.id === threadId)
     if (!hasExistingThread) {
       threadId = createChatThreadForBrand(targetBrandId, {
         title: text.slice(0, 48),
@@ -1902,8 +1942,10 @@ function StudioInner() {
     appendNiksMessageForBrand(targetBrandId, userMsg)
 
     try {
+      const freshBrand = useBrandStore.getState().brands[targetBrandId] || liveBrandStart
+      const freshDeck = buildDeckFromLegacyStrategy(freshBrand)
       const threadHistory =
-        (useBrandStore.getState().brands[targetBrandId]?.chatThreads || [])
+        (freshBrand.chatThreads || [])
           .find((t) => t.id === threadId)
           ?.messages.slice(-8)
           .map((m) => ({ role: m.role, content: m.content })) || []
@@ -1911,14 +1953,14 @@ function StudioInner() {
       const res = await runBlancAgentAction({
         brandId: targetBrandId,
         userMessage: text,
-        brandInfo: targetBrandInfo,
-        strategy: brand.strategy,
-        deck: resolvedDeck,
-        calendarPosts: brand.calendar || [],
-        claimBank: brand.claimBank || [],
-        inhibitedClaims: brand.inhibitedClaims || [],
+        brandInfo: freshBrand.brandInfo || targetBrandInfo,
+        strategy: freshBrand.strategy,
+        deck: freshDeck,
+        calendarPosts: freshBrand.calendar || [],
+        claimBank: freshBrand.claimBank || [],
+        inhibitedClaims: freshBrand.inhibitedClaims || [],
         localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-        rejectedRules: brand.rejectedBrainRules || [],
+        rejectedRules: freshBrand.rejectedBrainRules || [],
         recentHistory: threadHistory,
       })
 
@@ -1929,6 +1971,9 @@ function StudioInner() {
         }
         if (data.updatedCalendar) {
           setCalendarForBrand(targetBrandId, data.updatedCalendar)
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setCalendarExpandedToMonth(data.updatedCalendar.length >= 12)
+          }
           const spawned = spawnPostTasksFromCalendar(targetBrandId, data.updatedCalendar, 10)
           const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
           const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
@@ -2068,6 +2113,7 @@ function StudioInner() {
 
   return (
     <div
+      data-studio-theme={theme}
       className="min-h-screen flex"
       style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
     >
@@ -2154,14 +2200,15 @@ function StudioInner() {
                     <button
                       key={item.id}
                       type="button"
+                      data-studio-active={active ? 'true' : undefined}
                       onClick={() => {
                         setBriefingPhase(null)
                         setActiveTab(item.id)
                       }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors"
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium"
                       style={
                         active
-                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
                           : { color: 'var(--studio-ink-muted)' }
                       }
                     >
@@ -2174,7 +2221,7 @@ function StudioInner() {
                           className="text-[10px] font-mono px-1.5 py-0.5 rounded-md border"
                           style={
                             active
-                              ? { borderColor: 'var(--studio-bg)', color: 'var(--studio-bg)' }
+                              ? { borderColor: 'var(--studio-accent-ink)', color: 'var(--studio-accent-ink)' }
                               : { borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }
                           }
                         >
@@ -2218,10 +2265,11 @@ function StudioInner() {
                       return (
                         <div
                           key={t.id}
-                          className="group flex items-center gap-1 rounded-xl transition-colors"
+                          data-studio-active={isCurrentChat ? 'true' : undefined}
+                          className="group flex items-center gap-1 rounded-xl"
                           style={
                             isCurrentChat
-                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
                               : { color: 'var(--studio-ink-muted)' }
                           }
                         >

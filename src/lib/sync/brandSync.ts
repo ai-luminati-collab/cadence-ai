@@ -130,8 +130,9 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
       const result: BrandMap = {}
       for (const b of listed.data) {
         const data = { ...(b.data as BrandData), id: b.id }
+        const json = stable(data)
         result[b.id] = data
-        synced.set(b.id, { version: b.version, json: stable(data), data })
+        synced.set(b.id, { version: b.version, json, data: JSON.parse(json) as BrandData })
       }
 
       // Migrate brands that only exist locally in this browser up to Supabase.
@@ -216,19 +217,22 @@ export async function archiveBrandOnServer(brandId: string): Promise<boolean> {
 
 async function flush(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null }
-  if (saving) { await saving; if (!latest) return }
-  const brands = latest
-  latest = null
-  if (!brands) return
+  if (saving) { await saving }
 
-  // Self-heal: if initial load happened before login, bootstrap server sync right now!
-  if (!enabled) {
-    const hydrated = await loadFromServer(brands)
-    if (!hydrated || !enabled) return
+  // Drain every queued snapshot sequentially so fast mutations (e.g. Chat calendar rebuild + thread save) NEVER drop
+  while (latest) {
+    const brands = latest
+    latest = null
+
+    // Self-heal: if initial load happened before login, bootstrap server sync right now!
+    if (!enabled) {
+      const hydrated = await loadFromServer(brands)
+      if (!hydrated || !enabled) return
+    }
+
+    saving = pushChanges(brands).finally(() => { saving = null })
+    await saving
   }
-
-  saving = pushChanges(brands).finally(() => { saving = null })
-  await saving
 }
 
 async function pushChanges(brands: BrandMap) {
@@ -298,9 +302,10 @@ async function pushChanges(brands: BrandMap) {
 }
 
 async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, attempt = 0): Promise<string | null> {
+  const localJson = stable(local)
   const res = await saveBrandState(id, local, base.version)
   if (res.ok) {
-    synced.set(id, { version: res.data.version, json: stable(local), data: local })
+    synced.set(id, { version: res.data.version, json: localJson, data: JSON.parse(localJson) as BrandData })
     return null
   }
   if (!res.conflict || !res.server || attempt >= 2) {
@@ -309,6 +314,7 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
   }
 
   const server = { ...(res.server.data as BrandData), id }
+  const serverJson = stable(server)
   const merged: Record<string, unknown> = { ...server }
   const baseData = base.data as unknown as Record<string, unknown>
   const localData = local as unknown as Record<string, unknown>
@@ -316,7 +322,7 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
     if (stable(localData[key]) !== stable(baseData[key])) merged[key] = localData[key]
   }
   const mergedBrand = merged as unknown as BrandData
-  const serverCopy: SyncedCopy = { version: res.server.version, json: stable(server), data: server }
+  const serverCopy: SyncedCopy = { version: res.server.version, json: serverJson, data: JSON.parse(serverJson) as BrandData }
   synced.set(id, serverCopy)
   applyRemote?.(id, mergedBrand)
   return await saveWithMerge(id, mergedBrand, serverCopy, attempt + 1)

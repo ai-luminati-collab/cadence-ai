@@ -87,6 +87,20 @@ export function ConnectorsMcpView({
 
   const [connectingProvider, setConnectingProvider] = useState<'meta' | 'linkedin' | null>(null)
 
+  // Reset OAuth loading state immediately on browser Back (bfcache restore) or tab refocus
+  useEffect(() => {
+    const resetConnecting = () => setConnectingProvider(null)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') setConnectingProvider(null)
+    }
+    window.addEventListener('pageshow', resetConnecting)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pageshow', resetConnecting)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+
   const handleStartOAuth = async (provider: 'meta' | 'linkedin') => {
     if (connectingProvider) return
     setConnectingProvider(provider)

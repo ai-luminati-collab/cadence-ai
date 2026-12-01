@@ -1244,7 +1244,7 @@ export function Stage2ProductionModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold">Outer Copy (Caption)</span>
-                    {manualEditDirty ? (
+                    {manualEditDirty || (post.verificationReport && !post.verificationReport.passed && post.verificationReport.issues.length === 0) ? (
                       <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300">
                         <AlertTriangle className="w-3 h-3" />
                         Edited · Re-verify
@@ -1263,7 +1263,7 @@ export function Stage2ProductionModal({
                           <AlertTriangle className="w-3 h-3" />
                         )}
                         {post.verificationReport.passed
-                          ? `Verified (${post.qcScore ?? 10}/10)`
+                          ? 'Verified'
                           : `${post.verificationReport.issues.length} check(s) needed`}
                       </span>
                     ) : typeof post.qcScore === 'number' ? (
@@ -1274,7 +1274,7 @@ export function Stage2ProductionModal({
                             : 'border-amber-500/40 text-amber-400'
                         }`}
                       >
-                        <ShieldCheck className="w-3 h-3" /> QC {post.qcScore}/10
+                        <ShieldCheck className="w-3 h-3" /> {post.qcPassed ? 'Ready to publish' : 'Needs review'}
                       </span>
                     ) : null}
                   </div>
@@ -1341,20 +1341,20 @@ export function Stage2ProductionModal({
                     <div className="flex items-center gap-2 text-xs">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span className="font-medium">
-                        {manualEditDirty && (post.verificationReport?.issues.length || 0) === 0
+                        {(post.verificationReport?.issues.length || 0) === 0
                           ? 'Manual edit pending verification'
-                          : `${post.verificationReport?.issues.length || 1} claim check(s) before approving`}
+                          : `${post.verificationReport?.issues.length} claim check(s) before approving`}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {manualEditDirty && (post.verificationReport?.issues.length || 0) === 0 ? (
+                      {(post.verificationReport?.issues.length || 0) === 0 ? (
                         <button
                           type="button"
                           disabled={isProducing || autoFixing}
                           onClick={() => void handleReverifyManualEdit()}
                           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                         >
                           {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
                           {isProducing || autoFixing ? 'Re-verifying...' : 'Re-verify'}

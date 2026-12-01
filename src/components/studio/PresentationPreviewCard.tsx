@@ -116,7 +116,7 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold truncate">{deck.title}</span>
           <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-500/40 text-emerald-500">
-            <ShieldCheck className="w-3 h-3" /> Craft {deck.audit.score}/10
+            <ShieldCheck className="w-3 h-3" /> Executive Deck
           </span>
           <span className="text-[10px] font-mono opacity-60">
             {slides.length} slides

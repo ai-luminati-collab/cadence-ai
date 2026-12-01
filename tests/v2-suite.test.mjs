@@ -962,3 +962,85 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
   assert.match(studioSrc, /return 'calendar'/, 'Live workspace default tab must be calendar (not chat wall)')
   assert.match(studioSrc, /Dedicated Multi-Thread Chats Section/, 'Left rail must render Chats section with + New button under Onboarding')
 })
+
+test('round-6 CMO & P0 trust-breaker regressions (AUD-39..AUD-45): XML tool_call fallback execution, Calendar sync integrity, hydration/theme/bfcache fixes, zero visual taxonomy leaks, distinct Comparison Split slots, and calm non-10/10 states', () => {
+  // AUD-44: Zero internal taxonomy on rendered SVG & Hybrid graphics + zero headline duplication in Comparison Split
+  const slideSvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'PremAI',
+      platform: 'LinkedIn',
+      format: 'Static',
+      pillar: 'Real Use Cases, Real Results [SCREEN RECORDING/STATIC PROOF CARD]',
+      bucketName: 'Customer Workflow Snippets [SCREEN RECORDING/STATIC PROOF CARD]',
+      headline: 'Deploy private inference inside your VPC',
+      subcopy: 'Cloud APIs expose regulated prompts. PremAI runs inside your own VPC.',
+      layout: 'carousel_cover',
+      theme: 'black',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  assert.equal(/SCREEN RECORDING|LINKEDIN · STATIC|INSTAGRAM · STATIC/i.test(slideSvg), false, 'Rendered SVG must NEVER leak internal format/platform taxonomy')
+
+  const splitSvg = Buffer.from(
+    renderEditorialVisualSvgDataUrl({
+      brandName: 'Sandwizzaa',
+      platform: 'Instagram',
+      format: 'Static',
+      pillar: 'Hot Off The Grill',
+      headline: 'Same time. Two sandwiches. One hot, one not.',
+      subcopy: 'Same time. Two sandwiches. One hot, one not.',
+      layout: 'comparison_split',
+      theme: 'black',
+    }).replace('data:image/svg+xml;base64,', ''),
+    'base64'
+  ).toString('utf8')
+  const headlineOccurrences = (splitSvg.match(/Same time\./g) || []).length
+  assert.equal(headlineOccurrences, 1, 'Comparison Split must NEVER duplicate the top headline inside the left column')
+  assert.equal(/INSTAGRAM · STATIC/i.test(splitSvg), false, 'Comparison Split footer must NOT stamp INSTAGRAM · STATIC')
+
+  const hybrid = buildHybridPhotoOverlayHtml({
+    photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    brandName: 'Sandwizzaa',
+    platform: 'Instagram',
+    format: 'Static',
+    pillar: 'Fresh Off The Grill [STATIC]',
+    headline: 'Molten cheddar on toasted masala bread.',
+    subcopy: 'Grilled fresh to order.',
+    aspect: '4:5',
+  })
+  assert.equal(/INSTAGRAM · STATIC|\[STATIC\]/i.test(hybrid.html), false, 'Hybrid Photo Overlay must NEVER stamp INSTAGRAM · STATIC or bracketed tags')
+
+  const root = process.cwd()
+  const agentSrc = fs.readFileSync(path.join(root, 'src/lib/blanc-agent.ts'), 'utf8')
+  const syncSrc = fs.readFileSync(path.join(root, 'src/lib/sync/brandSync.ts'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const dashSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/dashboard/page.tsx'), 'utf8')
+  const cssSrc = fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8')
+  const connSrc = fs.readFileSync(path.join(root, 'src/components/studio/ConnectorsMcpView.tsx'), 'utf8')
+  const specSrc = fs.readFileSync(path.join(root, 'src/lib/specialist-agents.ts'), 'utf8')
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const cardSrc = fs.readFileSync(path.join(root, 'src/components/studio/PresentationPreviewCard.tsx'), 'utf8')
+
+  // AUD-39: XML <tool_call> fallback parser & stripper
+  assert.match(agentSrc, /export function parseInlineXmlToolCalls/, 'blanc-agent must parse inline XML <tool_call> payloads from Qwen')
+  assert.match(agentSrc, /export function stripToolCallXml/, 'blanc-agent must strip any raw <tool_call> XML before replying')
+
+  // AUD-40: Deep-cloned sync snapshots + drained flush loop + fresh store reads in handleSendChat
+  assert.match(syncSrc, /while \(latest\)/, 'brandSync flush must drain queued snapshots sequentially')
+  assert.match(syncSrc, /JSON\.parse\(json\)/, 'brandSync must deep-clone synced snapshots to prevent reference mutation')
+  assert.match(studioSrc, /const freshBrand = useBrandStore\.getState\(\)\.brands\[targetBrandId\]/, 'handleSendChat must read live Zustand brand state')
+
+  // AUD-41..43: Direct Dashboard nav + Studio persist hydration guard + theme contrast + bfcache reset
+  assert.match(dashSrc, /window\.location\.assign\(targetUrl\)/, 'Dashboard must use direct navigation so Click #1 never drops')
+  assert.match(studioSrc, /useBrandStore\.persist\.onFinishHydration/, 'Studio must wait for persist hydration before showing No brand selected')
+  assert.match(cssSrc, /--studio-accent-ink:/, 'globals.css must define explicit --studio-accent-ink token')
+  assert.match(cssSrc, /\[data-studio-theme='white'\] \[data-studio-active='true'\]/, 'globals.css must enforce active pill contrast in Pure White mode')
+  assert.match(connSrc, /window\.addEventListener\('pageshow'/, 'ConnectorsMcpView must reset OAuth busy state on pageshow bfcache Back')
+
+  // AUD-44..45: One Post = One Product Wedge + calm non-10/10 badges + Run Now timeout
+  assert.match(specSrc, /ONE POST = ONE PRODUCT WEDGE, ONE TENSION/, 'Copywriter prompt must enforce One Post = One Product Wedge')
+  assert.equal(/Verified \(\$\{post\.qcScore/.test(stage2Src), false, 'Stage2ProductionModal must use calm Verified badge without self-awarded 10/10 score')
+  assert.equal(/Craft \{deck\.audit\.score\}\/10/.test(cardSrc), false, 'PresentationPreviewCard must use calm Executive Deck label without self-awarded 10/10 score')
+  assert.match(studioSrc, /userEditedCaptionInFlight/, 'Background Stage 2 completion must not overwrite in-progress manual caption edits')
+  assert.match(studioSrc, /setTimeout\(resolve, 35000\)/, 'Schedules Run Now must have a timeout guard so it never sticks on Running...')
+})

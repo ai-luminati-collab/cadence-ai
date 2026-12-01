@@ -94,6 +94,7 @@ STRICT VISUAL CRAFT RULES:
    - Keep headlines bold, tight-tracked (48px to 68px, line-height 1.05, max 10 words).
    - Keep body/card copy scannable (20px to 26px, generous padding, plenty of breathing room).
    - NEVER overflow ${width}px x ${height}px! Leave at least 48px outer margin and clean top eyebrow + bottom footer bar with the brand wordmark "${tokens.brandUpper}".
+   - ZERO INTERNAL METADATA ON GRAPHICS: NEVER print platform/format tags like "INSTAGRAM · STATIC", "LINKEDIN · CAROUSEL", or bracketed workflow tags like "[SCREEN RECORDING]" anywhere inside the rendered graphic! Keep the artboard 100% customer-facing.
 4. STRICT SAFETY & FACTUALITY:
    - ZERO <script>, ZERO <iframe>, ZERO external <img src="http..."> URLs, ZERO CSS @import, ZERO em-dashes, ZERO en-dashes.
    - NEVER invent unverified numbers, percentages, or fake customer stats not present in the post or Verified Claim Bank.

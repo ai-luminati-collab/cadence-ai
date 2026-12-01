@@ -119,7 +119,7 @@ export function StrategyDeckPresenter({
       if (format === 'pdf') {
         const bytes = generateCustomPresentationPdfBytes(customDeck)
         triggerDownload(bytes, 'application/pdf', 'pdf')
-        setExportNotice(`Exported 7-slide PDF (clean light editorial layout, Craft Score ${customDeck.audit.score}/10).`)
+        setExportNotice('Exported 7-slide PDF (clean light editorial layout).')
       } else {
         const bytes = await generateCustomPresentationPptxBuffer(customDeck)
         triggerDownload(
@@ -134,7 +134,7 @@ export function StrategyDeckPresenter({
               : 'Downloaded your .pptx file. Open slides.new and click File -> Import slides -> Upload to edit in Google Slides.'
           )
         } else {
-          setExportNotice(`Exported 7-slide editable PowerPoint (.pptx, Craft Score ${customDeck.audit.score}/10).`)
+          setExportNotice('Exported 7-slide editable PowerPoint (.pptx).')
         }
       }
     } finally {

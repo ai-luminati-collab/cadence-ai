@@ -70,10 +70,15 @@ export function buildHybridPhotoOverlayHtml(params: {
   const { width, height } = ARTBOARD_DIMENSIONS[aspect]
   const safePhoto = params.photoUrl.replace(/"/g, '&quot;')
   const brandUpper = escapeHtml(params.brandName.toUpperCase())
-  const eyebrow = escapeHtml((params.pillar || `${params.platform} · ${params.format}`).toUpperCase())
+  const cleanPillar = (params.pillar || params.brandName || 'BRAND')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/\b(?:instagram|linkedin|twitter|facebook|youtube|static|carousel|thread|reel|story)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 28)
+  const eyebrow = escapeHtml((cleanPillar || params.brandName).toUpperCase())
   const headline = escapeHtml(params.headline)
   const subcopy = escapeHtml(params.subcopy || '')
-  const footerMeta = escapeHtml(`${params.platform.toUpperCase()} · ${params.format.toUpperCase()}`)
 
   const logoBadge = params.logoDataUrl
     ? `<img src="${params.logoDataUrl.replace(/"/g, '&quot;')}" alt="${brandUpper}" style="height:36px;max-width:160px;object-fit:contain;" />`
@@ -90,8 +95,7 @@ export function buildHybridPhotoOverlayHtml(params: {
     <div style="display:flex;flex-direction:column;gap:20px;max-width:920px;">
       <div style="font-size:${aspect === '16:9' ? '48px' : '60px'};font-weight:700;line-height:1.06;letter-spacing:-1.8px;color:#FFFFFF;text-shadow:0 4px 24px rgba(0,0,0,0.45);">${headline}</div>
       ${subcopy ? `<div style="font-size:24px;line-height:1.4;color:rgba(255,255,255,0.86);max-width:780px;">${subcopy}</div>` : ''}
-      <div style="padding-top:18px;border-top:1px solid rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:space-between;font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:1.8px;color:rgba(255,255,255,0.72);">
-        <span>${footerMeta}</span>
+      <div style="padding-top:18px;border-top:1px solid rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:flex-end;font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:1.8px;color:rgba(255,255,255,0.72);">
         <span>${brandUpper}</span>
       </div>
     </div>

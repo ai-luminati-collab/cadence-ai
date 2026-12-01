@@ -671,7 +671,7 @@ function buildShapesForSlide(
     h: 0.34,
     paragraphs: [
       {
-        text: `${deck.brandName} · Crafted by BLANC Presentation Director (Craft Score ${deck.audit.score}/10) · ${pageIdx + 1} / ${totalPages}`,
+        text: `${deck.brandName} · Prepared with BLANC · ${pageIdx + 1} / ${totalPages}`,
         fontSize: 8.5,
         color: pal.subtle,
       },

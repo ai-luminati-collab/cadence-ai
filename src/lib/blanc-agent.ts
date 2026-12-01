@@ -443,6 +443,55 @@ function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; prov
   return null
 }
 
+export interface ParsedXmlToolCall {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+/**
+ * Open-weight models (like Qwen3-235B on Scaleway) occasionally emit
+ * `<tool_call>{"name":"...","arguments":{...}}</tool_call>` inside `msg.content`
+ * instead of populating OpenAI's native `msg.tool_calls` array.
+ * Intercept and execute those deterministically, and ALWAYS strip raw XML from replies.
+ */
+export function parseInlineXmlToolCalls(rawContent: string): ParsedXmlToolCall[] {
+  if (!rawContent || !/<(?:tool_call|function_call)\b/i.test(rawContent)) return []
+  const calls: ParsedXmlToolCall[] = []
+  const regex = /<(?:tool_call|function_call)\b[^>]*>([\s\S]*?)<\/(?:tool_call|function_call)>/gi
+  let match: RegExpExecArray | null
+  let idx = 0
+  while ((match = regex.exec(rawContent)) !== null) {
+    const body = (match[1] || '').trim()
+    if (!body) continue
+    try {
+      const parsed = JSON.parse(body) as { name?: string; arguments?: unknown; parameters?: unknown }
+      if (typeof parsed.name === 'string' && parsed.name.trim()) {
+        const argObj = parsed.arguments ?? parsed.parameters ?? {}
+        calls.push({
+          id: `xml_tc_${Date.now()}_${++idx}`,
+          type: 'function',
+          function: {
+            name: parsed.name.trim(),
+            arguments: typeof argObj === 'string' ? argObj : JSON.stringify(argObj),
+          },
+        })
+      }
+    } catch {
+      // Ignore malformed JSON fragment; stripToolCallXml still prevents leaking it to the user
+    }
+  }
+  return calls
+}
+
+export function stripToolCallXml(rawContent: string): string {
+  return (rawContent || '')
+    .replace(/<(?:tool_call|function_call)\b[^>]*>[\s\S]*?<\/(?:tool_call|function_call)>/gi, '')
+    .replace(/<(?:tool_call|function_call)\b[^>]*>[\s\S]*$/gi, '')
+    .replace(/<\/(?:tool_call|function_call)>/gi, '')
+    .trim()
+}
+
 /**
  * Run the real multi-step tool-calling BLANC Creative Director Agent.
  */
@@ -487,7 +536,7 @@ ${ANTI_SLOP_CONSTITUTION}
 
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
-- CALENDAR REBUILDS & BRAND LAUNCHES: When the founder asks to launch their brand properly, build a launch rollout (Pre-Launch Teaser -> Launch Day Reveal -> Proof Wave -> Follow-Up), or redo/restructure the calendar around a campaign, IMMEDIATELY call "manage_calendar_posts" with action "replace_all" and supply the complete rebuilt calendar array (8 to 12 chronological posts starting from ${todayIso} or tomorrow) using their active platforms. Do NOT call "create_presentation" for a launch calendar!
+- CALENDAR REBUILDS & BRAND LAUNCHES (REAL CAMPAIGN ARCHITECTURE, NOT FILLER): When the founder asks to launch their brand properly, build a launch rollout, or redo/restructure the calendar around a campaign, IMMEDIATELY call "manage_calendar_posts" with action "replace_all" and supply 8 to 12 chronological posts starting from ${todayIso} or tomorrow. Architect a real multi-beat campaign: (1) Pre-Launch Tension & Problem Framing (Founder POV), (2) Launch Day Hero Reveal + Live Proof (Company + Founder tandem), (3) Hero-Asset Cutdowns (1 specific product wedge per post, NEVER a brochure listing all products at once), and (4) Distribution & Comment Hooks (objection teardown, benchmark receipt, operator debate). Do NOT call "create_presentation" for a launch calendar!
 - When the founder asks you to CHANGE a specific calendar slot (e.g., "adjust the 2026-12-02 post"), ALWAYS call "inspect_workspace" first to get the EXACT postId for that date, then call "manage_calendar_posts" with that EXACT postId updating BOTH "topic" AND "conceptSummary". Never claim you updated a different date!
 - GLOBAL STRATEGY CORRECTIONS: When the founder issues a global factual or positioning correction that impacts multiple parts of the strategy (e.g., "we do not have a mobile app", "remove batch traceability everywhere", "stop targeting enterprises"), call "propagate_global_strategy_correction" so ALL 6 strategy slides update in lockstep and pillar allocations reconcile to 100%.
 - SOCIAL CAROUSELS vs PRESENTATIONS: NEVER call "create_presentation" unless the founder EXPLICITLY asks for a presentation, pitch deck, investor deck, PPTX, or PDF slide deck. If the founder asks about launch posts, calendar changes, or social Carousels, use "manage_calendar_posts" or reply directly. Only when explicitly asked for a slide deck:
@@ -563,13 +612,25 @@ ${inhibitedList.join('\n') || '- (none)'}`
     const msg = completion.choices[0]?.message
     if (!msg) break
 
-    const toolCalls = msg.tool_calls || []
+    const nativeCalls = msg.tool_calls || []
+    const xmlFallbackCalls = nativeCalls.length === 0 ? parseInlineXmlToolCalls(msg.content || '') : []
+    const toolCalls = nativeCalls.length > 0 ? nativeCalls : xmlFallbackCalls
+
     if (toolCalls.length === 0) {
-      finalReply = stripLongDashes(stripReasoningTags(msg.content || ''))
+      finalReply = stripLongDashes(stripToolCallXml(stripReasoningTags(msg.content || '')))
       break
     }
 
-    messages.push(msg)
+    if (nativeCalls.length > 0) {
+      messages.push(msg)
+    } else {
+      // Synthesize assistant tool_calls message so the tool execution loop stays protocol-valid
+      messages.push({
+        role: 'assistant',
+        content: stripToolCallXml(msg.content || '') || null,
+        tool_calls: xmlFallbackCalls,
+      })
+    }
 
     for (const tc of toolCalls) {
       if (tc.type !== 'function') continue
@@ -970,7 +1031,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
   const allToolsFailed = toolTrace.length > 0 && failedTraces.length === toolTrace.length
   const anyWorkspaceMutation = deckChanged || calendarChanged || Boolean(draftedPost) || Boolean(generatedPresentation)
 
-  let safeReply = finalReply
+  let safeReply = stripLongDashes(stripToolCallXml(finalReply))
   if (allToolsFailed && !anyWorkspaceMutation) {
     const reasonSummary = failedTraces.map((t) => `${t.tool}: ${t.summary}`).join('; ')
     if (!safeReply || /\b(done|updated your workspace|swept all 6|applied)\b/i.test(safeReply)) {

@@ -648,7 +648,8 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - ZERO literal bracket placeholders like "[link to docs]" or "[URL]" and ZERO literal "\\n" text escapes.
 - NEVER put a long execution brief or paragraph onto an image ("innerCopyHeadline" <= 11 words, "innerCopySubcopy" <= 20 words).
 - ONE unified "outerCaption" (Line 1 IS the hook; never output labels like "Opening Hook:" or "Caption:").
-- Zero em-dashes, zero en-dashes, zero AI slop buzzwords.
+- ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER end with generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
+- ZERO em-dashes, zero en-dashes, zero AI slop buzzwords.
 - Return ONLY raw valid JSON.`
 
   const buildUserPrompt = (extraCorrection?: string) => `PRODUCE THIS APPROVED STAGE-1 POST FOR STAGE-2 REVIEW:

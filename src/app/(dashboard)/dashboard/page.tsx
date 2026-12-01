@@ -79,12 +79,8 @@ export default function DashboardPage() {
   const handleSelectBrand = (id: string) => {
     setActiveBrand(id)
     const targetUrl = `/studio?brandId=${encodeURIComponent(id)}`
-    // Use hard navigation while Cloud DB sync server actions are in flight so Next.js transition queue NEVER drops Click #1 (AUD-19)
-    if (initialSyncing || syncSnap.state === 'syncing') {
-      window.location.assign(targetUrl)
-      return
-    }
-    router.push(targetUrl)
+    // Always use direct native navigation so Click #1 NEVER gets swallowed by in-flight Next.js sync Server Actions
+    window.location.assign(targetUrl)
   }
 
   const handleRetrySync = async () => {
