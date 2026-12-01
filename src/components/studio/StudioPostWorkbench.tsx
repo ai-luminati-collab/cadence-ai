@@ -15,10 +15,10 @@ import {
   AlertTriangle,
   Send,
   UploadCloud,
-  CalendarCheck,
+  ExternalLink,
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
-import type { BrandVisualKit, PostComment } from '@/stores/brand'
+import type { BrandVisualKit, CalendarPost, PostComment } from '@/stores/brand'
 import type { LearnedInsightProposal } from '@/actions/agencySuite'
 import { verifyAppliedBrainRules, type BrainRuleEntry } from '@/lib/brain-curator'
 import {
@@ -26,6 +26,15 @@ import {
   type EditorialLayout,
   type VisualAspect,
 } from '@/lib/visual-renderer'
+import {
+  displayPlatformName,
+  formatPostDateShort,
+  getEffectivePublishEntry,
+  isFuturePostDate,
+  unknownConfirmationMessage,
+} from '@/lib/publish-contract'
+import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
+import type { PublishNoticeBanner } from './Stage2ProductionModal'
 import { InlineAIEditBox } from './InlineAIEditBox'
 
 interface StudioPostWorkbenchProps {
@@ -36,10 +45,14 @@ interface StudioPostWorkbenchProps {
   activeBrainRules?: BrainRuleEntry[]
   theme?: 'black' | 'white'
   task: AgencyTask
+  calendarPost?: CalendarPost | null
   visualKit?: BrandVisualKit
   comments?: PostComment[]
   busy: boolean
   busyLabel?: string | null
+  isVerifying?: boolean
+  isPublishing?: boolean
+  publishNotice?: PublishNoticeBanner | null
   error?: string | null
   onBackToCalendar: () => void
   onDraftCopy: (task: AgencyTask) => void
@@ -50,6 +63,10 @@ interface StudioPostWorkbenchProps {
   onProposedInsight?: (insight: LearnedInsightProposal, sourceLabel: string) => void
   onAskBlanc: (task: AgencyTask) => void
   onApproveAndNext: (task: AgencyTask) => void
+  onVerifyPost?: (postId: string) => Promise<void>
+  onPublishPost?: (postId: string, platform: string, caption: string, imageUrl?: string) => Promise<void>
+  onConfirmUnknownPublish?: (postId: string, platform: string, isLive: boolean, caption: string, imageUrl?: string) => Promise<void>
+  onDismissPublishNotice?: () => void
 }
 
 function str(v: unknown): string {
@@ -64,10 +81,14 @@ export function StudioPostWorkbench({
   activeBrainRules = [],
   theme = 'black',
   task,
+  calendarPost = null,
   visualKit,
   comments = [],
   busy,
   busyLabel,
+  isVerifying = false,
+  isPublishing = false,
+  publishNotice = null,
   error,
   onBackToCalendar,
   onDraftCopy,
@@ -78,20 +99,35 @@ export function StudioPostWorkbench({
   onProposedInsight,
   onAskBlanc,
   onApproveAndNext,
+  onVerifyPost,
+  onPublishPost,
+  onConfirmUnknownPublish,
+  onDismissPublishNotice,
 }: StudioPostWorkbenchProps) {
   const p = task.payload || {}
+  const calendarPostId = str(p.postId) || task.linkedPostId || calendarPost?.id || ''
+  const platform = str(p.platform) || calendarPost?.platform || 'LinkedIn'
+  const platformLabel = displayPlatformName(platform)
+  const postDate = str(p.date) || calendarPost?.date || ''
   const hook = str(p.hook)
   const caption = str(p.caption)
   const hashtags = str(p.hashtags)
   const visualDirective = str(p.visualDirective)
   const visuals = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
   const latestImg = visuals[0]
+  const combinedCaption = [hook, caption, hashtags].filter(Boolean).join('\n\n').trim()
+
+  const verifStatus = getVerificationStatus(calendarPost)
+  const canApproveOrPublish = verifStatus === 'passed'
+  const issueCount = calendarPost?.verificationReport?.issues.length || 0
+  const publishEntry = calendarPost ? getEffectivePublishEntry(calendarPost, platform) : null
 
   const [editingField, setEditingField] = useState<string | null>(null)
   const [aiEditingField, setAiEditingField] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
   const [copied, setCopied] = useState(false)
   const [qcOpen, setQcOpen] = useState(false)
+  const [pendingFutureConfirm, setPendingFutureConfirm] = useState(false)
 
   // Programmatic Agency-Grade Visual Engine vs. Photorealistic Reference AI
   const [visualEngine, setVisualEngine] = useState<
@@ -99,10 +135,6 @@ export function StudioPostWorkbench({
   >('editorial_proof')
   const [aspectRatio, setAspectRatio] = useState<VisualAspect>('4:5')
   const [optionalRefName, setOptionalRefName] = useState<string | null>(null)
-
-  // Live Publish state
-  const [publishing, setPublishing] = useState(false)
-  const [publishNotice, setPublishNotice] = useState<string | null>(null)
 
   // Minor vs Major comment routing
   const [commentSeverity, setCommentSeverity] = useState<'minor' | 'major'>('minor')
@@ -168,34 +200,18 @@ export function StudioPostWorkbench({
     }
   }
 
-  const handlePublishViaApi = async () => {
-    setPublishing(true)
-    setPublishNotice(null)
-    try {
-      const res = await fetch('/api/publish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          brandId,
-          platform: str(p.platform) || 'LinkedIn',
-          hook: hook || task.title,
-          caption: caption || task.title,
-          hashtags,
-          imageUrl: latestImg,
-          scheduledAt: str(p.date) || undefined,
-        }),
-      })
-      const json = await res.json()
-      if (json.ok) {
-        setPublishNotice(json.message || `Published live to ${json.platform || str(p.platform)}.`)
-      } else {
-        setPublishNotice(json.error || 'Could not publish right now.')
-      }
-    } catch {
-      setPublishNotice('Could not reach /api/publish right now.')
-    } finally {
-      setPublishing(false)
+  const triggerPublishNow = async () => {
+    if (!calendarPostId || !onPublishPost || !canApproveOrPublish) return
+    await onPublishPost(calendarPostId, platform, combinedCaption || task.title, latestImg)
+  }
+
+  const handleClickPublishNow = () => {
+    if (!calendarPostId || !onPublishPost || !canApproveOrPublish) return
+    if (isFuturePostDate(postDate)) {
+      setPendingFutureConfirm(true)
+      return
     }
+    void triggerPublishNow()
   }
 
   const submitComment = (e: React.FormEvent) => {
@@ -219,8 +235,27 @@ export function StudioPostWorkbench({
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Calendar
           </button>
           <div>
-            <div className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-              {str(p.date)} / {str(p.platform)} / {str(p.format)} / v{task.currentVersion}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
+              <span>{postDate} / {platformLabel} / {str(p.format)} / v{task.currentVersion}</span>
+              <span
+                className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border"
+                style={
+                  verifStatus === 'passed'
+                    ? {
+                        borderColor: 'var(--studio-ok-border)',
+                        backgroundColor: 'var(--studio-ok-bg)',
+                        color: 'var(--studio-ok-ink)',
+                      }
+                    : {
+                        borderColor: 'var(--studio-warn-border)',
+                        backgroundColor: 'var(--studio-warn-bg)',
+                        color: 'var(--studio-warn-ink)',
+                      }
+                }
+              >
+                {verifStatus === 'passed' ? <ShieldCheck className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+                {getVerificationLabel(verifStatus, issueCount)}
+              </span>
             </div>
             <h1 className="text-lg font-semibold tracking-tight">{task.title}</h1>
           </div>
@@ -236,40 +271,198 @@ export function StudioPostWorkbench({
             <MessageSquare className="w-3.5 h-3.5" /> Discuss with BLANC
           </button>
 
-          {task.status === 'approved' ? (
+          {verifStatus !== 'passed' && onVerifyPost && calendarPostId && (
             <button
               type="button"
-              disabled={publishing}
-              onClick={() => void handlePublishViaApi()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+              disabled={isVerifying || busy}
+              onClick={() => void onVerifyPost(calendarPostId)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45"
+              style={{
+                borderColor: 'var(--studio-warn-border)',
+                backgroundColor: 'var(--studio-warn-bg)',
+                color: 'var(--studio-warn-ink)',
+              }}
             >
-              {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarCheck className="w-3.5 h-3.5" />}
-              {publishing ? 'Sending...' : 'Schedule via API'}
+              {isVerifying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+              {isVerifying ? 'Checking...' : 'Run check'}
             </button>
-          ) : (
+          )}
+
+          {task.status !== 'approved' && (
             <button
               type="button"
               onClick={() => onApproveAndNext(task)}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+              disabled={busy || !canApproveOrPublish}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold disabled:opacity-45"
+              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
             >
               <CheckCircle2 className="w-3.5 h-3.5" /> Approve This Post
+            </button>
+          )}
+
+          {publishEntry?.status === 'published' ? (
+            <>
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold opacity-80 cursor-default"
+                style={{
+                  borderColor: 'var(--studio-ok-border)',
+                  backgroundColor: 'var(--studio-ok-bg)',
+                  color: 'var(--studio-ok-ink)',
+                }}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Published to {platformLabel}
+              </button>
+              {publishEntry.url && (
+                <a
+                  href={publishEntry.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-semibold hover:opacity-85"
+                  style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
+                >
+                  View <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </>
+          ) : publishEntry?.status === 'publishing' || isPublishing ? (
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold opacity-60 cursor-wait"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Publishing...
+            </button>
+          ) : publishEntry?.status === 'unknown' ? null : (
+            <button
+              type="button"
+              disabled={!canApproveOrPublish || !calendarPostId || !combinedCaption}
+              onClick={handleClickPublishNow}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+            >
+              <Send className="w-3.5 h-3.5" />
+              Publish now
             </button>
           )}
         </div>
       </div>
 
-      {publishNotice && (
+      {publishEntry?.status === 'unknown' && onConfirmUnknownPublish && calendarPostId && (
+        <div
+          className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+          style={{
+            borderColor: 'var(--studio-warn-border)',
+            backgroundColor: 'var(--studio-warn-bg)',
+            color: 'var(--studio-warn-ink)',
+          }}
+        >
+          <span>{unknownConfirmationMessage(platform)}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isPublishing}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, true, combinedCaption || task.title, latestImg)}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
+              style={{
+                borderColor: 'var(--studio-ok-border)',
+                backgroundColor: 'var(--studio-ok-bg)',
+                color: 'var(--studio-ok-ink)',
+              }}
+            >
+              It is live
+            </button>
+            <button
+              type="button"
+              disabled={isPublishing || !canApproveOrPublish}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, false, combinedCaption || task.title, latestImg)}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
+              style={{
+                borderColor: 'var(--studio-border-strong)',
+                backgroundColor: 'var(--studio-surface)',
+                color: 'var(--studio-ink)',
+              }}
+            >
+              It is not live, try again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingFutureConfirm && (
+        <div
+          className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+          style={{
+            borderColor: 'var(--studio-warn-border)',
+            backgroundColor: 'var(--studio-warn-bg)',
+            color: 'var(--studio-warn-ink)',
+          }}
+        >
+          <span>
+            This is planned for {formatPostDateShort(postDate)}. Publish to {platformLabel} now?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isPublishing || !canApproveOrPublish}
+              onClick={() => {
+                setPendingFutureConfirm(false)
+                void triggerPublishNow()
+              }}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-semibold"
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+            >
+              Publish now
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingFutureConfirm(false)}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-medium border"
+              style={{
+                borderColor: 'var(--studio-border-strong)',
+                backgroundColor: 'var(--studio-surface)',
+                color: 'var(--studio-ink)',
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {publishNotice && !(publishEntry?.status === 'unknown' && publishNotice.tone === 'warn') && (
         <div
           className="rounded-2xl border p-4 flex items-center justify-between gap-2 text-xs"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: '#22c55e' }}
+          style={
+            publishNotice.tone === 'published'
+              ? {
+                  borderColor: 'var(--studio-ok-border)',
+                  backgroundColor: 'var(--studio-ok-bg)',
+                  color: 'var(--studio-ok-ink)',
+                }
+              : publishNotice.tone === 'failed'
+                ? {
+                    borderColor: 'var(--studio-err-border)',
+                    backgroundColor: 'var(--studio-err-bg)',
+                    color: 'var(--studio-err-ink)',
+                  }
+                : {
+                    borderColor: 'var(--studio-warn-border)',
+                    backgroundColor: 'var(--studio-warn-bg)',
+                    color: 'var(--studio-warn-ink)',
+                  }
+          }
         >
-          <span>{publishNotice}</span>
-          <button type="button" onClick={() => setPublishNotice(null)} className="underline text-[11px]">
-            Dismiss
-          </button>
+          <span>{publishNotice.message}</span>
+          {onDismissPublishNotice && (
+            <button type="button" onClick={onDismissPublishNotice} className="underline text-[11px]">
+              Dismiss
+            </button>
+          )}
         </div>
       )}
 

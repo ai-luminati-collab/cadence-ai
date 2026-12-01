@@ -23,15 +23,33 @@ import {
   Wand2,
 } from 'lucide-react'
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
-import { classifyDeliverableMode, runDeterministicQC } from '@/lib/qc-gate'
+import { classifyDeliverableMode } from '@/lib/qc-gate'
 import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
 import { FAL_ENGINE_CATALOG, type FalEngineId } from '@/lib/fal-visual-router'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
+import {
+  displayPlatformName,
+  formatPostDateShort,
+  getEffectivePublishEntry,
+  isFuturePostDate,
+  unknownConfirmationMessage,
+} from '@/lib/publish-contract'
+import {
+  getVerificationLabel,
+  getVerificationStatus,
+  hasActionableVerificationIssues,
+  markVerificationStale,
+} from '@/lib/verification-status'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
 import type { CarouselSlideItem } from '@/lib/specialist-agents'
+
+export interface PublishNoticeBanner {
+  tone: 'published' | 'warn' | 'failed'
+  message: string
+}
 
 interface Stage2ProductionModalProps {
   brandId?: string
@@ -44,15 +62,18 @@ interface Stage2ProductionModalProps {
   claimBank?: VerifiedClaimItem[]
   approved: boolean
   isProducing: boolean
+  isVerifying?: boolean
   isPublishing?: boolean
-  publishNotice?: string | null
+  publishNotice?: PublishNoticeBanner | null
   learningNotice?: string | null
   savedReelReferences?: Array<{ id: string; url: string; note: string }>
   onClose: () => void
   onProduce: (revisionInstruction?: string) => Promise<void>
+  onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
   onApprovePost: () => void
   onPublishPost: (platform: string, caption: string, imageUrl?: string) => Promise<void>
+  onConfirmUnknownPublish: (platform: string, isLive: boolean, caption: string, imageUrl?: string) => Promise<void>
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
   onVerifyClaimIntoBank?: (claim: string) => void
@@ -69,22 +90,24 @@ export function Stage2ProductionModal({
   brandId,
   brandName,
   industry = '',
-  website = '',
   visualDirective = '',
   post,
   visualKit,
   claimBank = [],
   approved,
   isProducing,
+  isVerifying = false,
   isPublishing = false,
   publishNotice = null,
   learningNotice = null,
   savedReelReferences = [],
   onClose,
   onProduce,
+  onVerifyPost,
   onUpdatePost,
   onApprovePost,
   onPublishPost,
+  onConfirmUnknownPublish,
   onChatWithBlanc,
   onAddSavedReelRef,
   onVerifyClaimIntoBank,
@@ -112,11 +135,18 @@ export function Stage2ProductionModal({
   const [autoFixing, setAutoFixing] = useState(false)
   const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
   const [showVerificationDetails, setShowVerificationDetails] = useState(false)
-  const [manualEditDirty, setManualEditDirty] = useState(false)
+  const [pendingFutureConfirm, setPendingFutureConfirm] = useState(false)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
   const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
+
+  const verifStatus = getVerificationStatus(post)
+  const canApproveOrPublish = verifStatus === 'passed'
+  const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
+  const activePlatformLabel = displayPlatformName(activePlatformTab)
+  const issueCount = post.verificationReport?.issues.length || 0
+  const hasActionableIssues = hasActionableVerificationIssues(post.verificationReport)
 
   // Close Stage 2 modal on Escape key (matching standard keyboard UX)
   useEffect(() => {
@@ -127,12 +157,12 @@ export function Stage2ProductionModal({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  // Reset local manual-edit dirty flag when switching to a different post
+  // Reset local transient UI state when switching to a different post or platform tab
   useEffect(() => {
-    setManualEditDirty(false)
     setShowVerificationDetails(false)
     setAutoFixNotice(null)
-  }, [post.id])
+    setPendingFutureConfirm(false)
+  }, [post.id, activePlatformTab])
 
   // Phase 2: 3-Tier Visual Studio state (Code Artboard | AI Photo fal.ai | Real Photo / Hybrid)
   const [visualTierTab, setVisualTierTab] = useState<'code' | 'fal' | 'photo'>(() =>
@@ -350,46 +380,12 @@ export function Stage2ProductionModal({
 
   const handleCaptionChange = (nextVal: string) => {
     const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
-    const liveQc = runDeterministicQC({
-      caption: nextVal,
-      hook: post.innerCopyHeadline || post.topic,
-      platform: activePlatformTab,
-      format: post.format,
-      brandName,
-      canonicalWebsite: website,
-    })
-    const liveIssues = liveQc.issues.map((iss) => ({
-      severity: iss.severity === 'blocker' ? ('blocker' as const) : ('warning' as const),
-      category:
-        iss.code === 'fact_mismatch'
-          ? ('unsupported_claim' as const)
-          : iss.code === 'placeholder_leak'
-            ? ('placeholder' as const)
-            : iss.code === 'length_violation' ||
-                iss.code === 'hashtag_overload' ||
-                iss.code === 'long_dash' ||
-                iss.code === 'missing_field'
-              ? ('format' as const)
-              : ('guardrail_violation' as const),
-      phrase: nextVal.slice(0, 64),
-      reason: iss.message,
-      suggestedFix: iss.message,
-    }))
-    setManualEditDirty(true)
     onUpdatePost(
       {
         outerCaption: activePlatformTab === post.platform ? nextVal : post.outerCaption || nextVal,
         platformCaptions: nextMap,
-        qcScore: liveQc.score,
-        qcPassed: liveQc.passed && liveIssues.length === 0,
-        verificationReport: {
-          passed: false,
-          factualPassed: !liveIssues.some((i) => i.category === 'unsupported_claim'),
-          guardrailPassed: !liveIssues.some((i) => i.category === 'guardrail_violation'),
-          formatPassed: !liveIssues.some((i) => i.category === 'format'),
-          issues: liveIssues,
-          checkedAt: new Date().toISOString(),
-        },
+        qcPassed: false,
+        verificationReport: markVerificationStale(post.verificationReport),
       },
       'Edited outer caption'
     )
@@ -397,12 +393,13 @@ export function Stage2ProductionModal({
 
   const handleSlideFieldChange = (field: 'headline' | 'body', value: string) => {
     const nextSlides = slides.map((s, i) => (i === activeSlideIdx ? { ...s, [field]: value } : s))
-    setManualEditDirty(true)
     onUpdatePost(
       {
         carouselSlides: nextSlides,
         ...(activeSlideIdx === 0 && field === 'headline' ? { innerCopyHeadline: value } : {}),
         ...(activeSlideIdx === 0 && field === 'body' ? { innerCopySubcopy: value } : {}),
+        qcPassed: false,
+        verificationReport: markVerificationStale(post.verificationReport),
       },
       `Edited Slide ${activeSlideIdx + 1} ${field}`
     )
@@ -414,24 +411,12 @@ export function Stage2ProductionModal({
     const instruction = blancEditPrompt.trim()
     setBlancEditPrompt('')
     await onProduce(instruction)
-    setManualEditDirty(false)
   }
 
-  const handleReverifyManualEdit = async () => {
-    if (isProducing || autoFixing) return
-    setAutoFixing(true)
+  const handleRunVerificationCheck = async () => {
+    if (isProducing || isVerifying || autoFixing) return
     setAutoFixNotice(null)
-    try {
-      await onProduce(
-        `VERIFY_MANUAL_EDIT: Re-verify the founder's current caption and inner copy against the Brand Brain and Claim Bank. Preserve their exact voice and phrasing where valid, and only fix any unverified claim, mutated domain, or platform rule violation. Current caption:\n${activeCaption}`
-      )
-      setManualEditDirty(false)
-      setAutoFixNotice('Manual edit re-verified against Brand Brain.')
-    } catch {
-      setAutoFixNotice('Could not re-verify right now. Please retry.')
-    } finally {
-      setAutoFixing(false)
-    }
+    await onVerifyPost()
   }
 
   const handleSaveReelRef = (e: React.FormEvent) => {
@@ -1216,7 +1201,7 @@ export function Stage2ProductionModal({
                     <button
                       type="button"
                       onClick={() => {
-                        void onProduce().then(() => setManualEditDirty(false))
+                        void onProduce()
                       }}
                       disabled={isProducing}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium"
@@ -1233,8 +1218,14 @@ export function Stage2ProductionModal({
                       if (isCarousel) {
                         handleSlideFieldChange('headline', e.target.value)
                       } else {
-                        setManualEditDirty(true)
-                        onUpdatePost({ innerCopyHeadline: e.target.value }, 'Edited inner copy headline')
+                        onUpdatePost(
+                          {
+                            innerCopyHeadline: e.target.value,
+                            qcPassed: false,
+                            verificationReport: markVerificationStale(post.verificationReport),
+                          },
+                          'Edited inner copy headline'
+                        )
                       }
                     }}
                     placeholder="Short bold headline on graphic (max 11 words)"
@@ -1248,8 +1239,14 @@ export function Stage2ProductionModal({
                       if (isCarousel) {
                         handleSlideFieldChange('body', e.target.value)
                       } else {
-                        setManualEditDirty(true)
-                        onUpdatePost({ innerCopySubcopy: e.target.value }, 'Edited inner copy subcopy')
+                        onUpdatePost(
+                          {
+                            innerCopySubcopy: e.target.value,
+                            qcPassed: false,
+                            verificationReport: markVerificationStale(post.verificationReport),
+                          },
+                          'Edited inner copy subcopy'
+                        )
                       }
                     }}
                     placeholder="Short supporting line on graphic (max 20 words)"
@@ -1272,23 +1269,13 @@ export function Stage2ProductionModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold">Outer Copy (Caption)</span>
-                    {manualEditDirty || (post.verificationReport && !post.verificationReport.passed && post.verificationReport.issues.length === 0) ? (
+                    {(post.stage2Ready || Boolean(activeCaption) || Boolean(post.verificationReport)) && (
                       <span
-                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
-                        style={{
-                          borderColor: 'var(--studio-warn-border)',
-                          backgroundColor: 'var(--studio-warn-bg)',
-                          color: 'var(--studio-warn-ink)',
-                        }}
-                      >
-                        <AlertTriangle className="w-3 h-3" />
-                        Edited · Re-verify
-                      </span>
-                    ) : post.verificationReport ? (
-                      <span
+                        data-testid="verification-status-badge"
+                        data-verification-status={verifStatus}
                         className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
                         style={
-                          post.verificationReport.passed
+                          verifStatus === 'passed'
                             ? {
                                 borderColor: 'var(--studio-ok-border)',
                                 backgroundColor: 'var(--studio-ok-bg)',
@@ -1301,35 +1288,14 @@ export function Stage2ProductionModal({
                               }
                         }
                       >
-                        {post.verificationReport.passed ? (
+                        {verifStatus === 'passed' ? (
                           <ShieldCheck className="w-3 h-3" />
                         ) : (
                           <AlertTriangle className="w-3 h-3" />
                         )}
-                        {post.verificationReport.passed
-                          ? 'Verified'
-                          : `${post.verificationReport.issues.length} check(s) needed`}
+                        {getVerificationLabel(verifStatus, issueCount)}
                       </span>
-                    ) : typeof post.qcScore === 'number' ? (
-                      <span
-                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
-                        style={
-                          post.qcPassed
-                            ? {
-                                borderColor: 'var(--studio-ok-border)',
-                                backgroundColor: 'var(--studio-ok-bg)',
-                                color: 'var(--studio-ok-ink)',
-                              }
-                            : {
-                                borderColor: 'var(--studio-warn-border)',
-                                backgroundColor: 'var(--studio-warn-bg)',
-                                color: 'var(--studio-warn-ink)',
-                              }
-                        }
-                      >
-                        <ShieldCheck className="w-3 h-3" /> {post.qcPassed ? 'Ready to publish' : 'Needs review'}
-                      </span>
-                    ) : null}
+                    )}
                   </div>
 
                   {platforms.length > 1 && (
@@ -1342,7 +1308,7 @@ export function Stage2ProductionModal({
                           className="px-2 py-0.5 rounded text-[10px] font-mono"
                           style={
                             activePlatformTab === pl
-                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
                               : { color: 'var(--studio-ink-muted)' }
                           }
                         >
@@ -1363,7 +1329,7 @@ export function Stage2ProductionModal({
                       onClick={() => void onProduce()}
                       disabled={isProducing}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                     >
                       {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                       {isProducing ? 'Producing Post...' : 'Produce Visual & Caption Now'}
@@ -1381,53 +1347,39 @@ export function Stage2ProductionModal({
                 )}
               </div>
 
-              {/* Calm, Scannable 1-Row Verification Bar (Collapsed by Default; Zero Angry Red Walls of Text!) */}
-              {(manualEditDirty || (post.verificationReport && !post.verificationReport.passed)) && (
+              {/* Calm, Scannable 1-Row Verification Bar (Always truthful to getVerificationStatus) */}
+              {(post.stage2Ready || Boolean(activeCaption) || Boolean(post.verificationReport)) && verifStatus !== 'passed' && (
                 <div
                   className="rounded-2xl border px-4 py-3 space-y-2.5"
                   style={{
                     backgroundColor: 'var(--studio-surface)',
-                    borderColor: 'rgba(245,158,11,0.35)',
+                    borderColor: 'var(--studio-warn-border)',
                   }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--studio-warn-ink)' }} />
                       <span className="font-medium">
-                        {(post.verificationReport?.issues.length || 0) === 0
-                          ? 'Manual edit pending verification'
-                          : `${post.verificationReport?.issues.length} claim check(s) before approving`}
+                        {getVerificationLabel(verifStatus, issueCount)}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {(post.verificationReport?.issues.length || 0) === 0 ? (
+                      {verifStatus === 'blocked' && hasActionableIssues && (
                         <button
                           type="button"
-                          disabled={isProducing || autoFixing}
-                          onClick={() => void handleReverifyManualEdit()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                        >
-                          {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
-                          {isProducing || autoFixing ? 'Re-verifying...' : 'Re-verify'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isProducing || autoFixing}
+                          disabled={isProducing || isVerifying || autoFixing}
                           onClick={async () => {
                             setAutoFixing(true)
                             setAutoFixNotice(null)
                             try {
                               const blockerSummary = (post.verificationReport?.issues || [])
+                                .filter((i) => i.phrase)
                                 .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
                                 .join('; ')
                               await onProduce(
                                 `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
                               )
-                              setManualEditDirty(false)
-                              setAutoFixNotice('Auto-fix completed and re-verified.')
                             } catch {
                               setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
                             } finally {
@@ -1435,21 +1387,36 @@ export function Stage2ProductionModal({
                             }
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                         >
                           {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
                           {isProducing || autoFixing ? 'Auto-fixing...' : 'Auto-fix'}
                         </button>
                       )}
 
-                      {(post.verificationReport?.issues.length || 0) > 0 && (
+                      <button
+                        type="button"
+                        disabled={isProducing || isVerifying || autoFixing}
+                        onClick={() => void handleRunVerificationCheck()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                        style={
+                          verifStatus === 'blocked' && hasActionableIssues
+                            ? { border: '1px solid var(--studio-border-strong)', color: 'var(--studio-ink)' }
+                            : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
+                        }
+                      >
+                        {isVerifying ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
+                        {isVerifying ? 'Checking...' : 'Run check'}
+                      </button>
+
+                      {issueCount > 0 && (
                         <button
                           type="button"
                           onClick={() => setShowVerificationDetails((v) => !v)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] hover:opacity-85"
                           style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
                         >
-                          {showVerificationDetails ? 'Hide' : `Details (${post.verificationReport?.issues.length || 0})`}
+                          {showVerificationDetails ? 'Hide' : `Details (${issueCount})`}
                           {showVerificationDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                         </button>
                       )}
@@ -1457,7 +1424,9 @@ export function Stage2ProductionModal({
                   </div>
 
                   {autoFixNotice && (
-                    <div className="text-[11px] font-mono text-emerald-400">{autoFixNotice}</div>
+                    <div className="text-[11px] font-mono" style={{ color: 'var(--studio-warn-ink)' }}>
+                      {autoFixNotice}
+                    </div>
                   )}
 
                   {showVerificationDetails && post.verificationReport && post.verificationReport.issues.length > 0 && (
@@ -1470,7 +1439,7 @@ export function Stage2ProductionModal({
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center gap-2">
-                              <span className="font-medium truncate">&ldquo;{iss.phrase}&rdquo;</span>
+                              {iss.phrase && <span className="font-medium truncate">&ldquo;{iss.phrase}&rdquo;</span>}
                               <span
                                 className="text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0"
                                 style={{
@@ -1495,7 +1464,8 @@ export function Stage2ProductionModal({
                             <button
                               type="button"
                               onClick={() => onVerifyClaimIntoBank(iss.phrase)}
-                              className="text-[11px] font-medium text-emerald-400 hover:underline shrink-0"
+                              className="text-[11px] font-medium hover:underline shrink-0"
+                              style={{ color: 'var(--studio-ok-ink)' }}
                             >
                               Mark true
                             </button>
@@ -1529,63 +1499,248 @@ export function Stage2ProductionModal({
                     type="submit"
                     disabled={isProducing || !blancEditPrompt.trim()}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                   >
                     {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                     Apply
                   </button>
                 </div>
                 {learningNotice && (
-                  <div className="text-[11px] font-mono text-emerald-400">{learningNotice}</div>
+                  <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ok-ink)' }}>
+                    {learningNotice}
+                  </div>
                 )}
               </form>
             </div>
 
-            {/* Bottom Action Bar: Approve + Publish */}
+            {/* Bottom Action Bar: Approve + Per-Platform Publish */}
             <div className="space-y-2.5">
-              {publishNotice && (
-                <div className="rounded-xl border px-3.5 py-2.5 text-xs border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
-                  {publishNotice}
+              {publishNotice && !(activePublishEntry?.status === 'unknown' && publishNotice.tone === 'warn') && (
+                <div
+                  data-testid="publish-notice"
+                  data-notice-tone={publishNotice.tone}
+                  className="rounded-xl border px-3.5 py-2.5 text-xs"
+                  style={
+                    publishNotice.tone === 'published'
+                      ? {
+                          borderColor: 'var(--studio-ok-border)',
+                          backgroundColor: 'var(--studio-ok-bg)',
+                          color: 'var(--studio-ok-ink)',
+                        }
+                      : publishNotice.tone === 'failed'
+                        ? {
+                            borderColor: 'var(--studio-err-border)',
+                            backgroundColor: 'var(--studio-err-bg)',
+                            color: 'var(--studio-err-ink)',
+                          }
+                        : {
+                            borderColor: 'var(--studio-warn-border)',
+                            backgroundColor: 'var(--studio-warn-bg)',
+                            color: 'var(--studio-warn-ink)',
+                          }
+                  }
+                >
+                  {publishNotice.message}
+                </div>
+              )}
+
+              {activePublishEntry?.status === 'unknown' && (
+                <div
+                  data-testid="publish-unknown-box"
+                  className="rounded-xl border px-3.5 py-3 text-xs space-y-2.5"
+                  style={{
+                    borderColor: 'var(--studio-warn-border)',
+                    backgroundColor: 'var(--studio-warn-bg)',
+                    color: 'var(--studio-warn-ink)',
+                  }}
+                >
+                  <div>{unknownConfirmationMessage(activePlatformTab)}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isPublishing}
+                      onClick={() =>
+                        void onConfirmUnknownPublish(
+                          activePlatformTab,
+                          true,
+                          activeCaption,
+                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
+                      style={{
+                        borderColor: 'var(--studio-ok-border)',
+                        backgroundColor: 'var(--studio-ok-bg)',
+                        color: 'var(--studio-ok-ink)',
+                      }}
+                    >
+                      It is live
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPublishing || !canApproveOrPublish}
+                      onClick={() =>
+                        void onConfirmUnknownPublish(
+                          activePlatformTab,
+                          false,
+                          activeCaption,
+                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
+                      style={{
+                        borderColor: 'var(--studio-border-strong)',
+                        backgroundColor: 'var(--studio-surface)',
+                        color: 'var(--studio-ink)',
+                      }}
+                    >
+                      It is not live, try again
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {pendingFutureConfirm && (
+                <div
+                  data-testid="future-date-confirm"
+                  className="rounded-xl border px-3.5 py-3 text-xs space-y-2.5"
+                  style={{
+                    borderColor: 'var(--studio-warn-border)',
+                    backgroundColor: 'var(--studio-warn-bg)',
+                    color: 'var(--studio-warn-ink)',
+                  }}
+                >
+                  <div>
+                    This is planned for {formatPostDateShort(post.date)}. Publish to {activePlatformLabel} now?
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isPublishing || !canApproveOrPublish}
+                      onClick={() => {
+                        setPendingFutureConfirm(false)
+                        void onPublishPost(
+                          activePlatformTab,
+                          activeCaption,
+                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
+                        )
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold"
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                    >
+                      Publish now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingFutureConfirm(false)}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-medium border"
+                      style={{
+                        borderColor: 'var(--studio-border-strong)',
+                        backgroundColor: 'var(--studio-surface)',
+                        color: 'var(--studio-ink)',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
-                  disabled={!approved && (manualEditDirty || Boolean(post.verificationReport && !post.verificationReport.passed))}
+                  data-testid="stage2-approve-btn"
+                  disabled={!canApproveOrPublish || (approved && canApproveOrPublish)}
                   onClick={onApprovePost}
-                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 ${
-                    approved ? 'border border-emerald-500/50 bg-emerald-500/15 text-emerald-400' : ''
-                  }`}
-                  style={approved ? undefined : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 border"
+                  style={
+                    approved && canApproveOrPublish
+                      ? {
+                          borderColor: 'var(--studio-ok-border)',
+                          backgroundColor: 'var(--studio-ok-bg)',
+                          color: 'var(--studio-ok-ink)',
+                        }
+                      : {
+                          backgroundColor: 'var(--studio-accent)',
+                          color: 'var(--studio-accent-ink)',
+                          borderColor: 'var(--studio-accent)',
+                        }
+                  }
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {approved
+                  {approved && canApproveOrPublish
                     ? 'Approved for Publishing'
-                    : manualEditDirty
-                      ? 'Re-verify Edit To Approve'
-                      : post.verificationReport && !post.verificationReport.passed
-                        ? 'Fix Verification Blockers To Approve'
-                        : 'Approve This Post'}
+                    : !canApproveOrPublish
+                      ? 'Run Check To Approve'
+                      : 'Approve This Post'}
                 </button>
 
                 {activeCaption && (
-                  <button
-                    type="button"
-                    disabled={isPublishing || !activeCaption}
-                    onClick={() =>
-                      void onPublishPost(
-                        activePlatformTab,
-                        activeCaption,
-                        isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
-                    style={{ borderColor: 'var(--studio-border-strong)' }}
-                  >
-                    {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    {isPublishing ? 'Publishing...' : `Publish to ${activePlatformTab}`}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {activePublishEntry?.status === 'published' ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="stage2-publish-btn"
+                          disabled
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-80 cursor-default"
+                          style={{
+                            borderColor: 'var(--studio-ok-border)',
+                            backgroundColor: 'var(--studio-ok-bg)',
+                            color: 'var(--studio-ok-ink)',
+                          }}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Published to {activePlatformLabel}
+                        </button>
+                        {activePublishEntry.url && (
+                          <a
+                            href={activePublishEntry.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85"
+                            style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
+                          >
+                            View <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </>
+                    ) : activePublishEntry?.status === 'publishing' || isPublishing ? (
+                      <button
+                        type="button"
+                        data-testid="stage2-publish-btn"
+                        disabled
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-60 cursor-wait"
+                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Publishing...
+                      </button>
+                    ) : activePublishEntry?.status === 'unknown' ? null : (
+                      <button
+                        type="button"
+                        data-testid="stage2-publish-btn"
+                        disabled={!canApproveOrPublish || !activeCaption}
+                        onClick={() => {
+                          if (!canApproveOrPublish) return
+                          if (isFuturePostDate(post.date)) {
+                            setPendingFutureConfirm(true)
+                            return
+                          }
+                          void onPublishPost(
+                            activePlatformTab,
+                            activeCaption,
+                            isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
+                          )
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
+                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        Publish to {activePlatformLabel}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

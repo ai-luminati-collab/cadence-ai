@@ -32,6 +32,46 @@ export interface SemanticConflictResult {
   suggestedResolution: 'replace' | 'scope_separately' | 'none'
 }
 
+export interface RawVerificationResponse {
+  factualPassed?: unknown
+  guardrailPassed?: unknown
+  formatPassed?: unknown
+  issues?: unknown
+}
+
+export type RunVerificationJsonFn = (opts: {
+  specialist: 'verification_auditor'
+  system: string
+  user: string
+  temperature: number
+  maxTokens: number
+}) => Promise<
+  | { ok: true; data: RawVerificationResponse; model: string }
+  | { ok: false; error: string }
+>
+
+function isValidVerificationSchema(data: unknown): data is {
+  factualPassed: boolean
+  guardrailPassed: boolean
+  formatPassed: boolean
+  issues: Array<{
+    severity?: string
+    category?: string
+    phrase?: string
+    reason?: string
+    suggestedFix?: string
+  }>
+} {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false
+  const obj = data as Record<string, unknown>
+  return (
+    typeof obj.factualPassed === 'boolean' &&
+    typeof obj.guardrailPassed === 'boolean' &&
+    typeof obj.formatPassed === 'boolean' &&
+    Array.isArray(obj.issues)
+  )
+}
+
 export async function runAdversarialVerificationAgent(params: {
   brandName: string
   industry: string
@@ -47,8 +87,10 @@ export async function runAdversarialVerificationAgent(params: {
     carouselSlides?: Array<{ slideNum: number; headline: string; body: string }>
     reelLines?: string[]
     outerCaption: string
+    platformCaptions?: Record<string, string>
     hashtags?: string
   }
+  runJsonOverride?: RunVerificationJsonFn
 }): Promise<VerificationReport> {
   const checkedAt = new Date().toISOString()
   const todayIso = checkedAt.slice(0, 10)
@@ -66,6 +108,13 @@ export async function runAdversarialVerificationAgent(params: {
     .slice(0, 20)
     .map((c, i) => `X${i + 1}: ${c}`)
 
+  const platformCapsBlock = params.draftPayload.platformCaptions
+    ? Object.entries(params.draftPayload.platformCaptions)
+        .filter(([, v]) => Boolean(v && v.trim()))
+        .map(([k, v]) => `[${k}]: ${v}`)
+        .join('\n')
+    : ''
+
   const systemPrompt = `You are an adversarial Fact-Checker & Compliance Auditor Agent for "${params.brandName}" (${params.industry}).
 Today's date is ${todayIso}. You are NOT the copywriter. Your ONLY job is to catch unverified claims, invented numbers, fake first-person stories, regulated/clinical promises, and broken Brand Brain guardrails BEFORE a draft reaches the founder.
 
@@ -76,7 +125,7 @@ STRICT AUDIT RULES:
 2. REGULATED / ABSOLUTE / COMPETITOR RISK (blocker):
    - Flag categorical legal/compliance/clinical promises (e.g. "FIPS 140-2", "No compliance risk", "No hallucinations", "No irritation. Just results.", "on-device processing", "AWS metadata exfiltration") unless explicitly in VERIFIED CLAIM BANK.
 3. HARD GUARDRAIL & INHIBITED CLAIM COMPLIANCE (blocker):
-   - Check EVERY word of headline, slides, reel lines, outer caption, AND hashtags (e.g. #NoHallucinations violates a ban on "no hallucinations").
+   - Check EVERY word of headline, slides, reel lines, outer caption, platform captions, AND hashtags (e.g. #NoHallucinations violates a ban on "no hallucinations").
    - Check every DO guardrail (e.g. "lead with data sovereignty before model speed" MUST appear BEFORE speed claims in Slide 1 / opening line).
    - Check every INHIBITED / SKIPPED CLAIM: if the draft mentions anything the founder skipped/banned, mark blocker.
    - CRITICAL GROUNDING RULE: Every "phrase" you flag MUST be copied VERBATIM from the DRAFT TO AUDIT below (never invent random words, acronyms, or codes that do not appear in the draft).
@@ -118,33 +167,55 @@ DRAFT TO AUDIT:
 - Carousel Slides: ${params.draftPayload.carouselSlides?.map((s) => `S${s.slideNum}: ${s.headline} | ${s.body}`).join(' // ') || '(none)'}
 - Reel Lines: ${params.draftPayload.reelLines?.join(' | ') || '(none)'}
 - Outer Caption: ${params.draftPayload.outerCaption}
+- Platform Captions: ${platformCapsBlock || '(same as outer caption)'}
 - Hashtags: ${params.draftPayload.hashtags || '(none)'}`
 
-  const res = await runSpecialistJson<{
-    factualPassed?: boolean
-    guardrailPassed?: boolean
-    formatPassed?: boolean
-    issues?: Array<{
-      severity?: string
-      category?: string
-      phrase?: string
-      reason?: string
-      suggestedFix?: string
-    }>
-  }>({
-    specialist: 'verification_auditor',
-    system: systemPrompt,
-    user: userPrompt,
-    temperature: 0.15,
-    maxTokens: 1200,
-  })
+  const runner: RunVerificationJsonFn = params.runJsonOverride
+    ? params.runJsonOverride
+    : (opts) => runSpecialistJson<RawVerificationResponse>(opts)
 
-  if (!res.ok) {
+  // Run once, retry ONCE on failure or malformed schema
+  let validRes: {
+    data: {
+      factualPassed: boolean
+      guardrailPassed: boolean
+      formatPassed: boolean
+      issues: Array<{
+        severity?: string
+        category?: string
+        phrase?: string
+        reason?: string
+        suggestedFix?: string
+      }>
+    }
+    model: string
+  } | null = null
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await runner({
+        specialist: 'verification_auditor',
+        system: systemPrompt,
+        user: userPrompt,
+        temperature: 0.15,
+        maxTokens: 1200,
+      })
+      if (res.ok && isValidVerificationSchema(res.data)) {
+        validRes = { data: res.data, model: res.model }
+        break
+      }
+    } catch {
+      // retry once, then return unavailable
+    }
+  }
+
+  if (!validRes) {
     return {
-      passed: true,
-      factualPassed: true,
-      guardrailPassed: true,
-      formatPassed: true,
+      status: 'unavailable',
+      passed: false,
+      factualPassed: false,
+      guardrailPassed: false,
+      formatPassed: false,
       checkedAt,
       issues: [],
     }
@@ -165,6 +236,7 @@ DRAFT TO AUDIT:
     ...(params.draftPayload.carouselSlides || []).map((s) => `${s.headline} ${s.body}`),
     ...(params.draftPayload.reelLines || []),
     params.draftPayload.outerCaption || '',
+    ...Object.values(params.draftPayload.platformCaptions || {}),
     params.draftPayload.hashtags || '',
   ]
     .join(' ')
@@ -173,7 +245,7 @@ DRAFT TO AUDIT:
   const guardrailsLower = params.hardGuardrails.map((g) => g.statement.toLowerCase()).join(' ')
   const structuralKeywords = /\b(missing|order|ordering|lead with|before|length|character|hashtag|cta|tone|slide|hook|caption|format|structure)\b/i
 
-  const issues: VerificationIssue[] = (Array.isArray(res.data.issues) ? res.data.issues : [])
+  const issues: VerificationIssue[] = validRes.data.issues
     .slice(0, 8)
     .map((iss) =>
       sanitizeObjectNoDashes({
@@ -216,17 +288,41 @@ DRAFT TO AUDIT:
     (i) => i.severity === 'blocker' && i.category === 'guardrail_violation'
   )
 
-  const factualPassed = res.data.factualPassed !== false && !factualBlocker
-  const guardrailPassed = res.data.guardrailPassed !== false && !guardrailBlocker
-  const formatPassed = res.data.formatPassed !== false
+  const factualPassed = validRes.data.factualPassed && !factualBlocker
+  const guardrailPassed = validRes.data.guardrailPassed && !guardrailBlocker
+  const formatPassed = validRes.data.formatPassed
 
+  const aiFlaggedFailure = !factualPassed || !guardrailPassed || !formatPassed
+  if (aiFlaggedFailure && issues.length === 0) {
+    return {
+      status: 'blocked',
+      passed: false,
+      factualPassed,
+      guardrailPassed,
+      formatPassed,
+      checkedAt,
+      modelUsed: validRes.model,
+      issues: [
+        {
+          severity: 'blocker',
+          category: 'format',
+          phrase: '',
+          reason: 'Checker flagged this but gave no detail. Run the check again.',
+          suggestedFix: 'Run the check again.',
+        },
+      ],
+    }
+  }
+
+  const passed = !hasBlocker && factualPassed && guardrailPassed && formatPassed
   return {
-    passed: !hasBlocker && factualPassed && guardrailPassed,
+    status: passed ? 'passed' : 'blocked',
+    passed,
     factualPassed,
     guardrailPassed,
     formatPassed,
     checkedAt,
-    modelUsed: res.model,
+    modelUsed: validRes.model,
     issues,
   }
 }

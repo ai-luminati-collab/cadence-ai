@@ -444,6 +444,7 @@ function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; prov
 }
 
 import { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall } from './tool-call-parser'
+import { markVerificationStale } from './verification-status'
 
 export { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall }
 
@@ -678,6 +679,19 @@ ${inhibitedList.join('\n') || '- (none)'}`
               pillars: reconcilePillarWeights(propagated.updatedDeck.pillars || []),
             })
             deckChanged = true
+            // Global correction changed brand truth -> mark existing produced posts stale so they re-verify
+            if (workingCalendar.some((p) => p.verificationReport || p.stage2Ready || p.outerCaption)) {
+              workingCalendar = workingCalendar.map((p) =>
+                p.verificationReport || p.stage2Ready || p.outerCaption
+                  ? {
+                      ...p,
+                      qcPassed: false,
+                      verificationReport: markVerificationStale(p.verificationReport),
+                    }
+                  : p
+              )
+              calendarChanged = true
+            }
             toolOutput = JSON.stringify({ ok: true, changeList: propagated.changeList })
             toolTrace.push({
               id: tc.id,
@@ -754,9 +768,26 @@ ${inhibitedList.join('\n') || '- (none)'}`
             const nextConcept =
               upd.conceptSummary ||
               (typeof upd.usageStory === 'string' && upd.usageStory.trim() ? upd.usageStory.trim().slice(0, 180) : undefined)
+            const textChanged = Boolean(
+              upd.topic !== undefined ||
+                upd.conceptSummary !== undefined ||
+                upd.usageStory !== undefined ||
+                upd.outerCaption !== undefined ||
+                upd.innerCopyHeadline !== undefined ||
+                upd.innerCopySubcopy !== undefined ||
+                upd.carouselSlides !== undefined ||
+                upd.reelShootSheet !== undefined ||
+                upd.platformCaptions !== undefined
+            )
             const mergedPatch: Partial<CalendarPost> = {
               ...upd,
               ...(nextConcept ? { conceptSummary: nextConcept } : {}),
+              ...(textChanged && (matchedPost.verificationReport || matchedPost.stage2Ready || matchedPost.outerCaption)
+                ? {
+                    qcPassed: false,
+                    verificationReport: markVerificationStale(matchedPost.verificationReport),
+                  }
+                : {}),
             }
             workingCalendar = workingCalendar.map((p) =>
               p.id === matchedPost.id ? { ...p, ...mergedPatch } : p

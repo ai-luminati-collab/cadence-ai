@@ -30,6 +30,7 @@ import {
   runSemanticConflictCheckAgent,
   type SemanticConflictResult,
 } from '@/lib/verification-agent'
+import { runPostVerificationAudit } from '@/lib/post-audit'
 import {
   generateBespokeCodeArtboard,
   type ArtboardAspect,
@@ -1693,6 +1694,82 @@ export async function produceStage2PostAction(params: {
     })
     if (!res.ok) return { success: false, error: sanitizeError(res.error) }
     return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/**
+ * STANDALONE VERIFICATION ACTION (`verifyPostAction`)
+ * Runs the shared two-layer deterministic + adversarial verification audit on the
+ * EXACT current post text (inner copy, all slides, reel lines, all platform captions,
+ * and hashtags). NEVER calls the copywriter and NEVER mutates a single byte of copy.
+ */
+export async function verifyPostAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  post: CalendarPost
+  hashtags?: string
+  claimBank?: VerifiedClaimItem[]
+  inhibitedClaims?: string[]
+  localFallbackRules?: string[]
+}): Promise<{
+  success: boolean
+  data?: {
+    verificationReport: import('@/stores/brand').VerificationReport
+    qcReport: QCReport
+    checkedTextHash: string
+    post: CalendarPost
+  }
+  error?: string
+}> {
+  await guardAI()
+  try {
+    const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({
+      ok: false as const,
+      error: '',
+    }))
+    const dbRules = beliefRes.ok
+      ? beliefRes.data.map((b) => ({ kind: b.kind, polarity: b.polarity, statement: b.statement }))
+      : []
+    const fallbackRules = (params.localFallbackRules || []).map((s) => ({
+      kind: 'rule',
+      polarity: /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(s) ? 'avoid' : 'do',
+      statement: s,
+    }))
+    const seen = new Set(dbRules.map((r) => r.statement.trim().toLowerCase()))
+    const activeRules = [
+      ...dbRules,
+      ...fallbackRules.filter((r) => !seen.has(r.statement.trim().toLowerCase())),
+    ]
+
+    const audit = await runPostVerificationAudit({
+      brandInfo: params.brandInfo,
+      activeRules,
+      claimBank: params.claimBank || [],
+      inhibitedClaims: params.inhibitedClaims || [],
+      content: {
+        platform: params.post.platform,
+        format: params.post.format,
+        innerCopyHeadline: params.post.innerCopyHeadline,
+        innerCopySubcopy: params.post.innerCopySubcopy,
+        carouselSlides: params.post.carouselSlides,
+        reelShootSheet: params.post.reelShootSheet,
+        outerCaption: params.post.outerCaption || '',
+        platformCaptions: params.post.platformCaptions,
+        hashtags: params.hashtags,
+      },
+    })
+
+    return {
+      success: true,
+      data: {
+        verificationReport: audit.verificationReport,
+        qcReport: audit.qcReport,
+        checkedTextHash: audit.checkedTextHash,
+        post: params.post,
+      },
+    }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { CalendarPost } from '@/stores/brand'
+import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
 
 interface StudioCalendarViewProps {
   brandName: string
@@ -520,8 +521,17 @@ export function StudioCalendarView({
                       {cell.posts.map((post) => {
                         const plats = post.platforms?.length ? post.platforms : [post.platform]
                         const isProducingThis = producingPostIds.includes(post.id)
-                        const isApproved = calendarPhase === 'approval' ? Boolean(post.stage1Approved) : approvedTaskIds.has(post.id)
                         const isReadyStage2 = Boolean(post.stage2Ready || post.outerCaption)
+                        const verifStatus = isReadyStage2 ? getVerificationStatus(post) : null
+                        const isApproved =
+                          calendarPhase === 'approval'
+                            ? Boolean(post.stage1Approved)
+                            : approvedTaskIds.has(post.id) && verifStatus === 'passed'
+                        const isPublished =
+                          post.publishStatus === 'published' ||
+                          Object.values(post.publishResults || {}).some((r) => r.status === 'published')
+                        const needsAttention =
+                          calendarPhase === 'production' && isReadyStage2 && verifStatus !== 'passed'
 
                         return (
                           <button
@@ -531,7 +541,12 @@ export function StudioCalendarView({
                             className="w-full text-left rounded-xl border p-2 space-y-1 transition-all hover:opacity-90"
                             style={{
                               backgroundColor: 'var(--studio-bg)',
-                              borderColor: isApproved ? '#10b981' : 'var(--studio-border-strong)',
+                              borderColor:
+                                isPublished || isApproved
+                                  ? 'var(--studio-ok-border)'
+                                  : needsAttention
+                                    ? 'var(--studio-warn-border)'
+                                    : 'var(--studio-border-strong)',
                             }}
                           >
                             <div className="flex items-center justify-between gap-1 text-[9px] font-mono">
@@ -540,10 +555,20 @@ export function StudioCalendarView({
                               </span>
                               {isProducingThis ? (
                                 <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-400 shrink-0" />
-                              ) : isApproved ? (
-                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                              ) : isPublished || isApproved ? (
+                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--studio-ok-ink)' }} />
+                              ) : needsAttention ? (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: 'var(--studio-warn-border)' }}
+                                  title={getVerificationLabel(verifStatus!, post.verificationReport?.issues.length || 0)}
+                                />
                               ) : calendarPhase === 'production' && isReadyStage2 ? (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" title="Draft ready" />
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: 'var(--studio-ok-border)' }}
+                                  title="Verified"
+                                />
                               ) : null}
                             </div>
 
@@ -573,7 +598,15 @@ export function StudioCalendarView({
           <div className="divide-y" style={{ borderColor: 'var(--studio-border)' }}>
             {filteredPosts.map((post) => {
               const plats = post.platforms?.length ? post.platforms : [post.platform]
-              const isApproved = calendarPhase === 'approval' ? Boolean(post.stage1Approved) : approvedTaskIds.has(post.id)
+              const isReadyStage2 = Boolean(post.stage2Ready || post.outerCaption)
+              const verifStatus = isReadyStage2 ? getVerificationStatus(post) : null
+              const isApproved =
+                calendarPhase === 'approval'
+                  ? Boolean(post.stage1Approved)
+                  : approvedTaskIds.has(post.id) && verifStatus === 'passed'
+              const isPublished =
+                post.publishStatus === 'published' ||
+                Object.values(post.publishResults || {}).some((r) => r.status === 'published')
               return (
                 <button
                   key={post.id}
@@ -592,9 +625,17 @@ export function StudioCalendarView({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 text-[11px] font-mono">
-                    {isApproved ? (
-                      <span className="text-emerald-400 inline-flex items-center gap-1">
+                    {isPublished ? (
+                      <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Published
+                      </span>
+                    ) : isApproved ? (
+                      <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
                         <CheckCircle2 className="w-3.5 h-3.5" /> Approved
+                      </span>
+                    ) : calendarPhase === 'production' && isReadyStage2 && verifStatus && verifStatus !== 'passed' ? (
+                      <span style={{ color: 'var(--studio-warn-ink)' }}>
+                        {getVerificationLabel(verifStatus, post.verificationReport?.issues.length || 0)}
                       </span>
                     ) : (
                       <span className="opacity-60">{calendarPhase === 'approval' ? 'Review Concept' : post.stage2Ready ? 'Open Asset' : 'Generate'}</span>

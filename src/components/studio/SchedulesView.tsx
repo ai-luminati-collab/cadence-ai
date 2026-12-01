@@ -161,7 +161,7 @@ export function SchedulesView({
             type="text"
             value={pipeline}
             onChange={(e) => setPipeline(e.target.value)}
-            placeholder="Chained next steps (e.g. Calendar ready -> Drop comments -> Minor to Team / Major to BLANC -> Schedule via API)"
+            placeholder="Chained next steps (e.g. Calendar ready -> Drop comments -> Minor to Team / Major to BLANC -> Publish now)"
             className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
             style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
           />

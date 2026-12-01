@@ -27,10 +27,9 @@ import {
   classifyDeliverableMode,
   isAllowlistOrCatalogRule,
   normalizePlatformFormat,
-  runDeterministicQC,
   type QCReport,
 } from './qc-gate'
-import { runAdversarialVerificationAgent } from './verification-agent'
+import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
   BrandInfo,
@@ -757,93 +756,23 @@ ${formatSchema}`
   }
 
   const runTwoLayerAudit = async (draft: ReturnType<typeof parseDraft>, retryCount: number) => {
-    const firstLine = draft.outerCaption.split('\n').find((l) => l.trim().length > 0) || draft.innerCopyHeadline
-    const slidesText = draft.carouselSlides?.map((s) => `${s.headline} ${s.body}`).join(' ') || ''
-    const reelLines = draft.reelShootSheet?.shots.map((s) => `${s.onScreenText} ${s.spokenLine}`) || []
-    const hashtags = (draft.outerCaption.match(/#[a-zA-Z0-9_]+/g) || []).join(' ')
-
-    const detQc = runDeterministicQC({
-      platform: normalized.platform,
-      format,
-      hook: firstLine,
-      caption: draft.outerCaption,
-      bodyText: `${draft.innerCopyHeadline} ${draft.innerCopySubcopy} ${slidesText} ${reelLines.join(' ')}`,
-      hashtags,
-      avoidRules,
-      inhibitedClaims,
-      coreProducts: brandInfo.coreProducts,
-      brandName: brandInfo.name,
-      canonicalWebsite: brandInfo.website,
-      autoRetryCount: retryCount,
-    })
-
-    const adv = await runAdversarialVerificationAgent({
-      brandName: brandInfo.name,
-      industry: brandInfo.industry,
-      platform: normalized.platform,
-      format,
+    return runPostVerificationAudit({
+      brandInfo,
+      activeRules: params.activeRules,
       claimBank,
-      verifiedProducts: brandInfo.coreProducts || [brandInfo.name],
-      hardGuardrails: (params.activeRules || []).map((r) => ({
-        polarity: r.polarity || 'do',
-        statement: r.statement,
-      })),
       inhibitedClaims,
-      draftPayload: {
+      retryCount,
+      content: {
+        platform: normalized.platform,
+        format,
         innerCopyHeadline: draft.innerCopyHeadline,
         innerCopySubcopy: draft.innerCopySubcopy,
-        carouselSlides: draft.carouselSlides?.map((s) => ({
-          slideNum: s.slideNum,
-          headline: s.headline,
-          body: s.body,
-        })),
-        reelLines,
+        carouselSlides: draft.carouselSlides,
+        reelShootSheet: draft.reelShootSheet,
         outerCaption: draft.outerCaption,
-        hashtags,
+        platformCaptions: draft.platformCaptions,
       },
     })
-
-    // Merge deterministic blockers into verificationReport so UI shows one honest truth
-    const detBlockers = detQc.issues.map((i) => ({
-      severity: i.severity,
-      category: (i.code === 'placeholder_leak'
-        ? 'placeholder'
-        : i.code === 'fact_mismatch'
-        ? 'guardrail_violation'
-        : 'format') as VerificationReport['issues'][number]['category'],
-      phrase: i.snippet || i.code,
-      reason: i.message,
-      suggestedFix: i.suggestedFix || 'Fix flagged issue before approval.',
-    }))
-
-    const mergedIssues = [...detBlockers, ...adv.issues]
-    const hasBlocker = mergedIssues.some((i) => i.severity === 'blocker')
-    const verificationReport: VerificationReport = {
-      passed: !hasBlocker && detQc.passed && adv.passed,
-      factualPassed: adv.factualPassed,
-      guardrailPassed: adv.guardrailPassed && !detQc.issues.some((i) => i.code === 'fact_mismatch'),
-      formatPassed: detQc.passed && adv.formatPassed,
-      checkedAt: adv.checkedAt,
-      modelUsed: adv.modelUsed,
-      issues: mergedIssues,
-    }
-
-    // Never display flattering 10/10 when verification found blockers!
-    let adjustedScore = detQc.score
-    for (const iss of adv.issues) {
-      adjustedScore -= iss.severity === 'blocker' ? 2.5 : 0.7
-    }
-    adjustedScore = Math.max(1, Math.min(10, Math.round(adjustedScore * 10) / 10))
-    const mergedQc: QCReport = {
-      ...detQc,
-      passed: verificationReport.passed,
-      score: verificationReport.passed ? adjustedScore : Math.min(adjustedScore, 6.5),
-      summary: verificationReport.passed
-        ? `Verified (${adjustedScore}/10) · Claims, Guardrails & Format Clean`
-        : `Blocked (${Math.min(adjustedScore, 6.5)}/10) · ${mergedIssues.filter((i) => i.severity === 'blocker').length} claim/guardrail issue(s) need fix`,
-    }
-
-    return { qcReport: mergedQc, verificationReport }
   }
 
   const stage2MaxTokens = isCarousel || isReel ? 2800 : 2100

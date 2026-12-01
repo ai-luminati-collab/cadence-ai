@@ -889,8 +889,8 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   assert.match(approvalsSrc, /item\.blockedByVerification/, 'TodayApprovalsView must gate Approve behind blockedByVerification')
   assert.match(approvalsSrc, /Open To Fix/, 'TodayApprovalsView must render Open To Fix CTA for unverified posts')
   assert.match(approvalsSrc, /line-clamp-2/, 'TodayApprovalsView must cleanly clamp detail snippets')
-  assert.match(stage2Src, /manualEditDirty/, 'Stage2ProductionModal must track manual edits as unverified until re-verified')
-  assert.match(stage2Src, /Edited · Re-verify/, 'Stage2ProductionModal must show Edited · Re-verify badge on manual edit')
+  assert.match(stage2Src, /markVerificationStale/, 'Stage2ProductionModal must persist stale verification state on manual edits')
+  assert.match(stage2Src, /getVerificationLabel/, 'Stage2ProductionModal must render canonical verification status labels')
   assert.match(stage2Src, /e\.key === 'Escape'/, 'Stage2ProductionModal must close on Escape key')
   assert.match(calSrc, /e\.key === 'Escape'/, 'StudioCalendarView Stage 1 popup must close on Escape key')
 
@@ -1087,7 +1087,7 @@ test('round-7 root-cause hardening regressions (AUD-46..AUD-54): per-brand OAuth
   assert.match(liStatusSrc, /readBrandOAuthCookie\b/, 'LinkedIn status API must read per-brand OAuth cookie')
   assert.match(connSrc, /\/api\/auth\/meta\/status\?brandId=/, 'ConnectorsMcpView must scope Meta status check to brandId')
   assert.match(connSrc, /Setup Required \(X API Key\)/, 'ConnectorsMcpView must show honest setup-required state for X instead of fake toggle')
-  assert.match(studioSrc, /json\.mode === 'published_live'/, 'Studio publish handler must parse /api/publish mode honestly')
+  assert.match(studioSrc, /parsePublishResult\(/, 'Studio publish handler must parse /api/publish response via PublishResult contract')
 
   // AUD-47: Secondary agent runtime also uses shared XML parser
   assert.match(runtimeSrc, /parseInlineXmlToolCalls/, 'agent-runtime must use shared parseInlineXmlToolCalls fallback')

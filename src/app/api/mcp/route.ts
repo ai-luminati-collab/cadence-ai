@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { stripLongDashes } from '@/lib/text-hygiene'
+import { getVerificationLabel, getVerificationStatus, type VerifiablePostLike } from '@/lib/verification-status'
 
 /**
  * Native BLANC MCP Server (Streamable HTTP / JSON-RPC 2.0)
@@ -248,9 +249,51 @@ export async function POST(req: NextRequest) {
       const tasks = Array.isArray(stateData.agencyTasks) ? [...(stateData.agencyTasks as Record<string, unknown>[])] : []
 
       if (toolName === 'approve_post') {
+        const calendar = Array.isArray(stateData.calendar)
+          ? (stateData.calendar as Array<Record<string, unknown>>)
+          : []
+        const matchedTask = tasks.find((t) => t.id === postId || t.linkedPostId === postId)
+        const taskLinkedPostId =
+          typeof matchedTask?.linkedPostId === 'string'
+            ? matchedTask.linkedPostId
+            : typeof (matchedTask?.payload as Record<string, unknown> | undefined)?.postId === 'string'
+              ? String((matchedTask?.payload as Record<string, unknown>).postId)
+              : ''
+        const calPost =
+          calendar.find((c) => c.id === postId) ||
+          (taskLinkedPostId ? calendar.find((c) => c.id === taskLinkedPostId) : undefined)
+
+        if (!calPost) {
+          return rpcOk(id, {
+            isError: true,
+            content: [{ type: 'text', text: `Cannot approve: post "${postId}" was not found in this brand's calendar.` }],
+          })
+        }
+
+        const verifStatus = getVerificationStatus(calPost as unknown as VerifiablePostLike)
+        if (verifStatus !== 'passed') {
+          const issueCount = Array.isArray((calPost.verificationReport as { issues?: unknown[] } | undefined)?.issues)
+            ? ((calPost.verificationReport as { issues?: unknown[] }).issues || []).length
+            : 0
+          return rpcOk(id, {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: `Cannot approve post "${postId}": verification status is "${verifStatus}" (${getVerificationLabel(verifStatus, issueCount)}). Run verification and ensure it passes before approving.`,
+              },
+            ],
+          })
+        }
+
         const now = new Date().toISOString()
+        stateData.calendar = calendar.map((c) =>
+          c.id === calPost.id ? { ...c, stage1Approved: true } : c
+        )
         stateData.agencyTasks = tasks.map((t) =>
-          t.id === postId || t.linkedPostId === postId ? { ...t, status: 'approved', updatedAt: now } : t
+          t.id === postId || t.linkedPostId === postId || t.linkedPostId === calPost.id
+            ? { ...t, status: 'approved', updatedAt: now }
+            : t
         )
       } else {
         const commentsMap = { ...((stateData.postComments as Record<string, unknown[]>) || {}) }

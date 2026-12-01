@@ -280,12 +280,14 @@ export interface VerificationIssue {
 }
 
 export interface VerificationReport {
+  status?: import('@/lib/verification-status').VerificationStatus
   passed: boolean
   factualPassed: boolean
   guardrailPassed: boolean
   formatPassed: boolean
   checkedAt: string
   modelUsed?: string
+  checkedTextHash?: string
   issues: VerificationIssue[]
 }
 
@@ -351,9 +353,10 @@ export interface CalendarPost {
   referenceSearchQuery?: string      // the query used (for re-searching)
 
   // AGI Performance Tracking (Phase 1)
-  publishedAt?: string          // ISO date — when user marked as published
+  publishedAt?: string          // ISO date - when user marked as published
   publishedUrl?: string         // actual post URL on the platform
   publishStatus?: 'draft' | 'published' | 'tracking'  // tracking = Apify scrape scheduled
+  publishResults?: Record<string, import('@/lib/publish-contract').CalendarPublishEntry>
   performanceMetrics?: PostPerformanceMetrics
 }
 
