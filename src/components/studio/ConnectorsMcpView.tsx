@@ -55,7 +55,11 @@ export function ConnectorsMcpView({
 
   useEffect(() => {
     let active = true
-    fetch('/api/auth/meta/status')
+    const qs = `?brandId=${encodeURIComponent(brandId)}`
+    setMetaStatus({ connected: false, igUsername: null, pageName: null, configured: false })
+    setLiStatus({ connected: false, memberName: null, configured: false })
+
+    fetch(`/api/auth/meta/status${qs}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return
@@ -68,7 +72,7 @@ export function ConnectorsMcpView({
       })
       .catch(() => {})
 
-    fetch('/api/auth/linkedin/status')
+    fetch(`/api/auth/linkedin/status${qs}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return
@@ -83,7 +87,7 @@ export function ConnectorsMcpView({
     return () => {
       active = false
     }
-  }, [])
+  }, [brandId])
 
   const [connectingProvider, setConnectingProvider] = useState<'meta' | 'linkedin' | null>(null)
 
@@ -116,15 +120,15 @@ export function ConnectorsMcpView({
   }
 
   const handleMetaDisconnect = async () => {
-    await fetch('/api/auth/meta/status', { method: 'DELETE' }).catch(() => {})
+    await fetch(`/api/auth/meta/status?brandId=${encodeURIComponent(brandId)}`, { method: 'DELETE' }).catch(() => {})
     setMetaStatus((prev) => ({ ...prev, connected: false, igUsername: null, pageName: null }))
-    setMetaBanner('Disconnected Meta Unified Login.')
+    setMetaBanner(`Disconnected Meta Unified Login for ${brandName}.`)
   }
 
   const handleLinkedInDisconnect = async () => {
-    await fetch('/api/auth/linkedin/status', { method: 'DELETE' }).catch(() => {})
+    await fetch(`/api/auth/linkedin/status?brandId=${encodeURIComponent(brandId)}`, { method: 'DELETE' }).catch(() => {})
     setLiStatus((prev) => ({ ...prev, connected: false, memberName: null }))
-    setMetaBanner('Disconnected LinkedIn OAuth.')
+    setMetaBanner(`Disconnected LinkedIn OAuth for ${brandName}.`)
   }
 
   const mcpEndpoint =
@@ -209,7 +213,8 @@ export function ConnectorsMcpView({
         {connectors.map((c) => {
           const isMeta = c.id === 'conn_meta'
           const isLinkedIn = c.id === 'conn_linkedin'
-          const isConnected = isMeta ? metaStatus.connected : isLinkedIn ? liStatus.connected : c.connected
+          const isX = c.id === 'conn_x'
+          const isConnected = isMeta ? metaStatus.connected : isLinkedIn ? liStatus.connected : isX ? false : c.connected
           return (
             <div
               key={c.id}
@@ -284,12 +289,25 @@ export function ConnectorsMcpView({
                     disabled={connectingProvider !== null}
                     onClick={() => void handleStartOAuth('linkedin')}
                     className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
+                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)', borderColor: 'var(--studio-accent)' }}
                   >
                     {connectingProvider === 'linkedin' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
                     {connectingProvider === 'linkedin' ? 'Saving & Opening LinkedIn...' : 'Connect via LinkedIn OAuth'}
                   </button>
                 )
+              ) : isX ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMetaBanner(
+                      'X API v2 direct publishing requires adding X_ACCESS_TOKEN in Vercel Environment Variables (BLANC never fakes a connected status).'
+                    )
+                  }
+                  className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
+                  style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                >
+                  <Plug className="w-3.5 h-3.5" /> Setup Required (X API Key)
+                </button>
               ) : (
                 <button
                   type="button"

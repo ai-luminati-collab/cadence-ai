@@ -440,7 +440,7 @@ export default function GuidedOnboardingV2Page() {
                 type="button"
                 onClick={() => setStep('drop')}
                 className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
               >
                 Start Kickoff <ArrowRight className="w-3.5 h-3.5" />
               </button>
@@ -574,7 +574,7 @@ export default function GuidedOnboardingV2Page() {
               <button
                 type="submit"
                 className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
               >
                 Run Deep Research <ArrowRight className="w-3.5 h-3.5" />
               </button>
@@ -659,7 +659,7 @@ export default function GuidedOnboardingV2Page() {
               onClick={handleApproveResearchAndBriefTeam}
               disabled={committing}
               className="px-5 py-3 rounded-xl text-xs font-medium inline-flex items-center gap-2 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
             >
               {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
               {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
@@ -667,17 +667,33 @@ export default function GuidedOnboardingV2Page() {
           </div>
 
           {(dossier.websiteScraped === false || (dossier.evidenceGaps && dossier.evidenceGaps.length > 0)) && (
-            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 space-y-2">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
+            <div
+              className="rounded-2xl border p-5 space-y-2"
+              style={{
+                borderColor: 'var(--studio-warn-border)',
+                backgroundColor: 'var(--studio-warn-bg)',
+              }}
+            >
+              <div
+                className="text-[11px] font-mono uppercase tracking-wider font-semibold"
+                style={{ color: 'var(--studio-warn-ink)' }}
+              >
                 {dossier.websiteScraped === false
                   ? 'Evidence Gap Notice: Website Was Unavailable or Placeholder'
                   : 'Items To Verify Before Approving'}
               </div>
-              <p className="text-xs text-white/80 leading-relaxed">
-                Any assumption marked <code className="px-1 py-0.5 rounded bg-black/40">[Hypothesis - verify]</code> was inferred without live website proof. Edit or remove anything you cannot substantiate so only verified facts enter your Claim Bank.
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink)' }}>
+                Any assumption marked{' '}
+                <code
+                  className="px-1 py-0.5 rounded border"
+                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                >
+                  [Hypothesis - verify]
+                </code>{' '}
+                was inferred without live website proof. Edit or remove anything you cannot substantiate so only verified facts enter your Claim Bank.
               </p>
               {dossier.evidenceGaps && dossier.evidenceGaps.length > 0 && (
-                <ul className="list-disc pl-5 text-xs text-amber-100/90 space-y-1">
+                <ul className="list-disc pl-5 text-xs space-y-1" style={{ color: 'var(--studio-warn-ink)' }}>
                   {dossier.evidenceGaps.slice(0, 5).map((gap, i) => (
                     <li key={i}>{stripLongDashes(gap)}</li>
                   ))}
@@ -757,7 +773,7 @@ export default function GuidedOnboardingV2Page() {
                             setEditingKey(null)
                           }}
                           className="px-4 py-1.5 rounded-lg text-xs font-medium"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                         >
                           Save Section
                         </button>
@@ -842,7 +858,7 @@ export default function GuidedOnboardingV2Page() {
                         setEditingKey(null)
                       }}
                       className="px-4 py-1.5 rounded-lg text-xs font-medium"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                     >
                       Save Products
                     </button>
@@ -876,7 +892,7 @@ export default function GuidedOnboardingV2Page() {
               onClick={handleApproveResearchAndBriefTeam}
               disabled={committing}
               className="px-6 py-3 rounded-xl text-sm font-medium inline-flex items-center gap-2 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
             >
               {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
               {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}

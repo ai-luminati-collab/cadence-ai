@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
+import { setBrandOAuthCookie } from '@/lib/oauth-brand-store'
 
 /**
  * LinkedIn OAuth 2.0 Callback (`/api/auth/linkedin/callback`).
@@ -92,24 +93,27 @@ export async function GET(req: NextRequest) {
       // Keep token stored even if userinfo fetch fails transiently
     }
 
-    const payload = JSON.stringify({
-      accessToken,
-      personUrn,
-      memberName,
-      email,
-      connectedAt: new Date().toISOString(),
-    })
-
     const res = NextResponse.redirect(buildStudioUrl({ linkedin: 'connected', li: memberName }))
     res.cookies.delete('blanc_linkedin_oauth_state')
     res.cookies.delete('blanc_oauth_brand_id')
-    res.cookies.set('blanc_linkedin_conn', Buffer.from(payload, 'utf8').toString('base64'), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: expiresIn,
-    })
+    if (savedBrandId) {
+      setBrandOAuthCookie(
+        res,
+        'linkedin',
+        savedBrandId,
+        {
+          brandId: savedBrandId,
+          accessToken,
+          personUrn,
+          memberName,
+          email,
+          connectedAt: new Date().toISOString(),
+        },
+        expiresIn
+      )
+    }
+    // Remove legacy unscoped cookie so it never bleeds into other brands
+    res.cookies.delete('blanc_linkedin_conn')
     return res
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'LinkedIn connection failed.'

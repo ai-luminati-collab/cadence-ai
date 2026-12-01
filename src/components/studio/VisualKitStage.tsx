@@ -4,8 +4,10 @@ import React, { useState } from 'react'
 import { ArrowRight, Check, CheckCircle2, Copy, Image as ImageIcon, UploadCloud } from 'lucide-react'
 import type { BrandVisualKit } from '@/stores/brand'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
+import { compressAndUploadBrandImage } from '@/lib/media-upload'
 
 interface VisualKitStageProps {
+  brandId?: string
   brandName: string
   industry: string
   deck?: StrategySlideDeck | null
@@ -13,44 +15,8 @@ interface VisualKitStageProps {
   onSaveAndContinue: (kit: BrandVisualKit) => void
 }
 
-function readFileAsDataUrl(file: File, maxDim = 1024): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const raw = String(reader.result || '')
-      if (!raw.startsWith('data:image/') || raw.startsWith('data:image/svg')) {
-        resolve(raw)
-        return
-      }
-      const img = new Image()
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1))
-        const w = Math.max(1, Math.round(img.width * scale))
-        const h = Math.max(1, Math.round(img.height * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          resolve(raw)
-          return
-        }
-        ctx.drawImage(img, 0, 0, w, h)
-        try {
-          resolve(canvas.toDataURL('image/jpeg', 0.86))
-        } catch {
-          resolve(raw)
-        }
-      }
-      img.onerror = () => resolve(raw)
-      img.src = raw
-    }
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
-}
-
 export function VisualKitStage({
+  brandId,
   brandName,
   industry,
   deck,
@@ -120,8 +86,8 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const dataUrl = await readFileAsDataUrl(file)
-    setKit((prev) => ({ ...prev, logoName: file.name, logoDataUrl: dataUrl }))
+    const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1024)
+    setKit((prev) => ({ ...prev, logoName: file.name, logoDataUrl: uploadedUrl }))
   }
 
   const handleImageListUpload = async (
@@ -134,7 +100,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
       files.map(async (f, idx) => ({
         id: `${field}_${Date.now()}_${idx}`,
         name: f.name,
-        dataUrl: await readFileAsDataUrl(f),
+        dataUrl: await compressAndUploadBrandImage(f, brandId, 1024),
       }))
     )
     setKit((prev) => ({ ...prev, [field]: [...prev[field], ...added].slice(0, 6) }))

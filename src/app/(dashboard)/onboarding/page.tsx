@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function OnboardingRedirectPage() {
+export default function LegacyOnboardingRedirectPage() {
   redirect('/onboarding/v2')
 }

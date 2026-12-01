@@ -172,12 +172,21 @@ Output clean Markdown bullet points.`
   const answeredCount = Object.values(answers).filter((v) => v.trim().length > 0).length
 
   return (
-    <div className="fixed inset-0 z-50 bg-black text-white overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto"
+      style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
+    >
       <div className="max-w-3xl mx-auto px-6 py-10 space-y-8">
         {/* Clean-Room Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/15 pb-6">
+        <div
+          className="flex items-start justify-between gap-4 border-b pb-6"
+          style={{ borderColor: 'var(--studio-border-strong)' }}
+        >
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em] text-emerald-400">
+            <div
+              className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em]"
+              style={{ color: 'var(--studio-ok-ink)' }}
+            >
               <Brain className="w-3.5 h-3.5" /> Clean-Room Brand Brain Alignment
             </div>
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
@@ -185,22 +194,30 @@ Output clean Markdown bullet points.`
                 ? `Import ${brandName} Context from ChatGPT, Claude, or Markdown`
                 : 'Review Every Memory Before It Touches Your 3D Brand Brain'}
             </h1>
-            <p className="text-xs sm:text-sm text-white/65 leading-relaxed max-w-2xl">
-              <strong className="text-white">Undivided attention requested:</strong> Everything approved here directly shapes how BLANC and your specialist agents think. Nothing enters your 3D Brand Brain without your explicit Yes so zero gibberish ever pollutes your memory.
+            <p className="text-xs sm:text-sm leading-relaxed max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
+              <strong style={{ color: 'var(--studio-ink)' }}>Undivided attention requested:</strong> Everything approved here directly shapes how BLANC and your specialist agents think. Nothing enters your 3D Brand Brain without your explicit Yes so zero gibberish ever pollutes your memory.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close clean-room import"
-            className="p-2 rounded-xl border border-white/20 hover:bg-white/10 shrink-0"
+            className="p-2 rounded-xl border hover:opacity-80 shrink-0"
+            style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-xs text-red-300 flex items-center gap-2">
+          <div
+            className="rounded-xl border p-4 text-xs flex items-center gap-2"
+            style={{
+              borderColor: 'var(--studio-err-border)',
+              backgroundColor: 'var(--studio-err-bg)',
+              color: 'var(--studio-err-ink)',
+            }}
+          >
             <ShieldAlert className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -209,34 +226,55 @@ Output clean Markdown bullet points.`
         {step === 'import' ? (
           <div className="space-y-6">
             {/* Step 1A: Copy Prompt for ChatGPT / Claude */}
-            <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-3">
+            <div
+              className="rounded-2xl border p-5 space-y-3"
+              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-white/50">Step 1 (Optional)</div>
+                  <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                    Step 1 (Optional)
+                  </div>
                   <div className="text-sm font-semibold">Run this export prompt in ChatGPT or Claude</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleCopyPrompt()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white text-black text-xs font-semibold hover:opacity-90"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold hover:opacity-90"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                 >
                   {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedPrompt ? 'Copied Prompt' : 'Copy Export Prompt'}
                 </button>
               </div>
-              <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap bg-black border border-white/10 rounded-xl p-3.5 max-h-40 overflow-y-auto leading-relaxed">
+              <pre
+                className="text-[11px] font-mono whitespace-pre-wrap border rounded-xl p-3.5 max-h-40 overflow-y-auto leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--studio-bg)',
+                  borderColor: 'var(--studio-border)',
+                  color: 'var(--studio-ink-muted)',
+                }}
+              >
                 {chatGptExportPrompt}
               </pre>
             </div>
 
             {/* Step 1B: Upload .md or Paste */}
-            <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-5 space-y-4">
+            <div
+              className="rounded-2xl border p-5 space-y-4"
+              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-white/50">Step 2</div>
+                  <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
+                    Step 2
+                  </div>
                   <div className="text-sm font-semibold">Upload a .md / .txt file or paste the output below</div>
                 </div>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-white/25 text-xs font-medium cursor-pointer hover:bg-white/10">
+                <label
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer hover:opacity-80"
+                  style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
+                >
                   <Upload className="w-3.5 h-3.5" /> Upload .md / .txt
                   <input type="file" accept=".md,.txt,.markdown" onChange={(e) => void handleFileUpload(e)} className="hidden" />
                 </label>
@@ -247,18 +285,24 @@ Output clean Markdown bullet points.`
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder="Paste your ChatGPT/Claude Markdown export, brand notes, upcoming launch details, or messaging changes here..."
-                className="w-full rounded-xl border border-white/15 bg-black px-4 py-3 text-xs font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/50 leading-relaxed"
+                className="w-full rounded-xl border px-4 py-3 text-xs font-mono focus:outline-none leading-relaxed"
+                style={{
+                  borderColor: 'var(--studio-border-strong)',
+                  backgroundColor: 'var(--studio-bg)',
+                  color: 'var(--studio-ink)',
+                }}
               />
 
               <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] font-mono text-white/45">
+                <span className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
                   {rawText.trim().length} chars loaded · Nothing saves until you click Yes on Step 2
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleExtract()}
                   disabled={extracting || rawText.trim().length < 25}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-black text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                 >
                   {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                   {extracting ? 'Extracting & Filtering...' : 'Extract & Review Before Saving'}
@@ -271,7 +315,14 @@ Output clean Markdown bullet points.`
           /* STEP 2: CLEAN-ROOM YES/NO MEMORY REVIEW + CLARIFYING MCQ/SHORT/LONG QUESTIONS */
           <div className="space-y-8">
             {summary && (
-              <div className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-4 text-xs text-white/80 leading-relaxed">
+              <div
+                className="rounded-2xl border p-4 text-xs leading-relaxed"
+                style={{
+                  borderColor: 'var(--studio-border-strong)',
+                  backgroundColor: 'var(--studio-surface)',
+                  color: 'var(--studio-ink)',
+                }}
+              >
                 {summary}
               </div>
             )}
@@ -285,7 +336,8 @@ Output clean Markdown bullet points.`
                 <button
                   type="button"
                   onClick={() => setStep('import')}
-                  className="text-xs text-white/60 underline hover:text-white"
+                  className="text-xs underline hover:opacity-80"
+                  style={{ color: 'var(--studio-ink-muted)' }}
                 >
                   Back to Paste
                 </button>
@@ -296,25 +348,45 @@ Output clean Markdown bullet points.`
                   <div
                     key={cand.id}
                     className={`rounded-2xl border p-4 space-y-2.5 transition-opacity ${
-                      cand.accepted ? 'border-white/25 bg-[#0C0C0C]' : 'border-white/10 bg-black opacity-50'
+                      cand.accepted ? '' : 'opacity-55'
                     }`}
+                    style={{
+                      borderColor: cand.accepted ? 'var(--studio-border-strong)' : 'var(--studio-border)',
+                      backgroundColor: cand.accepted ? 'var(--studio-surface)' : 'var(--studio-bg)',
+                    }}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full border border-white/20 text-white/75">
+                      <span
+                        className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                        style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                      >
                         {CATEGORY_LABELS[cand.category]}
                       </span>
-                      <div className="inline-flex items-center rounded-lg border border-white/20 p-0.5 text-[11px] font-semibold">
+                      <div
+                        className="inline-flex items-center rounded-lg border p-0.5 text-[11px] font-semibold"
+                        style={{ borderColor: 'var(--studio-border-strong)' }}
+                      >
                         <button
                           type="button"
                           onClick={() => toggleCandidate(cand.id, true)}
-                          className={`px-3 py-1 rounded-md ${cand.accepted ? 'bg-emerald-500 text-black' : 'text-white/60'}`}
+                          className="px-3 py-1 rounded-md"
+                          style={
+                            cand.accepted
+                              ? { backgroundColor: '#10B981', color: '#000000' }
+                              : { color: 'var(--studio-ink-muted)' }
+                          }
                         >
                           Yes, Save
                         </button>
                         <button
                           type="button"
                           onClick={() => toggleCandidate(cand.id, false)}
-                          className={`px-3 py-1 rounded-md ${!cand.accepted ? 'bg-white/20 text-white' : 'text-white/60'}`}
+                          className="px-3 py-1 rounded-md"
+                          style={
+                            !cand.accepted
+                              ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
+                              : { color: 'var(--studio-ink-muted)' }
+                          }
                         >
                           No, Skip
                         </button>
@@ -325,9 +397,16 @@ Output clean Markdown bullet points.`
                       type="text"
                       value={cand.statement}
                       onChange={(e) => updateCandidateText(cand.id, e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-black px-3 py-2 text-xs text-white focus:outline-none focus:border-white/40"
+                      className="w-full rounded-lg border px-3 py-2 text-xs focus:outline-none"
+                      style={{
+                        borderColor: 'var(--studio-border-strong)',
+                        backgroundColor: 'var(--studio-bg)',
+                        color: 'var(--studio-ink)',
+                      }}
                     />
-                    <div className="text-[11px] text-white/50">{cand.rationale}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {cand.rationale}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -335,22 +414,28 @@ Output clean Markdown bullet points.`
 
             {/* Part B: Clarifying Questions (MCQ / Short / Long) */}
             {questions.length > 0 && (
-              <div className="space-y-3 pt-2 border-t border-white/15">
+              <div className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <div className="space-y-0.5">
                   <h2 className="text-sm font-semibold">
                     2. Quick Alignment Questions (Launches, Campaigns &amp; Priorities)
                   </h2>
-                  <p className="text-xs text-white/55">
+                  <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
                     Answer any that apply so BLANC stays aligned with what you are planning right now.
                   </p>
                 </div>
 
                 <div className="space-y-3">
                   {questions.map((q) => (
-                    <div key={q.id} className="rounded-2xl border border-white/15 bg-[#0A0A0A] p-4 space-y-2.5">
+                    <div
+                      key={q.id}
+                      className="rounded-2xl border p-4 space-y-2.5"
+                      style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
+                    >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="text-xs font-semibold text-white">{q.question}</div>
-                        <span className="text-[10px] font-mono uppercase text-white/45 shrink-0">{q.category}</span>
+                        <div className="text-xs font-semibold">{q.question}</div>
+                        <span className="text-[10px] font-mono uppercase shrink-0" style={{ color: 'var(--studio-ink-muted)' }}>
+                          {q.category}
+                        </span>
                       </div>
 
                       {q.inputType === 'mcq' && q.options && q.options.length > 0 ? (
@@ -362,11 +447,20 @@ Output clean Markdown bullet points.`
                                 key={opt}
                                 type="button"
                                 onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: selected ? '' : opt }))}
-                                className={`px-3 py-1.5 rounded-xl border text-xs transition-colors ${
+                                className="px-3 py-1.5 rounded-xl border text-xs transition-colors font-medium"
+                                style={
                                   selected
-                                    ? 'bg-white text-black border-white font-semibold'
-                                    : 'border-white/20 text-white/80 hover:border-white/45'
-                                }`}
+                                    ? {
+                                        backgroundColor: 'var(--studio-accent)',
+                                        color: 'var(--studio-accent-ink)',
+                                        borderColor: 'var(--studio-accent)',
+                                      }
+                                    : {
+                                        borderColor: 'var(--studio-border-strong)',
+                                        color: 'var(--studio-ink)',
+                                        backgroundColor: 'var(--studio-bg)',
+                                      }
+                                }
                               >
                                 {opt}
                               </button>
@@ -379,7 +473,12 @@ Output clean Markdown bullet points.`
                           value={answers[q.id] || ''}
                           onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
                           placeholder={q.placeholder || 'Share context on upcoming launches, campaigns, or messaging pivots...'}
-                          className="w-full rounded-xl border border-white/15 bg-black px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/45"
+                          className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                          style={{
+                            borderColor: 'var(--studio-border-strong)',
+                            backgroundColor: 'var(--studio-bg)',
+                            color: 'var(--studio-ink)',
+                          }}
                         />
                       ) : (
                         <input
@@ -387,7 +486,12 @@ Output clean Markdown bullet points.`
                           value={answers[q.id] || ''}
                           onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
                           placeholder={q.placeholder || 'Type a short answer...'}
-                          className="w-full rounded-xl border border-white/15 bg-black px-3 py-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/45"
+                          className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                          style={{
+                            borderColor: 'var(--studio-border-strong)',
+                            backgroundColor: 'var(--studio-bg)',
+                            color: 'var(--studio-ink)',
+                          }}
                         />
                       )}
                     </div>
@@ -397,15 +501,19 @@ Output clean Markdown bullet points.`
             )}
 
             {/* Commit Footer */}
-            <div className="pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs font-mono text-white/60">
+            <div
+              className="pt-4 border-t flex flex-wrap items-center justify-between gap-3"
+              style={{ borderColor: 'var(--studio-border)' }}
+            >
+              <div className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
                 Ready to save: {acceptedCount} verified item(s) + {answeredCount} alignment answer(s){skippedCount > 0 ? ` · ${skippedCount} skipped item(s) blocked from resurfacing` : ''}
               </div>
               <button
                 type="button"
                 onClick={handleCommit}
                 disabled={acceptedCount === 0 && answeredCount === 0}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white text-black text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Lock Verified Memory Into 3D Brand Brain

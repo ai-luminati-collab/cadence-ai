@@ -1,36 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { deleteBrandOAuthCookie, readBrandOAuthCookie } from '@/lib/oauth-brand-store'
 
-/**
- * Returns public connection status for Meta Unified Login without ever exposing
- * the raw access token to client-side JavaScript.
- */
-export async function GET(req: NextRequest) {
-  const raw = req.cookies.get('blanc_meta_conn')?.value
-  if (!raw) {
-    return NextResponse.json({
-      connected: Boolean(process.env.META_ACCESS_TOKEN && process.env.META_IG_USER_ID),
-      igUsername: process.env.META_IG_USERNAME || null,
-      pageName: null,
-      configured: Boolean(process.env.META_APP_ID && process.env.META_CONFIG_ID),
-    })
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'))
-    return NextResponse.json({
-      connected: Boolean(parsed?.accessToken),
-      igUserId: parsed?.igUserId || null,
-      igUsername: parsed?.igUsername || null,
-      pageName: parsed?.pageName || null,
-      configured: Boolean(process.env.META_APP_ID && process.env.META_CONFIG_ID),
-    })
-  } catch {
-    return NextResponse.json({ connected: false, configured: Boolean(process.env.META_APP_ID && process.env.META_CONFIG_ID) })
-  }
+interface MetaConnPayload {
+  accessToken?: string
+  igUserId?: string | null
+  igUsername?: string | null
+  pageId?: string | null
+  pageName?: string | null
 }
 
-export async function DELETE() {
+/**
+ * Returns public per-brand connection status for Meta Unified Login without
+ * exposing raw access tokens or leaking Brand A's connection into Brand B.
+ */
+export async function GET(req: NextRequest) {
+  const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
+  const configured = Boolean(process.env.META_APP_ID && process.env.META_CONFIG_ID)
+  const parsed = readBrandOAuthCookie<MetaConnPayload>(req, 'meta', brandId)
+
+  if (!parsed) {
+    return NextResponse.json({
+      connected: false,
+      igUserId: null,
+      igUsername: null,
+      pageName: null,
+      configured,
+    })
+  }
+
+  return NextResponse.json({
+    connected: Boolean(parsed.accessToken),
+    igUserId: parsed.igUserId || null,
+    igUsername: parsed.igUsername || null,
+    pageName: parsed.pageName || null,
+    configured,
+  })
+}
+
+export async function DELETE(req: NextRequest) {
+  const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
   const res = NextResponse.json({ ok: true, connected: false })
-  res.cookies.delete('blanc_meta_conn')
+  deleteBrandOAuthCookie(res, 'meta', brandId)
   return res
 }

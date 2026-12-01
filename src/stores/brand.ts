@@ -644,6 +644,11 @@ interface BrandState {
   setOnboardingStageForBrand: (brandId: string, stage: BrandData['onboardingStage']) => void
   setCalendarForBrand: (brandId: string, calendar: CalendarPost[]) => void
   setCalendarPhaseForBrand: (brandId: string, phase: 'approval' | 'production') => void
+  setCalendarExpandedToMonthForBrand: (brandId: string, expanded: boolean) => void
+  setTrendRadarForBrand: (brandId: string, items: TrendRadarItem[]) => void
+  setApprovalsForBrand: (brandId: string, items: PendingApproval[]) => void
+  setSchedulesForBrand: (brandId: string, schedules: AgencySchedule[]) => void
+  setGrowthIntelDigestForBrand: (brandId: string, digest: import('@/lib/specialist-agents').GrowthIntelDigest | null) => void
   setVisualKitForBrand: (brandId: string, kit: BrandVisualKit) => void
   setAgencyTasksForBrand: (brandId: string, tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTaskForBrand: (brandId: string, task: import('@/lib/task-lifecycle').AgencyTask) => void
@@ -1724,6 +1729,36 @@ export const useBrandStore = create<BrandState>()(
             },
           },
         }
+      }),
+
+      setCalendarExpandedToMonthForBrand: (brandId, expanded) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return { brands: { ...state.brands, [brandId]: { ...brand, calendarExpandedToMonth: expanded } } }
+      }),
+
+      setTrendRadarForBrand: (brandId, items) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return { brands: { ...state.brands, [brandId]: { ...brand, trendRadar: items } } }
+      }),
+
+      setApprovalsForBrand: (brandId, items) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return { brands: { ...state.brands, [brandId]: { ...brand, approvals: items } } }
+      }),
+
+      setSchedulesForBrand: (brandId, schedules) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return { brands: { ...state.brands, [brandId]: { ...brand, schedules } } }
+      }),
+
+      setGrowthIntelDigestForBrand: (brandId, digest) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return { brands: { ...state.brands, [brandId]: { ...brand, growthIntelDigest: digest } } }
       }),
     }),
     {

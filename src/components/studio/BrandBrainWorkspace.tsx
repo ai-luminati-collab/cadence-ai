@@ -524,15 +524,28 @@ export function BrandBrainWorkspace({
             </button>
 
             {pendingConflict && (
-              <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 space-y-2.5 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+              <div
+                className="rounded-xl border p-3.5 space-y-2.5 text-xs"
+                style={{
+                  borderColor: 'var(--studio-warn-border)',
+                  backgroundColor: 'var(--studio-warn-bg)',
+                }}
+              >
+                <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--studio-warn-ink)' }}>
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   Conflict Detected With Existing Rule
                 </div>
-                <p className="text-[11px] leading-relaxed text-amber-100/90">
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink)' }}>
                   {pendingConflict.explanation}
                 </p>
-                <div className="rounded-lg bg-black/40 border border-white/10 p-2 text-[11px] font-mono text-white/80">
+                <div
+                  className="rounded-lg border p-2 text-[11px] font-mono"
+                  style={{
+                    backgroundColor: 'var(--studio-bg)',
+                    borderColor: 'var(--studio-border-strong)',
+                    color: 'var(--studio-ink)',
+                  }}
+                >
                   Existing: &ldquo;{pendingConflict.conflictingStatement}&rdquo;
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">

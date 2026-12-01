@@ -82,6 +82,15 @@
   --studio-accent-soft: #141414;
   --studio-blanc: #FFFFFF;
   --studio-blanc-bg: #141414;
+  --studio-warn-ink: #FCD34D;
+  --studio-warn-bg: rgba(245, 158, 11, 0.12);
+  --studio-warn-border: rgba(245, 158, 11, 0.4);
+  --studio-ok-ink: #6EE7B7;
+  --studio-ok-bg: rgba(16, 185, 129, 0.12);
+  --studio-ok-border: rgba(16, 185, 129, 0.4);
+  --studio-err-ink: #FCA5A5;
+  --studio-err-bg: rgba(239, 68, 68, 0.12);
+  --studio-err-border: rgba(239, 68, 68, 0.4);
 }
 
 :root[data-studio-theme='white'],
@@ -99,6 +108,15 @@
   --studio-accent-soft: #F4F4F4;
   --studio-blanc: #000000;
   --studio-blanc-bg: #F4F4F4;
+  --studio-warn-ink: #92400E;
+  --studio-warn-bg: #FEF3C7;
+  --studio-warn-border: #D97706;
+  --studio-ok-ink: #065F46;
+  --studio-ok-bg: #D1FAE5;
+  --studio-ok-border: #059669;
+  --studio-err-ink: #991B1B;
+  --studio-err-bg: #FEE2E2;
+  --studio-err-border: #DC2626;
 }
 
 /* Hard-guaranteed active pill contrast across instant theme flips (no stale transition color bleed) */

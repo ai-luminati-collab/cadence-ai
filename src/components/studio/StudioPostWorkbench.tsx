@@ -176,6 +176,7 @@ export function StudioPostWorkbench({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          brandId,
           platform: str(p.platform) || 'LinkedIn',
           hook: hook || task.title,
           caption: caption || task.title,

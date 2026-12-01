@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function TrendsRedirectPage() {
-  redirect('/studio?tab=blanc')
+export default function LegacyTrendsRedirectPage() {
+  redirect('/studio?tab=calendar')
 }

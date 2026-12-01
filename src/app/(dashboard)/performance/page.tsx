@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function PerformanceRedirectPage() {
-  redirect('/studio?tab=performance')
+export default function LegacyPerformanceRedirectPage() {
+  redirect('/studio?tab=onboarding')
 }

@@ -21,6 +21,8 @@ import {
   deriveTeamStatuses,
 } from '../src/lib/task-lifecycle.ts'
 import { shouldTriggerBlanc, computeCompositeScore } from '../src/lib/brand-os-evolution.ts'
+import { parseInlineXmlToolCalls, stripToolCallXml } from '../src/lib/tool-call-parser.ts'
+import { getBrandOAuthCookieName } from '../src/lib/oauth-brand-store.ts'
 
 // ── 1. Loop 1: Reasons Graph Belief Compiler ──────────────────────
 
@@ -950,7 +952,7 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
   assert.match(agentSrc, /act === 'replace_all'/, 'blanc-agent must support replace_all calendar rebuilds for launch sequences')
   assert.match(agentSrc, /const explicitlyAskedForDeck/, 'blanc-agent must guard create_presentation unless user explicitly requested a deck')
   const drawerIdx = studioSrc.indexOf('SLIDE-OVER BLANC DRAWER')
-  assert.ok(drawerIdx > 0 && studioSrc.slice(drawerIdx).includes('<PresentationPreviewCard'), 'Slide-over Chat Drawer must render PresentationPreviewCard')
+  assert.ok(drawerIdx > 0 && studioSrc.slice(drawerIdx).includes('<ChatMessageBubble'), 'Slide-over Chat Drawer must render shared ChatMessageBubble (which includes PresentationPreviewCard)')
 
   // AUD-37: PPTX has normAutofit + clampCopy + Google Slides popup opens synchronously before await
   assert.match(pptxSrc, /<a:normAutofit\/>/, 'PPTX shapes must include <a:normAutofit/> to prevent text box overflow')
@@ -1021,9 +1023,9 @@ test('round-6 CMO & P0 trust-breaker regressions (AUD-39..AUD-45): XML tool_call
   const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
   const cardSrc = fs.readFileSync(path.join(root, 'src/components/studio/PresentationPreviewCard.tsx'), 'utf8')
 
-  // AUD-39: XML <tool_call> fallback parser & stripper
-  assert.match(agentSrc, /export function parseInlineXmlToolCalls/, 'blanc-agent must parse inline XML <tool_call> payloads from Qwen')
-  assert.match(agentSrc, /export function stripToolCallXml/, 'blanc-agent must strip any raw <tool_call> XML before replying')
+  // AUD-39: XML <tool_call> fallback parser & stripper (shared across blanc-agent and agent-runtime)
+  assert.match(agentSrc, /parseInlineXmlToolCalls/, 'blanc-agent must parse inline XML <tool_call> payloads from Qwen')
+  assert.match(agentSrc, /stripToolCallXml/, 'blanc-agent must strip any raw <tool_call> XML before replying')
 
   // AUD-40: Deep-cloned sync snapshots + drained flush loop + fresh store reads in handleSendChat
   assert.match(syncSrc, /while \(latest\)/, 'brandSync flush must drain queued snapshots sequentially')
@@ -1043,4 +1045,80 @@ test('round-6 CMO & P0 trust-breaker regressions (AUD-39..AUD-45): XML tool_call
   assert.equal(/Craft \{deck\.audit\.score\}\/10/.test(cardSrc), false, 'PresentationPreviewCard must use calm Executive Deck label without self-awarded 10/10 score')
   assert.match(studioSrc, /userEditedCaptionInFlight/, 'Background Stage 2 completion must not overwrite in-progress manual caption edits')
   assert.match(studioSrc, /setTimeout\(resolve, 35000\)/, 'Schedules Run Now must have a timeout guard so it never sticks on Running...')
+})
+
+test('round-7 root-cause hardening regressions (AUD-46..AUD-54): per-brand OAuth isolation, shared XML tool parser, brand-scoped async writes, Supabase Storage uploads, light-mode contrast tokens, unified ChatMessageBubble, and legacy V1 redirects', () => {
+  // AUD-46: Runtime check for strict per-brand OAuth cookie isolation
+  const metaBrandA = getBrandOAuthCookieName('meta', 'brand_alpha_1')
+  const metaBrandB = getBrandOAuthCookieName('meta', 'brand_beta_2')
+  const liBrandA = getBrandOAuthCookieName('linkedin', 'brand_alpha_1')
+  assert.notEqual(metaBrandA, metaBrandB, 'Meta OAuth cookies MUST be isolated per brandId')
+  assert.notEqual(metaBrandA, liBrandA, 'Meta and LinkedIn OAuth cookies MUST be separate')
+  assert.equal(getBrandOAuthCookieName('meta', null), null, 'Missing brandId must never fall back to a shared global OAuth cookie')
+
+  // AUD-47: Runtime check for shared <tool_call> XML fallback parser & stripper
+  const parsedCalls = parseInlineXmlToolCalls(
+    'Thinking...\n<tool_call>{"name":"manage_calendar_posts","arguments":{"action":"replace_all","posts":[{"topic":"Launch Day"}]}}</tool_call>\nDone.'
+  )
+  assert.equal(parsedCalls.length, 1, 'parseInlineXmlToolCalls must extract XML tool call payloads')
+  assert.equal(parsedCalls[0].function.name, 'manage_calendar_posts')
+  const stripped = stripToolCallXml('Ready.<tool_call>{"name":"foo","arguments":{}}</tool_call> All set.')
+  assert.equal(stripped.includes('<tool_call>'), false, 'stripToolCallXml must remove raw <tool_call> XML')
+
+  const root = process.cwd()
+  const runtimeSrc = fs.readFileSync(path.join(root, 'src/lib/agent-runtime.ts'), 'utf8')
+  const publishSrc = fs.readFileSync(path.join(root, 'src/app/api/publish/route.ts'), 'utf8')
+  const metaStatusSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/meta/status/route.ts'), 'utf8')
+  const liStatusSrc = fs.readFileSync(path.join(root, 'src/app/api/auth/linkedin/status/route.ts'), 'utf8')
+  const connSrc = fs.readFileSync(path.join(root, 'src/components/studio/ConnectorsMcpView.tsx'), 'utf8')
+  const uploadApiSrc = fs.readFileSync(path.join(root, 'src/app/api/media/upload/route.ts'), 'utf8')
+  const kitSrc = fs.readFileSync(path.join(root, 'src/components/studio/VisualKitStage.tsx'), 'utf8')
+  const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
+  const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const cssSrc = fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8')
+  const importModalSrc = fs.readFileSync(path.join(root, 'src/components/studio/BrandMemoryImportModal.tsx'), 'utf8')
+  const chatBubbleSrc = fs.readFileSync(path.join(root, 'src/components/studio/ChatMessageBubble.tsx'), 'utf8')
+  const perfSrc = fs.readFileSync(path.join(root, 'src/components/studio/StudioPerformanceView.tsx'), 'utf8')
+
+  // AUD-46 & AUD-52: Authenticated per-brand publish & status + honest X connector state
+  assert.match(publishSrc, /requireAuth\(/, '/api/publish must require authentication')
+  assert.match(publishSrc, /readBrandOAuthCookie\b/, '/api/publish must read per-brand OAuth cookie strictly by brandId')
+  assert.match(metaStatusSrc, /readBrandOAuthCookie\b/, 'Meta status API must read per-brand OAuth cookie')
+  assert.match(liStatusSrc, /readBrandOAuthCookie\b/, 'LinkedIn status API must read per-brand OAuth cookie')
+  assert.match(connSrc, /\/api\/auth\/meta\/status\?brandId=/, 'ConnectorsMcpView must scope Meta status check to brandId')
+  assert.match(connSrc, /Setup Required \(X API Key\)/, 'ConnectorsMcpView must show honest setup-required state for X instead of fake toggle')
+  assert.match(studioSrc, /json\.mode === 'published_live'/, 'Studio publish handler must parse /api/publish mode honestly')
+
+  // AUD-47: Secondary agent runtime also uses shared XML parser
+  assert.match(runtimeSrc, /parseInlineXmlToolCalls/, 'agent-runtime must use shared parseInlineXmlToolCalls fallback')
+  assert.match(runtimeSrc, /stripToolCallXml/, 'agent-runtime must strip XML tool_call blocks from final text')
+
+  // AUD-48 & AUD-51: Brand-scoped async mutators + client timeout guards
+  assert.match(studioSrc, /setTrendRadarForBrand\(\s*targetBrandId/, 'handleRunTrendScan must write trendRadar scoped to targetBrandId')
+  assert.match(studioSrc, /setCalendarExpandedToMonthForBrand\(\s*targetBrandId/, 'handleExpandFullMonth must write expanded flag scoped to targetBrandId')
+  assert.match(studioSrc, /setSchedulesForBrand\(\s*targetBrandId/, 'handleRunScheduleNow must write schedules scoped to targetBrandId')
+  assert.match(studioSrc, /withClientTimeout\(/, 'Studio async actions must use withClientTimeout guard')
+  assert.match(stage2Src, /withClientTimeout\(/, 'Stage2ProductionModal visual actions must use withClientTimeout guard')
+
+  // AUD-49: Supabase Storage upload API + media helper wired in VisualKitStage & Stage2ProductionModal
+  assert.match(uploadApiSrc, /requireAuth\(/, '/api/media/upload must require authentication')
+  assert.match(uploadApiSrc, /brand-media/, '/api/media/upload must upload to brand-media storage bucket')
+  assert.match(kitSrc, /compressAndUploadBrandImage/, 'VisualKitStage must upload images via compressAndUploadBrandImage')
+  assert.match(stage2Src, /compressAndUploadBrandImage/, 'Stage2ProductionModal must upload photos/refs via compressAndUploadBrandImage')
+
+  // AUD-50: Pure White theme semantic alert tokens & zero hardcoded dark BrandMemoryImportModal
+  assert.match(cssSrc, /--studio-warn-ink:/, 'globals.css must define --studio-warn-ink for light/dark readability')
+  assert.match(cssSrc, /--studio-ok-ink:/, 'globals.css must define --studio-ok-ink for light/dark readability')
+  assert.equal(importModalSrc.includes('bg-[#0A0A0A]'), false, 'BrandMemoryImportModal must use CSS theme tokens instead of hardcoded bg-[#0A0A0A]')
+  assert.equal(/text-amber-200|text-amber-300/.test(stage2Src), false, 'Stage2ProductionModal must not use dark-only text-amber-200/300 classes')
+
+  // AUD-53: Legacy V1 routes cleanly redirect into V2 Studio / Onboarding
+  for (const route of ['analytics', 'calendar', 'performance', 'settings', 'strategy', 'trends', 'workspace', 'onboarding']) {
+    const pageSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)', route, 'page.tsx'), 'utf8')
+    assert.match(pageSrc, /redirect\('\/(studio|onboarding\/v2)/, `Legacy route /${route} must cleanly redirect into V2`)
+  }
+
+  // AUD-54: Shared ChatMessageBubble + zero remaining /10 self-grades in Performance View
+  assert.match(chatBubbleSrc, /<PresentationPreviewCard/, 'Shared ChatMessageBubble must render PresentationPreviewCard')
+  assert.equal(/\/10/.test(perfSrc), false, 'StudioPerformanceView must not display self-awarded /10 scores')
 })

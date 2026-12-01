@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function CalendarRedirectPage() {
+export default function LegacyCalendarRedirectPage() {
   redirect('/studio?tab=calendar')
 }

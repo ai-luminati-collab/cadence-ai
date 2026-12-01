@@ -26,12 +26,15 @@ import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/vis
 import { classifyDeliverableMode, runDeterministicQC } from '@/lib/qc-gate'
 import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
 import { FAL_ENGINE_CATALOG, type FalEngineId } from '@/lib/fal-visual-router'
+import { withClientTimeout } from '@/lib/client-timeout'
+import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
 import type { CarouselSlideItem } from '@/lib/specialist-agents'
 
 interface Stage2ProductionModalProps {
+  brandId?: string
   brandName: string
   industry?: string
   website?: string
@@ -63,6 +66,7 @@ const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
 ]
 
 export function Stage2ProductionModal({
+  brandId,
   brandName,
   industry = '',
   website = '',
@@ -176,33 +180,25 @@ export function Stage2ProductionModal({
     return list.slice(0, 6)
   }, [post.uploadedPhotoUrl, extraFalRefs, visualKit])
 
-  const handleAddFalReferenceFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAddFalReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, 4)
-    files.forEach((file, idx) => {
-      const reader = new FileReader()
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setExtraFalRefs((prev) => [
-            ...prev,
-            { id: `fal_ref_${Date.now()}_${idx}`, name: file.name, dataUrl: reader.result as string },
-          ].slice(0, 4))
-        }
-      }
-      reader.readAsDataURL(file)
-    })
+    if (files.length === 0) return
+    const uploaded = await Promise.all(
+      files.map(async (file, idx) => ({
+        id: `fal_ref_${Date.now()}_${idx}`,
+        name: file.name,
+        dataUrl: await compressAndUploadBrandImage(file, brandId, 1280),
+      }))
+    )
+    setExtraFalRefs((prev) => [...prev, ...uploaded].slice(0, 4))
   }
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdatePost({ uploadedPhotoUrl: reader.result, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
-        setVisualTierTab('photo')
-      }
-    }
-    reader.readAsDataURL(file)
+    const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
+    onUpdatePost({ uploadedPhotoUrl: uploadedUrl, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
+    setVisualTierTab('photo')
   }
 
   const handleGenerateCodeArtboard = async (editInstruction?: string) => {
@@ -210,22 +206,26 @@ export function Stage2ProductionModal({
     setCodeGenerating(true)
     setCodeError(null)
     try {
-      const res = await generateBespokeCodeVisualAction({
-        brandName,
-        industry,
-        platform: post.platform,
-        format: post.format,
-        pillar: post.pillar,
-        topic: post.topic,
-        headline: post.innerCopyHeadline || post.topic,
-        subcopy: post.innerCopySubcopy || post.conceptSummary || '',
-        caption: post.outerCaption || '',
-        aspect: codeAspect,
-        visualKit,
-        claimBank,
-        existingHtml: editInstruction ? post.codeArtboardHtml : undefined,
-        editInstruction,
-      })
+      const res = await withClientTimeout(
+        generateBespokeCodeVisualAction({
+          brandName,
+          industry,
+          platform: post.platform,
+          format: post.format,
+          pillar: post.pillar,
+          topic: post.topic,
+          headline: post.innerCopyHeadline || post.topic,
+          subcopy: post.innerCopySubcopy || post.conceptSummary || '',
+          caption: post.outerCaption || '',
+          aspect: codeAspect,
+          visualKit,
+          claimBank,
+          existingHtml: editInstruction ? post.codeArtboardHtml : undefined,
+          editInstruction,
+        }),
+        65000,
+        'Code artboard generation timed out after 65s. Please retry.'
+      )
       if (!res.success || !res.data) {
         setCodeError(res.error || 'Could not generate bespoke code artboard right now.')
         return
@@ -253,16 +253,20 @@ export function Stage2ProductionModal({
     setFalError(null)
     try {
       const refs = attachedFalRefs.map((r) => r.url)
-      const res = await generateFalVisualAction({
-        brandName,
-        industry,
-        subjectPrompt: falPrompt.trim() || post.assetBrief || post.topic,
-        requestedEngine: falEngine,
-        aspect: codeAspect,
-        visualKit,
-        referenceImageUrls: refs,
-        preferTextFree: falTextFree,
-      })
+      const res = await withClientTimeout(
+        generateFalVisualAction({
+          brandName,
+          industry,
+          subjectPrompt: falPrompt.trim() || post.assetBrief || post.topic,
+          requestedEngine: falEngine,
+          aspect: codeAspect,
+          visualKit,
+          referenceImageUrls: refs,
+          preferTextFree: falTextFree,
+        }),
+        65000,
+        'fal.ai visual generation timed out after 65s. Please retry.'
+      )
       if (!res.success || !res.data) {
         setFalError(res.error || 'Could not generate fal.ai visual right now.')
         return
@@ -697,7 +701,7 @@ export function Stage2ProductionModal({
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--studio-warn-ink)' }}>
                     <ImageIcon className="w-4 h-4" /> Real Brand Photo Required ({post.format})
                   </div>
                   <button
@@ -708,8 +712,11 @@ export function Stage2ProductionModal({
                     Preview Type-Only Placeholder
                   </button>
                 </div>
-                <div className="rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 p-5 space-y-3">
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-amber-300">
+                <div
+                  className="rounded-xl border border-dashed p-5 space-y-3"
+                  style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)' }}
+                >
+                  <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-warn-ink)' }}>
                     Shot / Asset Brief (Do Not Publish a Generic Text Card)
                   </div>
                   <p className="text-xs leading-relaxed">
@@ -829,7 +836,14 @@ export function Stage2ProductionModal({
                 {visualTierTab === 'code' && (
                   <div className="space-y-3.5">
                     {showTypePlaceholder && isPhotoRequired && (
-                      <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300 flex items-center justify-between gap-2">
+                      <div
+                        className="rounded-lg border px-3 py-2 text-[11px] flex items-center justify-between gap-2"
+                        style={{
+                          borderColor: 'var(--studio-warn-border)',
+                          backgroundColor: 'var(--studio-warn-bg)',
+                          color: 'var(--studio-warn-ink)',
+                        }}
+                      >
                         <span>Type-Only Draft Placeholder (real photo recommended before publishing)</span>
                         <button type="button" onClick={() => setShowTypePlaceholder(false)} className="underline">
                           Back to Photo Brief
@@ -878,7 +892,14 @@ export function Stage2ProductionModal({
                     </div>
 
                     {codeError && (
-                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                      <div
+                        className="rounded-xl border px-3 py-2 text-xs"
+                        style={{
+                          borderColor: 'var(--studio-warn-border)',
+                          backgroundColor: 'var(--studio-warn-bg)',
+                          color: 'var(--studio-warn-ink)',
+                        }}
+                      >
                         {codeError}
                       </div>
                     )}
@@ -1056,7 +1077,14 @@ export function Stage2ProductionModal({
                     </div>
 
                     {falError && (
-                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200 leading-relaxed">
+                      <div
+                        className="rounded-xl border px-3 py-2.5 text-xs leading-relaxed"
+                        style={{
+                          borderColor: 'var(--studio-warn-border)',
+                          backgroundColor: 'var(--studio-warn-bg)',
+                          color: 'var(--studio-warn-ink)',
+                        }}
+                      >
                         {falError}
                       </div>
                     )}
@@ -1245,17 +1273,33 @@ export function Stage2ProductionModal({
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold">Outer Copy (Caption)</span>
                     {manualEditDirty || (post.verificationReport && !post.verificationReport.passed && post.verificationReport.issues.length === 0) ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300">
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
+                        style={{
+                          borderColor: 'var(--studio-warn-border)',
+                          backgroundColor: 'var(--studio-warn-bg)',
+                          color: 'var(--studio-warn-ink)',
+                        }}
+                      >
                         <AlertTriangle className="w-3 h-3" />
                         Edited · Re-verify
                       </span>
                     ) : post.verificationReport ? (
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
+                        style={
                           post.verificationReport.passed
-                            ? 'border-emerald-500/40 text-emerald-400'
-                            : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                        }`}
+                            ? {
+                                borderColor: 'var(--studio-ok-border)',
+                                backgroundColor: 'var(--studio-ok-bg)',
+                                color: 'var(--studio-ok-ink)',
+                              }
+                            : {
+                                borderColor: 'var(--studio-warn-border)',
+                                backgroundColor: 'var(--studio-warn-bg)',
+                                color: 'var(--studio-warn-ink)',
+                              }
+                        }
                       >
                         {post.verificationReport.passed ? (
                           <ShieldCheck className="w-3 h-3" />
@@ -1268,11 +1312,20 @@ export function Stage2ProductionModal({
                       </span>
                     ) : typeof post.qcScore === 'number' ? (
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
+                        style={
                           post.qcPassed
-                            ? 'border-emerald-500/40 text-emerald-400'
-                            : 'border-amber-500/40 text-amber-400'
-                        }`}
+                            ? {
+                                borderColor: 'var(--studio-ok-border)',
+                                backgroundColor: 'var(--studio-ok-bg)',
+                                color: 'var(--studio-ok-ink)',
+                              }
+                            : {
+                                borderColor: 'var(--studio-warn-border)',
+                                backgroundColor: 'var(--studio-warn-bg)',
+                                color: 'var(--studio-warn-ink)',
+                              }
+                        }
                       >
                         <ShieldCheck className="w-3 h-3" /> {post.qcPassed ? 'Ready to publish' : 'Needs review'}
                       </span>
@@ -1418,7 +1471,13 @@ export function Stage2ProductionModal({
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center gap-2">
                               <span className="font-medium truncate">&ldquo;{iss.phrase}&rdquo;</span>
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300 shrink-0">
+                              <span
+                                className="text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0"
+                                style={{
+                                  borderColor: 'var(--studio-warn-border)',
+                                  color: 'var(--studio-warn-ink)',
+                                }}
+                              >
                                 {iss.category === 'unsupported_claim'
                                   ? 'Unverified'
                                   : iss.category === 'guardrail_violation'

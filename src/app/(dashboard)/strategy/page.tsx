@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function StrategyRedirectPage() {
-  redirect('/studio?tab=strategy')
+export default function LegacyStrategyRedirectPage() {
+  redirect('/studio?tab=onboarding')
 }

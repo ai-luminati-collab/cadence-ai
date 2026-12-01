@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
-export default function WorkspaceRedirectPage() {
-  redirect('/studio?tab=blanc')
+export default function LegacyWorkspaceRedirectPage() {
+  redirect('/studio')
 }

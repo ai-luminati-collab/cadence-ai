@@ -27,6 +27,7 @@ import {
   stripReasoningTags,
 } from './zdr-provider'
 import { stripLongDashes } from './text-hygiene'
+import { parseInlineXmlToolCalls, stripToolCallXml } from './tool-call-parser'
 import type { BrandInfo, Strategy } from '@/stores/brand'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
 
@@ -268,13 +269,24 @@ export async function runSpecialistToolLoop(params: {
     const msg = completion.choices[0]?.message
     if (!msg) break
 
-    const calls = msg.tool_calls || []
+    const nativeCalls = msg.tool_calls || []
+    const xmlFallbackCalls = nativeCalls.length === 0 ? parseInlineXmlToolCalls(msg.content || '') : []
+    const calls = nativeCalls.length > 0 ? nativeCalls : xmlFallbackCalls
+
     if (calls.length === 0) {
-      finalText = stripLongDashes(stripReasoningTags(msg.content || ''))
+      finalText = stripLongDashes(stripToolCallXml(stripReasoningTags(msg.content || '')))
       break
     }
 
-    messages.push(msg)
+    if (nativeCalls.length > 0) {
+      messages.push(msg)
+    } else {
+      messages.push({
+        role: 'assistant',
+        content: stripToolCallXml(msg.content || '') || null,
+        tool_calls: xmlFallbackCalls,
+      })
+    }
 
     for (const tc of calls) {
       if (tc.type !== 'function') continue

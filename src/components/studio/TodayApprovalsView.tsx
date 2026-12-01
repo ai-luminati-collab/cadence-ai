@@ -159,7 +159,12 @@ export function TodayApprovalsView({
                         onClick={() => {
                           if (item.refId && onOpenPost) onOpenPost(item.refId)
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-semibold hover:bg-amber-500/20"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold hover:opacity-90"
+                        style={{
+                          borderColor: 'var(--studio-warn-border)',
+                          backgroundColor: 'var(--studio-warn-bg)',
+                          color: 'var(--studio-warn-ink)',
+                        }}
                         title="Resolve flagged verification checks before approving this post"
                       >
                         <AlertTriangle className="w-3.5 h-3.5" />

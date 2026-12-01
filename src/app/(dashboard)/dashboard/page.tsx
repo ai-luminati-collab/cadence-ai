@@ -180,7 +180,7 @@ export default function DashboardPage() {
             type="button"
             onClick={handleCreateBrand}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium hover:opacity-90"
-            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
           >
             <Plus className="w-3.5 h-3.5" /> New Brand Kickoff
           </button>
@@ -245,7 +245,7 @@ export default function DashboardPage() {
               type="button"
               onClick={handleCreateBrand}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-medium hover:opacity-90"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
             >
               Start Guided Brand Kickoff <ArrowRight className="w-4 h-4" />
             </button>

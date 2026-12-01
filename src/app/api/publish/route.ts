@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/api-auth'
+import { readBrandOAuthCookie } from '@/lib/oauth-brand-store'
 import { stripLongDashes } from '@/lib/text-hygiene'
 
 /**
  * Unified Live Social Publishing API (`/api/publish`)
  *
- * Publishes an approved post directly to:
- * - LinkedIn (Direct LinkedIn REST API via LINKEDIN_ACCESS_TOKEN + LINKEDIN_AUTHOR_URN)
- * - X / Twitter (Direct X API v2 via X_ACCESS_TOKEN)
- * - Instagram / Facebook (Meta): supports Late (LATE_API_KEY), Ayrshare (AYRSHARE_API_KEY),
- *   or Direct Meta Graph API (META_ACCESS_TOKEN + META_IG_USER_ID).
+ * Strictly authenticated (`requireAuth()`) and brand-isolated: reads per-brand
+ * OAuth cookies keyed by `brandId` so Brand A can NEVER publish onto Brand B's account.
  */
 
 interface PublishBody {
+  brandId?: string
   platform: string
   caption: string
   hook?: string
@@ -21,8 +21,12 @@ interface PublishBody {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuth()
+  if (auth.error) return auth.error
+
   try {
     const body = (await req.json()) as PublishBody
+    const brandId = (body.brandId || '').trim()
     const platform = (body.platform || '').toLowerCase()
     const text = stripLongDashes([body.hook, body.caption, body.hashtags].filter(Boolean).join('\n\n').trim())
 
@@ -32,27 +36,17 @@ export async function POST(req: NextRequest) {
 
     // 1. Direct LinkedIn Publishing via official versioned Posts API (`POST /rest/posts`)
     if (platform.includes('linkedin')) {
-      let token = process.env.LINKEDIN_ACCESS_TOKEN?.trim() || ''
-      let author = process.env.LINKEDIN_AUTHOR_URN?.trim() || ''
+      const parsed = readBrandOAuthCookie<{ accessToken?: string; personUrn?: string }>(req, 'linkedin', brandId)
+      const token = parsed?.accessToken ? String(parsed.accessToken) : ''
+      const author = parsed?.personUrn ? String(parsed.personUrn) : ''
       const liVersion = process.env.LINKEDIN_API_VERSION?.trim() || '202611'
-
-      const cookieRaw = req.cookies.get('blanc_linkedin_conn')?.value
-      if (cookieRaw) {
-        try {
-          const parsed = JSON.parse(Buffer.from(cookieRaw, 'base64').toString('utf8'))
-          if (parsed?.accessToken) token = String(parsed.accessToken)
-          if (parsed?.personUrn) author = String(parsed.personUrn)
-        } catch {
-          // ignore malformed cookie
-        }
-      }
 
       if (!token || !author) {
         return NextResponse.json({
           ok: true,
           mode: 'queued_pending_oauth',
           message:
-            'Approved & queued for LinkedIn. Click Connect via LinkedIn OAuth under Connectors & MCP to publish live.',
+            'Queued for LinkedIn. Connect this brand under Connectors & MCP -> Connect via LinkedIn OAuth to publish live.',
         })
       }
 
@@ -123,23 +117,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, mode: 'published_live', platform: 'X', externalId: data?.data?.id || null })
     }
 
-    // 3. Meta (Instagram / Facebook) via Live Unified Login Token, Env Token, or Ayrshare
+    // 3. Meta (Instagram / Facebook) strictly scoped to active brandId
     if (platform.includes('instagram') || platform.includes('facebook') || platform.includes('meta')) {
-      let metaToken = process.env.META_ACCESS_TOKEN?.trim() || ''
-      let igUserId = process.env.META_IG_USER_ID?.trim() || ''
-      let pageId = process.env.META_PAGE_ID?.trim() || ''
-
-      const cookieRaw = req.cookies.get('blanc_meta_conn')?.value
-      if (cookieRaw) {
-        try {
-          const parsed = JSON.parse(Buffer.from(cookieRaw, 'base64').toString('utf8'))
-          if (parsed?.accessToken) metaToken = String(parsed.accessToken)
-          if (parsed?.igUserId) igUserId = String(parsed.igUserId)
-          if (parsed?.pageId) pageId = String(parsed.pageId)
-        } catch {
-          // ignore malformed cookie
-        }
-      }
+      const parsed = readBrandOAuthCookie<{ accessToken?: string; igUserId?: string; pageId?: string }>(req, 'meta', brandId)
+      const metaToken = parsed?.accessToken ? String(parsed.accessToken) : ''
+      const igUserId = parsed?.igUserId ? String(parsed.igUserId) : ''
+      const pageId = parsed?.pageId ? String(parsed.pageId) : ''
 
       if (metaToken && igUserId && platform.includes('instagram')) {
         if (!body.imageUrl || !body.imageUrl.startsWith('https://')) {

@@ -27,10 +27,8 @@ export function StudioPerformanceView({
     (t) => typeof t.payload?.caption === 'string' && t.payload.caption.trim().length > 0
   ).length
   const approvedCount = postTasks.filter((t) => t.status === 'approved').length
-  const qcScores = postTasks
-    .map((t) => t.qcReport?.score)
-    .filter((s): s is number => typeof s === 'number')
-  const avgQc = qcScores.length > 0 ? (qcScores.reduce((a, b) => a + b, 0) / qcScores.length).toFixed(1) : 'N/A'
+  const auditedTasks = postTasks.filter((t) => Boolean(t.qcReport))
+  const passedQcCount = auditedTasks.filter((t) => t.qcReport?.passed).length
 
   const calendarById = new Map<string, CalendarPost>()
   for (const p of brand.calendar || []) {
@@ -72,7 +70,7 @@ export function StudioPerformanceView({
           { label: 'Sprint Posts Planned', value: `${totalPosts}`, sub: `${draftedCount} drafted` },
           { label: 'Approved Ready', value: `${approvedCount}/${totalPosts || 0}`, sub: 'Locked for publishing' },
           { label: 'Published Live', value: `${publishedCount}`, sub: 'Tracked in sprint' },
-          { label: 'Average QC Score', value: avgQc === 'N/A' ? 'N/A' : `${avgQc}/10`, sub: `${qcScores.length} posts audited` },
+          { label: 'QC Gate Passed', value: auditedTasks.length > 0 ? `${passedQcCount}/${auditedTasks.length}` : 'Pending', sub: `${auditedTasks.length} posts audited` },
         ].map((card) => (
           <div
             key={card.label}
@@ -163,9 +161,9 @@ export function StudioPerformanceView({
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
                         {task.qcReport ? (
-                          <span className="inline-flex items-center gap-1">
-                            <ShieldCheck className={`w-3.5 h-3.5 ${task.qcReport.passed ? 'text-emerald-600' : 'text-amber-600'}`} />
-                            {task.qcReport.score}/10
+                          <span className="inline-flex items-center gap-1 font-medium" style={{ color: task.qcReport.passed ? 'var(--studio-ok-ink)' : 'var(--studio-warn-ink)' }}>
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            {task.qcReport.passed ? 'Verified' : 'Needs Fix'}
                           </span>
                         ) : (
                           <span style={{ color: 'var(--studio-ink-muted)' }}>Pending</span>

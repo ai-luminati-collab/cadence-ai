@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
+import { setBrandOAuthCookie } from '@/lib/oauth-brand-store'
 
 /**
  * Meta Unified Login OAuth Callback (`/api/auth/meta/callback`).
@@ -96,26 +97,29 @@ export async function GET(req: NextRequest) {
       // Keep token stored even if page discovery returned partial data
     }
 
-    const payload = JSON.stringify({
-      accessToken,
-      igUserId,
-      igUsername,
-      pageId,
-      pageName,
-      connectedAt: new Date().toISOString(),
-    })
-
     const label = igUsername ? `@${igUsername}` : pageName || 'Meta Account'
     const res = NextResponse.redirect(buildStudioUrl({ meta: 'connected', ig: label }))
     res.cookies.delete('blanc_meta_oauth_state')
     res.cookies.delete('blanc_oauth_brand_id')
-    res.cookies.set('blanc_meta_conn', Buffer.from(payload, 'utf8').toString('base64'), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 180,
-    })
+    if (savedBrandId) {
+      setBrandOAuthCookie(
+        res,
+        'meta',
+        savedBrandId,
+        {
+          brandId: savedBrandId,
+          accessToken,
+          igUserId,
+          igUsername,
+          pageId,
+          pageName,
+          connectedAt: new Date().toISOString(),
+        },
+        60 * 60 * 24 * 180
+      )
+    }
+    // Remove legacy unscoped cookie so it never bleeds into other brands
+    res.cookies.delete('blanc_meta_conn')
     return res
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Meta connection failed.'

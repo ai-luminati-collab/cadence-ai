@@ -69,6 +69,7 @@ import { findConflictingRule, upsertNetDiff, type BrainRuleEntry } from '@/lib/b
 import { createBelief } from '@/actions/beliefs'
 import { generateStaticVisual } from '@/actions/imageGen'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import { withClientTimeout } from '@/lib/client-timeout'
 import { TeamBriefingStage } from '@/components/studio/TeamBriefingStage'
 import { StrategyDeckPresenter } from '@/components/studio/StrategyDeckPresenter'
 import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
@@ -80,7 +81,7 @@ import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
 import { SchedulesView } from '@/components/studio/SchedulesView'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
-import { PresentationPreviewCard } from '@/components/studio/PresentationPreviewCard'
+import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
@@ -287,9 +288,7 @@ function StudioInner() {
     setTrendRadar,
     setConnectors,
     addPostComment,
-    setCalendarExpandedToMonth,
     setCalendarPhase,
-    setGrowthIntelDigest,
     addSavedReelReference,
     addClaimBankItems,
     addInhibitedClaims,
@@ -299,7 +298,12 @@ function StudioInner() {
     setStrategyDeckForBrand,
     setOnboardingStageForBrand,
     setCalendarForBrand,
+    setCalendarExpandedToMonthForBrand,
     setCalendarPhaseForBrand,
+    setTrendRadarForBrand,
+    setApprovalsForBrand,
+    setSchedulesForBrand,
+    setGrowthIntelDigestForBrand,
     setVisualKitForBrand,
     setAgencyTasksForBrand,
     upsertAgencyTaskForBrand,
@@ -561,7 +565,7 @@ function StudioInner() {
         id: 'app_post_1',
         kind: 'Post Sign-Off',
         title: 'Approve Dec 01 LinkedIn Carousel: Why 45% of AI News Summaries Fail Fact Checks',
-        detail: 'Copywriter drafted full copy and QC Gate passed (10/10). Zero auto-approval enabled; awaiting your click.',
+        detail: 'Copywriter drafted full copy and QC Gate passed verification. Zero auto-approval enabled; awaiting your click.',
         actionType: 'post',
         refId: spawned[0].id,
         resolved: false,
@@ -1025,12 +1029,16 @@ function StudioInner() {
     setForkBusy(true)
     setForkError(null)
     try {
-      const res = await ingestExistingStrategyAction({
-        brandId: targetBrandId,
-        brandInfo: targetBrandInfo,
-        rawStrategyText: rawText,
-        mode,
-      })
+      const res = await withClientTimeout(
+        ingestExistingStrategyAction({
+          brandId: targetBrandId,
+          brandInfo: targetBrandInfo,
+          rawStrategyText: rawText,
+          mode,
+        }),
+        60000,
+        'Strategy review timed out after 60s. Please retry.'
+      )
       if (!res.success || !res.data) {
         if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setForkError(res.error || 'Could not ingest your strategy right now.')
@@ -1101,23 +1109,32 @@ function StudioInner() {
 
   const handleExpandFullMonth = async () => {
     if (expandingMonth) return
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
+    const targetBrand = useBrandStore.getState().brands[targetBrandId] || brand
+    const targetDeck = buildDeckFromLegacyStrategy(targetBrand) || resolvedDeck
     setExpandingMonth(true)
     setCalendarError(null)
     try {
-      const strategyToUse: Strategy = brand.strategy || {
-        oneLineStrategy: resolvedDeck?.northStar || brandInfo.usp || '',
+      const strategyToUse: Strategy = targetBrand.strategy || {
+        oneLineStrategy: targetDeck?.northStar || targetBrandInfo.usp || '',
         targetAudience: '',
         persona: 'Direct and verifiable',
-        coreNarratives: resolvedDeck?.narrativeAngle || '',
+        coreNarratives: targetDeck?.narrativeAngle || '',
       }
-      const res = await generateFullMonthCalendarAction(brand.id, brandInfo, strategyToUse, resolvedDeck)
+      const res = await withClientTimeout(
+        generateFullMonthCalendarAction(targetBrandId, targetBrandInfo, strategyToUse, targetDeck),
+        60000,
+        'Full-month calendar expansion timed out after 60s. Please retry.'
+      )
+      const latestBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
       if (res.success && res.data && res.data.length > 0) {
-        setCalendar(res.data)
-        const spawned = spawnPostTasksFromCalendar(brand.id, res.data, 10)
-        const nonPostTasks = (brand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-        setAgencyTasks([...nonPostTasks, ...spawned])
-        setCalendarExpandedToMonth(true)
-        appendNiksMessage({
+        setCalendarForBrand(targetBrandId, res.data)
+        const spawned = spawnPostTasksFromCalendar(targetBrandId, res.data, 10)
+        const nonPostTasks = (latestBrand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
+        setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
+        setCalendarExpandedToMonthForBrand(targetBrandId, true)
+        appendNiksMessageForBrand(targetBrandId, {
           id: `blanc_fullmonth_${Date.now()}`,
           mode: 'normal',
           role: 'niks',
@@ -1127,54 +1144,69 @@ function StudioInner() {
         })
       } else {
         // Offline / demo fallback expansion so UI never dead-ends
+        const existingCount = (latestBrand.calendar || []).length
         const extra = [14, 16, 18, 20, 22, 24, 26, 28].map((day, idx) => ({
           id: `post_m_local_${Date.now()}_${idx}`,
           date: `2026-12-${String(day).padStart(2, '0')}`,
           platform: idx % 2 === 0 ? 'LinkedIn' : 'Instagram',
           format: (idx % 3 === 0 ? 'Carousel' : idx % 3 === 1 ? 'Static' : 'Text') as 'Carousel' | 'Static' | 'Text',
-          pillar: resolvedDeck?.pillars?.[idx % (resolvedDeck?.pillars?.length || 1)]?.title || 'Core Pillar',
+          pillar: targetDeck?.pillars?.[idx % (targetDeck?.pillars?.length || 1)]?.title || 'Core Pillar',
           bucketName:
-            resolvedDeck?.pillars?.[idx % (resolvedDeck?.pillars?.length || 1)]?.buckets?.[0]?.name || 'Proof Series',
-          topic: `${brandInfo.name} Monthly Slot ${postTasks.length + idx + 1}: Verifiable Workflow Proof`,
+            targetDeck?.pillars?.[idx % (targetDeck?.pillars?.length || 1)]?.buckets?.[0]?.name || 'Proof Series',
+          topic: `${targetBrandInfo.name} Monthly Slot ${existingCount + idx + 1}: Verifiable Workflow Proof`,
           psychTrigger: 'High-signal buyer specificity',
           usageStory: 'Built automatically from your Content Buckets and 3D Brand Brain.',
         }))
-        const merged = [...(brand.calendar || []), ...extra]
-        setCalendar(merged)
-        const spawned = spawnPostTasksFromCalendar(brand.id, extra, 10)
-        setAgencyTasks([...(brand.agencyTasks || []), ...spawned])
-        setCalendarExpandedToMonth(true)
+        const merged = [...(latestBrand.calendar || []), ...extra]
+        setCalendarForBrand(targetBrandId, merged)
+        const spawned = spawnPostTasksFromCalendar(targetBrandId, extra, 10)
+        setAgencyTasksForBrand(targetBrandId, [...(latestBrand.agencyTasks || []), ...spawned])
+        setCalendarExpandedToMonthForBrand(targetBrandId, true)
       }
       void flushBrandSync(useBrandStore.getState().brands)
+    } catch (err) {
+      if (useBrandStore.getState().activeBrandId === targetBrandId) {
+        setCalendarError(err instanceof Error ? err.message : 'Could not expand full-month calendar right now.')
+      }
     } finally {
       setExpandingMonth(false)
     }
   }
 
   const handleRunTrendScan = async () => {
+    const targetBrandId = brand.id
+    const targetBrandInfo = brandInfo
+    const targetBrand = useBrandStore.getState().brands[targetBrandId] || brand
+    const targetDeck = buildDeckFromLegacyStrategy(targetBrand) || resolvedDeck
     setScanningTrends(true)
     try {
-      const lightBrandInfo: BrandInfo = { ...brandInfo, uploadedDocs: undefined }
-      const intelRes = await runGrowthIntelligenceAction({
-        brandId: brand.id,
-        brandInfo: lightBrandInfo,
-        strategy: brand.strategy,
-        deck: resolvedDeck,
-        pastPosts: brand.calendar || [],
-        savedReelReferences: brand.savedReelReferences || [],
-        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-      })
+      const lightBrandInfo: BrandInfo = { ...targetBrandInfo, uploadedDocs: undefined }
+      const intelRes = await withClientTimeout(
+        runGrowthIntelligenceAction({
+          brandId: targetBrandId,
+          brandInfo: lightBrandInfo,
+          strategy: targetBrand.strategy,
+          deck: targetDeck,
+          pastPosts: targetBrand.calendar || [],
+          savedReelReferences: targetBrand.savedReelReferences || [],
+          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+        }),
+        60000,
+        'Growth Intelligence scan timed out after 60s. Please retry.'
+      )
 
+      const latestBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
       if (intelRes.success && intelRes.data) {
         const digest = intelRes.data
-        setGrowthIntelDigest(digest)
+        setGrowthIntelDigestForBrand(targetBrandId, digest)
 
         if (digest.signals.length > 0) {
-          setTrendRadar(
+          setTrendRadarForBrand(
+            targetBrandId,
             digest.signals.slice(0, 4).map((s) => ({
               id: s.id,
               source: s.verifiedUrl ? `${s.category.replace('_', ' ')} (Verified URL)` : s.category.replace('_', ' '),
-              tag: s.urgency === 'immediate' ? 'Urgent Moment' : `${s.relevanceScore}/10 Signal`,
+              tag: s.urgency === 'immediate' ? 'Urgent Moment' : s.relevanceScore >= 8 ? 'High Priority' : 'Market Signal',
               headline: s.headline,
               brandAngle: `${s.howRelevantToBrand} Next move: ${s.suggestedAction}`,
             }))
@@ -1190,7 +1222,7 @@ function StudioInner() {
             actionType: 'trend_slot',
             resolved: false,
           }))
-          setApprovals([...urgentApprovals, ...(brand.approvals || [])])
+          setApprovalsForBrand(targetBrandId, [...urgentApprovals, ...(latestBrand.approvals || [])])
         }
 
         const retroSummary = digest.retrospective.whatWorked.length > 0
@@ -1200,7 +1232,7 @@ function StudioInner() {
           ? ` Escalated ${digest.immediateEscalations.length} urgent moment(s) into Today & Approvals so you do not miss the window.`
           : ''
 
-        appendNiksMessage({
+        appendNiksMessageForBrand(targetBrandId, {
           id: `blanc_radar_${Date.now()}`,
           mode: 'normal',
           role: 'niks',
@@ -1212,29 +1244,41 @@ function StudioInner() {
           createdAt: new Date().toISOString(),
         })
       } else {
-        const res = await runTrendAndCompetitorRadarAction(brand.id, lightBrandInfo, brand.strategy)
+        const res = await withClientTimeout(
+          runTrendAndCompetitorRadarAction(targetBrandId, lightBrandInfo, targetBrand.strategy),
+          45000,
+          'Trend radar scan timed out after 45s. Please retry.'
+        )
         if (res.success && res.data && res.data.length > 0) {
-          setTrendRadar(res.data)
-          appendNiksMessage({
+          setTrendRadarForBrand(targetBrandId, res.data)
+          appendNiksMessageForBrand(targetBrandId, {
             id: `blanc_radar_${Date.now()}`,
             mode: 'normal',
             role: 'niks',
             deskLabel: 'BLANC · Growth Intelligence',
-            content: `Completed a fresh Industry, Trend & Competitor scan for ${brandInfo.name} (${res.data.length} signals). Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
+            content: `Completed a fresh Industry, Trend & Competitor scan for ${targetBrandInfo.name} (${res.data.length} signals). Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
             createdAt: new Date().toISOString(),
           })
         } else {
-          appendNiksMessage({
+          appendNiksMessageForBrand(targetBrandId, {
             id: `blanc_radar_${Date.now()}`,
             mode: 'normal',
             role: 'niks',
             deskLabel: 'BLANC · Growth Intelligence',
-            content: `Live market scan returned no verified signals right now for ${brandInfo.name}. No placeholder trend cards were added.`,
+            content: `Live market scan returned no verified signals right now for ${targetBrandInfo.name}. No placeholder trend cards were added.`,
             createdAt: new Date().toISOString(),
           })
         }
       }
       void flushBrandSync(useBrandStore.getState().brands)
+    } catch (err) {
+      appendNiksMessageForBrand(targetBrandId, {
+        id: `blanc_radar_err_${Date.now()}`,
+        mode: 'normal',
+        role: 'system',
+        content: err instanceof Error ? err.message : 'Growth Intelligence scan failed right now. Please retry.',
+        createdAt: new Date().toISOString(),
+      })
     } finally {
       setScanningTrends(false)
     }
@@ -1534,36 +1578,46 @@ function StudioInner() {
     caption: string,
     imageUrl?: string
   ) => {
+    const targetBrandId = brand.id
     setStage2Publishing(true)
     setStage2PublishNotice(null)
     try {
-      const resp = await fetch('/api/publish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          brandId: brand.id,
-          platform,
-          caption,
-          imageUrl,
-          postId: post.id,
+      const resp = await withClientTimeout(
+        fetch('/api/publish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            brandId: targetBrandId,
+            platform,
+            caption,
+            imageUrl,
+            postId: post.id,
+          }),
         }),
-      })
+        45000,
+        `Publishing to ${platform} timed out after 45s. Please retry.`
+      )
       const json = await resp.json().catch(() => ({}))
-      if (resp.ok && (json.success || json.published || json.id)) {
-        updateCalendarPost(post.id, {
+      const publishedLive = Boolean(resp.ok && json.ok && json.mode === 'published_live')
+      if (publishedLive || (resp.ok && (json.success || json.published || json.postId))) {
+        updateCalendarPostForBrand(targetBrandId, post.id, {
           publishStatus: 'published',
           publishedAt: new Date().toISOString(),
           publishedUrl: json.url || json.permalink || undefined,
         })
-        setStage2PublishNotice(`Published live to ${platform}.`)
+        setStage2PublishNotice(json.message || `Published live to ${platform}.`)
         void flushBrandSync(useBrandStore.getState().brands)
+      } else if (resp.ok && json.ok && json.message) {
+        setStage2PublishNotice(json.message)
       } else {
         setStage2PublishNotice(
           json.error || `Connect ${platform} in Connectors & MCP first to publish directly.`
         )
       }
-    } catch {
-      setStage2PublishNotice(`Could not reach ${platform} publisher right now. Check Connectors & MCP.`)
+    } catch (err) {
+      setStage2PublishNotice(
+        err instanceof Error ? err.message : `Could not reach ${platform} publisher right now. Check Connectors & MCP.`
+      )
     } finally {
       setStage2Publishing(false)
     }
@@ -1854,6 +1908,7 @@ function StudioInner() {
   }
 
   const handleRunScheduleNow = async (sch: AgencySchedule) => {
+    const targetBrandId = brand.id
     setRunningScheduleId(sch.id)
     try {
       const runner = (async () => {
@@ -1867,8 +1922,10 @@ function StudioInner() {
         runner,
         new Promise<void>((resolve) => setTimeout(resolve, 35000)),
       ])
-      setSchedules(
-        schedules.map((s) =>
+      const latestSchedules = useBrandStore.getState().brands[targetBrandId]?.schedules || schedules
+      setSchedulesForBrand(
+        targetBrandId,
+        latestSchedules.map((s) =>
           s.id === sch.id
             ? { ...s, lastOutput: `Ran on demand just now (${new Date().toLocaleTimeString()}).` }
             : s
@@ -1950,19 +2007,23 @@ function StudioInner() {
           ?.messages.slice(-8)
           .map((m) => ({ role: m.role, content: m.content })) || []
 
-      const res = await runBlancAgentAction({
-        brandId: targetBrandId,
-        userMessage: text,
-        brandInfo: freshBrand.brandInfo || targetBrandInfo,
-        strategy: freshBrand.strategy,
-        deck: freshDeck,
-        calendarPosts: freshBrand.calendar || [],
-        claimBank: freshBrand.claimBank || [],
-        inhibitedClaims: freshBrand.inhibitedClaims || [],
-        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-        rejectedRules: freshBrand.rejectedBrainRules || [],
-        recentHistory: threadHistory,
-      })
+      const res = await withClientTimeout(
+        runBlancAgentAction({
+          brandId: targetBrandId,
+          userMessage: text,
+          brandInfo: freshBrand.brandInfo || targetBrandInfo,
+          strategy: freshBrand.strategy,
+          deck: freshDeck,
+          calendarPosts: freshBrand.calendar || [],
+          claimBank: freshBrand.claimBank || [],
+          inhibitedClaims: freshBrand.inhibitedClaims || [],
+          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+          rejectedRules: freshBrand.rejectedBrainRules || [],
+          recentHistory: threadHistory,
+        }),
+        75000,
+        'BLANC Agent timed out after 75s. Please try again.'
+      )
 
       if (res.success && res.data) {
         const data = res.data
@@ -1971,9 +2032,7 @@ function StudioInner() {
         }
         if (data.updatedCalendar) {
           setCalendarForBrand(targetBrandId, data.updatedCalendar)
-          if (useBrandStore.getState().activeBrandId === targetBrandId) {
-            setCalendarExpandedToMonth(data.updatedCalendar.length >= 12)
-          }
+          setCalendarExpandedToMonthForBrand(targetBrandId, data.updatedCalendar.length >= 12)
           const spawned = spawnPostTasksFromCalendar(targetBrandId, data.updatedCalendar, 10)
           const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
           const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
@@ -2005,14 +2064,15 @@ function StudioInner() {
         for (const pr of data.proposedRules || []) {
           handleProposedInsight({ kind: pr.kind, polarity: pr.polarity, statement: pr.statement }, 'BLANC Agent', pr.scope)
         }
-        if (data.growthIntelDigest && useBrandStore.getState().activeBrandId === targetBrandId) {
-          setGrowthIntelDigest(data.growthIntelDigest)
+        if (data.growthIntelDigest) {
+          setGrowthIntelDigestForBrand(targetBrandId, data.growthIntelDigest)
           if (data.growthIntelDigest.signals.length > 0) {
-            setTrendRadar(
+            setTrendRadarForBrand(
+              targetBrandId,
               data.growthIntelDigest.signals.slice(0, 4).map((s) => ({
                 id: s.id,
                 source: s.verifiedUrl ? `${s.category.replace('_', ' ')} (Verified URL)` : s.category.replace('_', ' '),
-                tag: s.urgency === 'immediate' ? 'Urgent Moment' : `${s.relevanceScore}/10 Signal`,
+                tag: s.urgency === 'immediate' ? 'Urgent Moment' : s.relevanceScore >= 8 ? 'High Priority' : 'Market Signal',
                 headline: s.headline,
                 brandAngle: `${s.howRelevantToBrand} Next move: ${s.suggestedAction}`,
               }))
@@ -2043,6 +2103,16 @@ function StudioInner() {
         appendMessageToChatThread(targetBrandId, threadId, errMsg)
         appendNiksMessageForBrand(targetBrandId, errMsg)
       }
+    } catch (err) {
+      const errMsg = {
+        id: `err_${Date.now()}`,
+        mode: 'normal' as const,
+        role: 'system' as const,
+        content: err instanceof Error ? err.message : 'BLANC could not reply right now. Please try again.',
+        createdAt: new Date().toISOString(),
+      }
+      appendMessageToChatThread(targetBrandId, threadId, errMsg)
+      appendNiksMessageForBrand(targetBrandId, errMsg)
     } finally {
       setChatSending(false)
     }
@@ -2463,6 +2533,7 @@ function StudioInner() {
 
               {effectiveStage === 'visual_kit' && (
                 <VisualKitStage
+                  brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
                   deck={resolvedDeck}
@@ -2711,59 +2782,13 @@ function StudioInner() {
                         </div>
                       </div>
                     ) : (
-                      messages.map((m) => {
-                        const updatedCalendarTrace = m.toolTrace?.some((t) => t.tool === 'manage_calendar_posts' && t.status === 'ok')
-                        return (
-                          <div
-                            key={m.id}
-                            className={`rounded-2xl border p-4 max-w-3xl text-xs leading-relaxed ${m.role === 'user' ? 'ml-auto' : ''}`}
-                            style={
-                              m.role === 'user'
-                                ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                                : { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }
-                            }
-                          >
-                            {m.role !== 'user' && (
-                              <div className="text-[10px] font-mono uppercase tracking-wider mb-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                                {m.deskLabel || 'BLANC'}
-                              </div>
-                            )}
-                            {m.toolTrace && m.toolTrace.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 mb-2">
-                                {m.toolTrace.map((t) => (
-                                  <span
-                                    key={t.id}
-                                    className="px-2 py-0.5 rounded-md border text-[10px] font-mono"
-                                    style={{
-                                      borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
-                                      backgroundColor: 'var(--studio-bg)',
-                                      color: 'var(--studio-ink-muted)',
-                                    }}
-                                  >
-                                    {t.tool}: {t.summary}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            <div className="whitespace-pre-wrap">{m.content}</div>
-                            {updatedCalendarTrace && (
-                              <div className="pt-3">
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('calendar')}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold"
-                                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                                >
-                                  <Calendar className="w-3.5 h-3.5" /> Open Updated Calendar
-                                </button>
-                              </div>
-                            )}
-                            {m.generatedPresentation && (
-                              <PresentationPreviewCard deck={m.generatedPresentation} />
-                            )}
-                          </div>
-                        )
-                      })
+                      messages.map((m) => (
+                        <ChatMessageBubble
+                          key={m.id}
+                          message={m}
+                          onOpenCalendar={() => setActiveTab('calendar')}
+                        />
+                      ))
                     )}
                     <div ref={chatBottomRef} />
                   </div>
@@ -2938,6 +2963,7 @@ function StudioInner() {
 
                   {onboardingSubTab === 'visual_kit' && (
                     <VisualKitStage
+                      brandId={brand.id}
                       brandName={brandInfo.name}
                       industry={brandInfo.industry}
                       deck={resolvedDeck}
@@ -3021,6 +3047,7 @@ function StudioInner() {
         const isApproved = matchingTask?.status === 'approved'
         return (
           <Stage2ProductionModal
+            brandId={brand.id}
             brandName={brandInfo.name}
             industry={brandInfo.industry}
             website={brandInfo.website}
@@ -3082,37 +3109,15 @@ function StudioInner() {
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.slice(-15).map((m) => (
-                <div
+                <ChatMessageBubble
                   key={m.id}
-                  className="rounded-xl border p-3 text-xs leading-relaxed space-y-2"
-                  style={
-                    m.role === 'user'
-                      ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                      : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
-                  }
-                >
-                  {m.toolTrace && m.toolTrace.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {m.toolTrace.map((t) => (
-                        <span
-                          key={t.id}
-                          className="px-1.5 py-0.5 rounded border text-[10px] font-mono"
-                          style={{
-                            borderColor: t.status === 'ok' ? 'var(--studio-border-strong)' : '#F59E0B',
-                            backgroundColor: 'var(--studio-surface)',
-                            color: 'var(--studio-ink-muted)',
-                          }}
-                        >
-                          {t.tool}: {t.summary}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="whitespace-pre-wrap">{m.content}</div>
-                  {m.generatedPresentation && (
-                    <PresentationPreviewCard deck={m.generatedPresentation} />
-                  )}
-                </div>
+                  message={m}
+                  compact
+                  onOpenCalendar={() => {
+                    setChatDrawerOpen(false)
+                    setActiveTab('calendar')
+                  }}
+                />
               ))}
             </div>
             {renderChatComposer()}

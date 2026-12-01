@@ -151,7 +151,7 @@ export function StudioSettingsView({
           <button
             type="submit"
             className="px-5 py-2 rounded-xl text-xs font-medium"
-            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-surface)' }}
+            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
           >
             Save Brand Settings
           </button>

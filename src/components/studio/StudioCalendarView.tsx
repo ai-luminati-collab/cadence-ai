@@ -338,7 +338,14 @@ export function StudioCalendarView({
 
       {/* Live Batch Production Progress & Persisted Retry Banner */}
       {isProducingBatch ? (
-        <div className="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs">
+        <div
+          className="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 text-xs"
+          style={{
+            borderColor: 'var(--studio-ok-border)',
+            backgroundColor: 'var(--studio-ok-bg)',
+            color: 'var(--studio-ok-ink)',
+          }}
+        >
           <div className="inline-flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>
@@ -351,7 +358,14 @@ export function StudioCalendarView({
           </div>
         </div>
       ) : calendarPhase === 'production' && (failedStage2Count > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
-        <div className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs">
+        <div
+          className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+          style={{
+            borderColor: 'var(--studio-warn-border)',
+            backgroundColor: 'var(--studio-warn-bg)',
+            color: 'var(--studio-warn-ink)',
+          }}
+        >
           <span>
             {failedStage2Count > 0 && queuedStage2Count > 0
               ? `${readyStage2Count}/${calendarPosts.length} ready · ${failedStage2Count} failed · ${queuedStage2Count} queued.`
