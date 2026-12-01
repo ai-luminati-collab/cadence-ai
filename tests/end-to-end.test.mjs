@@ -238,3 +238,103 @@ test('text inside graphics is checked, and changing a graphic needs a new check'
   assert.ok(unread.verificationReport.issues.some((i) => i.severity === 'warning' && /could not read/.test(i.reason)))
   assert.notEqual(computePostTextFingerprint(content), computePostTextFingerprint({ ...content, codeArtboardHtml: undefined }))
 })
+
+// ---------------------------------------------------------------- scheduling
+const { runScheduledPost, scheduleHash } = await import('../src/lib/server/scheduler.ts')
+const { checkRunAt, isRoutineDue } = await import('../src/lib/schedule-contract.ts')
+const { computePostTextFingerprint } = await import('../src/lib/verification-status.ts')
+
+function verifiedPost() {
+  const p = { id: 'p', date: '2026-12-10', platform: 'LinkedIn', format: 'Text', outerCaption: 'Hello', platformCaptions: { LinkedIn: 'Hello' } }
+  p.verificationReport = { status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true, checkedAt: 'x', modelUsed: 'q', checkedTextHash: computePostTextFingerprint(p), issues: [] }
+  return p
+}
+async function runDue(change = {}, post = verifiedPost()) {
+  const now = Date.parse('2026-12-10T09:02:00Z')
+  let doc = { calendar: [post], agencyTasks: [{ id: 't', status: 'queued', payload: { postId: 'p' } }] }
+  const row = { id: 'r', brand_id: 'b', post_id: 'p', platform: 'linkedin', run_at: '2026-12-10T09:00:00Z', text_hash: scheduleHash(verifiedPost(), 'linkedin'), image_urls: [], created_by: 'u', ...change.row }
+  const calls = []
+  let finished
+  const outcome = await runScheduledPost(row, {
+    now: () => now, readBrand: async () => doc, updateBrand: async (_id, fn) => ((doc = fn(doc)), true), mayPublish: async () => change.may !== false,
+    publish: { readBrandCookie: () => (change.disconnected ? null : creds), claim: async () => change.claim || { kind: 'claimed', id: 'L' }, finish: async () => {}, fetchImpl: async (u, o) => (calls.push(o), json(change.http || 201, {}, { 'x-restli-id': 'urn:9' })) },
+    finishRow: async (_id, patch) => { finished = patch },
+  })
+  return { outcome, doc, calls, finished }
+}
+
+test('a scheduled post goes out once, exactly as checked, and is recorded', async () => {
+  const r = await runDue()
+  assert.equal(r.outcome, 'published'); assert.equal(r.calls.length, 1)
+  assert.equal(JSON.parse(r.calls[0].body).commentary, 'Hello')
+  assert.equal(r.doc.calendar[0].publishResults.linkedin.status, 'published')
+  assert.equal(r.doc.agencyTasks[0].status, 'approved')
+})
+
+test('a scheduled post is held back, and says why, whenever something changed', async () => {
+  const edited = { ...verifiedPost(), outerCaption: 'New', platformCaptions: { LinkedIn: 'New' } }
+  const unverified = { ...verifiedPost(), verificationReport: undefined }
+  const cases = [
+    [{ row: { run_at: '2026-12-10T01:00:00Z' } }, undefined, /missed/], [{}, edited, /text changed/], [{}, unverified, /fresh check/],
+    [{ may: false }, undefined, /may no longer publish/], [{ disconnected: true }, undefined, /not connected/], [{ row: { post_id: 'gone' } }, undefined, /no longer in the calendar/],
+  ]
+  for (const [change, post, why] of cases) {
+    const r = await runDue(change, post)
+    assert.equal(r.outcome, 'needs_attention'); assert.match(r.finished.note, why); assert.equal(r.calls.length, 0)
+    assert.equal(r.doc.calendar[0].publishResults, undefined)
+  }
+  const already = await runDue({ claim: { kind: 'published', externalId: 'x', url: 'https://x' } })
+  assert.equal(already.calls.length, 0); assert.equal(already.doc.calendar[0].publishResults.linkedin.status, 'published')
+  assert.equal((await runDue({ http: 500 })).outcome, 'unknown')
+})
+
+test('schedule times and routines', () => {
+  const now = Date.parse('2026-12-01T09:00:00Z')
+  assert.equal(checkRunAt('2026-12-01T09:30:00Z', now), null)
+  for (const bad of ['', '2026-12-01T09:05:00Z', '2026-11-01T09:00:00Z', '2027-12-01T09:00:00Z']) assert.ok(checkRunAt(bad, now))
+  const at = (s) => new Date(s)
+  const due = (id, lastRunAt, s, active = true) => isRoutineDue({ id, active, lastRunAt }, at(s))
+  assert.equal(due('sch_trend_3d', undefined, '2026-12-01T03:00:00Z'), true)
+  assert.equal(due('sch_trend_3d', undefined, '2026-12-01T03:00:00Z', false), false, 'off means off')
+  assert.equal(due('sch_trend_3d', '2026-11-29T03:00:00Z', '2026-12-01T03:00:00Z'), false)
+  assert.equal(due('sch_trend_3d', '2026-11-28T03:01:00Z', '2026-12-01T03:00:00Z'), true)
+  assert.equal(due('sch_monthly_cal', undefined, '2026-12-19T03:00:00Z'), false)
+  assert.equal(due('sch_monthly_cal', '2026-11-20T03:00:00Z', '2026-12-20T03:00:00Z'), true)
+  assert.equal(due('sch_monthly_cal', '2026-12-20T03:00:00Z', '2026-12-25T03:00:00Z'), false)
+  assert.equal(due('sch_brain_weekly', undefined, '2026-12-06T03:00:00Z'), true)
+  assert.equal(due('custom_note', undefined, '2026-12-06T03:00:00Z'), false)
+})
+
+// ---------------------------------------------------------------- webhooks, cron, metrics, ping
+test('webhooks and jobs refuse anything unsigned', async () => {
+  const crypto = await import('node:crypto')
+  const { verifySlackSignature } = await import('../src/lib/server/slack-signature.ts')
+  const { verifySignedRequest } = await import('../src/lib/server/meta-signed-request.ts')
+  const ts = String(Math.floor(Date.now() / 1000))
+  const sig = `v0=${crypto.createHmac('sha256', 's').update(`v0:${ts}:body`).digest('hex')}`
+  assert.equal(verifySlackSignature('body', ts, sig, 's'), true)
+  for (const args of [['body2', ts, sig, 's'], ['body', ts, sig, undefined], ['body', String(Number(ts) - 999), sig, 's'], ['body', ts, null, 's']]) assert.equal(verifySlackSignature(...args), false)
+  const payload = Buffer.from('{"user_id":"77"}').toString('base64url')
+  const signed = `${crypto.createHmac('sha256', 'app').update(payload).digest('base64url')}.${payload}`
+  assert.equal(verifySignedRequest(signed, 'app'), '77')
+  assert.equal(verifySignedRequest(signed, 'other'), null)
+  assert.equal(verifySignedRequest(signed, undefined), null)
+  assert.equal(verifySignedRequest(`AAAA.${payload}`, 'app'), null)
+})
+
+test('results are real numbers or nothing', async () => {
+  const { fetchPostMetrics } = await import('../src/lib/server/metrics.ts')
+  const ig = async (u) => String(u).includes('/insights') ? json(200, { data: [{ name: 'reach', values: [{ value: 200 }] }, { name: 'saved', values: [{ value: 4 }] }] }) : json(200, { like_count: 10, comments_count: 2 })
+  const m = await fetchPostMetrics('instagram', 'm', 't', 'now', ig)
+  assert.deepEqual([m.likes, m.comments, m.saves, m.reach, m.engagementRate], [10, 2, 4, 200, 8])
+  assert.equal(await fetchPostMetrics('instagram', 'm', 't', 'now', async () => json(400, {})), null)
+  assert.equal(await fetchPostMetrics('linkedin', 'm', 't', 'now', ig), null)
+})
+
+test('the morning message counts real work and stays silent otherwise', async () => {
+  const { countWaiting, sendPing } = await import('../src/lib/server/morning-ping.ts')
+  const doc = { calendar: [{ id: 'a', stage2Ready: true }, { id: 'b', stage2Ready: true }, { id: 'c' }, { id: 'd', outerCaption: 'x', publishStatus: 'published' }], agencyTasks: [{ status: 'approved', payload: { postId: 'b' } }] }
+  assert.equal(countWaiting(doc), 1)
+  assert.match((await sendPing([], false)).previewMessage, /stays silent/)
+  assert.match((await sendPing([{ name: 'Gist', count: 1 }], false)).previewMessage, /Gist: 1/)
+})

@@ -1,112 +1,44 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { stripLongDashes } from '@/lib/text-hygiene'
+import { getAdmin } from '@/lib/server/admin'
+import { refuseUnlessCron } from '@/lib/server/cron-auth'
+import { countWaiting, sendPing } from '@/lib/server/morning-ping'
+import { checkBrandAccess } from '@/lib/server/brand-access'
+import type { BrandData } from '@/stores/brand'
 
-/**
- * Proactive Morning Approval Ping (`/api/cron/morning-ping`)
- *
- * Runs daily via Vercel Cron (or on-demand via "Test Morning Ping" in Schedules).
- * Sends a crisp 2-line Slack / Email reminder ONLY when real items need founder sign-off:
- * "Morning! 3 items need your 60-second approval on BLANC -> /studio?tab=today"
- */
+export const maxDuration = 120
+export const dynamic = 'force-dynamic'
 
+/** Daily: one message with the real number of posts waiting. Silent when there are none. */
 export async function GET(req: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET?.trim()
-  const auth = req.headers.get('authorization') || ''
-  if (cronSecret && auth !== `Bearer ${cronSecret}` && req.nextUrl.searchParams.get('preview') !== '1') {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
-  }
-
-  return sendPing({
-    brandName: req.nextUrl.searchParams.get('brand') || 'Your Brand',
-    pendingCount: Number(req.nextUrl.searchParams.get('count') || 3),
-    appUrl: process.env.NEXT_PUBLIC_APP_URL || 'https://cadence-ai-one.vercel.app',
-  })
+  const refused = refuseUnlessCron(req)
+  if (refused) return refused
+  const admin = getAdmin()
+  if (!admin) return NextResponse.json({ error: 'Not configured.' }, { status: 503 })
+  // Only the workspaces of the person who receives the message, never another customer's brands
+  const email = process.env.MORNING_PING_EMAIL?.trim().toLowerCase()
+  if (!email) return NextResponse.json({ ok: true, sent: [], note: 'MORNING_PING_EMAIL is not set.' })
+  const { data: member } = await admin.from('workspace_members').select('workspace_id').eq('email', email)
+  const workspaces = (member || []).map((m) => m.workspace_id as string)
+  if (!workspaces.length) return NextResponse.json({ ok: true, sent: [] })
+  const { data: rows } = await admin
+    .from('brand_documents')
+    .select('data, brands!inner ( archived_at, workspace_id )')
+    .is('brands.archived_at', null)
+    .in('brands.workspace_id', workspaces)
+  const waiting = (rows || [])
+    .map((r) => ({ name: (r.data as BrandData).brandInfo?.name || 'Brand', count: countWaiting(r.data as BrandData) }))
+    .filter((b) => b.count > 0)
+  return NextResponse.json({ ok: true, ...(await sendPing(waiting)) })
 }
 
+/** "Test" button: shows the message for one brand. Sends nothing. */
 export async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as { brandName?: string; pendingCount?: number; recipientName?: string }
-    const count = typeof body.pendingCount === 'number' ? body.pendingCount : 0
-    if (count <= 0) {
-      return NextResponse.json({
-        ok: true,
-        sent: false,
-        reason: 'Zero pending approvals. BLANC stays silent when nothing needs your sign-off.',
-      })
-    }
-
-    return sendPing({
-      brandName: body.brandName || 'Your Brand',
-      recipientName: body.recipientName || 'Founder',
-      pendingCount: count,
-      appUrl: process.env.NEXT_PUBLIC_APP_URL || 'https://cadence-ai-one.vercel.app',
-    })
-  } catch (err) {
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? stripLongDashes(err.message) : 'Morning ping failed.' },
-      { status: 500 }
-    )
-  }
-}
-
-async function sendPing(params: {
-  brandName: string
-  recipientName?: string
-  pendingCount: number
-  appUrl: string
-}) {
-  const link = `${params.appUrl.replace(/\/+$/, '')}/studio?tab=today`
-  const message = stripLongDashes(
-    `Morning ${params.recipientName || 'there'}, ${params.pendingCount} item${params.pendingCount === 1 ? '' : 's'} for ${params.brandName} need your 60-second approval on BLANC: ${link}`
-  )
-
-  const channelsDelivered: string[] = []
-
-  // Optional Slack incoming webhook delivery
-  const slackWebhook = process.env.SLACK_WEBHOOK_URL?.trim()
-  if (slackWebhook) {
-    await fetch(slackWebhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: message }),
-    })
-      .then((r) => {
-        if (r.ok) channelsDelivered.push('Slack')
-      })
-      .catch(() => {})
-  }
-
-  // Optional Resend email delivery
-  const resendKey = process.env.RESEND_API_KEY?.trim()
-  const toEmail = process.env.MORNING_PING_EMAIL?.trim()
-  if (resendKey && toEmail) {
-    await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: process.env.RESEND_FROM_EMAIL || 'BLANC <onboarding@resend.dev>',
-        to: [toEmail],
-        subject: `BLANC: ${params.pendingCount} item(s) waiting for your 60-second approval`,
-        text: message,
-      }),
-    })
-      .then((r) => {
-        if (r.ok) channelsDelivered.push('Email')
-      })
-      .catch(() => {})
-  }
-
-  return NextResponse.json({
-    ok: true,
-    sent: channelsDelivered.length > 0,
-    channelsDelivered,
-    previewMessage: message,
-    setupHint:
-      channelsDelivered.length === 0
-        ? 'Add SLACK_WEBHOOK_URL or RESEND_API_KEY + MORNING_PING_EMAIL in Vercel to deliver live morning pings.'
-        : undefined,
-  })
+  const { brandId } = (await req.json().catch(() => ({}))) as { brandId?: string }
+  const access = await checkBrandAccess(String(brandId || ''), 'read')
+  if (!access.ok) return NextResponse.json({ ok: false, error: access.error }, { status: access.status })
+  const { data } = (await getAdmin()?.from('brand_documents').select('data').eq('brand_id', String(brandId)).maybeSingle()) || { data: null }
+  const doc = data?.data as BrandData | undefined
+  const count = doc ? countWaiting(doc) : 0
+  const { previewMessage } = await sendPing(count ? [{ name: doc?.brandInfo?.name || 'Brand', count }] : [], false)
+  return NextResponse.json({ ok: true, previewMessage })
 }

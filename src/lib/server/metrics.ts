@@ -1,0 +1,42 @@
+import type { PostPerformanceMetrics } from '@/stores/brand'
+
+const GRAPH = 'https://graph.facebook.com/v22.0'
+type Json = Record<string, unknown>
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const total = (v: unknown) => num(((v as Json)?.summary as Json)?.total_count)
+
+async function graph(path: string, token: string, fetchFn: typeof fetch): Promise<Json | null> {
+  try {
+    const res = await fetchFn(`${GRAPH}/${path}${path.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(10_000) })
+    return res.ok ? ((await res.json()) as Json) : null
+  } catch {
+    return null
+  }
+}
+
+/** Real numbers for one published post, or null when the platform does not give them. Never estimated. */
+export async function fetchPostMetrics(
+  platform: string, externalId: string, token: string, nowIso: string, fetchFn: typeof fetch = fetch
+): Promise<PostPerformanceMetrics | null> {
+  let m: Omit<PostPerformanceMetrics, 'engagementRate' | 'lastUpdatedAt'>
+  if (platform === 'instagram') {
+    const [base, insights] = await Promise.all([
+      graph(`${externalId}?fields=like_count,comments_count`, token, fetchFn),
+      graph(`${externalId}/insights?metric=reach,saved,shares,views`, token, fetchFn),
+    ])
+    if (!base) return null
+    const value = (name: string) => {
+      const row = ((insights?.data as Json[]) || []).find((d) => d.name === name)
+      return num(((row?.values as Json[]) || [])[0]?.value)
+    }
+    m = { likes: num(base.like_count), comments: num(base.comments_count), shares: value('shares'), saves: value('saved'), views: value('views'), reach: value('reach'), snapshots: [] }
+  } else if (platform === 'facebook') {
+    const base = await graph(`${externalId}?fields=likes.summary(true).limit(0),comments.summary(true).limit(0),shares`, token, fetchFn)
+    if (!base) return null
+    m = { likes: total(base.likes), comments: total(base.comments), shares: num((base.shares as Json)?.count), saves: 0, views: 0, snapshots: [] }
+  } else {
+    return null // LinkedIn does not share results of personal posts
+  }
+  const interactions = m.likes + m.comments + m.shares + m.saves
+  return { ...m, engagementRate: m.reach ? Math.round((interactions / m.reach) * 10_000) / 100 : 0, lastUpdatedAt: nowIso }
+}

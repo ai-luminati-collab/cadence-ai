@@ -470,6 +470,7 @@ export interface AgencySchedule {
   active: boolean
   pipeline: string
   lastOutput: string
+  lastRunAt?: string // ISO, set by the background job
 }
 
 export interface PendingApproval {

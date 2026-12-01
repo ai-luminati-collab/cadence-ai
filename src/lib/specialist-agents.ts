@@ -277,6 +277,7 @@ YOUR MANDATE:
 2. Apply the strict 2-Question Filter to every signal:
    - Q1 (whyUseful): Is this a real, concrete signal (not generic marketing noise)?
    - Q2 (howRelevantToBrand): How specifically does this connect to ${params.brandInfo.name}'s buyers and products?
+   - Base "whatWorked" and "whatFlopped" ONLY on posts that have real "results". With fewer than 3 such posts, leave both empty.
 3. NEVER invent or guess any URL. Only put a URL in "verifiedUrl" or "verifiedReelLinks" if it literally appeared in a tool output or saved library.
 4. Set urgency="immediate" ONLY if waiting until next week would miss a real opportunity (competitor move, breaking shift, viral follow-up, or urgent format fix).
 5. Return ONLY raw valid JSON matching this schema:
@@ -339,13 +340,14 @@ YOUR MANDATE:
           output: JSON.stringify({
             totalPosts: posts.length,
             byPlatform,
-            recentTopics: posts.slice(0, 10).map((p) => ({
+            recentTopics: [...posts].sort((a, b) => Number(Boolean(b.performanceMetrics)) - Number(Boolean(a.performanceMetrics))).slice(0, 16).map((p) => ({
               date: p.date,
               platform: p.platform,
               format: p.format,
               pillar: p.pillar,
               topic: p.topic,
               status: p.publishStatus || 'draft',
+              results: p.performanceMetrics || null,
             })),
             savedReelReferences: params.savedReelReferences || [],
           }),

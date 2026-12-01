@@ -2284,7 +2284,7 @@ function StudioInner() {
         targetBrandId,
         latestSchedules.map((s) =>
           s.id === sch.id
-            ? { ...s, lastOutput: `Ran on demand just now (${new Date().toLocaleTimeString()}).` }
+            ? { ...s, lastRunAt: new Date().toISOString(), lastOutput: 'Run by you.' }
             : s
         )
       )
@@ -3199,8 +3199,8 @@ function StudioInner() {
 
               {activeTab === 'schedules' && (
                 <SchedulesView
+                  brandId={brand.id}
                   brandName={brandInfo.name}
-                  pendingCount={pendingApprovalCount}
                   schedules={schedules}
                   runningScheduleId={runningScheduleId}
                   onToggleSchedule={(id) => {
@@ -3208,10 +3208,6 @@ function StudioInner() {
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                   onRunScheduleNow={(sch) => void handleRunScheduleNow(sch)}
-                  onAddSchedule={(sch) => {
-                    setSchedules([sch, ...schedules])
-                    void flushBrandSync(useBrandStore.getState().brands)
-                  }}
                 />
               )}
 

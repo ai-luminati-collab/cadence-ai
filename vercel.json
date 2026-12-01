@@ -1,16 +1,7 @@
 {
   "crons": [
-    {
-      "path": "/api/cron/sector-pulse",
-      "schedule": "0 6 * * 1"
-    },
-    {
-      "path": "/api/cron/trend-competitor-radar",
-      "schedule": "0 8 */3 * *"
-    },
-    {
-      "path": "/api/cron/morning-ping",
-      "schedule": "0 4 * * *"
-    }
+    { "path": "/api/cron/run-routines", "schedule": "0 3 * * *" },
+    { "path": "/api/cron/morning-ping", "schedule": "0 4 * * *" },
+    { "path": "/api/cron/refresh-metrics", "schedule": "0 5 * * *" }
   ]
 }

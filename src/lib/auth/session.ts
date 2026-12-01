@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { getSystemContext } from './system-context'
 
 /**
  * Server-side identity checks for Server Actions.
@@ -18,6 +19,8 @@ export class AuthError extends Error {
 
 /** The signed-in user plus a Supabase client acting as them (RLS applies). */
 export async function requireUser() {
+  const system = getSystemContext()
+  if (system) return system
   const supabase = await createClient()
   const { data: { user }, error } = await supabase.auth.getUser()
   if (error || !user) throw new AuthError()
