@@ -73,7 +73,7 @@ function seed() {
   const calendar = Array.from({ length: 12 }, (_, k) => post(k + 1, k + 1 > 4 ? { date: day(Math.floor((k + 1 - 5) / 2) + 1) } : {}))
   calendar[3] = post(4, { platforms: ['LinkedIn', 'Instagram'] })
   const agencyTasks = spawnPostTasksFromCalendar('brand_a', calendar, 12).map((t, i) => {
-    const worked = { ...t, status: 'needs_review', payload: { ...t.payload, hook: `Hook ${i}`, caption: calendar[i].outerCaption, hashtags: '#Gist', generatedVisuals: [`data:image/png;base64,visual${i}`] } }
+    const worked = { ...t, status: 'needs_review', payload: { ...t.payload, hook: `Hook ${i}`, caption: calendar[i].outerCaption, hashtags: '#Gist', generatedVisuals: ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="] } }
     return i % 2 ? approveTask(worked) : worked
   })
   const brand = (id, name, cal, tasks) => ({
@@ -125,7 +125,7 @@ try {
   for (const d of ['Page', 'Runtime']) await cdp.send(`${d}.enable`)
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
 
-  const net = { bodies: [], reply: null, failActions: false }
+  const net = { bodies: [], reply: null, failActions: false, uploads: 0, failUpload: false, scheduled: [], meta: null, chosen: null }
   const ok = (platform = 'LinkedIn') => ({ http: 200, body: { status: 'published', platform, externalId: 'urn:1', url: 'https://www.linkedin.com/feed/update/urn1', message: `Published to ${platform}.` } })
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${BASE}/*`, requestStage: 'Request' }] })
   cdp.on.set('Fetch.requestPaused', async (p) => {
@@ -137,6 +137,21 @@ try {
       if (r.delay) await sleep(r.delay)
       await cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: r.http, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(r.body)).toString('base64') }).catch(() => {})
       return
+    }
+    const answer = (body, code = 200) => cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: code, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {})
+    const u = p.request.url
+    if (u.includes('/api/media/upload')) return net.failUpload ? answer({ ok: false }, 503) : answer({ ok: true, url: `https://store.example/${++net.uploads}.jpg` })
+    if (u.includes('/api/schedule')) {
+      if (p.request.method === 'POST') {
+        const b = JSON.parse(p.request.postData); net.scheduled.push(b)
+        return answer({ ok: true, item: { id: `s${net.scheduled.length}`, post_id: b.postId, platform: 'linkedin', run_at: b.runAt, status: 'scheduled', note: null } })
+      }
+      if (p.request.method === 'DELETE') { net.scheduled.pop(); return answer({ ok: true }) }
+      return answer({ ok: true, ready: true, items: [] })
+    }
+    if (u.includes('/api/auth/meta/status') && net.meta) {
+      if (p.request.method === 'POST') { net.chosen = JSON.parse(p.request.postData).pageId; net.meta = { ...net.meta, connected: true, pageName: 'Gist Page', igUsername: 'gist' }; return answer({ ok: true }) }
+      return answer(net.meta)
     }
     const isAction = p.request.method === 'POST' && Object.keys(p.request.headers).some((h) => h.toLowerCase() === 'next-action')
     if (net.failActions && isAction) return cdp.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionFailed' }).catch(() => {})
@@ -161,7 +176,7 @@ try {
     }
   }
   const reset = async () => {
-    net.bodies = []; net.reply = async () => ok(); net.failActions = false; llmDelay.ms = 0
+    net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; llmDelay.ms = 0
     await cdp.send('Page.navigate', { url: `${BASE}/login` })
     await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
     await cdp.eval(`
@@ -219,6 +234,7 @@ try {
       let s = await state()
       assert.equal(s.pub, 'Published to LinkedIn'); assert.equal(s.pubOff, true); assert.equal(net.bodies.length, 1)
       assert.ok(await cdp.eval(`return Boolean([...document.querySelectorAll('a')].find((a) => a.innerText.trim().startsWith('View') && a.href.includes('linkedin')))`))
+      assert.deepEqual(net.bodies[0].imageUrls, ['https://store.example/1.jpg', 'https://store.example/2.jpg'], 'both slides go out, in order')
       await shot('17_published')
       await open(); await openPost(1); s = await state()
       assert.equal(s.pub, 'Published to LinkedIn', 'must survive reload')
@@ -238,8 +254,8 @@ try {
       await openPost(1)
       const started = Date.now()
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
-      await cdp.until(el('publish-unknown-box'), 'unknown box', 60000)
-      assert.ok(Date.now() - started > 30000, 'must be a real client timeout')
+      await cdp.until(el('publish-unknown-box'), 'unknown box', 130000)
+      assert.ok(Date.now() - started > 100000, 'must be a real client timeout')
       const s = await state()
       assert.match(s.unknown, /It is live/); assert.match(s.unknown, /not live, try again/)
       await sleep(1500)
@@ -371,6 +387,46 @@ try {
       const s = await state()
       assert.equal(s.tone, 'failed'); assert.equal(net.bodies.length, 0); assert.equal(s.pub, 'Publish to LinkedIn'); assert.equal(s.pubOff, false)
       await shot('I_not_saved')
+    },
+    'images fail, nothing sent': async () => {
+      net.failUpload = true
+      await openPost(1)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(`${el('publish-notice')}?.innerText.includes('Could not prepare the images')`, 'image notice', 30000)
+      assert.equal(net.bodies.length, 0); assert.equal((await state()).pub, 'Publish to LinkedIn')
+    },
+    'schedule and cancel': async () => {
+      await openPost(1)
+      await click('Schedule for later', MODAL)
+      const soon = new Date(Date.now() + 3 * 86400000); soon.setHours(9, 0, 0, 0)
+      const local = `${soon.toLocaleDateString('sv')}T09:00`
+      await typeInto(`document.querySelector('input[type="datetime-local"]')`, local)
+      await click('Schedule for LinkedIn', MODAL)
+      await cdp.until(`document.querySelector('[data-testid="publish-schedule"]')?.innerText.includes('Scheduled for LinkedIn')`, 'scheduled', 30000)
+      assert.equal(net.scheduled[0].runAt, soon.toISOString()); assert.equal(net.scheduled[0].imageUrls.length, 2)
+      assert.equal(net.bodies.length, 0, 'scheduling publishes nothing')
+      await shot('schedule')
+      await click('Cancel schedule', MODAL)
+      await cdp.until(`document.querySelector('[data-testid="publish-schedule"]')?.innerText.includes('Schedule for later')`, 'cancelled')
+    },
+    'Meta account must be chosen': async () => {
+      net.meta = { connected: false, configured: true, options: [{ pageId: '1', pageName: 'Sandwizzaa', igUsername: 'sw' }, { pageId: '2', pageName: 'Gist Page', igUsername: 'gist' }] }
+      await click('Connectors', `document.querySelector('nav')`)
+      await cdp.until(`[...document.querySelectorAll('select')].some((x) => x.textContent.includes('Sandwizzaa'))`, 'picker')
+      assert.ok((await cdp.eval('return document.body.innerText')).includes('Account for Gist Alpha'))
+      await shot('meta_picker')
+      await cdp.eval(`const e = [...document.querySelectorAll('select')].find((x) => x.textContent.includes('Sandwizzaa')); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, '2'); e.dispatchEvent(new Event('change', { bubbles: true }))`)
+      await cdp.until(`document.body.innerText.includes('@gist')`, 'chosen')
+      assert.equal(net.chosen, '2')
+      assert.ok(!(await cdp.eval('return document.body.innerText')).includes('Simulate'))
+    },
+    'theme survives reload': async () => {
+      await cdp.send('Page.navigate', { url: `${BASE}/studio?brandId=brand_a` })
+      await cdp.until(`document.body?.innerText?.includes('Seed Topic 5 end')`, 'reloaded', 60000)
+      assert.equal(await cdp.eval(`return ${THEME}`), theme)
+      await click('Schedules', `document.querySelector('nav')`)
+      await cdp.until(`document.body.innerText.includes('Preview morning message')`, 'schedules screen')
+      await shot('schedules')
     },
     'future date asks first': async () => {
       await openPost(12)
