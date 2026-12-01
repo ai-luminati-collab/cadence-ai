@@ -1,428 +1,474 @@
-'use client'
-
-import React, { useState } from 'react'
 import Link from 'next/link'
-import {
-  ArrowRight,
-  CheckCircle2,
-  ShieldCheck,
-  Terminal,
-  Brain,
-  Calendar,
-  Sparkles,
-  Sun,
-  Moon,
-  Bell,
-  Layers,
-} from 'lucide-react'
-import { CorticalBrain3D } from '@/components/studio/CorticalBrain3D'
+import { SITE } from '@/lib/site-config'
+import { SiteShell } from '@/components/site/chrome'
+import { MonthTiles, Tile, type TileSpec } from '@/components/site/tiles'
 
-interface BlancLandingPageProps {
-  isSignedIn: boolean
+/* eslint-disable @next/next/no-img-element */
+
+type Status = 'planned' | 'drafted' | 'check' | 'approved'
+const STATUS_WORD: Record<Status, string> = {
+  planned: 'Planned',
+  drafted: 'Drafted',
+  check: 'Needs a check',
+  approved: 'Approved',
 }
 
-const HERO_NEURONS = [
-  { id: 'n1', label: 'Core Truth', polarity: 'neutral' as const },
-  { id: 'n2', label: 'DO Playbook', polarity: 'do' as const },
-  { id: 'n3', label: 'Anti-Slop Bans', polarity: 'avoid' as const },
-  { id: 'n4', label: 'Verified Products', polarity: 'neutral' as const },
-  { id: 'n5', label: '3-Day Radar', polarity: 'trend' as const },
-  { id: 'n6', label: 'ICP Triggers', polarity: 'do' as const },
+function Chip({ status, className = '' }: { status: Status; className?: string }) {
+  return <span className={`s-chip s-chip-${status} ${className}`}>{STATUS_WORD[status]}</span>
+}
+
+const SAMPLE: Array<{ day: string; where: string; line: string; status: Status; note?: string }> = [
+  { day: 'Mon 3', where: 'Instagram carousel', line: 'Five ways to ruin a good coffee bean.', status: 'approved' },
+  { day: 'Tue 4', where: 'LinkedIn text', line: 'We roast on Tuesdays and ship the same day.', status: 'approved' },
+  { day: 'Thu 6', where: 'Instagram static', line: 'The grinder is the first thing to upgrade.', status: 'drafted' },
+  { day: 'Fri 7', where: 'Facebook text', line: 'Saturday tasting at the roastery, 10 to 1.', status: 'approved' },
+  {
+    day: 'Mon 10',
+    where: 'LinkedIn carousel',
+    line: 'What a small roaster learned from three years of returns.',
+    status: 'check',
+    note: 'The draft says "returns fell 40%". That number is not in Marlow’s facts. Confirm it or cut it.',
+  },
+  { day: 'Wed 12', where: 'Instagram static', line: 'Washed or natural? Pick one and we will explain.', status: 'drafted' },
+  { day: 'Thu 13', where: 'LinkedIn text', line: 'Why we stopped selling the 1 kg bag.', status: 'planned' },
+  { day: 'Sat 15', where: 'Instagram carousel', line: 'Our roast dates, explained on one slide.', status: 'planned' },
 ]
 
-export function BlancLandingPage({ isSignedIn }: BlancLandingPageProps) {
-  const [theme, setTheme] = useState<'black' | 'white'>('black')
-  const [selectedNeuron, setSelectedNeuron] = useState<string>('n2')
+const WONT: Array<{ title: string; body: string; tile: TileSpec }> = [
+  {
+    title: 'Post without your yes.',
+    body: 'Nothing is approved for you. A scheduled post goes out only because you scheduled it, and only if it still matches what was checked.',
+    tile: { shape: 'bowl', bg: 'blue', fg: 'blush', turn: 0 },
+  },
+  {
+    title: 'Use a fact you did not confirm.',
+    body: 'A claim Blanc cannot match to your confirmed facts blocks the post until you fix it or confirm it.',
+    tile: { shape: 'foot', bg: 'sun', fg: 'ink', turn: 0 },
+  },
+  {
+    title: 'Say a check passed when it did not run.',
+    body: 'If the checker is down, the post says "Check did not run" and stays locked.',
+    tile: { shape: 'round', bg: 'tomato', fg: 'vanilla', turn: 0 },
+  },
+  {
+    title: 'Post the same thing twice.',
+    body: 'Publishing is recorded before it is sent. A second try, on any device, is refused.',
+    tile: { shape: 'arch', bg: 'pine', fg: 'mint', turn: 0 },
+  },
+]
 
-  const isBlack = theme === 'black'
-  const bg = isBlack ? '#000000' : '#FFFFFF'
-  const surface = isBlack ? '#0A0A0A' : '#F6F6F6'
-  const border = isBlack ? '#222222' : '#E2E2E2'
-  const borderStrong = isBlack ? '#3A3A3A' : '#BDBDBD'
-  const ink = isBlack ? '#FFFFFF' : '#000000'
-  const muted = isBlack ? '#9A9A9A' : '#555555'
+const FAQ: Array<{ q: string; a: React.ReactNode }> = [
+  {
+    q: 'Where does Blanc publish?',
+    a: (
+      <>
+        <p>Blanc plans for LinkedIn, Instagram and Facebook. It publishes to your LinkedIn profile today.</p>
+        <p>
+          Instagram and Facebook publishing is open to accounts we have invited while Meta reviews Blanc. For X, you copy
+          the post and publish it yourself.
+        </p>
+      </>
+    ),
+  },
+  {
+    q: 'Will it post without asking?',
+    a: (
+      <p>
+        No. Every post needs your approval. If you schedule a post, it goes out at the time you chose, and only if it
+        still matches the text that was checked.
+      </p>
+    ),
+  },
+  {
+    q: 'What does Blanc need to start?',
+    a: <p>Your website and a few sentences about what you sell. Blanc researches the rest and asks you to confirm it.</p>,
+  },
+  {
+    q: 'Where does my data go?',
+    a: (
+      <>
+        <p>
+          Your brands and drafts are saved in your Blanc account. To write, Blanc sends the brand details it needs to
+          open models hosted by Scaleway. If you ask for an AI picture, the brief goes to fal.ai.
+        </p>
+        <p>
+          LinkedIn and Meta access tokens are encrypted. You can disconnect an account in one click, and delete your data
+          from the <Link href="/data-deletion">data deletion page</Link>. The details are in the{' '}
+          <Link href="/docs">docs</Link>.
+        </p>
+      </>
+    ),
+  },
+  {
+    q: 'Who is Blanc for?',
+    a: <p>Founders and small teams who care how their brand looks and have no marketing department.</p>,
+  },
+  {
+    q: 'Will it sound like a machine?',
+    a: (
+      <p>
+        Blanc blocks stock phrases and long dashes, and it learns from your edits. It cannot invent your voice from
+        nothing, though. The more of your own words you give it, the more it sounds like you.
+      </p>
+    ),
+  },
+]
+
+export function BlancLandingPage({ isSignedIn }: { isSignedIn: boolean }) {
+  const start = isSignedIn ? '/dashboard' : '/login?new=1'
+  const startLabel = isSignedIn ? 'Open Blanc' : 'Plan my month'
 
   return (
-    <div style={{ backgroundColor: bg, color: ink }} className="min-h-screen transition-colors">
-      {/* Sticky Minimal Architectural Header */}
-      <header
-        className="sticky top-0 z-40 border-b backdrop-blur-md"
-        style={{
-          borderColor: border,
-          backgroundColor: isBlack ? 'rgba(0,0,0,0.88)' : 'rgba(255,255,255,0.9)',
-        }}
-      >
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2.5 shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/blanc-logo.svg" alt="BLANC" className="w-8 h-8 rounded-lg border" style={{ borderColor: borderStrong }} />
-            <span className="text-sm font-semibold tracking-[0.12em] sm:tracking-[0.18em]">BLANC</span>
-          </Link>
-
-          <nav className="hidden md:flex items-center gap-6 text-xs" style={{ color: muted }}>
-            <a href="#problem" className="hover:opacity-80">Why Others Fail</a>
-            <a href="#agents" className="hover:opacity-80">Real Agents</a>
-            <a href="#workflow" className="hover:opacity-80">How It Works</a>
-            <a href="#trust" className="hover:opacity-80">Why Trust BLANC</a>
-            <a href="#faq" className="hover:opacity-80">FAQ</a>
-            <Link href="/docs" className="hover:opacity-80">Docs</Link>
-          </nav>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
-              aria-label={isBlack ? 'Switch to white' : 'Switch to black'}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono"
-              style={{ borderColor: borderStrong, backgroundColor: surface }}
-            >
-              {isBlack ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isBlack ? 'White' : 'Black'}</span>
-            </button>
-
-            {isSignedIn ? (
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-                style={{ backgroundColor: ink, color: bg }}
-              >
-                Go to Dashboard <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="px-3.5 py-2 rounded-xl border text-xs font-medium"
-                  style={{ borderColor: borderStrong }}
-                >
-                  Log in
-                </Link>
-                <Link
-                  href="/dashboard"
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold"
-                  style={{ backgroundColor: ink, color: bg }}
-                >
-                  <span className="sm:hidden">Start</span><span className="hidden sm:inline">Open Dashboard</span> <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              </>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-5 sm:px-8">
-        {/* HERO SECTION */}
-        <section className="py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center border-b" style={{ borderColor: border }}>
-          <div className="lg:col-span-7 space-y-6">
-            <div
-              className="inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11px] font-mono uppercase tracking-wider"
-              style={{ borderColor: borderStrong, backgroundColor: surface, color: muted }}
-            >
-              <Sparkles className="w-3 h-3" /> Autonomous AI Creative Agency OS
-            </div>
-
-            <h1 className="text-4xl sm:text-6xl font-semibold tracking-tight leading-[1.05]">
-              Your Autonomous Creative Director. Zero AI Slop.
-            </h1>
-
-            <p className="text-base sm:text-lg leading-relaxed max-w-xl" style={{ color: muted }}>
-              BLANC researches your market, pitches a 6-slide strategy with real Content Pillars &amp; Buckets, renders agency-grade visuals with your real logo, learns your taste in a 3D Brand Brain, and waits for your approval before anything publishes.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Link
-                href={isSignedIn ? '/onboarding/v2' : '/login'}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold"
-                style={{ backgroundColor: ink, color: bg }}
-              >
-                Start Free Brand Kickoff <ArrowRight className="w-4 h-4" />
-              </Link>
-              <a
-                href="#workflow"
-                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border text-sm font-medium"
-                style={{ borderColor: borderStrong, backgroundColor: surface }}
-              >
-                See How BLANC Works
-              </a>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4 pt-4 border-t" style={{ borderColor: border }}>
-              {[
-                ['Zero Auto-Posts', 'Every post needs your explicit click'],
-                ['Real Tool Agents', 'Reads Brain, searches web, edits live'],
-                ['One Review Inbox', 'See what is waiting in one place'],
-              ].map(([t, d]) => (
-                <div key={t} className="space-y-0.5">
-                  <div className="text-xs font-semibold">{t}</div>
-                  <div className="text-[11px]" style={{ color: muted }}>{d}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Interactive 3D Brand Brain + Agent Trace Card */}
-          <div className="lg:col-span-5 space-y-3">
-            <CorticalBrain3D
-              items={HERO_NEURONS}
-              selectedId={selectedNeuron}
-              theme={theme}
-              onSelect={(id) => setSelectedNeuron(id)}
-            />
-            <div
-              className="rounded-2xl border p-4 space-y-2 text-xs font-mono"
-              style={{ backgroundColor: surface, borderColor: borderStrong }}
-            >
-              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider" style={{ color: muted }}>
-                <span className="inline-flex items-center gap-1.5">
-                  <Terminal className="w-3 h-3" /> Example BLANC tool trace
-                </span>
-                <span className="text-emerald-500">4 tools executed</span>
-              </div>
-              <div className="space-y-1 text-[11px]">
-                <div>1. read_brand_brain -&gt; 6 verified facts, 14 voice rules</div>
-                <div>2. search_live_web -&gt; scanned competitor launches</div>
-                <div>3. manage_calendar_posts -&gt; updated Dec 03 proof slot</div>
-                <div>4. draft_and_qc_post -&gt; checked against your Brain</div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* THE PROBLEM SECTION */}
-        <section id="problem" className="py-16 sm:py-20 space-y-8 border-b" style={{ borderColor: border }}>
-          <div className="max-w-2xl space-y-2">
-            <div className="text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-              Why AI Marketing Tools Get Cancelled
-            </div>
-            <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Founders do not quit AI tools because they are slow. They quit because the output is embarrassing.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {[
-              {
-                num: '01',
-                title: 'Generic AI Slop Fatigue',
-                body: 'Most tools dump "Elevate your seamless workflow" captions and warped AI text images. By Week 3, editing drafts takes longer than writing from scratch.',
-              },
-              {
-                num: '02',
-                title: 'Zero Brand Memory',
-                body: 'You correct the same tone mistake on Monday, Wednesday, and Friday. Static prompt wrappers forget your voice the moment you open a new tab.',
-              },
-              {
-                num: '03',
-                title: 'Disconnected Copy-Paste Chaos',
-                body: 'Writing in one tool, fixing logos in Canva, copying into a scheduler, and praying you remember to log into a dashboard breaks down every single month.',
-              },
-            ].map((card) => (
-              <div
-                key={card.num}
-                className="rounded-2xl border p-6 space-y-3"
-                style={{ backgroundColor: surface, borderColor: border }}
-              >
-                <div className="text-xs font-mono" style={{ color: muted }}>{card.num}</div>
-                <h3 className="text-base font-semibold">{card.title}</h3>
-                <p className="text-xs leading-relaxed" style={{ color: muted }}>{card.body}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* REAL AGENTS SECTION */}
-        <section id="agents" className="py-16 sm:py-20 space-y-8 border-b" style={{ borderColor: border }}>
-          <div className="max-w-2xl space-y-2">
-            <div className="text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-              Built On Real Tool-Calling Agents
-            </div>
-            <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Ask BLANC to change your strategy, add 3 posts, or research competitors. It executes directly.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {[
-              {
-                icon: Terminal,
-                title: 'BLANC Creative Director Agent',
-                detail: 'Calls live tools to inspect your workspace, rewrite any full strategy slide (e.g. expand 2 ICPs to 3), add or reschedule calendar posts, and verify copy through QC Gate.',
-              },
-              {
-                icon: Brain,
-                title: 'Self-Learning 3D Brand Brain',
-                detail: 'Separates unlimited verified product facts from tight voice guardrails. Buffers 5 real post edits before proposing 1 clean rule, checks conflicts, and supports 1-click Revert.',
-              },
-              {
-                icon: Layers,
-                title: 'Agency-Grade Visual Engine',
-                detail: 'Renders pixel-sharp monochrome proof cards, comparison splits, and carousel covers with your real uploaded SVG logo, plus reference-locked photorealistic renders.',
-              },
-            ].map((item) => (
-              <div
-                key={item.title}
-                className="rounded-2xl border p-6 space-y-3"
-                style={{ backgroundColor: surface, borderColor: borderStrong }}
-              >
-                <item.icon className="w-5 h-5" />
-                <h3 className="text-base font-semibold">{item.title}</h3>
-                <p className="text-xs leading-relaxed" style={{ color: muted }}>{item.detail}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 4-STEP AGENCY WORKFLOW */}
-        <section id="workflow" className="py-16 sm:py-20 space-y-8 border-b" style={{ borderColor: border }}>
-          <div className="max-w-2xl space-y-2">
-            <div className="text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-              How BLANC Runs Your Brand Every Month
-            </div>
-            <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Structured like a senior creative agency, without the $3,000/month retainer.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              {
-                step: 'STEP 01',
-                icon: Sparkles,
-                title: 'Deep Research First',
-                desc: 'We study your product, competitors, and buyer triggers before writing a single word. You verify every fact.',
-              },
-              {
-                step: 'STEP 02',
-                icon: Layers,
-                title: 'Interactive Strategy Deck',
-                desc: 'Bring your own strategy or get a 6-slide presentation with clickable Content Pillars, Buckets, and Formats.',
-              },
-              {
-                step: 'STEP 03',
-                icon: Calendar,
-                title: 'Calendar Squares & Visuals',
-                desc: 'Full Mon-Sun calendar grid. Click any square to render crisp branded cards, drop Minor/Major comments, or approve.',
-              },
-              {
-                step: 'STEP 04',
-                icon: Bell,
-                title: 'Morning Approvals & Publish',
-                desc: 'Turn on monthly planning and 3-day market scans if you want them. Review, approve, then publish now or pick a time.',
-              },
-            ].map((w) => (
-              <div
-                key={w.step}
-                className="rounded-2xl border p-5 space-y-3"
-                style={{ backgroundColor: surface, borderColor: border }}
-              >
-                <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: muted }}>
-                  <span>{w.step}</span>
-                  <w.icon className="w-4 h-4" />
-                </div>
-                <h3 className="text-sm font-semibold">{w.title}</h3>
-                <p className="text-xs leading-relaxed" style={{ color: muted }}>{w.desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* WHY TRUST BLANC + WHO WE ARE */}
-        <section id="trust" className="py-16 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 border-b" style={{ borderColor: border }}>
-          <div className="lg:col-span-5 space-y-3">
-            <div className="text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-              Who We Are &amp; Why Trust Us
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-              Built by operators who got tired of babysitting AI marketing tools.
-            </h2>
-            <p className="text-xs leading-relaxed" style={{ color: muted }}>
-              We built BLANC because real brands cannot afford hallucinated product specs, cheesy LinkedIn bro-etry, or auto-posted mistakes. Every guardrail in BLANC exists to protect founder reputation first.
-            </p>
-          </div>
-
-          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              ['Zero Auto-Approvals', 'Nothing ever publishes without your explicit click in Post Studio or Today & Approvals.'],
-              ['Hard Anti-AI-Slop QC Gate', 'Deterministically blocks AI cadence clichés, banned buzzwords, placeholder leaks, and long dashes.'],
-              ['Verified Product Anchors', 'Locks your real product names and capabilities into the Brain so copywriters never invent fake features.'],
-              ['1-Click Reversible Memory', 'Every Brand Brain rule is visible, conflict-checked, deterministically verified, and reversible in 1 click.'],
-            ].map(([title, desc]) => (
-              <div
-                key={title}
-                className="rounded-2xl border p-5 space-y-1.5"
-                style={{ backgroundColor: surface, borderColor: border }}
-              >
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" /> {title}
-                </div>
-                <p className="text-xs leading-relaxed" style={{ color: muted }}>{desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* FAQ */}
-        <section id="faq" className="py-16 sm:py-20 space-y-6 border-b" style={{ borderColor: border }}>
-          <h2 className="text-2xl font-semibold tracking-tight">Common Questions</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[
-              [
-                'What if I already have a content strategy?',
-                'During onboarding, BLANC asks if you already have one. Paste it in and choose either "Suggest & Discuss" or "Use Exactly As Given" without rewriting your vision.',
-              ],
-              [
-                'Will BLANC ever post to my LinkedIn or Instagram automatically without permission?',
-                'Never. Every post starts unapproved. You review copy and visuals, drop comments if needed, and click Approve before publishing.',
-              ],
-              [
-                'Can my team tag BLANC in Slack or connect Claude via MCP?',
-                'Yes. Create a workspace token to connect an MCP client such as Claude, or link a Slack workspace so @blanc mentions become proposals you approve.',
-              ],
-              [
-                'Why do the static visuals look cleaner than normal AI image generators?',
-                'BLANC never asks an image model to spell paragraph text or redraw your logo. Typography and proof cards render programmatically with your real SVG/PNG logo, while photo scenes use reference-locked models.',
-              ],
-            ].map(([q, a]) => (
-              <div
-                key={q}
-                className="rounded-2xl border p-5 space-y-2"
-                style={{ backgroundColor: surface, borderColor: border }}
-              >
-                <div className="text-sm font-semibold">{q}</div>
-                <p className="text-xs leading-relaxed" style={{ color: muted }}>{a}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* FINAL CTA */}
-        <section className="py-20 text-center space-y-5">
-          <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-widest" style={{ color: muted }}>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> Ready In 5 Minutes
-          </div>
-          <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight max-w-2xl mx-auto">
-            Replace AI slop with an autonomous agency brain that actually learns.
-          </h2>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <Link
-              href={isSignedIn ? '/dashboard' : '/login'}
-              className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl text-sm font-semibold"
-              style={{ backgroundColor: ink, color: bg }}
-            >
-              {isSignedIn ? 'Open Your BLANC Workspace' : 'Start Free Brand Kickoff'} <ArrowRight className="w-4 h-4" />
+    <SiteShell signedIn={isSignedIn}>
+      <section className="s-hero">
+        <div className="s-wrap">
+          <h1 className="s-poster">Your month of content, planned and drafted.</h1>
+          <p className="s-lead">
+            Blanc studies your brand, builds the calendar and drafts every post. You approve each one.
+          </p>
+          <div className="s-hero-actions">
+            <Link href={start} className="s-btn">
+              {startLabel}
+            </Link>
+            <Link href="#how" className="s-btn-line">
+              See how it works
             </Link>
           </div>
-          <p className="text-[11px] font-mono pt-4" style={{ color: muted }}>
-            BLANC · Autonomous Creative Agency OS · Pitch Black &amp; Pure White
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-5 pt-1 text-[11px] font-mono" style={{ color: muted }}>
-            <Link href="/docs" className="hover:underline">Docs</Link>
-            <Link href="/privacy" className="hover:underline">Privacy Policy</Link>
-            <Link href="/terms" className="hover:underline">Terms of Service</Link>
-            <Link href="/data-deletion" className="hover:underline">Data Deletion</Link>
+          <p className="s-small s-hero-note">Blanc plans for LinkedIn, Instagram and Facebook.</p>
+        </div>
+        <div className="s-month-wrap">
+          <div className="s-wrap s-month-caption s-kicker">
+            <span>30 tiles. 30 days.</span>
+            <span>One tile stays blank. That one is yours.</span>
+          </div>
+          <MonthTiles />
+        </div>
+      </section>
+
+      <section id="how" className="s-band s-band-paper" aria-labelledby="how-title">
+        <div className="s-wrap">
+          <div className="s-section-head">
+            <h2 id="how-title" className="s-h1">
+              How a month gets made.
+            </h2>
+            <p className="s-lead">Blanc does the work. You say yes at every step.</p>
+          </div>
+        </div>
+      </section>
+
+      <section className="s-band s-band-blush" aria-label="Step 1, research">
+        <div className="s-wrap s-step">
+          <div>
+            <span className="s-step-num">1</span>
+            <h3 className="s-h1">Blanc reads your brand first.</h3>
+            <p>
+              Give it your website and what you sell. It studies your product, your competitors and your buyers, then
+              shows you a short summary.
+            </p>
+            <p>Every fact on it has a switch. You confirm it, fix it or throw it out. Nothing goes further until you do.</p>
+            <ul className="s-step-points">
+              <li>Facts you confirm are the only facts Blanc may use.</li>
+              <li>Facts you throw out are never used.</li>
+            </ul>
+          </div>
+          <div className="s-spec" role="img" aria-label="Sample research summary with confirmed and unconfirmed facts">
+            <div className="s-spec-head">
+              <span>Research summary</span>
+              <span>Sample brand</span>
+            </div>
+            <div className="s-spec-body">
+              <div className="s-row">
+                <div>
+                  <b>Roasts every Tuesday and ships the same day.</b>
+                  <small>From marlowcoffee.example, About page</small>
+                </div>
+                <span className="s-chip s-chip-approved">Confirmed</span>
+              </div>
+              <div className="s-row">
+                <div>
+                  <b>Sells whole beans and ground coffee, no pods.</b>
+                  <small>From the shop page</small>
+                </div>
+                <span className="s-chip s-chip-approved">Confirmed</span>
+              </div>
+              <div className="s-row">
+                <div>
+                  <b>Ships to 12 countries.</b>
+                  <small>Found once, on a 2021 press page</small>
+                </div>
+                <span className="s-chip s-chip-check">Needs your answer</span>
+              </div>
+              <div className="s-row">
+                <div>
+                  <b>The main competitor is a subscription roaster.</b>
+                  <small>Blanc&apos;s reading of the category</small>
+                </div>
+                <span className="s-chip s-chip-drafted">Fix or keep</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="s-band s-band-sun" aria-label="Step 2, strategy">
+        <div className="s-wrap s-step">
+          <div>
+            <span className="s-step-num">2</span>
+            <h3 className="s-h1">Then a strategy you can argue with.</h3>
+            <p>
+              Blanc proposes six slides: who you speak to, what you stand for, how you sound, and the content pillars it
+              will plan around.
+            </p>
+            <p>Change a pillar, a percentage or a word. Tell it a fact is wrong and it fixes every slide.</p>
+            <ul className="s-step-points">
+              <li>Pillars always add up to 100%.</li>
+              <li>One correction updates all six slides.</li>
+            </ul>
+          </div>
+          <div className="s-spec" role="img" aria-label="Sample strategy slide with three content pillars">
+            <div className="s-spec-head">
+              <span>Slide 5 of 6: Pillars</span>
+              <span>Sample brand</span>
+            </div>
+            <div className="s-spec-body">
+              <div className="s-pillar">
+                <span className="s-pillar-pct">40%</span>
+                <div>
+                  <b>Proof</b>
+                  <br />
+                  Real orders, real roasts and the mistakes we made.
+                </div>
+              </div>
+              <div className="s-pillar">
+                <span className="s-pillar-pct">35%</span>
+                <div>
+                  <b>Craft</b>
+                  <br />
+                  How the coffee is made, in plain words.
+                </div>
+              </div>
+              <div className="s-pillar">
+                <span className="s-pillar-pct">25%</span>
+                <div>
+                  <b>People</b>
+                  <br />
+                  The team and the customers behind it.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="s-band s-band-mint" aria-label="Step 3, calendar">
+        <div className="s-wrap s-step">
+          <div>
+            <span className="s-step-num">3</span>
+            <h3 className="s-h1">A calendar, one tile per post.</h3>
+            <p>
+              Blanc fills the month: platform, format, topic and a two-line idea for each day. Click a tile to read it,
+              change it or ask Blanc about it.
+            </p>
+            <p>Approve the calendar and it drafts every post.</p>
+            <ul className="s-step-points">
+              <li>Each day shows its status in colour and in words.</li>
+              <li>Nothing is approved for you.</li>
+            </ul>
+          </div>
+          <div className="s-spec" role="img" aria-label="Sample week of the calendar with a status on each day">
+            <div className="s-spec-head">
+              <span>Week of the 3rd</span>
+              <span>Sample brand</span>
+            </div>
+            <div className="s-week">
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+                <div key={d} className="s-wd">
+                  {d}
+                </div>
+              ))}
+              <div className="d-approved" data-day="Mon">
+                <i>Approved</i>Carousel
+              </div>
+              <div className="d-drafted" data-day="Tue">
+                <i>Drafted</i>LinkedIn text
+              </div>
+              <div className="d-blank" data-day="Wed">
+                <i>Blank</i>Yours
+              </div>
+              <div className="d-planned" data-day="Thu">
+                <i>Planned</i>Static
+              </div>
+              <div className="d-check" data-day="Fri">
+                <i>Needs a check</i>Text
+              </div>
+              <div className="d-planned" data-day="Sat">
+                <i>Planned</i>Carousel
+              </div>
+              <div className="d-planned" data-day="Sun">
+                <i>Planned</i>Static
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="s-band s-band-blue on-blue" aria-label="Step 4, approve">
+        <div className="s-wrap s-step">
+          <div>
+            <span className="s-step-num">4</span>
+            <h3 className="s-h1">You approve. Then it goes out.</h3>
+            <p>
+              Each draft is checked before you see an approve button. Blanc compares every claim with the facts you
+              confirmed, blocks banned phrases and flags numbers it cannot match.
+            </p>
+            <p>
+              If you edit a post, the check runs again. A post that has not been checked cannot be approved or published.
+            </p>
+            <ul className="s-step-points">
+              <li>Publish now, or pick a time.</li>
+              <li>Each post goes out once, even from two devices.</li>
+            </ul>
+          </div>
+          <div className="s-spec" role="img" aria-label="Sample post whose check found a number it could not match, so approval is locked">
+            <div className="s-spec-head">
+              <span>LinkedIn carousel, Mon 10</span>
+              <span className="s-chip s-chip-check">Needs a check</span>
+            </div>
+            <div className="s-spec-body">
+              <ul className="s-checklist">
+                <li>
+                  <span className="s-mark s-mark-ok">&#10003;</span>
+                  <span>No banned phrases.</span>
+                </li>
+                <li>
+                  <span className="s-mark s-mark-ok">&#10003;</span>
+                  <span>Tone matches the rules you set.</span>
+                </li>
+                <li>
+                  <span className="s-mark s-mark-no">&#10005;</span>
+                  <span>
+                    <b>&quot;Returns fell 40%&quot;</b> is not in your facts. Confirm it or cut it.
+                  </span>
+                </li>
+              </ul>
+              <div className="s-actions">
+                <span className="s-fake-btn s-fake-btn-off">Approve</span>
+                <span className="s-fake-btn s-fake-btn-off">Publish to LinkedIn</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="s-band s-band-paper" aria-labelledby="sample-title">
+        <div className="s-wrap">
+          <div className="s-sample-head">
+            <div>
+              <span className="s-sample-tag">Sample brand</span>
+              <h2 id="sample-title" className="s-h1">
+                A month, as Blanc hands it over.
+              </h2>
+            </div>
+            <p className="s-lead">
+              Marlow Coffee is made up for this page. Eight of the thirty posts Blanc planned are shown, each with the
+              status it would have.
+            </p>
+          </div>
+          <div className="s-table">
+            {SAMPLE.map((p) => (
+              <div key={p.day} className="s-post">
+                <div className="s-post-day">{p.day}</div>
+                <div className="s-post-meta s-small">{p.where}</div>
+                <div className="s-post-main">
+                  <div className="s-post-line">{p.line}</div>
+                  {p.note && <div className="s-post-note">{p.note}</div>}
+                </div>
+                <div className="s-post-chip">
+                  <Chip status={p.status} />
+                </div>
+              </div>
+            ))}
+            <div className="s-post s-post-blank">
+              <div className="s-post-day">Sat 22</div>
+              <div className="s-post-meta s-small">Any platform</div>
+              <div className="s-post-main">
+                <div className="s-post-line">
+                  <span className="s-blank-box" aria-hidden="true" />
+                  Still blank. Yours to decide.
+                </div>
+              </div>
+              <div className="s-post-chip" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="wont" className="s-band s-band-ink on-dark" aria-labelledby="wont-title">
+        <div className="s-wrap">
+          <div className="s-section-head">
+            <h2 id="wont-title" className="s-h1">
+              What Blanc will not do.
+            </h2>
+            <p className="s-lead">These are rules in the product, not promises on a slide.</p>
+          </div>
+          <div className="s-wont">
+            {WONT.map((w) => (
+              <div key={w.title}>
+                <Tile spec={w.tile} className="s-wont-tile" />
+                <h3 className="s-h2">{w.title}</h3>
+                <p>{w.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {SITE.price && (
+        <section className="s-band s-band-sun" aria-labelledby="price-title">
+          <div className="s-wrap s-price">
+            <div>
+              <h2 id="price-title" className="s-h1">
+                Price.
+              </h2>
+              <p className="s-lead">{SITE.price.note}</p>
+            </div>
+            <div>
+              <div className="s-price-amount">{SITE.price.amount}</div>
+              <p className="s-kicker">{SITE.price.per}</p>
+            </div>
           </div>
         </section>
-      </main>
-    </div>
+      )}
+
+      <section id="faq" className="s-band s-band-paper" aria-labelledby="faq-title">
+        <div className="s-wrap">
+          <div className="s-section-head">
+            <h2 id="faq-title" className="s-h1">
+              Questions.
+            </h2>
+          </div>
+          <div className="s-faq">
+            {FAQ.map((f) => (
+              <details key={f.q}>
+                <summary>{f.q}</summary>
+                <div className="s-answer">{f.a}</div>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="s-loader" aria-label="Fill the blank">
+        <div className="s-wrap">
+          <img src="/brand/blanc-loader.svg" alt="" width={1000} height={200} />
+          <div className="s-loader-cta">
+            <h2 className="s-h1">Fill the blank.</h2>
+            <Link href={start} className="s-btn">
+              {startLabel}
+            </Link>
+          </div>
+        </div>
+      </section>
+    </SiteShell>
   )
 }

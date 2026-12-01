@@ -1,46 +1,38 @@
 import { Metadata } from 'next'
-import Image from 'next/image'
-import Link from 'next/link'
+import { SiteNav, SiteFooterLinks } from '@/components/site/chrome'
+import { TileStrip } from '@/components/site/tiles'
 import { LoginForm } from './components/login-form'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: 'Sign In | BLANC',
-  description: 'Sign in to BLANC Autonomous Creative Agency OS so your brands, 3D Brand Brain, and calendars stay synced in the cloud.',
+  title: 'Log in',
+  description: 'Log in to Blanc. Your brands and calendars are saved to your account.',
 }
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ new?: string }> }) {
+  const params = await searchParams
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-black text-white px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0A0A0A] px-8 py-10 shadow-2xl space-y-8">
-        <div className="text-center space-y-3">
-          <Link href="/" className="inline-flex items-center justify-center gap-2.5">
-            <Image
-              src="/blanc-logo.svg"
-              alt="BLANC"
-              width={36}
-              height={36}
-              className="rounded-lg border border-white/15"
-            />
-            <span className="text-lg font-semibold tracking-[0.2em] uppercase text-white">BLANC</span>
-          </Link>
-          <div className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-white">Sign in to your workspace</h1>
-            <p className="text-xs text-white/60 leading-relaxed">
-              Your brands, 3D Brand Brain, strategy decks, and calendars are saved permanently to your cloud database.
-            </p>
+    <div className="site">
+      <a href="#main" className="s-skip">
+        Skip to content
+      </a>
+      <SiteNav />
+      <main id="main" className="s-auth">
+        <aside className="s-auth-side on-blue">
+          <div className="s-auth-side-text">
+            <p className="s-poster">Fill the blank.</p>
+            <p className="s-lead">Blanc plans and drafts your social posts. You approve every one.</p>
           </div>
-        </div>
-
-        <LoginForm />
-
-        <div className="pt-4 border-t border-white/10 flex items-center justify-center gap-5 text-[11px] font-mono text-white/45">
-          <Link href="/" className="hover:text-white">Home</Link>
-          <Link href="/privacy" className="hover:text-white">Privacy</Link>
-          <Link href="/terms" className="hover:text-white">Terms</Link>
-        </div>
-      </div>
+          <TileStrip count={14} seed={21} blank={4} />
+        </aside>
+        <section className="s-auth-main">
+          <div>
+            <LoginForm initialSignUp={params.new === '1'} />
+            <SiteFooterLinks />
+          </div>
+        </section>
+      </main>
     </div>
   )
 }
