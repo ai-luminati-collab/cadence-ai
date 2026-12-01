@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
-import { Check, Copy, Plug, Send, Terminal, ShieldCheck, ExternalLink, Loader2 } from 'lucide-react'
+import React, { useCallback, useEffect, useState } from 'react'
+import { Check, Copy, ExternalLink, Loader2, Plug, Terminal, Trash2 } from 'lucide-react'
 import { useBrandStore, type WorkspaceConnector } from '@/stores/brand'
 import { flushBrandSync } from '@/lib/sync/brandSync'
 
@@ -9,439 +9,242 @@ interface ConnectorsMcpViewProps {
   brandId: string
   brandName: string
   connectors: WorkspaceConnector[]
-  onToggleConnector: (id: string) => void
-  onSimulateSlackMention: (channel: string, message: string) => void
 }
 
-export function ConnectorsMcpView({
-  brandId,
-  brandName,
-  connectors,
-  onToggleConnector,
-  onSimulateSlackMention,
-}: ConnectorsMcpViewProps) {
-  const [copiedMcp, setCopiedMcp] = useState(false)
-  const [slackChannel, setSlackChannel] = useState('#marketing-launch')
-  const [slackText, setSlackText] = useState(
-    `@blanc add this to your brand brain and plan a brief for a small launch campaign in next month's calendar: enterprise teams keep asking for local-only privacy proof.`
-  )
-  const [slackNotice, setSlackNotice] = useState<string | null>(null)
-  const [metaStatus, setMetaStatus] = useState<{
-    connected: boolean
-    igUsername: string | null
-    pageName: string | null
-    configured: boolean
-  }>({ connected: false, igUsername: null, pageName: null, configured: false })
-  const [liStatus, setLiStatus] = useState<{
-    connected: boolean
-    memberName: string | null
-    configured: boolean
-  }>({ connected: false, memberName: null, configured: false })
-  const [metaBanner, setMetaBanner] = useState<string | null>(() => {
+interface AccountStatus {
+  connected: boolean
+  configured: boolean
+  memberName?: string | null
+  pageName?: string | null
+  igUsername?: string | null
+  options?: Array<{ pageId: string; pageName: string; igUsername: string | null }>
+}
+interface Integrations {
+  ready: boolean
+  slackConfigured: boolean
+  slackLinked: boolean
+  tokens: Array<{ id: string; name: string; last_used_at: string | null }>
+}
+
+const NONE: AccountStatus = { connected: false, configured: false }
+const panel = { backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }
+const quiet = { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
+const solid = { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)', borderColor: 'var(--studio-accent)' }
+const muted = { color: 'var(--studio-ink-muted)' }
+const button = 'w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60'
+
+export function ConnectorsMcpView({ brandId, brandName, connectors }: ConnectorsMcpViewProps) {
+  const [meta, setMeta] = useState<AccountStatus>(NONE)
+  const [linkedin, setLinkedin] = useState<AccountStatus>(NONE)
+  const [more, setMore] = useState<Integrations | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [newToken, setNewToken] = useState<string | null>(null)
+  const [slackCode, setSlackCode] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const [banner, setBanner] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null
     const sp = new URLSearchParams(window.location.search)
-    const mErr = sp.get('meta_error')
-    const mOk = sp.get('meta')
-    const ig = sp.get('ig')
-    const lErr = sp.get('li_error')
-    const lOk = sp.get('linkedin')
-    const liName = sp.get('li')
-    if (mOk === 'connected') return `Meta Unified Login connected (${ig || 'Instagram Business Account'}).`
-    if (mErr) return `Meta connection note: ${mErr}`
-    if (lOk === 'connected') return `LinkedIn OAuth connected (${liName || 'LinkedIn Member'}).`
-    if (lErr) return `LinkedIn connection note: ${lErr}`
+    if (sp.get('meta_error')) return `Meta: ${sp.get('meta_error')}`
+    if (sp.get('li_error')) return `LinkedIn: ${sp.get('li_error')}`
+    if (sp.get('meta') === 'connected') return `Meta connected (${sp.get('ig') || 'account'}).`
+    if (sp.get('linkedin') === 'connected') return `LinkedIn connected (${sp.get('li') || 'profile'}).`
     return null
   })
 
+  const load = useCallback(async () => {
+    const qs = `?brandId=${encodeURIComponent(brandId)}`
+    const get = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    const [m, l, i] = await Promise.all([get(`/api/auth/meta/status${qs}`), get(`/api/auth/linkedin/status${qs}`), get(`/api/integrations${qs}`)])
+    return { m: (m as AccountStatus) || NONE, l: (l as AccountStatus) || NONE, i: i?.ok ? (i as Integrations) : null }
+  }, [brandId])
+
+  const apply = useCallback((r: Awaited<ReturnType<typeof load>>) => {
+    setMeta(r.m)
+    setLinkedin(r.l)
+    setMore(r.i)
+  }, [])
+
   useEffect(() => {
     let active = true
-    const qs = `?brandId=${encodeURIComponent(brandId)}`
-    setMetaStatus({ connected: false, igUsername: null, pageName: null, configured: false })
-    setLiStatus({ connected: false, memberName: null, configured: false })
-
-    fetch(`/api/auth/meta/status${qs}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return
-        setMetaStatus({
-          connected: Boolean(data?.connected),
-          igUsername: data?.igUsername || null,
-          pageName: data?.pageName || null,
-          configured: Boolean(data?.configured),
-        })
-      })
-      .catch(() => {})
-
-    fetch(`/api/auth/linkedin/status${qs}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return
-        setLiStatus({
-          connected: Boolean(data?.connected),
-          memberName: data?.memberName || null,
-          configured: Boolean(data?.configured),
-        })
-      })
-      .catch(() => {})
-
+    void load().then((r) => active && apply(r))
     return () => {
       active = false
     }
-  }, [brandId])
+  }, [load, apply])
 
-  const [connectingProvider, setConnectingProvider] = useState<'meta' | 'linkedin' | null>(null)
-
-  // Reset OAuth loading state immediately on browser Back (bfcache restore) or tab refocus
+  // Browser Back from a sign-in page must not leave buttons disabled
   useEffect(() => {
-    const resetConnecting = () => setConnectingProvider(null)
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') setConnectingProvider(null)
-    }
-    window.addEventListener('pageshow', resetConnecting)
-    document.addEventListener('visibilitychange', onVisibility)
+    const reset = () => setBusy(null)
+    const onVisible = () => document.visibilityState === 'visible' && reset()
+    window.addEventListener('pageshow', reset)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.removeEventListener('pageshow', resetConnecting)
-      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pageshow', reset)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
 
-  const handleStartOAuth = async (provider: 'meta' | 'linkedin') => {
-    if (connectingProvider) return
-    setConnectingProvider(provider)
+  const run = async (key: string, work: () => Promise<string | null>) => {
+    if (busy) return
+    setBusy(key)
     try {
-      // Flush all pending calendar/strategy/live-stage edits to Cloud DB BEFORE leaving for OAuth
-      await Promise.race([
-        flushBrandSync(useBrandStore.getState().brands).catch(() => {}),
-        new Promise((r) => setTimeout(r, 2500)),
-      ])
-    } finally {
-      window.location.assign(`/api/auth/${provider}/connect?brandId=${encodeURIComponent(brandId)}`)
-    }
-  }
-
-  const handleMetaDisconnect = async () => {
-    await fetch(`/api/auth/meta/status?brandId=${encodeURIComponent(brandId)}`, { method: 'DELETE' }).catch(() => {})
-    setMetaStatus((prev) => ({ ...prev, connected: false, igUsername: null, pageName: null }))
-    setMetaBanner(`Disconnected Meta Unified Login for ${brandName}.`)
-  }
-
-  const handleLinkedInDisconnect = async () => {
-    await fetch(`/api/auth/linkedin/status?brandId=${encodeURIComponent(brandId)}`, { method: 'DELETE' }).catch(() => {})
-    setLiStatus((prev) => ({ ...prev, connected: false, memberName: null }))
-    setMetaBanner(`Disconnected LinkedIn OAuth for ${brandName}.`)
-  }
-
-  const mcpEndpoint =
-    typeof window !== 'undefined' && window.location.origin.startsWith('http')
-      ? `${window.location.origin}/api/mcp`
-      : 'https://cadence-ai-one.vercel.app/api/mcp'
-
-  const mcpConfigJson = JSON.stringify(
-    {
-      mcpServers: {
-        blanc: {
-          url: mcpEndpoint,
-          headers: {
-            Authorization: 'Bearer <YOUR_BLANC_MCP_TOKEN>',
-          },
-          defaultBrandId: brandId,
-        },
-      },
-    },
-    null,
-    2
-  )
-
-  const handleCopyMcp = async () => {
-    try {
-      await navigator.clipboard.writeText(mcpConfigJson)
-      setCopiedMcp(true)
-      setTimeout(() => setCopiedMcp(false), 1800)
+      const message = await work()
+      if (message) setBanner(message)
+      apply(await load())
     } catch {
-      // ignore
+      setBanner('That did not work. Please retry.')
+    } finally {
+      setBusy(null)
     }
   }
 
-  const handleTriggerSlack = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!slackText.trim()) return
-    onSimulateSlackMention(slackChannel.trim() || '#marketing', slackText.trim())
-    setSlackNotice(
-      `Captured @blanc mention from ${slackChannel}. Added a pending Brand Brain proposal in Today & Approvals and posted the campaign brief inside BLANC.`
+  const connect = async (provider: 'meta' | 'linkedin') => {
+    if (busy) return
+    setBusy(provider)
+    await Promise.race([flushBrandSync(useBrandStore.getState().brands).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])
+    window.location.assign(`/api/auth/${provider}/connect?brandId=${encodeURIComponent(brandId)}`)
+  }
+  const call = async (url: string, method: string, body?: object) => {
+    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    const json = await res.json().catch(() => ({}))
+    return res.ok && json.ok !== false ? json : { error: json.error || 'That did not work. Please retry.' }
+  }
+  const disconnect = (provider: 'meta' | 'linkedin', label: string) =>
+    run(provider, async () => (await call(`/api/auth/${provider}/status?brandId=${encodeURIComponent(brandId)}`, 'DELETE')).error || `Disconnected ${label} for ${brandName}.`)
+  const choosePage = (pageId: string) =>
+    run('choose', async () => (await call(`/api/auth/meta/status?brandId=${encodeURIComponent(brandId)}`, 'POST', { pageId })).error || 'Account chosen for this brand.')
+  const integration = (action: string, extra: object = {}) => call('/api/integrations', 'POST', { brandId, action, ...extra })
+  const copy = async (key: string, value: string) => {
+    await navigator.clipboard.writeText(value).catch(() => {})
+    setCopied(key)
+    setTimeout(() => setCopied(null), 1800)
+  }
+
+  const endpoint = typeof window === 'undefined' ? '/api/mcp' : `${window.location.origin}/api/mcp`
+  const mcpConfig = JSON.stringify({ mcpServers: { blanc: { url: endpoint, headers: { Authorization: `Bearer ${newToken || 'YOUR_TOKEN'}` } } } }, null, 2)
+  const setup = more && !more.ready ? 'One setup step is missing: run the publishing SQL file in Supabase.' : null
+
+  const card = (c: WorkspaceConnector) => {
+    const provider = c.id === 'conn_meta' ? 'meta' : c.id === 'conn_linkedin' ? 'linkedin' : null
+    const status = provider === 'meta' ? meta : provider === 'linkedin' ? linkedin : null
+    const label = provider === 'meta' ? 'Meta' : 'LinkedIn'
+    const connected = status ? status.connected : c.id === 'conn_slack' ? Boolean(more?.slackLinked) : c.id === 'conn_mcp' ? Boolean(more?.tokens.length) : false
+    const who = status?.igUsername ? `@${status.igUsername}` : status?.memberName || status?.pageName || 'Connected'
+    return (
+      <div key={c.id} className="rounded-2xl border p-5 flex flex-col justify-between space-y-4" style={{ backgroundColor: 'var(--studio-surface)', borderColor: connected ? 'var(--studio-ink)' : 'var(--studio-border)' }}>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wider" style={muted}>{c.category}</span>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full border truncate max-w-[150px]" style={connected ? { borderColor: 'var(--studio-ok-border)', color: 'var(--studio-ok-ink)' } : { borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
+              {connected ? (status ? who : 'Connected') : 'Not Connected'}
+            </span>
+          </div>
+          <div className="text-sm font-semibold">{c.name}</div>
+          <p className="text-xs leading-relaxed" style={muted}>{c.detail}</p>
+        </div>
+
+        {provider === 'meta' && (meta.options?.length || 0) > 1 && (
+          <label className="block text-[11px] space-y-1">
+            <span className="font-semibold">Account for {brandName}</span>
+            <select
+              value={meta.options!.find((o) => o.pageName === meta.pageName)?.pageId || ''}
+              disabled={busy !== null}
+              onChange={(e) => void choosePage(e.target.value)}
+              className="w-full rounded-xl border px-2.5 py-2 text-xs"
+              style={quiet}
+            >
+              <option value="" disabled>Choose the Page for this brand</option>
+              {meta.options!.map((o) => (
+                <option key={o.pageId} value={o.pageId}>{o.pageName}{o.igUsername ? ` (@${o.igUsername})` : ''}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {provider && status ? (
+          connected || (provider === 'meta' && (meta.options?.length || 0) > 1) ? (
+            <button type="button" disabled={busy !== null} onClick={() => void disconnect(provider, label)} className={button} style={quiet}>
+              <Plug className="w-3.5 h-3.5" /> Disconnect {label}
+            </button>
+          ) : (
+            <button type="button" disabled={busy !== null} onClick={() => void connect(provider)} className={button} style={solid}>
+              {busy === provider ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+              {busy === provider ? `Opening ${label}...` : `Connect ${label}`}
+            </button>
+          )
+        ) : (
+          <span className="text-[11px]" style={muted}>
+            {c.id === 'conn_x' ? 'Not Available Yet' : 'Set up below.'}
+          </span>
+        )}
+      </div>
     )
   }
 
   return (
-    <div className="max-w-5xl mx-auto py-6 px-5 sm:px-8 space-y-6">
-      <div
-        className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b"
-        style={{ borderColor: 'var(--studio-border)' }}
-      >
-        <div className="space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-            Publishing APIs, Slack Listener &amp; Native MCP Server
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight">Connectors &amp; MCP</h1>
-          <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
-            Connect Meta Graph API, LinkedIn, X, and Slack for {brandName}, or plug Claude directly into BLANC&apos;s live Streamable HTTP MCP Server.
-          </p>
-        </div>
-
-        <span
-          className="inline-flex items-center gap-1.5 text-xs font-mono px-3 py-1 rounded-full border"
-          style={{ borderColor: 'var(--studio-border-strong)' }}
-        >
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          /api/mcp Live Endpoint
-        </span>
+    <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-6">
+      <div className="pb-5 border-b space-y-1" style={{ borderColor: 'var(--studio-border)' }}>
+        <h1 className="text-2xl font-semibold tracking-tight">Connectors &amp; MCP</h1>
+        <p className="text-xs max-w-2xl" style={muted}>Accounts are connected for {brandName} only, and work on every device you sign in on.</p>
       </div>
 
-      {metaBanner && (
-        <div
-          className="rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2"
-          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
-        >
-          <span>{metaBanner}</span>
-          <button type="button" onClick={() => setMetaBanner(null)} className="underline text-[11px]">
-            Dismiss
-          </button>
+      {(banner || setup) && (
+        <div className="rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}>
+          <span>{banner || setup}</span>
+          {banner && <button type="button" onClick={() => setBanner(null)} className="underline text-[11px]">Dismiss</button>}
         </div>
       )}
 
-      {/* Platform Connectors Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {connectors.map((c) => {
-          const isMeta = c.id === 'conn_meta'
-          const isLinkedIn = c.id === 'conn_linkedin'
-          const isX = c.id === 'conn_x'
-          const isConnected = isMeta ? metaStatus.connected : isLinkedIn ? liStatus.connected : isX ? false : c.connected
-          return (
-            <div
-              key={c.id}
-              className="rounded-2xl border p-5 flex flex-col justify-between space-y-4"
-              style={{
-                backgroundColor: 'var(--studio-surface)',
-                borderColor: isConnected ? 'var(--studio-ink)' : 'var(--studio-border)',
-              }}
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {c.category}
-                  </span>
-                  <span
-                    className="text-[11px] font-mono px-2 py-0.5 rounded-full border truncate max-w-[140px]"
-                    style={{
-                      borderColor: isConnected ? '#22c55e' : 'var(--studio-border)',
-                      color: isConnected ? '#22c55e' : 'var(--studio-ink-muted)',
-                    }}
-                  >
-                    {isConnected
-                      ? isMeta && metaStatus.igUsername
-                        ? `@${metaStatus.igUsername}`
-                        : isLinkedIn && liStatus.memberName
-                          ? liStatus.memberName
-                          : 'Connected'
-                      : 'Not Connected'}
-                  </span>
-                </div>
-                <div className="text-sm font-semibold">{c.name}</div>
-                <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                  {c.detail}
-                </p>
-              </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{connectors.map(card)}</div>
 
-              {isMeta ? (
-                isConnected ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleMetaDisconnect()}
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
-                    style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-                  >
-                    <Plug className="w-3.5 h-3.5" /> Disconnect Meta
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={connectingProvider !== null}
-                    onClick={() => void handleStartOAuth('meta')}
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }}
-                  >
-                    {connectingProvider === 'meta' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
-                    {connectingProvider === 'meta' ? 'Saving & Opening Meta...' : 'Connect via Meta Unified Login'}
-                  </button>
-                )
-              ) : isLinkedIn ? (
-                isConnected ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleLinkedInDisconnect()}
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
-                    style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-                  >
-                    <Plug className="w-3.5 h-3.5" /> Disconnect LinkedIn
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={connectingProvider !== null}
-                    onClick={() => void handleStartOAuth('linkedin')}
-                    className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)', borderColor: 'var(--studio-accent)' }}
-                  >
-                    {connectingProvider === 'linkedin' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
-                    {connectingProvider === 'linkedin' ? 'Saving & Opening LinkedIn...' : 'Connect via LinkedIn OAuth'}
-                  </button>
-                )
-              ) : isX ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMetaBanner(
-                      'Publishing to X is not available yet. Copy the post and publish it on X yourself.'
-                    )
-                  }
-                  className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
-                  style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-                >
-                  <Plug className="w-3.5 h-3.5" /> Not Available Yet
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onToggleConnector(c.id)}
-                  className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
-                  style={
-                    isConnected
-                      ? { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }
-                      : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                  }
-                >
-                  <Plug className="w-3.5 h-3.5" />
-                  {isConnected ? 'Disconnect' : 'Connect'}
-                </button>
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Live Slack @blanc Listener Simulator */}
-      <div
-        className="rounded-2xl border p-6 space-y-4"
-        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-              Slack Events Webhook (/api/webhooks/slack)
-            </div>
-            <h2 className="text-base font-semibold mt-0.5">
-              Mention @blanc in any Slack channel to teach the Brand Brain &amp; plan next month&apos;s brief
-            </h2>
-          </div>
-        </div>
-
-        <form onSubmit={handleTriggerSlack} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <input
-              type="text"
-              value={slackChannel}
-              onChange={(e) => setSlackChannel(e.target.value)}
-              placeholder="#channel"
-              className="rounded-xl border px-3 py-2 text-xs font-mono focus:outline-none"
-              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-            />
-            <input
-              type="text"
-              value={slackText}
-              onChange={(e) => setSlackText(e.target.value)}
-              placeholder="@blanc add this to your brand brain and plan a brief..."
-              className="sm:col-span-3 rounded-xl border px-3 py-2 text-xs focus:outline-none"
-              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-              Test the end-to-end Slack capture loop locally before linking your Slack App signing secret.
-            </span>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-            >
-              <Send className="w-3.5 h-3.5" /> Simulate @blanc Mention
-            </button>
-          </div>
-        </form>
-
-        {slackNotice && (
-          <div
-            className="rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-2"
-            style={{ backgroundColor: 'var(--studio-bg)', borderColor: '#22c55e' }}
-          >
-            <span>{slackNotice}</span>
-            <button type="button" onClick={() => setSlackNotice(null)} className="underline text-[11px]">
-              Dismiss
-            </button>
-          </div>
+      <section className="rounded-2xl border p-6 space-y-3" style={panel}>
+        <h2 className="text-base font-semibold">Slack</h2>
+        <p className="text-xs max-w-2xl leading-relaxed" style={muted}>
+          Mention @blanc in Slack and the note becomes a proposal in {brandName}&apos;s Brand Brain. Nothing is used until you approve it.
+        </p>
+        {more?.slackLinked ? (
+          <button type="button" disabled={busy !== null} onClick={() => void run('slack', async () => (await integration('slack_unlink')).error || 'Slack unlinked.')} className="px-4 py-2 rounded-xl text-xs font-semibold border disabled:opacity-60" style={quiet}>
+            Unlink Slack
+          </button>
+        ) : !more?.slackConfigured ? (
+          <p className="text-xs">Not set up yet. Create a Slack app, point its events to <code>/api/webhooks/slack</code>, and add SLACK_SIGNING_SECRET in Vercel.</p>
+        ) : slackCode ? (
+          <p className="text-xs">In Slack, post <strong>@blanc link {slackCode}</strong> within 30 minutes, then reload this page.</p>
+        ) : (
+          <button type="button" disabled={busy !== null} onClick={() => void run('slack', async () => { const r = await integration('slack_code'); if (r.code) setSlackCode(r.code); return r.error || null })} className="px-4 py-2 rounded-xl text-xs font-semibold border disabled:opacity-60" style={solid}>
+            Link a Slack workspace
+          </button>
         )}
-      </div>
+      </section>
 
-      {/* Native BLANC MCP Server Card */}
-      <div
-        className="rounded-2xl border p-6 space-y-4"
-        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-ink)' }}
-      >
+      <section className="rounded-2xl border p-6 space-y-4" style={panel}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-              <Terminal className="w-3.5 h-3.5" /> Native BLANC MCP Server (JSON-RPC 2.0 Streamable HTTP)
-            </div>
-            <h2 className="text-base font-semibold mt-0.5">
-              Connect Claude Desktop or any MCP client directly to your Brand Brain &amp; Calendar
-            </h2>
+            <h2 className="text-base font-semibold inline-flex items-center gap-2"><Terminal className="w-4 h-4" /> MCP access</h2>
+            <p className="text-xs max-w-2xl leading-relaxed mt-1" style={muted}>
+              Let Claude or another MCP client read this workspace&apos;s brains and calendars, propose rules, comment, and approve checked posts. A token works for this workspace only.
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={() => void handleCopyMcp()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
-            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-          >
-            {copiedMcp ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copiedMcp ? 'Copied Claude Config' : 'Copy Claude MCP Config'}
+          <button type="button" disabled={busy !== null} onClick={() => void run('token', async () => { const r = await integration('create_token', { name: 'MCP' }); if (r.token) setNewToken(r.token); return r.error || null })} className="px-4 py-2 rounded-xl text-xs font-semibold border disabled:opacity-60" style={solid}>
+            Create token
           </button>
         </div>
-
-        <pre
-          className="rounded-xl border p-4 text-xs font-mono overflow-x-auto leading-relaxed"
-          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-        >
-          {mcpConfigJson}
-        </pre>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] font-mono">
-          {[
-            'list_brands',
-            'read_brand_brain',
-            'add_brand_belief',
-            'get_calendar',
-            'comment_on_post',
-            'approve_post',
-          ].map((tool) => (
-            <div
-              key={tool}
-              className="rounded-lg border px-3 py-1.5"
-              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-            >
-              tool: {tool}
-            </div>
-          ))}
+        {newToken && <p className="text-xs">Copy the config now. The token is shown only once.</p>}
+        <div className="relative">
+          <pre className="rounded-xl border p-4 text-xs font-mono overflow-x-auto leading-relaxed" style={quiet}>{mcpConfig}</pre>
+          <button type="button" onClick={() => void copy('mcp', mcpConfig)} className="absolute top-2 right-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px]" style={panel}>
+            {copied === 'mcp' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />} {copied === 'mcp' ? 'Copied' : 'Copy'}
+          </button>
         </div>
-      </div>
+        {(more?.tokens || []).map((t) => (
+          <div key={t.id} className="flex items-center justify-between gap-3 text-xs border-t pt-3" style={{ borderColor: 'var(--studio-border)' }}>
+            <span>{t.name} <span style={muted}>{t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleDateString()}` : 'never used'}</span></span>
+            <button type="button" disabled={busy !== null} onClick={() => void run('token', async () => (await integration('revoke_token', { tokenId: t.id })).error || 'Token revoked.')} className="inline-flex items-center gap-1 underline">
+              <Trash2 className="w-3 h-3" /> Revoke
+            </button>
+          </div>
+        ))}
+      </section>
     </div>
   )
 }

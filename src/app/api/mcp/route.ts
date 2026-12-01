@@ -1,332 +1,144 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { approveTask, getTaskPostId, type AgencyTask } from '@/lib/task-lifecycle'
+import { getAdmin } from '@/lib/server/admin'
+import { updateBrandDocument } from '@/lib/server/brand-document'
+import { sha256 } from '@/lib/server/secret-box'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { getVerificationLabel, getVerificationStatus, type VerifiablePostLike } from '@/lib/verification-status'
+import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
 
 /**
- * Native BLANC MCP Server (Streamable HTTP / JSON-RPC 2.0)
- *
- * Allows Claude Desktop, Cursor, or Antigravity to read/update your Brand Brain,
- * inspect or comment on your Calendar, approve posts, and trigger research scans.
- *
- * Security:
- * - Requires Authorization: Bearer <CADENCE_MCP_TOKEN> (never anonymous).
- * - Uses Supabase service role scoped strictly to requested workspace/brand.
+ * BLANC MCP server (JSON-RPC 2.0). A token belongs to ONE workspace and sees only its brands.
+ * Tokens are created and revoked by workspace admins under Connectors & MCP.
  */
 
-const MCP_PROTOCOL_VERSION = '2025-03-26'
-
-const MCP_TOOLS = [
-  {
-    name: 'list_brands',
-    description: 'List active brands in this BLANC workspace.',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'read_brand_brain',
-    description: 'Read all active verified facts, Do Playbook rules, and Avoid Guardrails from a brand Brain.',
-    inputSchema: {
-      type: 'object',
-      properties: { brand_id: { type: 'string', description: 'Brand ID from list_brands' } },
-      required: ['brand_id'],
-    },
-  },
-  {
-    name: 'add_brand_belief',
-    description: 'Add a permanent verified fact, Do rule, or Avoid guardrail into the 3D Brand Brain.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        brand_id: { type: 'string' },
-        kind: { type: 'string', enum: ['fact', 'rule', 'constitution', 'audience_trait', 'lesson', 'user_preference'] },
-        polarity: { type: 'string', enum: ['do', 'avoid', 'neutral'] },
-        statement: { type: 'string' },
-      },
-      required: ['brand_id', 'statement'],
-    },
-  },
-  {
-    name: 'get_calendar',
-    description: 'Fetch scheduled posts and draft/approval statuses for a brand.',
-    inputSchema: {
-      type: 'object',
-      properties: { brand_id: { type: 'string' } },
-      required: ['brand_id'],
-    },
-  },
-  {
-    name: 'comment_on_post',
-    description: 'Drop a minor (Copywriter/Art Director) or major (BLANC) comment on a calendar post.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        brand_id: { type: 'string' },
-        post_id: { type: 'string' },
-        severity: { type: 'string', enum: ['minor', 'major'] },
-        comment: { type: 'string' },
-      },
-      required: ['brand_id', 'post_id', 'comment'],
-    },
-  },
-  {
-    name: 'approve_post',
-    description: 'Explicitly approve a calendar post and stamp approval time.',
-    inputSchema: {
-      type: 'object',
-      properties: { brand_id: { type: 'string' }, post_id: { type: 'string' } },
-      required: ['brand_id', 'post_id'],
-    },
-  },
+const PROTOCOL = '2025-03-26'
+const brandArg = { brand_id: { type: 'string', description: 'Brand ID from list_brands' } }
+const tool = (name: string, description: string, properties: object = {}, required: string[] = []) => ({
+  name, description, inputSchema: { type: 'object', properties, required },
+})
+const TOOLS = [
+  tool('list_brands', 'List the active brands in this workspace.'),
+  tool('read_brand_brain', 'Read active facts, rules and guardrails of a brand.', brandArg, ['brand_id']),
+  tool('propose_brand_belief', 'Propose a fact or rule. A person must approve it in the Brand Brain before BLANC uses it.', {
+    ...brandArg,
+    kind: { type: 'string', enum: ['fact', 'rule', 'audience_trait', 'lesson'] },
+    polarity: { type: 'string', enum: ['do', 'avoid', 'neutral'] },
+    statement: { type: 'string' },
+  }, ['brand_id', 'statement']),
+  tool('get_calendar', 'Read the content calendar with check and publish status.', brandArg, ['brand_id']),
+  tool('comment_on_post', 'Leave a comment on a post.', { ...brandArg, post_id: { type: 'string' }, severity: { type: 'string', enum: ['minor', 'major'] }, comment: { type: 'string' } }, ['brand_id', 'post_id', 'comment']),
+  tool('approve_post', 'Approve a post. Refused unless its check has passed.', { ...brandArg, post_id: { type: 'string' } }, ['brand_id', 'post_id']),
 ]
 
-function getAdminSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return null
-  return createClient(url, key, { auth: { persistSession: false } })
-}
-
-function isAuthorized(req: NextRequest): { ok: boolean; reason?: string } {
-  const expected = process.env.CADENCE_MCP_TOKEN?.trim()
-  if (!expected) {
-    return { ok: false, reason: 'CADENCE_MCP_TOKEN is not configured on the server yet.' }
-  }
-  const auth = req.headers.get('authorization') || ''
-  const token = auth.replace(/^Bearer\s+/i, '').trim()
-  if (!token || token !== expected) {
-    return { ok: false, reason: 'Invalid or missing Bearer token.' }
-  }
-  return { ok: true }
-}
-
-function rpcOk(id: unknown, result: unknown) {
-  return NextResponse.json({ jsonrpc: '2.0', id: id ?? null, result })
-}
-
-function rpcError(id: unknown, code: number, message: string, status = 200) {
-  return NextResponse.json(
-    { jsonrpc: '2.0', id: id ?? null, error: { code, message: stripLongDashes(message) } },
-    { status }
-  )
-}
+const ok = (id: unknown, result: unknown) => NextResponse.json({ jsonrpc: '2.0', id: id ?? null, result })
+const rpcError = (id: unknown, code: number, message: string, status = 200) =>
+  NextResponse.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, { status })
+const text = (id: unknown, value: unknown, isError = false) =>
+  ok(id, { ...(isError ? { isError: true } : {}), content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
 
 export async function GET() {
-  return NextResponse.json({
-    name: 'cadence-mcp',
-    version: '1.0.0',
-    protocol: MCP_PROTOCOL_VERSION,
-    configured: Boolean(process.env.CADENCE_MCP_TOKEN && process.env.SUPABASE_SERVICE_ROLE_KEY),
-    tools: MCP_TOOLS.map((t) => t.name),
-  })
+  return NextResponse.json({ name: 'blanc-mcp', version: '2.0.0', protocol: PROTOCOL, tools: TOOLS.map((t) => t.name) })
 }
 
 export async function POST(req: NextRequest) {
-  const auth = isAuthorized(req)
-  if (!auth.ok) {
-    return rpcError(null, -32001, auth.reason || 'Unauthorized', 401)
-  }
+  const admin = getAdmin()
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()
+  if (!admin || !token) return rpcError(null, -32001, 'A workspace token is required.', 401)
+  const { data: grant } = await admin.from('workspace_tokens').select('id, workspace_id').eq('token_hash', sha256(token)).is('revoked_at', null).maybeSingle()
+  if (!grant) return rpcError(null, -32001, 'This token is not valid.', 401)
 
-  let body: { id?: unknown; method?: string; params?: Record<string, unknown> }
-  try {
-    body = await req.json()
-  } catch {
-    return rpcError(null, -32700, 'Parse error: invalid JSON body.', 400)
-  }
-
+  const body = (await req.json().catch(() => null)) as { id?: unknown; method?: string; params?: Record<string, unknown> } | null
+  if (!body) return rpcError(null, -32700, 'Invalid JSON.', 400)
   const { id, method, params = {} } = body
+  if (method === 'initialize') return ok(id, { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'blanc-mcp', version: '2.0.0' } })
+  if (method?.startsWith('notifications/')) return new NextResponse(null, { status: 202 })
+  if (method === 'ping') return ok(id, {})
+  if (method === 'tools/list') return ok(id, { tools: TOOLS })
+  if (method !== 'tools/call') return rpcError(id, -32601, `Method not found: ${String(method)}`)
 
-  if (method === 'initialize') {
-    return rpcOk(id, {
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: { tools: {} },
-      serverInfo: { name: 'cadence-mcp', version: '1.0.0' },
-    })
-  }
-
-  if (method === 'notifications/initialized' || method === 'ping') {
-    return rpcOk(id, {})
-  }
-
-  if (method === 'tools/list') {
-    return rpcOk(id, { tools: MCP_TOOLS })
-  }
-
-  if (method !== 'tools/call') {
-    return rpcError(id, -32601, `Method not found: ${String(method)}`)
-  }
-
-  const toolName = String(params.name || '')
+  const name = String(params.name || '')
   const args = (params.arguments || {}) as Record<string, unknown>
-  const db = getAdminSupabase()
-  if (!db) {
-    return rpcOk(id, {
-      isError: true,
-      content: [{ type: 'text', text: 'SUPABASE_SERVICE_ROLE_KEY is not configured in Vercel yet.' }],
-    })
-  }
+  await admin.from('workspace_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', grant.id)
 
   try {
-    if (toolName === 'list_brands') {
-      const { data, error } = await db
-        .from('brands')
-        .select('id, name, industry, archived_at, updated_at')
-        .is('archived_at', null)
-        .order('updated_at', { ascending: false })
-        .limit(25)
+    if (name === 'list_brands') {
+      const { data, error } = await admin.from('brands').select('id, name, created_at').eq('workspace_id', grant.workspace_id).is('archived_at', null)
       if (error) throw new Error(error.message)
-      return rpcOk(id, { content: [{ type: 'text', text: JSON.stringify({ brands: data || [] }, null, 2) }] })
+      return text(id, { brands: data })
     }
 
-    if (toolName === 'read_brand_brain') {
-      const brandId = String(args.brand_id || '')
-      const { data, error } = await db
-        .from('beliefs')
-        .select('id, kind, polarity, statement, confidence, status, origin, updated_at')
-        .eq('brand_id', brandId)
-        .neq('status', 'retired')
-        .order('confidence', { ascending: false })
-        .limit(60)
+    const brandId = String(args.brand_id || '')
+    const { data: brand } = await admin.from('brands').select('id').eq('id', brandId).eq('workspace_id', grant.workspace_id).is('archived_at', null).maybeSingle()
+    if (!brand) return text(id, 'This brand is not in your workspace.', true)
+
+    if (name === 'read_brand_brain') {
+      const { data, error } = await admin.from('beliefs').select('id, kind, polarity, statement, confidence, updated_at').eq('brand_id', brandId).eq('status', 'active').order('confidence', { ascending: false }).limit(100)
       if (error) throw new Error(error.message)
-      return rpcOk(id, { content: [{ type: 'text', text: JSON.stringify({ brand_id: brandId, beliefs: data || [] }, null, 2) }] })
+      return text(id, { brand_id: brandId, beliefs: data })
     }
 
-    if (toolName === 'add_brand_belief') {
-      const brandId = String(args.brand_id || '')
-      const statement = stripLongDashes(String(args.statement || '').trim())
-      if (!brandId || !statement) throw new Error('brand_id and statement are required.')
-
-      const { data: brandRow } = await db.from('brands').select('workspace_id').eq('id', brandId).single()
-      if (!brandRow) throw new Error(`Brand ${brandId} not found.`)
-
-      const { data, error } = await db
-        .from('beliefs')
-        .insert({
-          workspace_id: brandRow.workspace_id,
-          brand_id: brandId,
-          kind: String(args.kind || 'fact'),
-          polarity: String(args.polarity || 'do'),
-          statement,
-          confidence: 0.92,
-          status: 'active',
-          origin: 'user',
-        })
-        .select('id, kind, polarity, statement')
-        .single()
+    if (name === 'propose_brand_belief') {
+      const statement = stripLongDashes(String(args.statement || '').trim()).slice(0, 600)
+      if (statement.length < 6) return text(id, 'The statement is too short.', true)
+      const kind = ['fact', 'rule', 'audience_trait', 'lesson'].includes(String(args.kind)) ? String(args.kind) : 'fact'
+      const polarity = ['do', 'avoid', 'neutral'].includes(String(args.polarity)) ? String(args.polarity) : 'neutral'
+      const { data, error } = await admin.from('beliefs').insert({ brand_id: brandId, kind, polarity, statement, confidence: 0.6, status: 'proposed', origin: 'ai' }).select('id').single()
       if (error) throw new Error(error.message)
-      return rpcOk(id, { content: [{ type: 'text', text: JSON.stringify({ added: data }, null, 2) }] })
+      return text(id, { proposed: data.id, note: 'Waiting for approval in the Brand Brain.' })
     }
 
-    if (toolName === 'get_calendar') {
-      const brandId = String(args.brand_id || '')
-      const { data, error } = await db.from('brand_states').select('data').eq('brand_id', brandId).single()
+    if (name === 'get_calendar') {
+      const { data, error } = await admin.from('brand_documents').select('data').eq('brand_id', brandId).single()
       if (error) throw new Error(error.message)
-      const stateData = (data?.data || {}) as Record<string, unknown>
-      return rpcOk(id, {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(
-              {
-                brand_id: brandId,
-                calendar: stateData.calendar || [],
-                tasks: stateData.agencyTasks || [],
-              },
-              null,
-              2
-            ),
-          },
-        ],
+      return text(id, {
+        brand_id: brandId,
+        posts: (data.data?.calendar || []).map((p: Parameters<typeof getVerificationStatus>[0] & Record<string, unknown>) => ({
+          id: p.id, date: p.date, platform: p.platform, format: p.format, topic: p.topic, caption: p.outerCaption || null,
+          check: getVerificationStatus(p), published: p.publishResults || null,
+        })),
       })
     }
 
-    if (toolName === 'comment_on_post' || toolName === 'approve_post') {
-      const brandId = String(args.brand_id || '')
+    if (name === 'comment_on_post' || name === 'approve_post') {
       const postId = String(args.post_id || '')
-      const { data, error } = await db.from('brand_states').select('data, version').eq('brand_id', brandId).single()
-      if (error || !data) throw new Error('Brand state not found.')
-
-      const stateData = { ...(data.data as Record<string, unknown>) }
-      const tasks = Array.isArray(stateData.agencyTasks) ? [...(stateData.agencyTasks as Record<string, unknown>[])] : []
-
-      if (toolName === 'approve_post') {
-        const calendar = Array.isArray(stateData.calendar)
-          ? (stateData.calendar as Array<Record<string, unknown>>)
-          : []
-        const matchedTask = tasks.find((t) => t.id === postId || t.linkedPostId === postId)
-        const taskLinkedPostId =
-          typeof matchedTask?.linkedPostId === 'string'
-            ? matchedTask.linkedPostId
-            : typeof (matchedTask?.payload as Record<string, unknown> | undefined)?.postId === 'string'
-              ? String((matchedTask?.payload as Record<string, unknown>).postId)
-              : ''
-        const calPost =
-          calendar.find((c) => c.id === postId) ||
-          (taskLinkedPostId ? calendar.find((c) => c.id === taskLinkedPostId) : undefined)
-
-        if (!calPost) {
-          return rpcOk(id, {
-            isError: true,
-            content: [{ type: 'text', text: `Cannot approve: post "${postId}" was not found in this brand's calendar.` }],
-          })
+      let refused = ''
+      const saved = await updateBrandDocument(brandId, (doc) => {
+        const post = (doc.calendar || []).find((p) => p.id === postId)
+        if (!post) {
+          refused = `Post "${postId}" is not in this calendar.`
+          return null
         }
-
-        const verifStatus = getVerificationStatus(calPost as unknown as VerifiablePostLike)
-        if (verifStatus !== 'passed') {
-          const issueCount = Array.isArray((calPost.verificationReport as { issues?: unknown[] } | undefined)?.issues)
-            ? ((calPost.verificationReport as { issues?: unknown[] }).issues || []).length
-            : 0
-          return rpcOk(id, {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: `Cannot approve post "${postId}": verification status is "${verifStatus}" (${getVerificationLabel(verifStatus, issueCount)}). Run verification and ensure it passes before approving.`,
-              },
-            ],
-          })
+        if (name === 'approve_post') {
+          const status = getVerificationStatus(post)
+          if (status !== 'passed') {
+            refused = `Cannot approve: ${getVerificationLabel(status, post.verificationReport?.issues.length || 0)}.`
+            return null
+          }
+          return {
+            ...doc,
+            calendar: doc.calendar!.map((p) => (p.id === postId ? { ...p, stage1Approved: true } : p)),
+            agencyTasks: (doc.agencyTasks || []).map((t: AgencyTask) => (getTaskPostId(t) === postId ? approveTask(t) : t)),
+          }
         }
-
-        const now = new Date().toISOString()
-        stateData.calendar = calendar.map((c) =>
-          c.id === calPost.id ? { ...c, stage1Approved: true } : c
-        )
-        stateData.agencyTasks = tasks.map((t) =>
-          t.id === postId || t.linkedPostId === postId || t.linkedPostId === calPost.id
-            ? { ...t, status: 'approved', updatedAt: now }
-            : t
-        )
-      } else {
-        const commentsMap = { ...((stateData.postComments as Record<string, unknown[]>) || {}) }
-        const existing = Array.isArray(commentsMap[postId]) ? [...commentsMap[postId]] : []
-        const severity = args.severity === 'major' ? 'major' : 'minor'
-        existing.push({
-          id: `mcp_c_${Date.now()}`,
-          author: 'Claude (MCP)',
-          severity,
-          text: stripLongDashes(String(args.comment || '')),
+        const severity: 'minor' | 'major' = args.severity === 'major' ? 'major' : 'minor'
+        const key = (doc.agencyTasks || []).find((t: AgencyTask) => getTaskPostId(t) === postId)?.id || postId
+        const comment = {
+          id: `mcp_c_${Date.now()}`, author: 'MCP', severity,
+          text: stripLongDashes(String(args.comment || '')).slice(0, 1000),
           routedTo: severity === 'major' ? 'BLANC' : 'Copywriter & Art Director',
           createdAt: new Date().toISOString(),
-        })
-        commentsMap[postId] = existing
-        stateData.postComments = commentsMap
-      }
-
-      const { error: upErr } = await db
-        .from('brand_states')
-        .update({ data: stateData, version: Number(data.version || 0) + 1 })
-        .eq('brand_id', brandId)
-      if (upErr) throw new Error(upErr.message)
-
-      return rpcOk(id, {
-        content: [{ type: 'text', text: JSON.stringify({ ok: true, action: toolName, brand_id: brandId, post_id: postId }) }],
+        }
+        const comments = (doc.postComments || {}) as Record<string, unknown[]>
+        return { ...doc, postComments: { ...comments, [key]: [...(comments[key] || []), comment] } as typeof doc.postComments }
       })
+      if (refused) return text(id, refused, true)
+      if (!saved) return text(id, 'Could not save. Please retry.', true)
+      return text(id, { ok: true, action: name, post_id: postId })
     }
 
-    return rpcError(id, -32602, `Unknown tool: ${toolName}`)
+    return rpcError(id, -32602, `Unknown tool: ${name}`)
   } catch (err) {
-    return rpcOk(id, {
-      isError: true,
-      content: [{ type: 'text', text: stripLongDashes(err instanceof Error ? err.message : 'Tool call failed.') }],
-    })
+    console.error('MCP tool failed:', err)
+    return text(id, 'The tool call failed. Please retry.', true)
   }
 }

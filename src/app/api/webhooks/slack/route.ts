@@ -1,84 +1,63 @@
-import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'node:crypto'
+import { NextRequest, NextResponse } from 'next/server'
+import { getAdmin } from '@/lib/server/admin'
+import { verifySlackSignature } from '@/lib/server/slack-signature'
 import { stripLongDashes } from '@/lib/text-hygiene'
 
 /**
- * Slack @blanc Events Webhook
- *
- * Security & Loophole Closures:
- * 1. Verifies Slack HMAC-SHA256 signature (SLACK_SIGNING_SECRET) + timestamp replay guard (5 min).
- * 2. Handles Slack url_verification challenge cleanly.
- * 3. Deduplicates retries by event_id so a single @blanc mention never creates duplicate memories.
- * 4. Responds 200 OK immediately to satisfy Slack's 3-second deadline.
+ * Slack: "@blanc link CODE" links a Slack workspace to one brand, and any other mention becomes a
+ * PROPOSED Brand Brain note that a person must approve. Every request must be signed by Slack.
  */
-
-const seenEvents = new Map<string, number>()
-
-function verifySlackSignature(rawBody: string, timestamp: string | null, signature: string | null): boolean {
-  const secret = process.env.SLACK_SIGNING_SECRET?.trim()
-  if (!secret) return false
-  if (!timestamp || !signature) return false
-
-  const tsNum = Number(timestamp)
-  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
-    return false
-  }
-
-  const base = `v0:${timestamp}:${rawBody}`
-  const expected = `v0=${crypto.createHmac('sha256', secret).update(base).digest('hex')}`
-  const a = Buffer.from(expected, 'utf8')
-  const b = Buffer.from(signature, 'utf8')
-  if (a.length !== b.length) return false
-  return crypto.timingSafeEqual(a, b)
-}
-
-function isDuplicateEvent(eventId: string): boolean {
-  const now = Date.now()
-  for (const [k, ts] of seenEvents.entries()) {
-    if (now - ts > 10 * 60 * 1000) seenEvents.delete(k)
-  }
-  if (seenEvents.has(eventId)) return true
-  seenEvents.set(eventId, now)
-  return false
-}
-
 export async function POST(req: NextRequest) {
-  const rawBody = await req.text()
+  const raw = await req.text()
+  const valid = verifySlackSignature(
+    raw,
+    req.headers.get('x-slack-request-timestamp'),
+    req.headers.get('x-slack-signature'),
+    process.env.SLACK_SIGNING_SECRET?.trim()
+  )
+  if (!valid) return NextResponse.json({ error: 'Invalid Slack signature' }, { status: 401 })
+
   let payload: Record<string, unknown>
   try {
-    payload = JSON.parse(rawBody)
+    payload = JSON.parse(raw)
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
-
-  // Slack URL verification handshake
-  if (payload.type === 'url_verification' && typeof payload.challenge === 'string') {
-    return NextResponse.json({ challenge: payload.challenge })
-  }
-
-  if (process.env.SLACK_SIGNING_SECRET) {
-    const valid = verifySlackSignature(
-      rawBody,
-      req.headers.get('x-slack-request-timestamp'),
-      req.headers.get('x-slack-signature')
-    )
-    if (!valid) {
-      return NextResponse.json({ error: 'Invalid Slack signature' }, { status: 401 })
-    }
-  }
-
-  const eventId = typeof payload.event_id === 'string' ? payload.event_id : ''
-  if (eventId && isDuplicateEvent(eventId)) {
-    return NextResponse.json({ ok: true, deduplicated: true })
-  }
+  if (payload.type === 'url_verification') return NextResponse.json({ challenge: String(payload.challenge || '') })
 
   const event = (payload.event || {}) as Record<string, unknown>
-  const text = stripLongDashes(String(event.text || '').replace(/<@[^>]+>/g, '').trim())
+  const admin = getAdmin()
+  const teamId = String(payload.team_id || '')
+  if (!admin || !teamId || event.type !== 'app_mention' || event.bot_id) return NextResponse.json({ ok: true })
 
-  return NextResponse.json({
-    ok: true,
-    captured: Boolean(text),
-    cleanedText: text,
-    eventType: event.type || 'unknown',
-  })
+  // Slack retries: each event is handled once
+  if (payload.event_id) {
+    const { error } = await admin.from('slack_events').insert({ event_id: String(payload.event_id) })
+    if (error) return NextResponse.json({ ok: true, duplicate: error.code === '23505' })
+  }
+
+  const text = stripLongDashes(String(event.text || '').replace(/<@[^>]+>/g, '').trim()).slice(0, 600)
+  const link = /^link\s+([0-9a-f]{10})$/i.exec(text)
+  if (link) {
+    const { data } = await admin
+      .from('slack_link_codes')
+      .delete()
+      .eq('code', link[1].toUpperCase())
+      .gt('expires_at', new Date().toISOString())
+      .select('brand_id')
+      .maybeSingle()
+    if (data) await admin.from('slack_links').upsert({ team_id: teamId, brand_id: data.brand_id, linked_at: new Date().toISOString() })
+    return NextResponse.json({ ok: true, linked: Boolean(data) })
+  }
+
+  const { data: linked } = await admin.from('slack_links').select('brand_id').eq('team_id', teamId).maybeSingle()
+  if (!linked || text.length < 6) return NextResponse.json({ ok: true, captured: false })
+  const { data: belief } = await admin
+    .from('beliefs')
+    .insert({ brand_id: linked.brand_id, kind: 'lesson', polarity: 'neutral', statement: text, confidence: 0.6, status: 'proposed', origin: 'user', origin_key: `slack:${payload.event_id || crypto.randomUUID()}` })
+    .select('id')
+    .maybeSingle()
+  if (belief) await admin.from('belief_evidence').insert({ belief_id: belief.id, source_type: 'conversation', source_ref: String(event.channel || ''), note: 'Slack mention' })
+  return NextResponse.json({ ok: true, captured: Boolean(belief) })
 }

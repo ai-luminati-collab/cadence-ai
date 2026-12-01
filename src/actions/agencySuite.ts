@@ -1758,6 +1758,8 @@ export async function verifyPostAction(params: {
         outerCaption: params.post.outerCaption || '',
         platformCaptions: params.post.platformCaptions,
         hashtags: params.hashtags,
+        codeArtboardHtml: params.post.codeArtboardHtml,
+        generatedImageUrl: params.post.generatedImageUrl,
       },
     })
 

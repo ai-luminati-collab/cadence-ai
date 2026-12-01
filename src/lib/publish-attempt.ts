@@ -134,8 +134,8 @@ export async function runPublishAttempt(deps: PublishAttemptDeps): Promise<Publi
     json = null
   }
 
-  // Signed out or bad input: refused before any platform was contacted
-  if (response.status === 401 || response.status === 400) {
+  // Signed out, not allowed or bad input: refused before any platform was contacted
+  if (response.status === 401 || response.status === 403 || response.status === 400) {
     restore()
     const serverError = (json as { error?: unknown } | null)?.error
     notify(

@@ -385,14 +385,19 @@ test('J3. server: final-call timeout and 408 are unknown; every call is time lim
   }
   const ig = { brandId: 'b', platform: 'Instagram', caption: 'x', imageUrl: 'https://a/b.png' }
   const igSignals = []
-  let n = 0
-  const r = await executePublishRequest(ig, deps(async (u, o) => { igSignals.push(o?.signal); n++; return n === 1 ? json(200, { id: 'c' }) : n === 2 ? json(200, { id: 'm' }) : json(200, { permalink: 'https://p' }) }))
+  const r = await executePublishRequest(ig, deps(async (u, o) => {
+    igSignals.push(o?.signal)
+    if (u.includes('media_publish')) return json(200, { id: 'm' })
+    if (u.includes('fields=permalink')) return json(200, { permalink: 'https://p' })
+    if (u.includes('fields=status_code')) return json(200, { status_code: 'FINISHED' })
+    return json(200, { id: 'c' })
+  }))
   assert.equal(r.body.status, 'published')
   assert.ok([...signals, ...igSignals].every((s) => s instanceof AbortSignal))
-  assert.equal(igSignals.length, 3)
+  assert.equal(igSignals.length, 4)
   const t = C.PUBLISH_SERVER_TIMEOUTS_MS
-  assert.ok(t.container + t.publish + t.permalink <= 30000)
-  assert.ok(t.container + t.publish + t.permalink < C.PUBLISH_CLIENT_TIMEOUT_MS)
+  assert.ok(t.prepare + t.publish + t.permalink < 100_000, 'must end before the route is cut off')
+  assert.ok(100_000 < C.PUBLISH_CLIENT_TIMEOUT_MS && C.PUBLISH_CLIENT_TIMEOUT_MS < C.STALE_PUBLISHING_MS)
   const transient = await executePublishRequest({ brandId: 'b', platform: 'Facebook', caption: 'x' }, deps(async () => json(400, { error: { code: 2, is_transient: true, message: 'm' } })))
   assert.equal(transient.body.status, 'unknown')
 })

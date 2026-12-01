@@ -175,14 +175,14 @@ function defaultConnectors(): WorkspaceConnector[] {
       name: 'Meta Graph API (Instagram & Facebook)',
       category: 'Publishing',
       connected: false,
-      detail: 'Publish a verified post with one image to Instagram Business, or a text post to a Facebook Page.',
+      detail: 'Publish verified posts with up to 10 images to Instagram Business and Facebook Pages.',
     },
     {
       id: 'conn_linkedin',
       name: 'LinkedIn Profile',
       category: 'Publishing',
       connected: false,
-      detail: 'Publish verified text posts to your personal LinkedIn profile.',
+      detail: 'Publish verified posts with up to 20 images to your personal LinkedIn profile.',
     },
     {
       id: 'conn_x',
@@ -195,15 +195,15 @@ function defaultConnectors(): WorkspaceConnector[] {
       id: 'conn_slack',
       name: 'Slack @blanc Bot',
       category: 'Team Capture',
-      connected: true,
-      detail: 'Mention @blanc in any channel to save context into your 3D Brand Brain and queue a brief for next month.',
+      connected: false,
+      detail: 'Mention @blanc in Slack to propose a note for your Brand Brain. You approve it before it is used.',
     },
     {
       id: 'conn_mcp',
       name: 'BLANC Native MCP Server',
       category: 'AI Protocol',
-      connected: true,
-      detail: 'Streamable HTTP JSON-RPC 2.0 server at /api/mcp so Claude Desktop can read your Brain, comment, and approve posts.',
+      connected: false,
+      detail: 'Let Claude or another MCP client read your brains and calendars, comment, and approve checked posts.',
     },
   ]
 }
@@ -763,7 +763,7 @@ function StudioInner() {
       if (!brand?.connectors?.length) return defaults
       // Saved brands keep their connection state, but always show today's honest wording
       return brand.connectors.map((c) => {
-        const current = defaults.find((d) => d.id === c.id && d.category === 'Publishing')
+        const current = defaults.find((d) => d.id === c.id)
         return current ? { ...c, name: current.name, detail: current.detail } : c
       })
     },
@@ -2222,29 +2222,6 @@ function StudioInner() {
     }
   }
 
-  const handleSimulateSlackMention = (channel: string, message: string) => {
-    const clean = stripLongDashes(message)
-    const newApproval: PendingApproval = {
-      id: `app_slack_${Date.now()}`,
-      kind: `Slack ${channel}`,
-      title: `Wire Slack @blanc note into 3D Brand Brain & next month's campaign brief`,
-      detail: clean,
-      actionType: 'belief',
-      statement: clean.replace(/@(blanc|cadence)/gi, '').trim(),
-      resolved: false,
-    }
-    setApprovals([newApproval, ...approvals])
-    appendNiksMessage({
-      id: `slack_msg_${Date.now()}`,
-      mode: 'normal',
-      role: 'niks',
-      deskLabel: `Slack ${channel} -> BLANC`,
-      content: `Captured your @blanc mention from ${channel}: "${clean}". I queued the memory update in Today & Approvals and drafted a campaign slot ready for next month's calendar.`,
-      createdAt: new Date().toISOString(),
-    })
-    void flushBrandSync(useBrandStore.getState().brands)
-  }
-
   const openChatWithScope = (label: string, starter?: string) => {
     setChatScopeLabel(label)
     if (starter) setChatInput(starter)
@@ -3196,16 +3173,7 @@ function StudioInner() {
               )}
 
               {activeTab === 'connectors' && (
-                <ConnectorsMcpView
-                  brandId={brand.id}
-                  brandName={brandInfo.name}
-                  connectors={connectors}
-                  onToggleConnector={(id) => {
-                    setConnectors(connectors.map((c) => (c.id === id ? { ...c, connected: !c.connected } : c)))
-                    void flushBrandSync(useBrandStore.getState().brands)
-                  }}
-                  onSimulateSlackMention={handleSimulateSlackMention}
-                />
+                <ConnectorsMcpView key={brand.id} brandId={brand.id} brandName={brandInfo.name} connectors={connectors} />
               )}
 
               {activeTab === 'onboarding' && (

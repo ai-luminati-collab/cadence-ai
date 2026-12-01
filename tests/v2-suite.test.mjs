@@ -1081,10 +1081,10 @@ test('round-7 root-cause hardening regressions (AUD-46..AUD-54): per-brand OAuth
   const perfSrc = fs.readFileSync(path.join(root, 'src/components/studio/StudioPerformanceView.tsx'), 'utf8')
 
   // AUD-46 & AUD-52: Authenticated per-brand publish & status + honest X connector state
-  assert.match(publishSrc, /requireAuth\(/, '/api/publish must require authentication')
-  assert.match(publishSrc, /readBrandOAuthCookie\b/, '/api/publish must read per-brand OAuth cookie strictly by brandId')
-  assert.match(metaStatusSrc, /readBrandOAuthCookie\b/, 'Meta status API must read per-brand OAuth cookie')
-  assert.match(liStatusSrc, /readBrandOAuthCookie\b/, 'LinkedIn status API must read per-brand OAuth cookie')
+  assert.match(publishSrc, /checkBrandAccess\(brandId, 'publish'\)/, '/api/publish must require publish permission for the brand')
+  assert.match(publishSrc, /getConnection\(brandId, provider, req\)/, '/api/publish must read the connection of exactly this brand')
+  assert.match(metaStatusSrc, /connectionStatus\(req, 'meta'\)/, 'Meta status API must be per brand')
+  assert.match(liStatusSrc, /connectionStatus\(req, 'linkedin'\)/, 'LinkedIn status API must be per brand')
   assert.match(connSrc, /\/api\/auth\/meta\/status\?brandId=/, 'ConnectorsMcpView must scope Meta status check to brandId')
   assert.match(connSrc, /Not Available Yet/, 'ConnectorsMcpView must show an honest unavailable state for X instead of a fake toggle')
   assert.match(studioSrc, /runPublishAttempt\(/, 'Studio publish handler must go through the shared publish attempt')

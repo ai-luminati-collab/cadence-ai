@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { setBrandOAuthCookie } from '@/lib/oauth-brand-store'
+import { toMetaAccount, type MetaAccountOption } from '@/lib/server/connections'
+import { finishOAuth } from '@/lib/server/oauth-finish'
 
 /**
  * Meta Unified Login OAuth Callback (`/api/auth/meta/callback`).
@@ -67,60 +68,52 @@ export async function GET(req: NextRequest) {
 
     const accessToken = String(tokenJson.access_token)
 
-    // Discover linked Pages and Instagram Business Accounts
-    let igUserId: string | null = null
-    let igUsername: string | null = null
-    let pageId: string | null = null
-    let pageName: string | null = null
-
-    try {
-      const acctUrl = new URL('https://graph.facebook.com/v22.0/me/accounts')
-      acctUrl.searchParams.set('fields', 'id,name,instagram_business_account{id,username}')
-      acctUrl.searchParams.set('access_token', accessToken)
-      const acctRes = await fetch(acctUrl.toString())
-      const acctJson = await acctRes.json()
-      const pages = Array.isArray(acctJson?.data) ? acctJson.data : []
-      for (const p of pages) {
-        if (!pageId && p?.id) {
-          pageId = String(p.id)
-          pageName = String(p.name || 'Facebook Page')
-        }
-        if (p?.instagram_business_account?.id) {
-          igUserId = String(p.instagram_business_account.id)
-          igUsername = String(p.instagram_business_account.username || 'instagram_account')
-          pageId = String(p.id)
-          pageName = String(p.name || pageName || '')
-          break
-        }
-      }
-    } catch {
-      // Keep token stored even if page discovery returned partial data
+    // Every Page this person shared. With more than one, they choose which belongs to this brand.
+    const options: MetaAccountOption[] = []
+    let providerUserId: string | null = null
+    const graph = async (path: string, fields: string) => {
+      const url = new URL(`https://graph.facebook.com/v22.0/${path}`)
+      url.searchParams.set('fields', fields)
+      url.searchParams.set('limit', '100')
+      url.searchParams.set('access_token', accessToken)
+      const r = await fetch(url.toString(), { signal: AbortSignal.timeout(10_000) })
+      return r.json()
     }
-
-    const label = igUsername ? `@${igUsername}` : pageName || 'Meta Account'
-    const res = NextResponse.redirect(buildStudioUrl({ meta: 'connected', ig: label }))
-    res.cookies.delete('blanc_meta_oauth_state')
-    res.cookies.delete('blanc_oauth_brand_id')
-    if (savedBrandId) {
-      setBrandOAuthCookie(
-        res,
-        'meta',
-        savedBrandId,
-        {
-          brandId: savedBrandId,
-          accessToken,
-          igUserId,
-          igUsername,
-          pageId,
-          pageName,
-          connectedAt: new Date().toISOString(),
-        },
-        60 * 60 * 24 * 180
-      )
+    const [accounts, me] = await Promise.all([
+      graph('me/accounts', 'id,name,instagram_business_account{id,username}'),
+      graph('me', 'id').catch(() => null),
+    ])
+    if (me?.id) providerUserId = String(me.id)
+    for (const p of Array.isArray(accounts?.data) ? accounts.data : []) {
+      if (!p?.id) continue
+      options.push({
+        pageId: String(p.id),
+        pageName: String(p.name || 'Facebook Page'),
+        igUserId: p.instagram_business_account?.id ? String(p.instagram_business_account.id) : null,
+        igUsername: p.instagram_business_account?.username ? String(p.instagram_business_account.username) : null,
+      })
     }
-    // Remove legacy unscoped cookie so it never bleeds into other brands
-    res.cookies.delete('blanc_meta_conn')
-    return res
+    const finish = (url: URL) => {
+      const res = NextResponse.redirect(url)
+      res.cookies.delete('blanc_meta_oauth_state')
+      res.cookies.delete('blanc_oauth_brand_id')
+      return res
+    }
+    if (options.length === 0) {
+      return finish(buildStudioUrl({ meta_error: 'No Facebook Page was shared. Connect again and select the Page for this brand.' }))
+    }
+    const account = toMetaAccount(options)
+    const label = account.igUsername ? `@${account.igUsername}` : account.pageName || 'choose the account below'
+    return finishOAuth({
+      provider: 'meta',
+      brandId: savedBrandId,
+      accessToken,
+      account,
+      providerUserId,
+      expiresInSeconds: typeof tokenJson.expires_in === 'number' ? tokenJson.expires_in : null,
+      successUrl: buildStudioUrl({ meta: 'connected', ig: label }),
+      errorUrl: (message) => buildStudioUrl({ meta_error: message }),
+    })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Meta connection failed.'
     const res = NextResponse.redirect(buildStudioUrl({ meta_error: stripLongDashes(msg) }))

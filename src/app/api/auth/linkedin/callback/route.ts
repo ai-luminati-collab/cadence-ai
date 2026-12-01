@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { setBrandOAuthCookie } from '@/lib/oauth-brand-store'
+import { finishOAuth } from '@/lib/server/oauth-finish'
 
 /**
  * LinkedIn OAuth 2.0 Callback (`/api/auth/linkedin/callback`).
@@ -77,7 +77,6 @@ export async function GET(req: NextRequest) {
     // Fetch authenticated member URN via official OpenID Connect userinfo endpoint
     let personUrn: string | null = null
     let memberName = 'LinkedIn Member'
-    let email: string | null = null
 
     try {
       const infoRes = await fetch('https://api.linkedin.com/v2/userinfo', {
@@ -87,34 +86,26 @@ export async function GET(req: NextRequest) {
         const info = await infoRes.json()
         if (info?.sub) personUrn = `urn:li:person:${info.sub}`
         if (info?.name) memberName = String(info.name)
-        if (info?.email) email = String(info.email)
       }
     } catch {
-      // Keep token stored even if userinfo fetch fails transiently
+      // Handled below
     }
 
-    const res = NextResponse.redirect(buildStudioUrl({ linkedin: 'connected', li: memberName }))
-    res.cookies.delete('blanc_linkedin_oauth_state')
-    res.cookies.delete('blanc_oauth_brand_id')
-    if (savedBrandId) {
-      setBrandOAuthCookie(
-        res,
-        'linkedin',
-        savedBrandId,
-        {
-          brandId: savedBrandId,
-          accessToken,
-          personUrn,
-          memberName,
-          email,
-          connectedAt: new Date().toISOString(),
-        },
-        expiresIn
-      )
+    if (!personUrn) {
+      const res = NextResponse.redirect(buildStudioUrl({ li_error: 'LinkedIn did not share your profile. Please connect again.' }))
+      res.cookies.delete('blanc_oauth_brand_id')
+      return res
     }
-    // Remove legacy unscoped cookie so it never bleeds into other brands
-    res.cookies.delete('blanc_linkedin_conn')
-    return res
+    return finishOAuth({
+      provider: 'linkedin',
+      brandId: savedBrandId,
+      accessToken,
+      account: { personUrn, memberName },
+      providerUserId: personUrn,
+      expiresInSeconds: expiresIn,
+      successUrl: buildStudioUrl({ linkedin: 'connected', li: memberName }),
+      errorUrl: (message) => buildStudioUrl({ li_error: message }),
+    })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'LinkedIn connection failed.'
     const res = NextResponse.redirect(buildStudioUrl({ li_error: stripLongDashes(msg) }))

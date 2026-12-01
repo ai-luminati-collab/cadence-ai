@@ -9,6 +9,8 @@
 
 import { isAllowlistOrCatalogRule, runDeterministicQC, type QCReport } from './qc-gate'
 import { runAdversarialVerificationAgent, type RunVerificationJsonFn } from './verification-agent'
+import { readImageText } from './image-reader'
+import { extractArtboardText } from './image-text'
 import { computePostTextFingerprint, type VerificationStatus } from './verification-status'
 import type { BrandInfo, VerificationIssue, VerificationReport, VerifiedClaimItem } from '@/stores/brand'
 
@@ -26,6 +28,8 @@ export interface AuditablePostContent {
   outerCaption: string
   platformCaptions?: Record<string, string>
   hashtags?: string
+  codeArtboardHtml?: string
+  generatedImageUrl?: string
 }
 
 export async function runPostVerificationAudit(params: {
@@ -36,6 +40,7 @@ export async function runPostVerificationAudit(params: {
   content: AuditablePostContent
   retryCount?: number
   runJsonOverride?: RunVerificationJsonFn
+  readImageOverride?: typeof readImageText
 }): Promise<{ qcReport: QCReport; verificationReport: VerificationReport; checkedTextHash: string }> {
   const { brandInfo, content } = params
   const activeRules = params.activeRules || []
@@ -60,6 +65,13 @@ export async function runPostVerificationAudit(params: {
       ].filter(Boolean)
     : []
 
+  // Words inside graphics are published too, so they are checked too
+  const artboardText = extractArtboardText(content.codeArtboardHtml)
+  const imageRead = content.generatedImageUrl
+    ? await (params.readImageOverride || readImageText)(content.generatedImageUrl)
+    : null
+  const graphicText = [artboardText, imageRead?.ok ? imageRead.text : ''].filter(Boolean).join('\n')
+
   const allPlatformCaptions = content.platformCaptions || {}
   const extraPlatformText = Object.values(allPlatformCaptions)
     .filter((v) => typeof v === 'string' && v.trim() && v.trim() !== content.outerCaption.trim())
@@ -76,7 +88,7 @@ export async function runPostVerificationAudit(params: {
     format: content.format,
     hook: firstLine,
     caption: content.outerCaption,
-    bodyText: `${content.innerCopyHeadline || ''} ${content.innerCopySubcopy || ''} ${slidesText} ${reelLines.join(' ')} ${extraPlatformText}`.trim(),
+    bodyText: `${content.innerCopyHeadline || ''} ${content.innerCopySubcopy || ''} ${slidesText} ${reelLines.join(' ')} ${extraPlatformText} ${graphicText}`.trim(),
     hashtags: extractedHashtags,
     avoidRules,
     inhibitedClaims,
@@ -132,6 +144,7 @@ export async function runPostVerificationAudit(params: {
       reelLines,
       outerCaption: content.outerCaption,
       platformCaptions: allPlatformCaptions,
+      graphicText,
       hashtags: extractedHashtags,
     },
     runJsonOverride: params.runJsonOverride,
@@ -149,7 +162,11 @@ export async function runPostVerificationAudit(params: {
     suggestedFix: i.suggestedFix || 'Fix flagged issue before approval.',
   }))
 
-  const mergedIssues: VerificationIssue[] = [...detBlockers, ...adv.issues]
+  const unreadImage: VerificationIssue[] =
+    imageRead && !imageRead.ok
+      ? [{ severity: 'warning', category: 'format', phrase: 'AI image', reason: 'BLANC could not read the text inside this image.', suggestedFix: 'Look at the image yourself before publishing.' }]
+      : []
+  const mergedIssues: VerificationIssue[] = [...detBlockers, ...adv.issues, ...unreadImage]
   const hasAnyBlocker = detHasBlocker || mergedIssues.some((i) => i.severity === 'blocker')
   const advStatus: VerificationStatus = adv.status || (adv.passed && adv.modelUsed ? 'passed' : 'unavailable')
 
@@ -172,6 +189,8 @@ export async function runPostVerificationAudit(params: {
     outerCaption: content.outerCaption,
     platformCaptions: allPlatformCaptions,
     hashtags: content.hashtags,
+    codeArtboardHtml: content.codeArtboardHtml,
+    generatedImageUrl: content.generatedImageUrl,
   })
 
   const verificationReport: VerificationReport = {

@@ -43,7 +43,7 @@ export interface CalendarPublishEntry {
   url?: string | null
 }
 
-export const STALE_PUBLISHING_MS = 2 * 60 * 1000
+export const STALE_PUBLISHING_MS = 4 * 60 * 1000
 
 const VALID_PUBLISH_STATUSES = new Set<PublishResultStatus>([
   'published',
@@ -330,9 +330,10 @@ export function isFuturePostDate(dateStr?: string | null, todayIso?: string): bo
 }
 
 /** The browser waits longer than the server can ever take, so a retry never overlaps a running publish. */
-export const PUBLISH_CLIENT_TIMEOUT_MS = 45_000
+export const PUBLISH_CLIENT_TIMEOUT_MS = 110_000
 export const PUBLISH_SAVE_TIMEOUT_MS = 15_000
-export const PUBLISH_SERVER_TIMEOUTS_MS = { container: 10_000, publish: 15_000, permalink: 3_000 } as const
+/** `prepare` covers everything before the one call that publishes, so it can never cause a double post. */
+export const PUBLISH_SERVER_TIMEOUTS_MS = { step: 15_000, prepare: 60_000, publish: 15_000, permalink: 3_000 } as const
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 

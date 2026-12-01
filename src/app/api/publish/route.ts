@@ -1,40 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/api-auth'
-import { readBrandOAuthCookie } from '@/lib/oauth-brand-store'
 import { executePublishRequest } from '@/lib/publish-service'
+import { checkBrandAccess } from '@/lib/server/brand-access'
+import { getConnection } from '@/lib/server/connections'
+import { claimPublish, finishPublish, markLive } from '@/lib/server/ledger'
 
-// Every outbound call is time-limited (28s total), so the platform never cuts this route mid-publish
-export const maxDuration = 40
+// Preparing (60s) + publishing (15s) + link (3s) always end before this, and before the browser gives up
+export const maxDuration = 100
 
-/**
- * Unified Live Social Publishing API (`/api/publish`)
- *
- * Strictly authenticated (`requireAuth()`), brand-isolated (`readBrandOAuthCookie`),
- * and contract-driven (`PublishResult` from `src/lib/publish-contract.ts`).
- * Never fakes a queue and never falls back to shared global tokens.
- */
-
+/** Publish one post now. Needs publish permission for the brand; the database allows it only once. */
 export async function POST(req: NextRequest) {
-  let rawBody: unknown
-  try {
-    rawBody = await req.json()
-  } catch {
-    const auth = await requireAuth()
-    if (auth.error) return auth.error
-    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 })
-  }
-
+  const rawBody = await req.json().catch(() => null)
   const result = await executePublishRequest(rawBody, {
-    authenticate: async () => {
-      const auth = await requireAuth()
-      if (auth.error) {
-        return { errorStatus: 401, errorMessage: 'Sign in to publish.' }
-      }
-      return { userId: auth.user.id }
+    authenticate: async (brandId) => {
+      const access = await checkBrandAccess(brandId, 'publish')
+      if (access.ok) return { userId: access.userId }
+      return { errorStatus: access.status, errorMessage: access.status === 401 ? 'Sign in to publish.' : access.error }
     },
-    readBrandCookie: <T = Record<string, unknown>>(provider: 'meta' | 'linkedin', brandId?: string | null) =>
-      readBrandOAuthCookie<T>(req, provider, brandId),
+    readBrandCookie: (provider, brandId) => getConnection(brandId, provider, req),
+    claim: claimPublish,
+    finish: finishPublish,
   })
-
   return NextResponse.json(result.body, { status: result.httpStatus })
+}
+
+/** "It is live": the founder checked the account themselves. */
+export async function PATCH(req: NextRequest) {
+  const body = (await req.json().catch(() => ({}))) as { brandId?: string; postId?: string; platform?: string }
+  if (!body.brandId || !body.postId || !body.platform) return NextResponse.json({ error: 'Missing details.' }, { status: 400 })
+  const access = await checkBrandAccess(body.brandId, 'publish')
+  if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status })
+  await markLive(body.brandId, body.postId, body.platform)
+  return NextResponse.json({ ok: true })
 }

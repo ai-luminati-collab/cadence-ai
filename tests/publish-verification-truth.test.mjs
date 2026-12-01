@@ -253,7 +253,7 @@ test('5. publish route: Instagram container error -> failed; media_publish timeo
       },
     }
   )
-  assert.equal(stepCalls, 2)
+  assert.equal(stepCalls, 3, 'create, wait until ready, publish once')
   assert.equal(publishTimeout.httpStatus, 504)
   assert.equal(publishTimeout.body.status, 'unknown')
 
@@ -295,13 +295,13 @@ test('6. publish route: Facebook 400 -> failed with exactly 1 outbound call (no 
           provider === 'meta' && brandId === 'brand_a'
             ? { accessToken: 'fake_meta_tok', pageId: 'page_555' }
             : null,
-        fetchImpl: async () => {
-          calls++
+        fetchImpl: async (url) => {
+          if (!String(url).includes('fields=access_token')) calls++
           return fakeResponse(400, { error: { message: 'Invalid page permission' } })
         },
       }
     )
-    assert.equal(calls, 1, 'Facebook 400 must make exactly 1 outbound call and never fall through')
+    assert.equal(calls, 1, 'Facebook 400 must make exactly 1 publishing call and never fall through')
     assert.equal(res.httpStatus, 502)
     assert.equal(res.body.status, 'failed')
   } finally {

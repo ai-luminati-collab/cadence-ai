@@ -88,6 +88,7 @@ export async function runAdversarialVerificationAgent(params: {
     carouselSlides?: Array<{ slideNum: number; headline: string; body: string }>
     reelLines?: string[]
     outerCaption: string
+    graphicText?: string
     platformCaptions?: Record<string, string>
     hashtags?: string
   }
@@ -126,7 +127,7 @@ STRICT AUDIT RULES:
 2. REGULATED / ABSOLUTE / COMPETITOR RISK (blocker):
    - Flag categorical legal/compliance/clinical promises (e.g. "FIPS 140-2", "No compliance risk", "No hallucinations", "No irritation. Just results.", "on-device processing", "AWS metadata exfiltration") unless explicitly in VERIFIED CLAIM BANK.
 3. HARD GUARDRAIL & INHIBITED CLAIM COMPLIANCE (blocker):
-   - Check EVERY word of headline, slides, reel lines, outer caption, platform captions, AND hashtags (e.g. #NoHallucinations violates a ban on "no hallucinations").
+   - Check EVERY word of headline, slides, reel lines, outer caption, platform captions, text inside graphics, AND hashtags (e.g. #NoHallucinations violates a ban on "no hallucinations").
    - Check every DO guardrail (e.g. "lead with data sovereignty before model speed" MUST appear BEFORE speed claims in Slide 1 / opening line).
    - Check every INHIBITED / SKIPPED CLAIM: if the draft mentions anything the founder skipped/banned, mark blocker.
    - CRITICAL GROUNDING RULE: Every "phrase" you flag MUST be copied VERBATIM from the DRAFT TO AUDIT below (never invent random words, acronyms, or codes that do not appear in the draft).
@@ -169,6 +170,7 @@ DRAFT TO AUDIT:
 - Reel Lines: ${params.draftPayload.reelLines?.join(' | ') || '(none)'}
 - Outer Caption: ${params.draftPayload.outerCaption}
 - Platform Captions: ${platformCapsBlock || '(same as outer caption)'}
+- Text Inside Graphics: ${params.draftPayload.graphicText || '(none)'}
 - Hashtags: ${params.draftPayload.hashtags || '(none)'}`
 
   const runner: RunVerificationJsonFn = params.runJsonOverride
@@ -238,6 +240,7 @@ DRAFT TO AUDIT:
     ...(params.draftPayload.reelLines || []),
     params.draftPayload.outerCaption || '',
     ...Object.values(params.draftPayload.platformCaptions || {}),
+    params.draftPayload.graphicText || '',
     params.draftPayload.hashtags || '',
   ]
     .join(' ')

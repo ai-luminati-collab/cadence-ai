@@ -5,6 +5,8 @@
  * Today & Approvals, Calendar Squares, MCP `approve_post`, and `node --test`.
  */
 
+import { extractArtboardText } from './image-text'
+
 export type VerificationStatus = 'passed' | 'blocked' | 'unavailable' | 'stale'
 
 export interface VerificationIssueLike {
@@ -46,6 +48,8 @@ export interface VerifiablePostLike {
   outerCaption?: string
   platformCaptions?: Record<string, string>
   hashtags?: string
+  codeArtboardHtml?: string
+  generatedImageUrl?: string
   verificationReport?: VerificationReportLike | null
 }
 
@@ -88,6 +92,9 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
     `c:${normText(post.outerCaption)}`,
     `pc:${platformCapsPart}`,
     `ht:${normText(post.hashtags)}`,
+    // Words inside graphics. Added only when present so earlier fingerprints stay valid.
+    ...(post.codeArtboardHtml ? [`art:${extractArtboardText(post.codeArtboardHtml)}`] : []),
+    ...(post.generatedImageUrl ? [`img:${post.generatedImageUrl}`] : []),
   ].join('\u001f')
 
   let h1 = 0x811c9dc5

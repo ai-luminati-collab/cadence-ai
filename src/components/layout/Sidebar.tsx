@@ -1,6 +1,6 @@
 'use client'
 import Link from 'next/link'
-import {usePathname } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { LayoutDashboard, Calendar, PenTool, Settings, Sparkles, LogOut, Fingerprint, BarChart3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBrandStore } from '@/stores/brand'
