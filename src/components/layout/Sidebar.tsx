@@ -1,6 +1,6 @@
 'use client'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import {usePathname } from 'next/navigation'
 import { LayoutDashboard, Calendar, PenTool, Settings, Sparkles, LogOut, Fingerprint, BarChart3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBrandStore } from '@/stores/brand'
@@ -17,14 +17,14 @@ const workspaceNavItems = [
 
 export function Sidebar() {
   const pathname = usePathname()
-  const router = useRouter()
   const { brands, activeBrandId } = useBrandStore()
   const activeBrand = activeBrandId ? brands[activeBrandId] : null
 
   const handleLogout = async () => {
     const supabase = createClient()
     await supabase.auth.signOut()
-    router.push('/login')
+    // Full reload so no brand stays in memory for the next person
+    window.location.assign('/login')
   }
 
   return (

@@ -79,6 +79,7 @@ import {
   displayPlatformName,
   getEffectivePublishEntry,
   isPublishAttemptSaved,
+  localIsoDate,
   mergeCalendarPublishResult,
   normalizePublishPlatformKey,
   PUBLISH_CLIENT_TIMEOUT_MS,
@@ -86,6 +87,8 @@ import {
   restorePublishEntry,
 } from '@/lib/publish-contract'
 import { describeKeptPosts, mergeAgentCalendar, needsFreshCheck, type CalendarMergeResult } from '@/lib/agent-calendar-merge'
+import { addPlannedPosts, nextFreeDate } from '@/lib/brand-merge'
+import { useStudioTheme } from '@/hooks/useStudioTheme'
 import { runPublishAttempt } from '@/lib/publish-attempt'
 import { backfillCaptionsFromTasks, buildPostCopyPatch, composeCaption } from '@/lib/post-copy'
 import {
@@ -358,7 +361,7 @@ function StudioInner() {
   } = useBrandStore()
 
   // Stark Monochrome theme: Default Pitch Black (#000000), 1-click Pure White (#FFFFFF)
-  const [theme, setTheme] = useState<'black' | 'white'>('black')
+  const [theme, setTheme] = useStudioTheme()
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
@@ -1198,41 +1201,22 @@ function StudioInner() {
         60000,
         'Full-month calendar expansion timed out after 60s. Please retry.'
       )
-      const latestBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
-      if (res.success && res.data && res.data.length > 0) {
-        const kept = describeKeptPosts(applyAgentCalendar(targetBrandId, targetBrand.calendar || [], res.data))
-        setCalendarExpandedToMonthForBrand(targetBrandId, true)
-        appendNiksMessageForBrand(targetBrandId, {
-          id: `blanc_fullmonth_${Date.now()}`,
-          mode: 'normal',
-          role: 'niks',
-          deskLabel: 'BLANC',
-          content: `Full-month calendar expanded to ${res.data.length} slots across all Content Pillars and Content Buckets. Zero posts were auto-approved; click any date square to review or approve.${kept ? ` ${kept}` : ''}`,
-          createdAt: new Date().toISOString(),
-        })
-      } else {
-        // Offline / demo fallback expansion so UI never dead-ends
-        const existingCount = (latestBrand.calendar || []).length
-        const extra = [14, 16, 18, 20, 22, 24, 26, 28].map((day, idx) => ({
-          id: `post_m_local_${Date.now()}_${idx}`,
-          date: `2026-12-${String(day).padStart(2, '0')}`,
-          platform: idx % 2 === 0 ? 'LinkedIn' : 'Instagram',
-          format: (idx % 3 === 0 ? 'Carousel' : idx % 3 === 1 ? 'Static' : 'Text') as 'Carousel' | 'Static' | 'Text',
-          pillar: targetDeck?.pillars?.[idx % (targetDeck?.pillars?.length || 1)]?.title || 'Core Pillar',
-          bucketName:
-            targetDeck?.pillars?.[idx % (targetDeck?.pillars?.length || 1)]?.buckets?.[0]?.name || 'Proof Series',
-          topic: `${targetBrandInfo.name} Monthly Slot ${existingCount + idx + 1}: Verifiable Workflow Proof`,
-          psychTrigger: 'High-signal buyer specificity',
-          usageStory: 'Built automatically from your Content Buckets and 3D Brand Brain.',
-        }))
-        const merged = [...(latestBrand.calendar || []), ...extra]
-        setCalendarForBrand(targetBrandId, merged)
-        setAgencyTasksForBrand(
-          targetBrandId,
-          reconcilePostTasks(targetBrandId, latestBrand.agencyTasks || [], merged, [])
-        )
-        setCalendarExpandedToMonthForBrand(targetBrandId, true)
+      if (!res.success || !res.data?.length) {
+        throw new Error(res.error || 'Planner could not build the full month. Nothing was changed. Please retry.')
       }
+      const liveBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
+      const { calendar, added } = addPlannedPosts(liveBrand.calendar || [], res.data, localIsoDate())
+      setCalendarForBrand(targetBrandId, calendar)
+      setAgencyTasksForBrand(targetBrandId, reconcilePostTasks(targetBrandId, liveBrand.agencyTasks || [], calendar, []))
+      setCalendarExpandedToMonthForBrand(targetBrandId, true)
+      appendNiksMessageForBrand(targetBrandId, {
+        id: `blanc_fullmonth_${Date.now()}`,
+        mode: 'normal',
+        role: 'niks',
+        deskLabel: 'BLANC',
+        content: `I added ${added.length} new ${added.length === 1 ? 'post' : 'posts'} to your month. Everything already in your calendar is unchanged, and nothing was auto-approved.`,
+        createdAt: new Date().toISOString(),
+      })
       void flushBrandSync(useBrandStore.getState().brands)
     } catch (err) {
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
@@ -1867,7 +1851,7 @@ function StudioInner() {
   }
 
   const handleAddTrendToCalendar = (item: TrendRadarItem) => {
-    const nextDate = `2026-12-${String(Math.min(29, 15 + postTasks.length)).padStart(2, '0')}`
+    const nextDate = nextFreeDate(brand.calendar || [], localIsoDate())
     const newPost = {
       id: `post_trend_${Date.now()}`,
       date: nextDate,

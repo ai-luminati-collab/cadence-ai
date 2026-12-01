@@ -10,7 +10,8 @@
  *    and merging/saving instead of silently dropping updates.
  */
 
-import { ensureWorkspace, listBrands, createBrandRecord, saveBrandState, archiveBrand } from '@/actions/workspace'
+import { ensureWorkspace, listBrands, createBrandRecord, archiveBrand, type saveBrandState } from '@/actions/workspace'
+import { mergeBrandThreeWay } from '@/lib/brand-merge'
 import { importLegacyRules } from '@/actions/beliefs'
 import type { BrandData } from '@/stores/brand'
 
@@ -33,7 +34,7 @@ let bootstrapping: Promise<BrandMap | null> | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 let latest: BrandMap | null = null
 let saving: Promise<void> | null = null
-let applyRemote: ((id: string, data: BrandData) => void) | null = null
+let applyRemote: ((id: string, data: BrandData, snapshot: BrandData) => void) | null = null
 let visibilityListenerAttached = false
 
 let statusSnapshot: SyncStatusSnapshot = {
@@ -45,6 +46,18 @@ let statusSnapshot: SyncStatusSnapshot = {
 }
 
 const statusListeners = new Set<(snap: SyncStatusSnapshot) => void>()
+
+async function saveOverHttp(id: string, data: BrandData, baseVersion: number): ReturnType<typeof saveBrandState> {
+  const res = await fetch('/api/brands/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ brandId: id, data, baseVersion }),
+  })
+  const json = await res.json().catch(() => null)
+  return json && typeof json.ok === 'boolean'
+    ? json
+    : { ok: false, error: res.status === 413 ? 'This brand is too large to save. Remove some embedded images.' : `Saving failed (${res.status}).` }
+}
 
 const SAVE_DELAY_MS = 900
 const stable = (v: unknown) => JSON.stringify(v ?? null)
@@ -73,7 +86,7 @@ export function subscribeSyncStatus(listener: (snap: SyncStatusSnapshot) => void
 }
 
 /** The store registers how to apply a merged copy that came back from the server. */
-export function onRemoteBrand(fn: (id: string, data: BrandData) => void) {
+export function onRemoteBrand(fn: (id: string, data: BrandData, snapshot: BrandData) => void) {
   applyRemote = fn
 }
 
@@ -136,7 +149,10 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
       for (const b of listed.data) {
         const data = { ...(b.data as BrandData), id: b.id }
         const json = stable(data)
-        result[b.id] = data
+        // Already loaded once here: keep this browser's unsaved work AND what changed elsewhere
+        const previous = synced.get(b.id)
+        const local = localBrands?.[b.id]
+        result[b.id] = previous && local ? mergeBrandThreeWay(previous.data, local, data) : data
         synced.set(b.id, { version: b.version, json, data: JSON.parse(json) as BrandData })
       }
 
@@ -308,7 +324,7 @@ async function pushChanges(brands: BrandMap) {
 
 async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, attempt = 0): Promise<string | null> {
   const localJson = stable(local)
-  const res = await saveBrandState(id, local, base.version)
+  const res = await saveOverHttp(id, local, base.version)
   if (res.ok) {
     synced.set(id, { version: res.data.version, json: localJson, data: JSON.parse(localJson) as BrandData })
     return null
@@ -320,15 +336,9 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
 
   const server = { ...(res.server.data as BrandData), id }
   const serverJson = stable(server)
-  const merged: Record<string, unknown> = { ...server }
-  const baseData = base.data as unknown as Record<string, unknown>
-  const localData = local as unknown as Record<string, unknown>
-  for (const key of Object.keys(localData)) {
-    if (stable(localData[key]) !== stable(baseData[key])) merged[key] = localData[key]
-  }
-  const mergedBrand = merged as unknown as BrandData
+  const mergedBrand = mergeBrandThreeWay(base.data, local, server)
   const serverCopy: SyncedCopy = { version: res.server.version, json: serverJson, data: JSON.parse(serverJson) as BrandData }
   synced.set(id, serverCopy)
-  applyRemote?.(id, mergedBrand)
+  applyRemote?.(id, mergedBrand, local)
   return await saveWithMerge(id, mergedBrand, serverCopy, attempt + 1)
 }

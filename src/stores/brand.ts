@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
+import { mergeBrandThreeWay } from '@/lib/brand-merge'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
 
 export interface Strategy {
@@ -1771,13 +1772,15 @@ export const useBrandStore = create<BrandState>()(
           if (typeof window === 'undefined') return null
           const { get } = await import('idb-keyval')
           const key = await getUserStorageKey(name)
+          if (!key) return null // signed out: nothing on this device belongs to anyone yet
           const val = await get(key)
           // Fallback: migrate from old un-keyed storage if exists
           if (!val) {
             const oldVal = await get(name)
             if (oldVal) {
-              const { set } = await import('idb-keyval')
+              const { set, del } = await import('idb-keyval')
               await set(key, oldVal) // migrate to user-keyed
+              if (key !== name) await del(name) // one owner only, never the next person on this browser
               return await withServerState(JSON.parse(oldVal as string))
             }
             // Also check localStorage
@@ -1798,6 +1801,7 @@ export const useBrandStore = create<BrandState>()(
           if (typeof window === 'undefined') return
           const { set } = await import('idb-keyval')
           const key = await getUserStorageKey(name)
+          if (!key) return
           await set(key, JSON.stringify(value)) // local cache
           scheduleSave((value as any)?.state?.brands || {}) // server (source of truth)
         },
@@ -1805,7 +1809,7 @@ export const useBrandStore = create<BrandState>()(
           if (typeof window === 'undefined') return
           const { del } = await import('idb-keyval')
           const key = await getUserStorageKey(name)
-          await del(key)
+          if (key) await del(key)
         },
       },
       onRehydrateStorage: () => (state) => {
@@ -1922,9 +1926,13 @@ async function withServerState(local: any): Promise<any> {
 }
 
 // A teammate's concurrent edit was merged on save: show the merged copy.
-onRemoteBrand((id, data) => {
+// `snapshot` is what was being saved, so edits made since then are kept as well.
+onRemoteBrand((id, data, snapshot) => {
   useBrandStore.setState((state) => ({
-    brands: { ...state.brands, [id]: mergeBrandDataSafe(data, state.brands[id]) },
+    brands: {
+      ...state.brands,
+      [id]: state.brands[id] ? mergeBrandThreeWay(snapshot, state.brands[id], data) : data,
+    },
   }))
 })
 
@@ -1938,8 +1946,17 @@ export async function syncBrandsFromServer(): Promise<boolean> {
   const serverBrands = await loadFromServer(live.brands || {})
   if (!serverBrands) return false
 
+  // `serverBrands` already contains `live`; add only what was edited while it was loading
   const latestLive = useBrandStore.getState()
-  const mergedBrands = mergeBrandMaps(serverBrands, latestLive.brands || {})
+  const mergedBrands: Record<string, BrandData> = { ...serverBrands }
+  for (const [id, now] of Object.entries(latestLive.brands || {})) {
+    if (!now) continue
+    mergedBrands[id] = serverBrands[id]
+      ? live.brands?.[id]
+        ? mergeBrandThreeWay(live.brands[id], now, serverBrands[id])
+        : mergeBrandDataSafe(serverBrands[id], now)
+      : now
+  }
 
   for (const id of Object.keys(mergedBrands)) {
     const brand = mergedBrands[id]
@@ -1964,7 +1981,7 @@ export async function syncBrandsFromServer(): Promise<boolean> {
 }
 
 /** Get a user-specific storage key so each login gets isolated data */
-async function getUserStorageKey(baseName: string): Promise<string> {
+async function getUserStorageKey(baseName: string): Promise<string | null> {
   if (typeof window === 'undefined') return baseName
   try {
     const { createBrowserClient } = await import('@supabase/ssr')
@@ -1972,12 +1989,13 @@ async function getUserStorageKey(baseName: string): Promise<string> {
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
     )
-    const { data } = await supabase.auth.getUser()
-    if (data?.user?.id) {
-      return `${baseName}::${data.user.id}`
+    // Reads the local session, so a network hiccup can never file one person's work under a shared key
+    const { data } = await supabase.auth.getSession()
+    if (data?.session?.user?.id) {
+      return `${baseName}::${data.session.user.id}`
     }
   } catch {
-    // Auth not ready yet, use base key
+    // Handled below
   }
-  return baseName
+  return process.env.NODE_ENV === 'production' ? null : baseName
 }

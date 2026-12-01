@@ -92,7 +92,8 @@ export default function DashboardPage() {
     resetBrandSyncSession()
     const supabase = createClient()
     await supabase.auth.signOut().catch(() => {})
-    router.push('/login')
+    // Full reload so no brand stays in memory for the next person
+    window.location.assign('/login')
   }
 
   return (

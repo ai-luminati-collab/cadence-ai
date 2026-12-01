@@ -21,6 +21,8 @@ export interface RenderEditorialVisualInput {
   brandName: string
   platform: string
   format: string
+  /** 1-based position for the carousel badge. Without it no badge is drawn. */
+  slide?: { number: number; total: number }
   pillar?: string
   bucketName?: string
   headline: string
@@ -225,10 +227,10 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
   } else {
     // editorial_proof & carousel_cover
     const pillMarkup =
-      layout === 'carousel_cover'
+      layout === 'carousel_cover' && input.slide
         ? `<g transform="translate(${w - pad - 132}, ${pad - 12})">
              <rect x="0" y="0" width="132" height="36" rx="18" fill="${surface}" stroke="${border}" stroke-width="1.5" />
-             <text x="66" y="23" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="15" font-weight="600" fill="${ink}">SLIDE 01 / 05</text>
+             <text x="66" y="23" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="15" font-weight="600" fill="${ink}">SLIDE ${String(input.slide.number).padStart(2, '0')} / ${String(input.slide.total).padStart(2, '0')}</text>
            </g>`
         : ''
 

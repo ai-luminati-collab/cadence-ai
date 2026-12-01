@@ -344,6 +344,7 @@ export function Stage2ProductionModal({
       brandName,
       platform: activePlatformTab,
       format: isCarousel ? `Slide ${activeSlideIdx + 1}/${Math.max(1, slides.length)}` : post.format,
+      slide: isCarousel ? { number: activeSlideIdx + 1, total: Math.max(1, slides.length) } : undefined,
       pillar: post.pillar,
       bucketName: post.bucketName,
       headline: headline.slice(0, 110),
