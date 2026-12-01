@@ -40,12 +40,21 @@ import {
   type TrendRadarItem,
   type WorkspaceConnector,
 } from '@/stores/brand'
-import { flushBrandSync, subscribeSyncStatus, getSyncStatus, type SyncStatusSnapshot } from '@/lib/sync/brandSync'
+import {
+  flushBrandSync,
+  subscribeSyncStatus,
+  getSyncStatus,
+  type SyncStatusSnapshot,
+  getLastSavedBrand,
+  isServerSyncEnabled,
+} from '@/lib/sync/brandSync'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
 import { reconcilePillarWeights } from '@/lib/qc-gate'
 import {
   applyTaskRevision,
   approveTask,
+  getTaskPostId,
+  reconcilePostTasks,
   spawnPostTasksFromCalendar,
   type AgencyTask,
   type SpecialistRole,
@@ -68,11 +77,17 @@ import {
 } from '@/actions/agencySuite'
 import {
   displayPlatformName,
+  getEffectivePublishEntry,
+  isPublishAttemptSaved,
   mergeCalendarPublishResult,
   normalizePublishPlatformKey,
-  parsePublishResult,
-  unknownConfirmationMessage,
+  PUBLISH_CLIENT_TIMEOUT_MS,
+  PUBLISH_SAVE_TIMEOUT_MS,
+  restorePublishEntry,
 } from '@/lib/publish-contract'
+import { describeKeptPosts, mergeAgentCalendar, needsFreshCheck, type CalendarMergeResult } from '@/lib/agent-calendar-merge'
+import { runPublishAttempt } from '@/lib/publish-attempt'
+import { backfillCaptionsFromTasks, buildPostCopyPatch, composeCaption } from '@/lib/post-copy'
 import {
   computePostTextFingerprint,
   getVerificationLabel,
@@ -157,21 +172,21 @@ function defaultConnectors(): WorkspaceConnector[] {
       name: 'Meta Graph API (Instagram & Facebook)',
       category: 'Publishing',
       connected: false,
-      detail: 'Publish verified posts directly to Instagram Business and Facebook Pages.',
+      detail: 'Publish a verified post with one image to Instagram Business, or a text post to a Facebook Page.',
     },
     {
       id: 'conn_linkedin',
-      name: 'LinkedIn Organization & Founder API',
+      name: 'LinkedIn Profile',
       category: 'Publishing',
       connected: false,
-      detail: 'Publish verified text posts and proof cards directly to company pages or founder profiles.',
+      detail: 'Publish verified text posts to your personal LinkedIn profile.',
     },
     {
       id: 'conn_x',
       name: 'X API v2',
       category: 'Publishing',
       connected: false,
-      detail: 'Publish sharp threads, single-frame cards, and track real-time industry conversations.',
+      detail: 'Not available yet. Copy the post and publish it on X yourself.',
     },
     {
       id: 'conn_slack',
@@ -740,7 +755,15 @@ function StudioInner() {
     [brand?.schedules, brandInfo?.name]
   )
   const connectors = useMemo(
-    () => (brand?.connectors?.length ? brand.connectors : defaultConnectors()),
+    () => {
+      const defaults = defaultConnectors()
+      if (!brand?.connectors?.length) return defaults
+      // Saved brands keep their connection state, but always show today's honest wording
+      return brand.connectors.map((c) => {
+        const current = defaults.find((d) => d.id === c.id && d.category === 'Publishing')
+        return current ? { ...c, name: current.name, detail: current.detail } : c
+      })
+    },
     [brand?.connectors]
   )
   const trendRadar = useMemo<TrendRadarItem[]>(
@@ -781,8 +804,29 @@ function StudioInner() {
     if (!hasPostTasks) {
       const spawned = spawnPostTasksFromCalendar(brand.id, brand.calendar, 10)
       setAgencyTasks([...(brand.agencyTasks || []), ...spawned])
+      return
     }
-  }, [brand, setAgencyTasks])
+    const backfilled = backfillCaptionsFromTasks(brand.calendar, brand.agencyTasks || [])
+    if (backfilled) setCalendarForBrand(brand.id, backfilled)
+  }, [brand, setAgencyTasks, setCalendarForBrand])
+
+  /**
+   * Write back a calendar an AI call built from a snapshot, keeping everything that happened meanwhile:
+   * posts published, edits, approvals, drafts, visuals and version history.
+   */
+  const applyAgentCalendar = useCallback(
+    (targetBrandId: string, base: CalendarPost[], agentCalendar: CalendarPost[]): CalendarMergeResult => {
+      const live = useBrandStore.getState().brands[targetBrandId]
+      const merged = mergeAgentCalendar({ base, agent: agentCalendar, live: live?.calendar || [] })
+      setCalendarForBrand(targetBrandId, merged.calendar)
+      setAgencyTasksForBrand(
+        targetBrandId,
+        reconcilePostTasks(targetBrandId, live?.agencyTasks || [], merged.calendar, merged.removedIds)
+      )
+      return merged
+    },
+    [setCalendarForBrand, setAgencyTasksForBrand]
+  )
 
   const runStrategyBriefing = useCallback(async () => {
     if (!brand || !brandInfo) return
@@ -837,6 +881,7 @@ function StudioInner() {
     const targetBrandInfo = brandInfo
     const targetDeck = resolvedDeck
     const targetStage = effectiveStage
+    const baseCalendar = useBrandStore.getState().brands[targetBrandId]?.calendar || []
     const strategyToUse: Strategy = brand.strategy || {
       oneLineStrategy: targetDeck?.northStar || targetBrandInfo.usp || '',
       targetAudience: targetDeck?.coreIcps.map((i) => `${i.name}: ${i.pain}`).join(' | ') || '',
@@ -870,11 +915,7 @@ function StudioInner() {
         return
       }
       const posts = res.data
-      setCalendarForBrand(targetBrandId, posts)
-      const spawned = spawnPostTasksFromCalendar(targetBrandId, posts, 10)
-      const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
-      const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-      setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
+      const kept = describeKeptPosts(applyAgentCalendar(targetBrandId, baseCalendar, posts))
       if (targetStage !== 'live') setOnboardingStageForBrand(targetBrandId, 'calendar')
 
       appendNiksMessageForBrand(targetBrandId, {
@@ -882,7 +923,7 @@ function StudioInner() {
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `Planner has built your Calendar Squares (${posts.length} posts) with zero auto-approvals. Click any date square to inspect, comment, or approve.`,
+        content: `Planner has built your Calendar Squares (${posts.length} posts) with zero auto-approvals. Click any date square to inspect, comment, or approve.${kept ? ` ${kept}` : ''}`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
@@ -896,7 +937,7 @@ function StudioInner() {
         setCalendarError(msg)
       }
     }
-  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, setCalendarForBrand, setAgencyTasksForBrand, setOnboardingStageForBrand, appendNiksMessageForBrand])
+  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, applyAgentCalendar, setOnboardingStageForBrand, appendNiksMessageForBrand])
 
   // Honor ?kickoff=fork or ?kickoff=briefing ONLY for brand-new brands, then strip stale ?kickoff= from URL immediately
   useEffect(() => {
@@ -1042,7 +1083,7 @@ function StudioInner() {
     if (/global correction/i.test(summary)) {
       const currentCal = useBrandStore.getState().brands[targetBrandId]?.calendar || []
       for (const p of currentCal) {
-        if (p.verificationReport || p.stage2Ready || p.outerCaption) {
+        if (needsFreshCheck(p)) {
           updateCalendarPostForBrand(targetBrandId, p.id, {
             qcPassed: false,
             verificationReport: markVerificationStale(p.verificationReport),
@@ -1159,17 +1200,14 @@ function StudioInner() {
       )
       const latestBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
       if (res.success && res.data && res.data.length > 0) {
-        setCalendarForBrand(targetBrandId, res.data)
-        const spawned = spawnPostTasksFromCalendar(targetBrandId, res.data, 10)
-        const nonPostTasks = (latestBrand.agencyTasks || []).filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-        setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
+        const kept = describeKeptPosts(applyAgentCalendar(targetBrandId, targetBrand.calendar || [], res.data))
         setCalendarExpandedToMonthForBrand(targetBrandId, true)
         appendNiksMessageForBrand(targetBrandId, {
           id: `blanc_fullmonth_${Date.now()}`,
           mode: 'normal',
           role: 'niks',
           deskLabel: 'BLANC',
-          content: `Full-month calendar expanded to ${res.data.length} slots across all Content Pillars and Content Buckets. Zero posts were auto-approved; click any date square to review or approve.`,
+          content: `Full-month calendar expanded to ${res.data.length} slots across all Content Pillars and Content Buckets. Zero posts were auto-approved; click any date square to review or approve.${kept ? ` ${kept}` : ''}`,
           createdAt: new Date().toISOString(),
         })
       } else {
@@ -1189,8 +1227,10 @@ function StudioInner() {
         }))
         const merged = [...(latestBrand.calendar || []), ...extra]
         setCalendarForBrand(targetBrandId, merged)
-        const spawned = spawnPostTasksFromCalendar(targetBrandId, extra, 10)
-        setAgencyTasksForBrand(targetBrandId, [...(latestBrand.agencyTasks || []), ...spawned])
+        setAgencyTasksForBrand(
+          targetBrandId,
+          reconcilePostTasks(targetBrandId, latestBrand.agencyTasks || [], merged, [])
+        )
         setCalendarExpandedToMonthForBrand(targetBrandId, true)
       }
       void flushBrandSync(useBrandStore.getState().brands)
@@ -1316,7 +1356,16 @@ function StudioInner() {
 
   const handleUpdatePostSlot = (postId: string, patch: Partial<CalendarPost>, editSummary?: string) => {
     const cleanPatch = sanitizeObjectNoDashes(patch)
-    updateCalendarPost(postId, cleanPatch)
+    const before = (useBrandStore.getState().brands[brand.id]?.calendar || []).find((p) => p.id === postId)
+    // Platform and format rules are part of the check, so changing either needs a fresh one
+    const rulesChanged =
+      Boolean(before && needsFreshCheck(before)) &&
+      ((cleanPatch.platform !== undefined && cleanPatch.platform !== before?.platform) ||
+        (cleanPatch.format !== undefined && cleanPatch.format !== before?.format))
+    updateCalendarPost(postId, {
+      ...cleanPatch,
+      ...(rulesChanged ? { qcPassed: false, verificationReport: markVerificationStale(before?.verificationReport) } : {}),
+    })
 
     const matchingTask = postTasks.find((t) => t.payload?.postId === postId || t.id === postId)
     if (matchingTask) {
@@ -1731,170 +1780,51 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handlePublishPost = async (
-    postId: string,
-    platform: string,
-    caption: string,
-    imageUrl?: string
-  ) => {
+  const handlePublishPost = async (postId: string, platform: string, imageUrl?: string) => {
     const targetBrandId = brand.id
-    const normPlatform = normalizePublishPlatformKey(platform)
-    const lockKey = `${targetBrandId}:${postId}:${normPlatform}`
+    const lockKey = `${targetBrandId}:${postId}:${normalizePublishPlatformKey(platform)}`
     if (publishLocksRef.current.has(lockKey)) return
-
-    const liveBrandStart = useBrandStore.getState().brands[targetBrandId]
-    const targetPost = (liveBrandStart?.calendar || []).find((p) => p.id === postId)
-    if (!targetPost) return
-
-    if (getVerificationStatus(targetPost) !== 'passed') {
-      if (useBrandStore.getState().activeBrandId === targetBrandId) {
-        setStage2PublishNotice({
-          tone: 'warn',
-          message: 'Run verification check and confirm it passes before publishing.',
-        })
-      }
-      return
-    }
-
     publishLocksRef.current.add(lockKey)
     setStage2Publishing(true)
-    if (useBrandStore.getState().activeBrandId === targetBrandId) {
-      setStage2PublishNotice(null)
-    }
-
-    const startedAt = new Date().toISOString()
-    const clearPublishingState = (latestPost: CalendarPost) => {
-      const nextResults = { ...(latestPost.publishResults || {}) }
-      delete nextResults[normPlatform]
-      updateCalendarPostForBrand(targetBrandId, postId, { publishResults: nextResults })
-    }
-
+    setStage2PublishNotice(null)
     try {
-      // 1. Persist 'publishing' state BEFORE sending the outbound request
-      const prePatch = mergeCalendarPublishResult(targetPost, platform, {
-        status: 'publishing',
-        at: startedAt,
-      })
-      updateCalendarPostForBrand(targetBrandId, postId, prePatch)
-      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-
-      // 2. Send exactly ONE publish request with timeout; NEVER auto-retry
-      const resp = await withClientTimeout(
-        fetch('/api/publish', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            brandId: targetBrandId,
+      await runPublishAttempt({
+        platform,
+        readPost: () =>
+          (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === postId),
+        updatePost: (patch) => updateCalendarPostForBrand(targetBrandId, postId, patch),
+        save: () =>
+          withClientTimeout(
+            flushBrandSync(useBrandStore.getState().brands),
+            PUBLISH_SAVE_TIMEOUT_MS,
+            'Saving timed out.'
+          ).catch(() => false),
+        isAttemptSaved: (startedAt) =>
+          isPublishAttemptSaved({
+            syncEnabled: isServerSyncEnabled(),
+            syncState: getSyncStatus().state,
+            savedPost: (getLastSavedBrand(targetBrandId)?.calendar || []).find((p) => p.id === postId),
             platform,
-            caption,
-            imageUrl,
-            postId,
+            startedAt,
           }),
-        }),
-        30000,
-        'PUBLISH_CLIENT_TIMEOUT'
-      )
-
-      const rawText = await resp.text().catch(() => '')
-      let json: unknown = null
-      try {
-        json = rawText ? JSON.parse(rawText) : null
-      } catch {
-        json = rawText
-      }
-
-      const latestBrand = useBrandStore.getState().brands[targetBrandId]
-      const latestPost = (latestBrand?.calendar || []).find((p) => p.id === postId) || targetPost
-      const finishedAt = new Date().toISOString()
-
-      // Clear sign-in (401) or input validation (400) errors -> NEVER 'unknown'
-      if (resp.status === 401) {
-        clearPublishingState(latestPost)
-        void flushBrandSync(useBrandStore.getState().brands)
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({
-            tone: 'failed',
-            message: 'Your session expired. Sign in again to publish.',
-          })
-        }
-        return
-      }
-
-      if (resp.status === 400) {
-        clearPublishingState(latestPost)
-        void flushBrandSync(useBrandStore.getState().brands)
-        const errMsg =
-          json && typeof json === 'object' && 'error' in json && typeof (json as { error?: unknown }).error === 'string'
-            ? (json as { error: string }).error
-            : 'Missing platform or post copy.'
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({ tone: 'failed', message: errMsg })
-        }
-        return
-      }
-
-      const parsed = parsePublishResult(json, resp.ok, platform)
-
-      if (parsed.status === 'published') {
-        const nextPatch = mergeCalendarPublishResult(latestPost, platform, {
-          status: 'published',
-          at: finishedAt,
-          externalId: parsed.externalId,
-          url: parsed.url,
-        })
-        updateCalendarPostForBrand(targetBrandId, postId, nextPatch)
-        // One Publish click is enough: automatically record approval on a verified post
-        recordPostApprovalForBrand(targetBrandId, postId)
-        await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({ tone: 'published', message: parsed.message })
-        }
-      } else if (parsed.status === 'not_connected' || parsed.status === 'needs_media') {
-        clearPublishingState(latestPost)
-        await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({ tone: 'warn', message: parsed.message })
-        }
-      } else if (parsed.status === 'failed') {
-        const nextPatch = mergeCalendarPublishResult(latestPost, platform, {
-          status: 'failed',
-          at: finishedAt,
-        })
-        updateCalendarPostForBrand(targetBrandId, postId, nextPatch)
-        await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({ tone: 'failed', message: parsed.message })
-        }
-      } else {
-        const nextPatch = mergeCalendarPublishResult(latestPost, platform, {
-          status: 'unknown',
-          at: finishedAt,
-        })
-        updateCalendarPostForBrand(targetBrandId, postId, nextPatch)
-        await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-        if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2PublishNotice({ tone: 'warn', message: parsed.message })
-        }
-      }
-    } catch {
-      // Client timeout or network error after sending -> ALWAYS 'unknown', NEVER 'failed'
-      const latestBrand = useBrandStore.getState().brands[targetBrandId]
-      const latestPost = (latestBrand?.calendar || []).find((p) => p.id === postId) || targetPost
-      const nextPatch = mergeCalendarPublishResult(latestPost, platform, {
-        status: 'unknown',
-        at: new Date().toISOString(),
+        send: (text) =>
+          withClientTimeout(
+            fetch('/api/publish', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ brandId: targetBrandId, platform, caption: text, imageUrl, postId }),
+            }).then(async (r) => ({ status: r.status, ok: r.ok, body: await r.text() })),
+            PUBLISH_CLIENT_TIMEOUT_MS,
+            'Publishing timed out.'
+          ),
+        onPublished: () => void recordPostApprovalForBrand(targetBrandId, postId),
+        notify: (tone, message) => {
+          if (useBrandStore.getState().activeBrandId === targetBrandId) setStage2PublishNotice({ tone, message })
+        },
       })
-      updateCalendarPostForBrand(targetBrandId, postId, nextPatch)
-      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-      if (useBrandStore.getState().activeBrandId === targetBrandId) {
-        setStage2PublishNotice({
-          tone: 'warn',
-          message: unknownConfirmationMessage(platform),
-        })
-      }
     } finally {
       publishLocksRef.current.delete(lockKey)
-      setStage2Publishing(false)
+      setStage2Publishing(publishLocksRef.current.size > 0)
     }
   }
 
@@ -1902,23 +1832,25 @@ function StudioInner() {
     postId: string,
     platform: string,
     isLive: boolean,
-    caption: string,
     imageUrl?: string
   ) => {
     const targetBrandId = brand.id
-    const normPlatform = normalizePublishPlatformKey(platform)
-    const liveBrand = useBrandStore.getState().brands[targetBrandId]
-    const targetPost = (liveBrand?.calendar || []).find((p) => p.id === postId)
-    if (!targetPost) return
+    const lockKey = `${targetBrandId}:${postId}:${normalizePublishPlatformKey(platform)}`
+    if (publishLocksRef.current.has(lockKey)) return
+    const targetPost = (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === postId)
+    if (!targetPost || getEffectivePublishEntry(targetPost, platform)?.status !== 'unknown') return
 
     if (isLive) {
-      const nextPatch = mergeCalendarPublishResult(targetPost, platform, {
-        status: 'published',
-        at: new Date().toISOString(),
-        externalId: null,
-        url: null,
-      })
-      updateCalendarPostForBrand(targetBrandId, postId, nextPatch)
+      updateCalendarPostForBrand(
+        targetBrandId,
+        postId,
+        mergeCalendarPublishResult(targetPost, platform, {
+          status: 'published',
+          at: new Date().toISOString(),
+          externalId: null,
+          url: null,
+        })
+      )
       recordPostApprovalForBrand(targetBrandId, postId)
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
@@ -1930,10 +1862,8 @@ function StudioInner() {
       return
     }
 
-    const cleared = { ...(targetPost.publishResults || {}) }
-    delete cleared[normPlatform]
-    updateCalendarPostForBrand(targetBrandId, postId, { publishResults: cleared })
-    await handlePublishPost(postId, platform, caption, imageUrl)
+    updateCalendarPostForBrand(targetBrandId, postId, restorePublishEntry(targetPost, platform, null))
+    await handlePublishPost(postId, platform, imageUrl)
   }
 
   const handleAddTrendToCalendar = (item: TrendRadarItem) => {
@@ -1957,45 +1887,76 @@ function StudioInner() {
   }
 
   const handleDraftCopy = async (task: AgencyTask) => {
+    const targetBrandId = brand.id
+    const targetPostId = getTaskPostId(task)
+    const findPost = () =>
+      (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === targetPostId)
+    const postAtStart = findPost()
+    const textAtStart = postAtStart ? computePostTextFingerprint(postAtStart) : ''
+    const showError = (message: string) => {
+      if (useBrandStore.getState().activeBrandId === targetBrandId) setPostError(message)
+    }
     setPostBusy(true)
     setPostBusyLabel('copy')
     setPostError(null)
     try {
       const p = task.payload || {}
-      const res = await generateStudioPostDraftAction({
-        brandId: brand.id,
-        brandInfo,
-        strategy: brand.strategy,
-        post: {
-          platform: String(p.platform || 'Instagram'),
-          format: String(p.format || 'Carousel'),
-          pillar: String(p.pillar || 'Brand'),
-          topic: task.title,
-          psychTrigger: typeof p.psychTrigger === 'string' ? p.psychTrigger : undefined,
-          usageStory: typeof p.usageStory === 'string' ? p.usageStory : undefined,
-        },
-      })
+      const res = await withClientTimeout(
+        generateStudioPostDraftAction({
+          brandId: targetBrandId,
+          brandInfo,
+          strategy: brand.strategy,
+          post: {
+            platform: String(postAtStart?.platform || p.platform || 'Instagram'),
+            format: String(postAtStart?.format || p.format || 'Carousel'),
+            pillar: String(p.pillar || 'Brand'),
+            topic: task.title,
+            psychTrigger: typeof p.psychTrigger === 'string' ? p.psychTrigger : undefined,
+            usageStory: typeof p.usageStory === 'string' ? p.usageStory : undefined,
+          },
+        }),
+        75000,
+        'Drafting timed out after 75s. Please retry.'
+      )
       if (!res.success || !res.data) {
-        setPostError(res.error || 'Could not draft copy right now. Please try again.')
+        showError(res.error || 'Could not draft copy right now. Please try again.')
         return
       }
-      const revised = applyTaskRevision(task, {
-        newPayload: sanitizeObjectNoDashes({
-          ...p,
-          hook: res.data.hook,
-          caption: res.data.caption,
-          hashtags: res.data.hashtags,
-          visualDirective: res.data.visualDirective,
-        }),
-        authorRole: 'copywriter',
-        changeSummary: 'Copywriter drafted full post copy and passed QC Gate',
-        qcReport: res.data.qcReport,
-        nextStatus: 'needs_review',
-      })
-      upsertAgencyTask(revised)
+      const livePost = findPost()
+      if (livePost && computePostTextFingerprint(livePost) !== textAtStart) {
+        showError('You edited this post while it was being drafted, so your edit was kept. Draft again to replace it.')
+        return
+      }
+      const draft = sanitizeObjectNoDashes(res.data)
+      const liveTask =
+        (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find((t) => t.id === task.id) || task
+      const caption = livePost ? composeCaption(draft) : draft.caption
+      if (livePost) {
+        updateCalendarPostForBrand(
+          targetBrandId,
+          livePost.id,
+          buildPostCopyPatch(livePost, { caption, headline: draft.hook })
+        )
+      }
+      upsertAgencyTaskForBrand(
+        targetBrandId,
+        applyTaskRevision(liveTask, {
+          newPayload: {
+            ...(liveTask.payload || {}),
+            hook: draft.hook,
+            caption,
+            hashtags: draft.hashtags,
+            visualDirective: draft.visualDirective,
+          },
+          authorRole: 'copywriter',
+          changeSummary: 'Copywriter drafted full post copy',
+          qcReport: res.data.qcReport,
+          nextStatus: 'needs_review',
+        })
+      )
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
     } catch (err) {
-      setPostError(stripLongDashes(err instanceof Error ? err.message : 'Failed to draft post copy.'))
+      showError(stripLongDashes(err instanceof Error ? err.message : 'Failed to draft post copy.'))
     } finally {
       setPostBusy(false)
       setPostBusyLabel(null)
@@ -2081,25 +2042,17 @@ function StudioInner() {
     })
     upsertAgencyTaskForBrand(targetBrandId, revised)
 
-    // Keep linked calendar post in sync and mark its verification report stale
-    const linkedPostId = String(task.payload?.postId || task.linkedPostId || '')
+    // The linked calendar post holds the text that gets checked and published, so edits land there too
+    const linkedPostId = getTaskPostId(task)
     const linkedPost = linkedPostId
       ? (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === linkedPostId)
       : undefined
-    if (linkedPost) {
-      const calPatch: Partial<CalendarPost> = {
-        qcPassed: false,
-        verificationReport: markVerificationStale(linkedPost.verificationReport),
-      }
-      if (field === 'hook') calPatch.innerCopyHeadline = cleanAfter
-      if (field === 'caption') {
-        calPatch.outerCaption = cleanAfter
-        calPatch.platformCaptions = {
-          ...(linkedPost.platformCaptions || {}),
-          [linkedPost.platform]: cleanAfter,
-        }
-      }
-      updateCalendarPostForBrand(targetBrandId, linkedPost.id, calPatch)
+    if (linkedPost && (field === 'hook' || field === 'caption')) {
+      updateCalendarPostForBrand(
+        targetBrandId,
+        linkedPost.id,
+        buildPostCopyPatch(linkedPost, field === 'hook' ? { headline: cleanAfter } : { caption: cleanAfter })
+      )
     }
 
     // Hardened 5-Post Net-Diff Buffer (collapses repeated saves on same post; zero spam)
@@ -2349,6 +2302,7 @@ function StudioInner() {
     try {
       const freshBrand = useBrandStore.getState().brands[targetBrandId] || liveBrandStart
       const freshDeck = buildDeckFromLegacyStrategy(freshBrand)
+      const baseCalendar = freshBrand.calendar || []
       const threadHistory =
         (freshBrand.chatThreads || [])
           .find((t) => t.id === threadId)
@@ -2362,7 +2316,7 @@ function StudioInner() {
           brandInfo: freshBrand.brandInfo || targetBrandInfo,
           strategy: freshBrand.strategy,
           deck: freshDeck,
-          calendarPosts: freshBrand.calendar || [],
+          calendarPosts: baseCalendar,
           claimBank: freshBrand.claimBank || [],
           inhibitedClaims: freshBrand.inhibitedClaims || [],
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
@@ -2378,35 +2332,55 @@ function StudioInner() {
         if (data.updatedDeck) {
           handleUpdateDeck(data.updatedDeck, 'BLANC Agent updated your Strategy Presentation', targetBrandId)
         }
+        const replyNotes: string[] = []
+        const liveBeforeMerge = useBrandStore.getState().brands[targetBrandId]?.calendar || []
         if (data.updatedCalendar) {
-          setCalendarForBrand(targetBrandId, data.updatedCalendar)
-          setCalendarExpandedToMonthForBrand(targetBrandId, data.updatedCalendar.length >= 12)
-          const spawned = spawnPostTasksFromCalendar(targetBrandId, data.updatedCalendar, 10)
-          const latestTasks = useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []
-          const nonPostTasks = latestTasks.filter((t) => t.stage !== 'copy' && t.stage !== 'visual')
-          setAgencyTasksForBrand(targetBrandId, [...nonPostTasks, ...spawned])
+          const merged = applyAgentCalendar(targetBrandId, baseCalendar, data.updatedCalendar)
+          setCalendarExpandedToMonthForBrand(targetBrandId, merged.calendar.length >= 12)
+          const kept = describeKeptPosts(merged)
+          if (kept) replyNotes.push(kept)
         }
         if (data.draftedPost) {
-          const targetTask =
-            postTasks.find((t) => t.id === data.draftedPost?.postId || t.payload?.postId === data.draftedPost?.postId) ||
-            activePostTask
-          if (targetTask) {
-            upsertAgencyTaskForBrand(
+          const drafted = sanitizeObjectNoDashes(data.draftedPost)
+          const liveBrand = useBrandStore.getState().brands[targetBrandId]
+          // The draft belongs to the post it names. It is never put into whichever post is open.
+          const livePost = (liveBrand?.calendar || []).find((p) => p.id === drafted.postId)
+          const basePost = baseCalendar.find((p) => p.id === drafted.postId)
+          const postBeforeMerge = liveBeforeMerge.find((p) => p.id === drafted.postId)
+          const editedMeanwhile =
+            postBeforeMerge &&
+            basePost &&
+            computePostTextFingerprint(postBeforeMerge) !== computePostTextFingerprint(basePost)
+          if (!livePost) {
+            replyNotes.push('The post I drafted is no longer in your calendar, so I did not save the draft.')
+          } else if (editedMeanwhile) {
+            replyNotes.push('You edited that post while I was drafting, so I kept your version.')
+          } else {
+            const caption = composeCaption(drafted)
+            updateCalendarPostForBrand(
               targetBrandId,
-              applyTaskRevision(targetTask, {
-                newPayload: {
-                  ...(targetTask.payload || {}),
-                  hook: data.draftedPost.hook,
-                  caption: data.draftedPost.caption,
-                  hashtags: data.draftedPost.hashtags,
-                  visualDirective: data.draftedPost.visualDirective,
-                },
-                authorRole: 'copywriter' as SpecialistRole,
-                changeSummary: 'BLANC Agent drafted post and ran QC Gate',
-                qcReport: data.draftedPost.qcReport,
-                nextStatus: 'needs_review',
-              })
+              livePost.id,
+              buildPostCopyPatch(livePost, { caption, headline: drafted.hook || undefined })
             )
+            const targetTask = (liveBrand?.agencyTasks || []).find((t) => getTaskPostId(t) === livePost.id)
+            if (targetTask) {
+              upsertAgencyTaskForBrand(
+                targetBrandId,
+                applyTaskRevision(targetTask, {
+                  newPayload: {
+                    ...(targetTask.payload || {}),
+                    hook: drafted.hook,
+                    caption,
+                    hashtags: drafted.hashtags,
+                    visualDirective: drafted.visualDirective,
+                  },
+                  authorRole: 'copywriter' as SpecialistRole,
+                  changeSummary: 'BLANC Agent drafted post and ran QC Gate',
+                  qcReport: drafted.qcReport,
+                  nextStatus: 'needs_review',
+                })
+              )
+            }
           }
         }
         for (const pr of data.proposedRules || []) {
@@ -2432,7 +2406,7 @@ function StudioInner() {
           mode: 'normal' as const,
           role: 'niks' as const,
           deskLabel: data.deskLabel || 'BLANC Agent',
-          content: data.reply,
+          content: [data.reply, ...replyNotes].join('\n\n'),
           toolTrace: data.toolTrace,
           generatedPresentation: data.generatedPresentation || null,
           createdAt: new Date().toISOString(),
@@ -2837,9 +2811,9 @@ function StudioInner() {
               onAskBlanc={(t) => openChatWithScope(t.title)}
               onApproveAndNext={handleApprovePost}
               onVerifyPost={(pid) => handleVerifyPost(pid)}
-              onPublishPost={(pid, plat, cap, img) => handlePublishPost(pid, plat, cap, img)}
-              onConfirmUnknownPublish={(pid, plat, isLive, cap, img) =>
-                handleConfirmUnknownPublish(pid, plat, isLive, cap, img)
+              onPublishPost={(pid, plat, img) => handlePublishPost(pid, plat, img)}
+              onConfirmUnknownPublish={(pid, plat, isLive, img) =>
+                handleConfirmUnknownPublish(pid, plat, isLive, img)
               }
               onDismissPublishNotice={() => setStage2PublishNotice(null)}
             />
@@ -3435,11 +3409,9 @@ function StudioInner() {
             onVerifyPost={() => handleVerifyPost(activeStage2Post.id)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
             onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}
-            onPublishPost={(platform, caption, imageUrl) =>
-              handlePublishPost(activeStage2Post.id, platform, caption, imageUrl)
-            }
-            onConfirmUnknownPublish={(platform, isLive, caption, imageUrl) =>
-              handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, caption, imageUrl)
+            onPublishPost={(platform, imageUrl) => handlePublishPost(activeStage2Post.id, platform, imageUrl)}
+            onConfirmUnknownPublish={(platform, isLive, imageUrl) =>
+              handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, imageUrl)
             }
             onChatWithBlanc={handleChatWithBlancOnPost}
             onAddSavedReelRef={(url, note) => {

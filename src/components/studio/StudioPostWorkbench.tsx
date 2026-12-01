@@ -33,6 +33,7 @@ import {
   isFuturePostDate,
   unknownConfirmationMessage,
 } from '@/lib/publish-contract'
+import { getPublishText, getVisibleCaption } from '@/lib/post-copy'
 import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
 import type { PublishNoticeBanner } from './Stage2ProductionModal'
 import { InlineAIEditBox } from './InlineAIEditBox'
@@ -64,8 +65,8 @@ interface StudioPostWorkbenchProps {
   onAskBlanc: (task: AgencyTask) => void
   onApproveAndNext: (task: AgencyTask) => void
   onVerifyPost?: (postId: string) => Promise<void>
-  onPublishPost?: (postId: string, platform: string, caption: string, imageUrl?: string) => Promise<void>
-  onConfirmUnknownPublish?: (postId: string, platform: string, isLive: boolean, caption: string, imageUrl?: string) => Promise<void>
+  onPublishPost?: (postId: string, platform: string, imageUrl?: string) => Promise<void>
+  onConfirmUnknownPublish?: (postId: string, platform: string, isLive: boolean, imageUrl?: string) => Promise<void>
   onDismissPublishNotice?: () => void
 }
 
@@ -106,16 +107,17 @@ export function StudioPostWorkbench({
 }: StudioPostWorkbenchProps) {
   const p = task.payload || {}
   const calendarPostId = str(p.postId) || task.linkedPostId || calendarPost?.id || ''
-  const platform = str(p.platform) || calendarPost?.platform || 'LinkedIn'
+  const platform = calendarPost?.platform || str(p.platform) || 'LinkedIn'
   const platformLabel = displayPlatformName(platform)
-  const postDate = str(p.date) || calendarPost?.date || ''
-  const hook = str(p.hook)
-  const caption = str(p.caption)
-  const hashtags = str(p.hashtags)
+  const postDate = calendarPost?.date || str(p.date)
+  // A linked calendar post is the single source: what is shown here is what is checked and published
+  const hook = calendarPost ? calendarPost.innerCopyHeadline || '' : str(p.hook)
+  const caption = calendarPost ? getVisibleCaption(calendarPost, platform) : str(p.caption)
+  const hashtags = calendarPost ? '' : str(p.hashtags)
   const visualDirective = str(p.visualDirective)
   const visuals = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
   const latestImg = visuals[0]
-  const combinedCaption = [hook, caption, hashtags].filter(Boolean).join('\n\n').trim()
+  const publishText = calendarPost ? getPublishText(calendarPost, platform) : ''
 
   const verifStatus = getVerificationStatus(calendarPost)
   const canApproveOrPublish = verifStatus === 'passed'
@@ -166,7 +168,7 @@ export function StudioPostWorkbench({
   }
 
   const copyAll = async () => {
-    const combined = [hook, caption, hashtags].filter(Boolean).join('\n\n')
+    const combined = calendarPost ? publishText : [hook, caption, hashtags].filter(Boolean).join('\n\n')
     try {
       await navigator.clipboard.writeText(combined)
       setCopied(true)
@@ -202,7 +204,7 @@ export function StudioPostWorkbench({
 
   const triggerPublishNow = async () => {
     if (!calendarPostId || !onPublishPost || !canApproveOrPublish) return
-    await onPublishPost(calendarPostId, platform, combinedCaption || task.title, latestImg)
+    await onPublishPost(calendarPostId, platform, latestImg)
   }
 
   const handleClickPublishNow = () => {
@@ -340,7 +342,8 @@ export function StudioPostWorkbench({
           ) : publishEntry?.status === 'unknown' ? null : (
             <button
               type="button"
-              disabled={!canApproveOrPublish || !calendarPostId || !combinedCaption}
+              disabled={!canApproveOrPublish || !calendarPostId || !publishText}
+              data-testid="workbench-publish-btn"
               onClick={handleClickPublishNow}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
@@ -366,7 +369,7 @@ export function StudioPostWorkbench({
             <button
               type="button"
               disabled={isPublishing}
-              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, true, combinedCaption || task.title, latestImg)}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, true, latestImg)}
               className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
               style={{
                 borderColor: 'var(--studio-ok-border)',
@@ -379,7 +382,7 @@ export function StudioPostWorkbench({
             <button
               type="button"
               disabled={isPublishing || !canApproveOrPublish}
-              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, false, combinedCaption || task.title, latestImg)}
+              onClick={() => void onConfirmUnknownPublish(calendarPostId, platform, false, latestImg)}
               className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
               style={{
                 borderColor: 'var(--studio-border-strong)',
@@ -568,6 +571,7 @@ export function StudioPostWorkbench({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              data-testid="workbench-draft-btn"
               onClick={() => onDraftCopy(task)}
               disabled={busy}
               className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-xs font-medium disabled:opacity-50"
@@ -633,7 +637,8 @@ export function StudioPostWorkbench({
             </div>
           )}
 
-          {task.qcReport && (
+          {/* An older report must not sit next to text it did not check */}
+          {task.qcReport && (!calendarPost || verifStatus === 'passed' || verifStatus === 'blocked') && (
             <div
               className="rounded-2xl border p-4 space-y-2 text-xs"
               style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
@@ -669,9 +674,14 @@ export function StudioPostWorkbench({
           )}
 
           {[
-            { key: 'hook', label: 'Opening Hook', value: hook, rows: 2 },
-            { key: 'caption', label: 'Full Caption / Body Copy', value: caption, rows: 7 },
-            { key: 'hashtags', label: 'Hashtags', value: hashtags, rows: 2 },
+            { key: 'hook', label: calendarPost ? 'Headline On Image' : 'Opening Hook', value: hook, rows: 2 },
+            {
+              key: 'caption',
+              label: calendarPost ? 'Caption (Exactly What Gets Published)' : 'Full Caption / Body Copy',
+              value: caption,
+              rows: 7,
+            },
+            ...(calendarPost ? [] : [{ key: 'hashtags', label: 'Hashtags', value: hashtags, rows: 2 }]),
             { key: 'visualDirective', label: 'Art Direction Brief', value: visualDirective, rows: 3 },
           ].map((sec) => {
             const isEditing = editingField === sec.key

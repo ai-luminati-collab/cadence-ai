@@ -300,13 +300,13 @@ export function ConnectorsMcpView({
                   type="button"
                   onClick={() =>
                     setMetaBanner(
-                      'X API v2 direct publishing requires adding X_ACCESS_TOKEN in Vercel Environment Variables (BLANC never fakes a connected status).'
+                      'Publishing to X is not available yet. Copy the post and publish it on X yourself.'
                     )
                   }
                   className="w-full py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5"
                   style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
                 >
-                  <Plug className="w-3.5 h-3.5" /> Setup Required (X API Key)
+                  <Plug className="w-3.5 h-3.5" /> Not Available Yet
                 </button>
               ) : (
                 <button

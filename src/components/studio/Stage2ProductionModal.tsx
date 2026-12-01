@@ -41,6 +41,7 @@ import {
   hasActionableVerificationIssues,
   markVerificationStale,
 } from '@/lib/verification-status'
+import { getVisibleCaption } from '@/lib/post-copy'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
@@ -72,8 +73,8 @@ interface Stage2ProductionModalProps {
   onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
   onApprovePost: () => void
-  onPublishPost: (platform: string, caption: string, imageUrl?: string) => Promise<void>
-  onConfirmUnknownPublish: (platform: string, isLive: boolean, caption: string, imageUrl?: string) => Promise<void>
+  onPublishPost: (platform: string, imageUrl?: string) => Promise<void>
+  onConfirmUnknownPublish: (platform: string, isLive: boolean, imageUrl?: string) => Promise<void>
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
   onVerifyClaimIntoBank?: (claim: string) => void
@@ -373,10 +374,9 @@ export function Stage2ProductionModal({
     prefersLightTheme,
   ])
 
-  const activeCaption =
-    (post.platformCaptions && post.platformCaptions[activePlatformTab]) ||
-    post.outerCaption ||
-    ''
+  const activeCaption = getVisibleCaption(post, activePlatformTab)
+  const publishImageUrl =
+    isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
 
   const handleCaptionChange = (nextVal: string) => {
     const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
@@ -1560,12 +1560,7 @@ export function Stage2ProductionModal({
                       type="button"
                       disabled={isPublishing}
                       onClick={() =>
-                        void onConfirmUnknownPublish(
-                          activePlatformTab,
-                          true,
-                          activeCaption,
-                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
-                        )
+                        void onConfirmUnknownPublish(activePlatformTab, true, publishImageUrl)
                       }
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border"
                       style={{
@@ -1580,12 +1575,7 @@ export function Stage2ProductionModal({
                       type="button"
                       disabled={isPublishing || !canApproveOrPublish}
                       onClick={() =>
-                        void onConfirmUnknownPublish(
-                          activePlatformTab,
-                          false,
-                          activeCaption,
-                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
-                        )
+                        void onConfirmUnknownPublish(activePlatformTab, false, publishImageUrl)
                       }
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border disabled:opacity-45"
                       style={{
@@ -1619,11 +1609,7 @@ export function Stage2ProductionModal({
                       disabled={isPublishing || !canApproveOrPublish}
                       onClick={() => {
                         setPendingFutureConfirm(false)
-                        void onPublishPost(
-                          activePlatformTab,
-                          activeCaption,
-                          isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
-                        )
+                        void onPublishPost(activePlatformTab, publishImageUrl)
                       }}
                       className="px-3 py-1.5 rounded-lg text-[11px] font-semibold"
                       style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
@@ -1727,11 +1713,7 @@ export function Stage2ProductionModal({
                             setPendingFutureConfirm(true)
                             return
                           }
-                          void onPublishPost(
-                            activePlatformTab,
-                            activeCaption,
-                            isReel || isTextOnly ? undefined : post.generatedImageUrl || post.uploadedPhotoUrl || renderedVisualUrl
-                          )
+                          void onPublishPost(activePlatformTab, publishImageUrl)
                         }}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold hover:opacity-85 disabled:opacity-45"
                         style={{ borderColor: 'var(--studio-border-strong)' }}

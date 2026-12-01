@@ -68,7 +68,8 @@ function isValidVerificationSchema(data: unknown): data is {
     typeof obj.factualPassed === 'boolean' &&
     typeof obj.guardrailPassed === 'boolean' &&
     typeof obj.formatPassed === 'boolean' &&
-    Array.isArray(obj.issues)
+    Array.isArray(obj.issues) &&
+    obj.issues.every((iss) => Boolean(iss) && typeof iss === 'object' && !Array.isArray(iss))
   )
 }
 

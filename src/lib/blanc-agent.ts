@@ -445,6 +445,8 @@ function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; prov
 
 import { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall } from './tool-call-parser'
 import { markVerificationStale } from './verification-status'
+import { needsFreshCheck, pickAgentPostUpdates } from './agent-calendar-merge'
+import { buildPostCopyPatch } from './post-copy'
 
 export { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall }
 
@@ -680,9 +682,9 @@ ${inhibitedList.join('\n') || '- (none)'}`
             })
             deckChanged = true
             // Global correction changed brand truth -> mark existing produced posts stale so they re-verify
-            if (workingCalendar.some((p) => p.verificationReport || p.stage2Ready || p.outerCaption)) {
+            if (workingCalendar.some(needsFreshCheck)) {
               workingCalendar = workingCalendar.map((p) =>
-                p.verificationReport || p.stage2Ready || p.outerCaption
+                needsFreshCheck(p)
                   ? {
                       ...p,
                       qcPassed: false,
@@ -745,7 +747,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
           })
         } else if (act === 'update' && args.updates && typeof args.updates === 'object') {
           const rawPid = String(args.postId || '').trim()
-          const upd = sanitizeObjectNoDashes(args.updates as Partial<CalendarPost>)
+          const upd = sanitizeObjectNoDashes(pickAgentPostUpdates(args.updates))
           const targetDate = typeof upd.date === 'string' ? upd.date.trim() : ''
           const matchedPost =
             workingCalendar.find((p) => p.id === rawPid) ||
@@ -768,21 +770,24 @@ ${inhibitedList.join('\n') || '- (none)'}`
             const nextConcept =
               upd.conceptSummary ||
               (typeof upd.usageStory === 'string' && upd.usageStory.trim() ? upd.usageStory.trim().slice(0, 180) : undefined)
-            const textChanged = Boolean(
-              upd.topic !== undefined ||
-                upd.conceptSummary !== undefined ||
-                upd.usageStory !== undefined ||
-                upd.outerCaption !== undefined ||
-                upd.innerCopyHeadline !== undefined ||
-                upd.innerCopySubcopy !== undefined ||
-                upd.carouselSlides !== undefined ||
-                upd.reelShootSheet !== undefined ||
-                upd.platformCaptions !== undefined
-            )
+            const copyPatch =
+              upd.outerCaption !== undefined || upd.innerCopyHeadline !== undefined
+                ? buildPostCopyPatch(
+                    { ...matchedPost, platform: upd.platform || matchedPost.platform },
+                    { caption: upd.outerCaption, headline: upd.innerCopyHeadline }
+                  )
+                : {}
+            const contentChanged =
+              ['platform', 'format', 'topic', 'conceptSummary', 'usageStory', 'outerCaption', 'innerCopyHeadline', 'innerCopySubcopy'].some(
+                (f) => upd[f as keyof CalendarPost] !== undefined
+              )
             const mergedPatch: Partial<CalendarPost> = {
               ...upd,
               ...(nextConcept ? { conceptSummary: nextConcept } : {}),
-              ...(textChanged && (matchedPost.verificationReport || matchedPost.stage2Ready || matchedPost.outerCaption)
+              // A single-platform post follows its platform so the badge and caption tab stay right
+              ...(upd.platform && (matchedPost.platforms?.length || 0) <= 1 ? { platforms: [upd.platform] } : {}),
+              ...copyPatch,
+              ...(contentChanged && needsFreshCheck(matchedPost)
                 ? {
                     qcPassed: false,
                     verificationReport: markVerificationStale(matchedPost.verificationReport),
@@ -863,37 +868,55 @@ ${inhibitedList.join('\n') || '- (none)'}`
           toolOutput = JSON.stringify({ ok: false, error: 'Invalid calendar action parameters.' })
         }
       } else if (fnName === 'draft_and_qc_post') {
+        const draftRef = String(args.postId || '').trim()
+        const postsOnDate = workingCalendar.filter((p) => p.date === draftRef)
+        const draftTarget =
+          workingCalendar.find((p) => p.id === draftRef) || (postsOnDate.length === 1 ? postsOnDate[0] : undefined)
         const hook = stripLongDashes(String(args.hook || ''))
         const caption = stripLongDashes(String(args.caption || ''))
         const hashtags = stripLongDashes(String(args.hashtags || ''))
         const visualDirective = stripLongDashes(String(args.visualDirective || ''))
-        const qcReport = runDeterministicQC({
-          platform: String(args.platform || 'LinkedIn'),
-          format: String(args.format || 'Carousel'),
-          hook,
-          caption,
-          hashtags,
-          coreProducts: input.brandInfo.coreProducts,
-        })
-        draftedPost = {
-          postId: String(args.postId || workingCalendar[0]?.id || ''),
-          hook,
-          caption,
-          hashtags,
-          visualDirective,
-          qcReport,
+        if (!draftTarget) {
+          // Never write a draft into whichever post happens to be first or open
+          toolOutput = JSON.stringify({
+            ok: false,
+            error: `No calendar post has id "${draftRef}". Call inspect_workspace first and use the exact post id.`,
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'draft_and_qc_post',
+            summary: 'Draft skipped: no matching post',
+            status: 'warning',
+          })
+        } else {
+          const qcReport = runDeterministicQC({
+            platform: draftTarget.platform || String(args.platform || 'LinkedIn'),
+            format: draftTarget.format || String(args.format || 'Carousel'),
+            hook,
+            caption,
+            hashtags,
+            coreProducts: input.brandInfo.coreProducts,
+          })
+          draftedPost = {
+            postId: draftTarget.id,
+            hook,
+            caption,
+            hashtags,
+            visualDirective,
+            qcReport,
+          }
+          toolOutput = JSON.stringify({
+            qcPassed: qcReport.passed,
+            qcScore: qcReport.score,
+            issues: qcReport.issues.map((i) => i.message),
+          })
+          toolTrace.push({
+            id: tc.id,
+            tool: 'draft_and_qc_post',
+            summary: `Drafted copy & ran QC Gate (${qcReport.score}/10)`,
+            status: qcReport.passed ? 'ok' : 'warning',
+          })
         }
-        toolOutput = JSON.stringify({
-          qcPassed: qcReport.passed,
-          qcScore: qcReport.score,
-          issues: qcReport.issues.map((i) => i.message),
-        })
-        toolTrace.push({
-          id: tc.id,
-          tool: 'draft_and_qc_post',
-          summary: `Drafted copy & ran QC Gate (${qcReport.score}/10)`,
-          status: qcReport.passed ? 'ok' : 'warning',
-        })
       } else if (fnName === 'propose_brain_rule') {
         const stmt = stripLongDashes(String(args.statement || '').trim())
         const conflict = findConflictingRule(stmt, input.activeBrainRules)

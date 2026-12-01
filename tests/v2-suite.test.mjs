@@ -1086,8 +1086,8 @@ test('round-7 root-cause hardening regressions (AUD-46..AUD-54): per-brand OAuth
   assert.match(metaStatusSrc, /readBrandOAuthCookie\b/, 'Meta status API must read per-brand OAuth cookie')
   assert.match(liStatusSrc, /readBrandOAuthCookie\b/, 'LinkedIn status API must read per-brand OAuth cookie')
   assert.match(connSrc, /\/api\/auth\/meta\/status\?brandId=/, 'ConnectorsMcpView must scope Meta status check to brandId')
-  assert.match(connSrc, /Setup Required \(X API Key\)/, 'ConnectorsMcpView must show honest setup-required state for X instead of fake toggle')
-  assert.match(studioSrc, /parsePublishResult\(/, 'Studio publish handler must parse /api/publish response via PublishResult contract')
+  assert.match(connSrc, /Not Available Yet/, 'ConnectorsMcpView must show an honest unavailable state for X instead of a fake toggle')
+  assert.match(studioSrc, /runPublishAttempt\(/, 'Studio publish handler must go through the shared publish attempt')
 
   // AUD-47: Secondary agent runtime also uses shared XML parser
   assert.match(runtimeSrc, /parseInlineXmlToolCalls/, 'agent-runtime must use shared parseInlineXmlToolCalls fallback')

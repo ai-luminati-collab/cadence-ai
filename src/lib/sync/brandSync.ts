@@ -77,6 +77,11 @@ export function onRemoteBrand(fn: (id: string, data: BrandData) => void) {
   applyRemote = fn
 }
 
+/** Last copy of a brand the server confirmed. Proof of what is saved, unlike the global status. */
+export function getLastSavedBrand(brandId: string): BrandData | null {
+  return synced.get(brandId)?.data || null
+}
+
 export function isServerSyncEnabled() {
   return enabled
 }
@@ -249,7 +254,7 @@ async function pushChanges(brands: BrandMap) {
     if (!copy) {
       const created = await createBrandRecord(id, brand)
       if (created.ok) {
-        synced.set(id, { version: created.data.version, json, data: brand })
+        synced.set(id, { version: created.data.version, json, data: JSON.parse(json) as BrandData })
         wroteAny = true
       } else if (created.conflict) {
         // Brand already exists on server: fetch latest version and save our changes onto it

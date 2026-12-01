@@ -177,6 +177,63 @@ export function analyzeInlineEdit(
   }
 }
 
+/** Id of the calendar post a task belongs to. */
+export function getTaskPostId(task: AgencyTask): string {
+  const fromPayload = task.payload?.postId
+  return (typeof fromPayload === 'string' && fromPayload) || task.linkedPostId || ''
+}
+
+/**
+ * Bring post tasks in line with a changed calendar WITHOUT losing work.
+ * Every task whose post still exists keeps its status, copy, visuals and versions and only has
+ * its schedule details refreshed. Tasks are added for posts without one, and dropped only for
+ * posts that were removed.
+ */
+export function reconcilePostTasks(
+  brandId: string,
+  tasks: AgencyTask[],
+  calendar: CalendarPost[],
+  removedPostIds: string[]
+): AgencyTask[] {
+  const removed = new Set(removedPostIds)
+  const postById = new Map(calendar.map((p) => [p.id, p]))
+  const covered = new Set<string>()
+  const kept: AgencyTask[] = []
+
+  for (const task of tasks) {
+    const postId = getTaskPostId(task)
+    if (task.stage !== 'copy' && task.stage !== 'visual') {
+      kept.push(task)
+      continue
+    }
+    if (postId && removed.has(postId) && !postById.has(postId)) continue
+    const post = postById.get(postId)
+    if (!post) {
+      kept.push(task)
+      continue
+    }
+    covered.add(postId)
+    kept.push({
+      ...task,
+      title: post.topic,
+      subtitle: `${post.date} · ${post.platform} ${post.format} · ${post.pillar}`,
+      payload: {
+        ...task.payload,
+        date: post.date,
+        platform: post.platform,
+        format: post.format,
+        pillar: post.pillar,
+        topic: post.topic,
+        psychTrigger: post.psychTrigger || '',
+        usageStory: post.usageStory || '',
+      },
+    })
+  }
+
+  const missing = calendar.filter((p) => !covered.has(p.id))
+  return [...kept, ...spawnPostTasksFromCalendar(brandId, missing, missing.length)]
+}
+
 /**
  * Spawn structured Copy/Visual Post Tasks from an approved 2-Week Calendar.
  */

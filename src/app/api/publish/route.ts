@@ -3,6 +3,9 @@ import { requireAuth } from '@/lib/api-auth'
 import { readBrandOAuthCookie } from '@/lib/oauth-brand-store'
 import { executePublishRequest } from '@/lib/publish-service'
 
+// Every outbound call is time-limited (28s total), so the platform never cuts this route mid-publish
+export const maxDuration = 40
+
 /**
  * Unified Live Social Publishing API (`/api/publish`)
  *

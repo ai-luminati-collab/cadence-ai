@@ -1,0 +1,408 @@
+/**
+ * Browser checks for publish + verification truth. Real app, headless Chrome, no new packages.
+ * Publishing is intercepted in the browser and AI is a local fake, so no real account is touched.
+ *
+ *   1. SCALEWAY_API_KEY=local-test SCALEWAY_BASE_URL=http://127.0.0.1:3199/v1 SCALEWAY_MODEL=qwen3-235b npx next dev --port 3106
+ *   2. node tests/browser/truth-pass.browser.mjs [outputDir]
+ */
+import '../helpers/ts-hooks.mjs'
+import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+
+const { computePostTextFingerprint } = await import('../../src/lib/verification-status.ts')
+const { spawnPostTasksFromCalendar, approveTask } = await import('../../src/lib/task-lifecycle.ts')
+
+const BASE = process.env.BASE_URL || 'http://localhost:3106'
+const OUT = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'blanc-browser-'))
+const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const DEBUG_PORT = 9341
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+fs.mkdirSync(OUT, { recursive: true })
+
+// ------------------------------------------------------------------ fake AI
+const llmDelay = { ms: 0 }
+const toolCall = (name, args) => ({ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
+function fakeReply(body) {
+  const system = String(body.messages?.[0]?.content || '')
+  const users = body.messages.filter((m) => m.role === 'user').map((m) => String(m.content))
+  const lastUser = users[users.length - 1] || ''
+  if (body.tools) {
+    if (body.messages.some((m) => m.role === 'tool')) return { role: 'assistant', content: 'Done.' }
+    if (lastUser.includes('MOVE')) return toolCall('manage_calendar_posts', { action: 'update', postId: 'post_2', updates: { topic: 'Moved by chat' } })
+    if (lastUser.includes('CORRECT')) return toolCall('propagate_global_strategy_correction', { correction: 'We have no mobile app' })
+    if (lastUser.includes('DRAFT')) return toolCall('draft_and_qc_post', { postId: 'post_3', hook: 'Read the source, not the summary.', caption: 'Gist shows where every line came from.', hashtags: '#Gist' })
+    return { role: 'assistant', content: 'Hello.' }
+  }
+  if (/adversarial Fact-Checker/i.test(system)) return { role: 'assistant', content: '{"factualPassed":true,"guardrailPassed":true,"formatPassed":true,"issues":[]}' }
+  if (/Global Strategy Propagation/i.test(system)) return { role: 'assistant', content: '{"changeList":["Slide 01"],"deckPatch":{"northStar":"Desktop only"}}' }
+  if (/Copywriter and Art Director/i.test(lastUser)) return { role: 'assistant', content: JSON.stringify({ hook: 'Check the summary in one click.', caption: 'Gist links each line to the sentence it came from.', hashtags: '#Gist #Reading', visualDirective: 'Clean card' }) }
+  return { role: 'assistant', content: '{}' }
+}
+const llm = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', (d) => (raw += d))
+  req.on('end', async () => {
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET') return res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen3-235b', object: 'model' }] }))
+    const body = JSON.parse(raw)
+    if (body.tools && !body.messages.some((m) => m.role === 'tool') && llmDelay.ms) await sleep(llmDelay.ms)
+    res.end(JSON.stringify({ id: 'x', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: fakeReply(body) }] }))
+  })
+})
+await new Promise((r) => llm.listen(3199, '127.0.0.1', r))
+
+// ------------------------------------------------------------------ seed
+function post(i, extra = {}) {
+  const caption = `Every line in Gist links straight back to its source sentence. Number ${['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][i]}.`
+  const p = {
+    id: `post_${i}`, date: new Date().toLocaleDateString('sv'), platform: 'LinkedIn', platforms: ['LinkedIn'], format: 'Carousel', pillar: 'Proof',
+    topic: `Seed Topic ${i} end`, stage1Approved: true, stage2Ready: true, productionStatus: 'ready',
+    innerCopyHeadline: 'Every line links back', innerCopySubcopy: 'No guessing.',
+    carouselSlides: [{ slideNum: 1, headline: 'Every line links back', body: 'No guessing.' }, { slideNum: 2, headline: 'Numbers checked', body: 'Source links.' }],
+    outerCaption: caption, platformCaptions: { LinkedIn: caption }, qcPassed: true, qcScore: 9, ...extra,
+  }
+  p.verificationReport = { status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true, checkedAt: '2026-12-01T10:00:00Z', modelUsed: 'qwen3-235b', checkedTextHash: computePostTextFingerprint(p), issues: [] }
+  return p
+}
+function seed() {
+  const day = (i) => new Date(Date.now() + i * 86400000).toLocaleDateString('sv')
+  const calendar = Array.from({ length: 12 }, (_, k) => post(k + 1, k + 1 > 4 ? { date: day(Math.floor((k + 1 - 5) / 2) + 1) } : {}))
+  calendar[3] = post(4, { platforms: ['LinkedIn', 'Instagram'] })
+  const agencyTasks = spawnPostTasksFromCalendar('brand_a', calendar, 12).map((t, i) => {
+    const worked = { ...t, status: 'needs_review', payload: { ...t.payload, hook: `Hook ${i}`, caption: calendar[i].outerCaption, hashtags: '#Gist', generatedVisuals: [`data:image/png;base64,visual${i}`] } }
+    return i % 2 ? approveTask(worked) : worked
+  })
+  const brand = (id, name, cal, tasks) => ({
+    id, onboardingStage: 'live', calendarPhase: 'production', strategyApproved: true, researchVerified: true,
+    strategy: { oneLineStrategy: 'Summaries you can check', targetAudience: 'Busy readers', persona: 'Direct', coreNarratives: 'Proof' },
+    brandInfo: { name, industry: 'B2B SaaS', usp: 'Source-linked summaries', website: 'https://gistt.ink', platforms: ['LinkedIn', 'Instagram'], coreProducts: ['Gist'] },
+    calendar: cal, agencyTasks: tasks,
+  })
+  return { state: { activeBrandId: 'brand_a', brands: { brand_a: brand('brand_a', 'Gist Alpha', calendar, agencyTasks), brand_b: brand('brand_b', 'Kaya Beta', [{ ...post(1), id: 'b_1', topic: 'Beta Topic end' }], []) } }, version: 0 }
+}
+
+// ------------------------------------------------------------------ Chrome
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url); this.id = 0; this.pending = new Map(); this.on = new Map()
+    this.ready = new Promise((r, j) => { this.ws.onopen = r; this.ws.onerror = j })
+    this.ws.onmessage = (e) => {
+      const m = JSON.parse(e.data)
+      if (m.id) { const p = this.pending.get(m.id); this.pending.delete(m.id); if (p) m.error ? p.j(new Error(m.error.message)) : p.r(m.result) } else this.on.get(m.method)?.(m.params)
+    }
+  }
+  send(method, params = {}) { const id = ++this.id; return new Promise((r, j) => { this.pending.set(id, { r, j }); this.ws.send(JSON.stringify({ id, method, params })) }) }
+  async eval(code) {
+    const r = await this.send('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true })
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || 'eval failed')
+    return r.result.value
+  }
+  async until(expr, label, ms = 20000) {
+    const end = Date.now() + ms
+    while (Date.now() < end) { if (await this.eval(`return Boolean(${expr})`).catch(() => false)) return; await sleep(120) }
+    const text = await this.eval('return document.body.innerText.slice(0, 1500)').catch(() => '')
+    throw new Error(`Timed out: ${label}\n--- page ---\n${text}`)
+  }
+}
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'blanc-chrome-'))
+const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, '--window-size=1440,1000', '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' })
+let cdp
+const results = []
+
+try {
+  let wsUrl
+  for (let i = 0; i < 60 && !wsUrl; i++) {
+    wsUrl = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')?.webSocketDebuggerUrl).catch(() => null)
+    if (!wsUrl) await sleep(200)
+  }
+  cdp = new Cdp(wsUrl)
+  await cdp.ready
+  for (const d of ['Page', 'Runtime']) await cdp.send(`${d}.enable`)
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+
+  const net = { bodies: [], reply: null, failActions: false }
+  const ok = (platform = 'LinkedIn') => ({ http: 200, body: { status: 'published', platform, externalId: 'urn:1', url: 'https://www.linkedin.com/feed/update/urn1', message: `Published to ${platform}.` } })
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${BASE}/*`, requestStage: 'Request' }] })
+  cdp.on.set('Fetch.requestPaused', async (p) => {
+    const go = () => cdp.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {})
+    if (p.request.url.includes('/api/publish')) {
+      net.bodies.push(JSON.parse(p.request.postData || '{}'))
+      const r = await net.reply()
+      if (r.hang) return // never answered: the page's own time limit must end it
+      if (r.delay) await sleep(r.delay)
+      await cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: r.http, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(r.body)).toString('base64') }).catch(() => {})
+      return
+    }
+    const isAction = p.request.method === 'POST' && Object.keys(p.request.headers).some((h) => h.toLowerCase() === 'next-action')
+    if (net.failActions && isAction) return cdp.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionFailed' }).catch(() => {})
+    return go()
+  })
+
+  const THEME = `document.querySelector('[data-studio-theme]')?.getAttribute('data-studio-theme')`
+  let theme = 'black'
+  const readBrand = (id = 'brand_a') => cdp.eval(`
+    const db = await new Promise((r, j) => { const q = indexedDB.open('keyval-store'); q.onsuccess = () => r(q.result); q.onerror = j })
+    const raw = await new Promise((r) => { const q = db.transaction('keyval').objectStore('keyval').get('cadence-brand-storage'); q.onsuccess = () => r(q.result) })
+    db.close()
+    const b = JSON.parse(raw).state.brands[${JSON.stringify(id)}]
+    return { calendar: b.calendar, agencyTasks: b.agencyTasks, chat: (b.chatThreads || []).flatMap((t) => t.messages.map((m) => m.content)) }`)
+  const open = async (brand = 'brand_a') => {
+    await cdp.send('Page.navigate', { url: `${BASE}/studio?brandId=${brand}` })
+    await cdp.until(`document.body?.innerText?.includes(${JSON.stringify(brand === 'brand_a' ? 'Seed Topic 5 end' : 'Beta Topic end')})`, 'studio loaded', 60000)
+    await sleep(500)
+    if ((await cdp.eval(`return ${THEME}`)) !== theme) {
+      await cdp.eval(`[...document.querySelectorAll('button')].find((b) => (b.title || '').includes('Pitch Black and Pure White')).click()`)
+      await cdp.until(`${THEME} === ${JSON.stringify(theme)}`, `theme ${theme}`)
+    }
+  }
+  const reset = async () => {
+    net.bodies = []; net.reply = async () => ok(); net.failActions = false; llmDelay.ms = 0
+    await cdp.send('Page.navigate', { url: `${BASE}/login` })
+    await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
+    await cdp.eval(`
+      await new Promise((r) => { const q = indexedDB.deleteDatabase('keyval-store'); q.onsuccess = q.onerror = q.onblocked = () => r() })
+      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed()))})`)
+    await open()
+  }
+  const click = async (text, scope = 'document') => {
+    const hit = await cdp.eval(`
+      const root = ${scope}; const b = [...root.querySelectorAll('button')].filter((x) => !x.disabled)
+      const t = b.find((x) => x.innerText.trim() === ${JSON.stringify(text)}) || b.find((x) => x.innerText.includes(${JSON.stringify(text)}))
+      if (!t) return false; t.click(); return true`)
+    assert.ok(hit, `button not found: ${text}`)
+    await sleep(250)
+  }
+  const MODAL = `document.querySelector('.fixed.inset-0.z-50')`
+  const el = (id) => `document.querySelector('[data-testid="${id}"]')`
+  const openPost = async (i) => { await click(typeof i === 'string' ? i : `Seed Topic ${i} end`); await cdp.until(el('verification-status-badge'), `post ${i} open`) }
+  const closePost = () => cdp.eval(`document.querySelector('button[aria-label="Close production view"]')?.click()`).then(() => sleep(250))
+  const state = () => cdp.eval(`
+    const g = (id) => document.querySelector('[data-testid="' + id + '"]')
+    return { badge: g('verification-status-badge')?.dataset.verificationStatus, badgeText: g('verification-status-badge')?.innerText.trim(), pub: g('stage2-publish-btn')?.innerText.trim(), pubOff: g('stage2-publish-btn')?.disabled,
+      approveOff: g('stage2-approve-btn')?.disabled, notice: g('publish-notice')?.innerText.trim(), tone: g('publish-notice')?.dataset.noticeTone, unknown: g('publish-unknown-box')?.innerText, theme: ${THEME} }`)
+  const typeInto = (selector, value) => cdp.eval(`
+    const i = ${selector}; if (!i) throw new Error('no input')
+    const proto = i.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement
+    Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event('input', { bubbles: true }))`)
+  const CHAT_INPUT = `[...document.querySelectorAll('input[type=text]')].find((i) => /^(Talk to|Tell) BLANC/.test(i.placeholder))`
+  const sendChat = async (text) => {
+    await cdp.eval(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New' || b.innerText.includes('+ New') || b.innerText.trim() === 'New Chat')?.click()`)
+    await cdp.until(CHAT_INPUT, 'chat input')
+    await typeInto(CHAT_INPUT, text)
+    await sleep(150)
+    await cdp.eval(`${CHAT_INPUT}.closest('form').requestSubmit()`)
+  }
+  const goCalendar = async () => {
+    await cdp.eval(`[...document.querySelectorAll('nav button')].find((b) => b.innerText.trim().startsWith('Calendar')).click()`)
+    await cdp.until(`document.body.innerText.includes('Seed Topic 5 end')`, 'calendar')
+  }
+  const shot = async (name) => fs.writeFileSync(path.join(OUT, `${name}_${theme}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+  const openWorkbench = async (title) => {
+    await click('Onboarding', `document.querySelector('nav')`)
+    await click('Performance')
+    await cdp.until(`document.querySelector('table')?.innerText.includes(${JSON.stringify(title)})`, 'performance table')
+    await click(title, `document.querySelector('table')`)
+    await cdp.until(el('workbench-publish-btn') + ' || ' + el('workbench-draft-btn'), 'workbench')
+  }
+  const chatDone = async (n = 45000) => { const end = Date.now() + n; while (Date.now() < end) { const b = await readBrand(); if (b.chat.some((c) => c.startsWith('Done.'))) return b; await sleep(200) } throw new Error('chat did not finish') }
+
+  const tests = {
+    '17 success': async () => {
+      await openPost(1)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(`${el('publish-notice')}?.dataset.noticeTone === 'published'`, 'published notice')
+      let s = await state()
+      assert.equal(s.pub, 'Published to LinkedIn'); assert.equal(s.pubOff, true); assert.equal(net.bodies.length, 1)
+      assert.ok(await cdp.eval(`return Boolean([...document.querySelectorAll('a')].find((a) => a.innerText.trim().startsWith('View') && a.href.includes('linkedin')))`))
+      await shot('17_published')
+      await open(); await openPost(1); s = await state()
+      assert.equal(s.pub, 'Published to LinkedIn', 'must survive reload')
+      const t = (await readBrand()).agencyTasks.find((x) => x.linkedPostId === 'post_1')
+      assert.equal(t.status, 'approved', 'publishing records the approval')
+    },
+    '18 double click': async () => {
+      net.reply = async () => ({ ...ok(), delay: 600 })
+      await openPost(1)
+      await cdp.eval(`const b = ${el('stage2-publish-btn')}; b.click(); b.click(); b.click()`)
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      await sleep(400)
+      assert.equal(net.bodies.length, 1)
+    },
+    '19 real timeout (no answer)': async () => {
+      net.reply = async () => ({ hang: true })
+      await openPost(1)
+      const started = Date.now()
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(el('publish-unknown-box'), 'unknown box', 60000)
+      assert.ok(Date.now() - started > 30000, 'must be a real client timeout')
+      const s = await state()
+      assert.match(s.unknown, /It is live/); assert.match(s.unknown, /not live, try again/)
+      await sleep(1500)
+      assert.equal(net.bodies.length, 1, 'never retried')
+      await shot('19_unknown')
+      await open(); await openPost(1)
+      assert.ok((await state()).unknown, 'must survive reload')
+      net.reply = async () => ok()
+      await click('It is not live, try again', MODAL)
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'manual retry works')
+      assert.equal(net.bodies.length, 2)
+    },
+    '20 platforms independent': async () => {
+      await openPost(4)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      await click('Instagram', MODAL)
+      const s = await state()
+      assert.equal(s.pub, 'Publish to Instagram'); assert.equal(s.pubOff, false)
+    },
+    '21 slide edit stays stale': async () => {
+      await openPost(1)
+      assert.equal((await state()).badge, 'passed')
+      await click('Slide 2', MODAL)
+      await typeInto(`document.querySelector('input[placeholder*="Short bold headline"]')`, 'Numbers checked EDITED')
+      await sleep(250); await closePost(); await openPost(1)
+      const s = await state()
+      assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true); assert.equal(s.approveOff, true)
+      await shot('21_stale')
+      await click('Run check', MODAL)
+      await cdp.until(`${el('verification-status-badge')}?.dataset.verificationStatus === 'passed'`, 'real re-check passes', 30000)
+      assert.equal((await readBrand()).calendar[0].carouselSlides[1].headline, 'Numbers checked EDITED', 're-check must not rewrite text')
+    },
+    '22 brand switch mid-publish': async () => {
+      let answered = false
+      net.reply = async () => { await sleep(3500); answered = true; return ok() }
+      await openPost(1)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      while (!net.bodies.length) await sleep(50)
+      await cdp.eval(`window.history.pushState(null, '', '/studio?brandId=brand_b')`)
+      await cdp.until(`document.body.innerText.includes('Beta Topic end') && !document.body.innerText.includes('Seed Topic 5 end')`, 'brand B on screen')
+      assert.equal(answered, false, 'brand B must be on screen while the request is still running')
+      while (!answered) await sleep(100)
+      await sleep(1000)
+      await click('Beta Topic end'); await cdp.until(el('verification-status-badge'), 'B post')
+      const b = await state()
+      assert.equal(b.pub, 'Publish to LinkedIn'); assert.equal(b.notice, undefined, 'no notice from brand A on brand B')
+      assert.equal((await readBrand('brand_b')).calendar[0].publishResults, undefined)
+      assert.equal((await readBrand('brand_a')).calendar[0].publishResults.linkedin.status, 'published')
+      assert.equal(net.bodies[0].brandId, 'brand_a')
+    },
+    'A publish and edit while chat runs': async () => {
+      let answered = false
+      net.reply = async () => { await sleep(5000); answered = true; return ok() }
+      llmDelay.ms = 12000
+      await openPost(1)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      for (let i = 0; i < 100 && !net.bodies.length; i++) await sleep(50)
+      await closePost()
+      await sendChat('MOVE post two please')
+      assert.equal(answered, false, 'chat must start from a snapshot taken before the publish finished')
+      await goCalendar(); await openPost(3)
+      await typeInto(`${MODAL}.querySelector('textarea[placeholder^="Write or refine"]')`, 'Founder wrote this during chat.')
+      while (!answered) await sleep(100)
+      await sleep(800)
+      let b = await readBrand()
+      assert.equal(b.calendar.find((p) => p.id === 'post_1').publishResults.linkedin.status, 'published')
+      assert.ok(!b.chat.some((c) => c.startsWith('Done.')), 'chat must still be running')
+      b = await chatDone(); await sleep(800); b = await readBrand()
+      assert.equal(b.calendar.find((p) => p.id === 'post_2').topic, 'Moved by chat')
+      assert.equal(b.calendar.find((p) => p.id === 'post_1').publishResults.linkedin.status, 'published')
+      assert.equal(b.calendar.find((p) => p.id === 'post_3').outerCaption, 'Founder wrote this during chat.')
+      await closePost(); await openPost(1)
+      const s = await state()
+      assert.equal(s.pub, 'Published to LinkedIn'); assert.equal(s.pubOff, true)
+      assert.equal(net.bodies.length, 1)
+    },
+    'B global correction keeps work': async () => {
+      const before = (await readBrand().catch(() => null))?.agencyTasks || seed().state.brands.brand_a.agencyTasks
+      await sendChat('CORRECT this everywhere')
+      await chatDone(); await sleep(500)
+      const b = await readBrand()
+      const posts = b.agencyTasks.filter((t) => t.stage === 'copy')
+      assert.equal(posts.length, 12)
+      for (const t of before.filter((x) => x.stage === 'copy')) {
+        const after = posts.find((x) => x.id === t.id)
+        assert.equal(after.status, t.status); assert.equal(after.payload.hook, t.payload.hook)
+        assert.deepEqual(after.payload.generatedVisuals, t.payload.generatedVisuals); assert.equal(after.versions.length, t.versions.length)
+      }
+      await goCalendar(); await openPost(1)
+      const s = await state()
+      assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true)
+      await shot('B_correction')
+    },
+    'F workbench redraft + exact text': async () => {
+      await openWorkbench('Seed Topic 5 end')
+      await cdp.until(`${el('workbench-publish-btn')} && !${el('workbench-publish-btn')}.disabled`, 'verified, publish enabled')
+      assert.ok(!(await cdp.eval('return document.body.innerText')).includes('HASHTAGS'), 'no separate hashtags field')
+      await cdp.eval(`${el('workbench-draft-btn')}.click()`)
+      await cdp.until(`document.body.innerText.includes('Edited, needs re-check')`, 'stale after redraft', 30000)
+      assert.equal(await cdp.eval(`return ${el('workbench-publish-btn')}.disabled`), true)
+      await shot('F_redraft')
+      const expected = 'Check the summary in one click.\n\nGist links each line to the sentence it came from.\n\n#Gist #Reading'
+      assert.equal((await readBrand()).calendar.find((p) => p.id === 'post_5').outerCaption, expected)
+      await click('Run check')
+      await cdp.until(`!${el('workbench-publish-btn')}.disabled`, 'check passes', 30000)
+      await cdp.eval(`${el('workbench-publish-btn')}.click()`)
+      await sleep(300)
+      if (!net.bodies.length) await cdp.eval(`[...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Publish now').pop().click()`)
+      for (let i = 0; i < 50 && !net.bodies.length; i++) await sleep(100)
+      assert.equal(net.bodies[0].caption, expected, 'sent text must equal checked text')
+      assert.equal(net.bodies[0].postId, 'post_5')
+    },
+    'F2 chat draft': async () => {
+      await sendChat('DRAFT post three')
+      await chatDone(); await sleep(500)
+      const b = await readBrand()
+      assert.equal(b.calendar.find((p) => p.id === 'post_3').outerCaption, 'Read the source, not the summary.\n\nGist shows where every line came from.\n\n#Gist')
+      for (const id of ['post_1', 'post_2']) assert.equal(b.calendar.find((p) => p.id === id).verificationReport.status, 'passed')
+      await goCalendar(); await openPost(3)
+      const s = await state()
+      assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true)
+    },
+    'I save fails, nothing sent': async () => {
+      net.failActions = true
+      await openPost(1)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(`${el('publish-notice')}?.innerText.includes('Could not save before publishing')`, 'save failed notice', 40000)
+      const s = await state()
+      assert.equal(s.tone, 'failed'); assert.equal(net.bodies.length, 0); assert.equal(s.pub, 'Publish to LinkedIn'); assert.equal(s.pubOff, false)
+      await shot('I_not_saved')
+    },
+    'future date asks first': async () => {
+      await openPost(12)
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
+      await cdp.until(el('future-date-confirm'), 'confirm box')
+      assert.equal(net.bodies.length, 0)
+      await click('Publish now', el('future-date-confirm'))
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      assert.equal(net.bodies.length, 1)
+    },
+  }
+
+  const only = process.env.ONLY
+  for (theme of ['black', 'white']) {
+    for (const [name, fn] of Object.entries(tests)) {
+      if (only && !name.startsWith(only)) continue
+      try {
+        await reset()
+        await fn()
+        const seen = await cdp.eval(`return ${THEME}`)
+        assert.equal(seen, theme, 'theme changed during the test')
+        results.push(true); console.log(`PASS [theme=${seen}] ${name}`)
+      } catch (err) {
+        results.push(false); console.log(`FAIL [theme=${theme}] ${name}\n  ${String(err.message).slice(0, 900)}`)
+        await shot(`FAIL_${name.replace(/\W+/g, '_')}`).catch(() => {})
+      }
+    }
+  }
+  console.log(`\n${results.filter(Boolean).length}/${results.length} passed. Screenshots: ${OUT}`)
+} finally {
+  cdp?.ws.close(); chrome.kill('SIGKILL'); llm.close(); llm.closeAllConnections?.()
+  await sleep(300)
+  fs.rmSync(profile, { recursive: true, force: true })
+}
+process.exit(results.length && results.every(Boolean) ? 0 : 1)

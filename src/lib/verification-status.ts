@@ -111,7 +111,7 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
  * - Legacy or explicit passed=true with NO modelUsed -> 'unavailable' (checker never ran)
  * - Explicit 'blocked' or legacy report with issues -> 'blocked'
  * - Only returns 'passed' when status is verified, passed === true, modelUsed exists,
- *   and checkedTextHash (if present) matches the exact current text.
+ *   and checkedTextHash matches the exact current text. No hash means 'stale'.
  */
 export function getVerificationStatus(post?: VerifiablePostLike | null): VerificationStatus {
   if (!post) return 'unavailable'
@@ -133,15 +133,17 @@ export function getVerificationStatus(post?: VerifiablePostLike | null): Verific
     if (report.passed !== true || !report.modelUsed || !report.modelUsed.trim()) {
       return 'unavailable'
     }
-    return 'passed'
+    // Without a fingerprint we cannot prove the checked text is the current text
+    return report.checkedTextHash ? 'passed' : 'stale'
   }
 
-  // Legacy saved report without explicit `status`
+  // Legacy saved report without explicit `status`: the checker may have run, but these reports
+  // carry no fingerprint, so the post needs a fresh check before it can be approved or published
   if (report.passed === true) {
     if (!report.modelUsed || !report.modelUsed.trim()) {
       return 'unavailable'
     }
-    return 'passed'
+    return report.checkedTextHash ? 'passed' : 'stale'
   }
 
   if (Array.isArray(report.issues) && report.issues.length > 0) {

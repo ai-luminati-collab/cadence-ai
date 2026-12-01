@@ -168,6 +168,48 @@ export function parsePublishResult(
   return { status: 'unknown', platform, message }
 }
 
+/** 'tracking' is a live post whose performance is being scraped, so it counts as published. */
+function isPublishedStatus(status?: string): boolean {
+  return status === 'published' || status === 'tracking'
+}
+
+/** A publish may start only when nothing is live, possibly live, or already on its way. */
+export function canStartPublish(entry: CalendarPublishEntry | null): boolean {
+  return entry === null || entry.status === 'failed'
+}
+
+/**
+ * Put one platform back exactly as it was before a publish attempt that never left the browser.
+ */
+export function restorePublishEntry(
+  post: { publishResults?: Record<string, CalendarPublishEntry> },
+  platform: string,
+  previous: CalendarPublishEntry | null | undefined
+): { publishResults: Record<string, CalendarPublishEntry> } {
+  const publishResults = { ...(post.publishResults || {}) }
+  const key = normalizePublishPlatformKey(platform)
+  if (previous) publishResults[key] = previous
+  else delete publishResults[key]
+  return { publishResults }
+}
+
+/**
+ * Whether the 'publishing' marker of this exact attempt is safely saved, so a reload or another
+ * tab cannot miss it. When nobody is signed in there is no cloud copy, and the server then answers
+ * 401 before contacting any platform.
+ */
+export function isPublishAttemptSaved(params: {
+  syncEnabled: boolean
+  syncState: string
+  savedPost?: { publishResults?: Record<string, CalendarPublishEntry> } | null
+  platform: string
+  startedAt: string
+}): boolean {
+  if (!params.syncEnabled) return params.syncState === 'offline'
+  const saved = params.savedPost?.publishResults?.[normalizePublishPlatformKey(params.platform)]
+  return saved?.status === 'publishing' && saved.at === params.startedAt
+}
+
 /**
  * Resolve effective publish state for a specific platform on a post.
  * - Normalizes platform key.
@@ -200,7 +242,7 @@ export function getEffectivePublishEntry(
   }
 
   const hasAnyMapEntries = Boolean(map && Object.keys(map).length > 0)
-  if (!hasAnyMapEntries && post.publishStatus === 'published') {
+  if (!hasAnyMapEntries && isPublishedStatus(post.publishStatus)) {
     const postKey = normalizePublishPlatformKey(post.platform)
     if (postKey === key) {
       return {
@@ -241,7 +283,7 @@ export function mergeCalendarPublishResult(
   // Preserve legacy single-platform published state before mutating another platform
   if (
     Object.keys(baseResults).length === 0 &&
-    post.publishStatus === 'published' &&
+    isPublishedStatus(post.publishStatus) &&
     post.platform &&
     normalizePublishPlatformKey(post.platform) !== key
   ) {
@@ -261,7 +303,8 @@ export function mergeCalendarPublishResult(
       entry.status === 'published' ? entry : publishedEntries[publishedEntries.length - 1]
     return {
       publishResults: baseResults,
-      publishStatus: 'published',
+      // Keep 'tracking' so performance scraping of an already published post carries on
+      publishStatus: post.publishStatus === 'tracking' ? 'tracking' : 'published',
       publishedAt: latestPublished.at || post.publishedAt || new Date().toISOString(),
       publishedUrl: latestPublished.url || post.publishedUrl || undefined,
     }
@@ -275,11 +318,21 @@ export function mergeCalendarPublishResult(
   }
 }
 
+/** Calendar date in the viewer's own time zone (YYYY-MM-DD). */
+export function localIsoDate(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
 export function isFuturePostDate(dateStr?: string | null, todayIso?: string): boolean {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return false
-  const today = todayIso || new Date().toISOString().slice(0, 10)
-  return dateStr.trim() > today
+  return dateStr.trim() > (todayIso || localIsoDate())
 }
+
+/** The browser waits longer than the server can ever take, so a retry never overlaps a running publish. */
+export const PUBLISH_CLIENT_TIMEOUT_MS = 45_000
+export const PUBLISH_SAVE_TIMEOUT_MS = 15_000
+export const PUBLISH_SERVER_TIMEOUTS_MS = { container: 10_000, publish: 15_000, permalink: 3_000 } as const
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 

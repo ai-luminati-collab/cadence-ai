@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react'
 import { CheckCircle2, ShieldCheck, BarChart3, ArrowUpRight, ExternalLink, Sparkles } from 'lucide-react'
+import { needsFreshCheck } from '@/lib/agent-calendar-merge'
+import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 
@@ -141,7 +143,9 @@ export function StudioPerformanceView({
                 {postTasks.map((task) => {
                   const postId = task.linkedPostId || String(task.payload?.postId || '')
                   const calPost = postId ? calendarById.get(postId) : undefined
-                  const isPublished = calPost?.publishStatus === 'published'
+                  const isPublished = calPost?.publishStatus === 'published' || calPost?.publishStatus === 'tracking'
+                  // The same status Stage 2 shows, never the older style-only score
+                  const checkStatus = calPost && needsFreshCheck(calPost) ? getVerificationStatus(calPost) : null
                   return (
                     <tr key={task.id} className="border-t first:border-t-0" style={{ borderColor: 'var(--studio-border)' }}>
                       <td className="py-3.5 px-4 text-xs font-mono whitespace-nowrap" style={{ color: 'var(--studio-ink-muted)' }}>
@@ -160,10 +164,10 @@ export function StudioPerformanceView({
                         </button>
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
-                        {task.qcReport ? (
-                          <span className="inline-flex items-center gap-1 font-medium" style={{ color: task.qcReport.passed ? 'var(--studio-ok-ink)' : 'var(--studio-warn-ink)' }}>
+                        {calPost && checkStatus ? (
+                          <span className="inline-flex items-center gap-1 font-medium" style={{ color: checkStatus === 'passed' ? 'var(--studio-ok-ink)' : 'var(--studio-warn-ink)' }}>
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            {task.qcReport.passed ? 'Verified' : 'Needs Fix'}
+                            {getVerificationLabel(checkStatus, calPost.verificationReport?.issues.length || 0)}
                           </span>
                         ) : (
                           <span style={{ color: 'var(--studio-ink-muted)' }}>Pending</span>

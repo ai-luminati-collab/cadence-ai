@@ -2,17 +2,17 @@ import {
   displayPlatformName,
   httpStatusForPublishResult,
   normalizePublishPlatformKey,
+  PUBLISH_SERVER_TIMEOUTS_MS,
   unknownConfirmationMessage,
   type PublishResult,
 } from './publish-contract'
+import { escapeLinkedInCommentary } from './linkedin-text'
 import { stripLongDashes } from './text-hygiene'
 
 export interface PublishRequestPayload {
   brandId?: string
   platform?: string
   caption?: string
-  hook?: string
-  hashtags?: string
   imageUrl?: string
   postId?: string
 }
@@ -30,6 +30,17 @@ export interface PublishServiceDeps {
   ) => T | null
   fetchImpl?: typeof fetch
   linkedinApiVersion?: string
+}
+
+/** 4xx means the platform refused the post. 408 and 5xx leave it open whether it went live. */
+function isDefiniteRejection(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408
+}
+
+/** Meta reports temporary faults inside 4xx bodies; those do not prove the post was refused. */
+function isTransientMetaError(json: Record<string, unknown>): boolean {
+  const err = json?.error as { is_transient?: unknown; code?: unknown } | undefined
+  return Boolean(err && typeof err === 'object' && (err.is_transient === true || err.code === 1 || err.code === 2))
 }
 
 function makeResult(result: PublishResult): PublishServiceResponse {
@@ -63,12 +74,8 @@ export async function executePublishRequest(
   const rawPlatform = typeof body.platform === 'string' ? body.platform.trim() : ''
   const platformKey = normalizePublishPlatformKey(rawPlatform)
   const platformName = displayPlatformName(rawPlatform)
-  const text = stripLongDashes(
-    [body.hook, body.caption, body.hashtags]
-      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-      .join('\n\n')
-      .trim()
-  )
+  // Sent exactly as verified. Long dashes cannot reach here: they block verification.
+  const text = typeof body.caption === 'string' ? body.caption.trim() : ''
 
   if (!rawPlatform || !text) {
     return {
@@ -105,7 +112,7 @@ export async function executePublishRequest(
 
     const postPayload: Record<string, unknown> = {
       author,
-      commentary: text,
+      commentary: escapeLinkedInCommentary(text),
       visibility: 'PUBLIC',
       distribution: {
         feedDistribution: 'MAIN_FEED',
@@ -127,6 +134,7 @@ export async function executePublishRequest(
           'X-Restli-Protocol-Version': '2.0.0',
         },
         body: JSON.stringify(postPayload),
+        signal: AbortSignal.timeout(PUBLISH_SERVER_TIMEOUTS_MS.publish),
       })
     } catch {
       return makeResult({
@@ -137,7 +145,7 @@ export async function executePublishRequest(
     }
 
     if (!res.ok) {
-      if (res.status >= 400 && res.status < 500) {
+      if (isDefiniteRejection(res.status)) {
         const errJson = await res.json().catch(() => ({}))
         const detail =
           errJson && typeof errJson === 'object' && 'message' in errJson && typeof errJson.message === 'string'
@@ -200,6 +208,7 @@ export async function executePublishRequest(
           caption: text,
           access_token: metaToken,
         }),
+        signal: AbortSignal.timeout(PUBLISH_SERVER_TIMEOUTS_MS.container),
       })
     } catch {
       return makeResult({
@@ -233,6 +242,7 @@ export async function executePublishRequest(
           creation_id: creationId,
           access_token: metaToken,
         }),
+        signal: AbortSignal.timeout(PUBLISH_SERVER_TIMEOUTS_MS.publish),
       })
     } catch {
       return makeResult({
@@ -244,7 +254,7 @@ export async function executePublishRequest(
 
     const pubJson = (await pubRes.json().catch(() => ({}))) as Record<string, unknown>
     if (!pubRes.ok) {
-      if (pubRes.status >= 400 && pubRes.status < 500) {
+      if (isDefiniteRejection(pubRes.status) && !isTransientMetaError(pubJson)) {
         const apiErr =
           pubJson?.error && typeof pubJson.error === 'object' && 'message' in pubJson.error
             ? stripLongDashes(String((pubJson.error as { message?: unknown }).message || ''))
@@ -275,7 +285,8 @@ export async function executePublishRequest(
     let permalink: string | null = null
     try {
       const linkRes = await fetchFn(
-        `https://graph.facebook.com/v22.0/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(metaToken)}`
+        `https://graph.facebook.com/v22.0/${encodeURIComponent(mediaId)}?fields=permalink&access_token=${encodeURIComponent(metaToken)}`,
+        { signal: AbortSignal.timeout(PUBLISH_SERVER_TIMEOUTS_MS.permalink) }
       )
       if (linkRes.ok) {
         const linkJson = (await linkRes.json().catch(() => ({}))) as Record<string, unknown>
@@ -316,6 +327,7 @@ export async function executePublishRequest(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text, access_token: metaToken }),
+        signal: AbortSignal.timeout(PUBLISH_SERVER_TIMEOUTS_MS.publish),
       })
     } catch {
       return makeResult({
@@ -327,7 +339,7 @@ export async function executePublishRequest(
 
     const fbJson = (await fbRes.json().catch(() => ({}))) as Record<string, unknown>
     if (!fbRes.ok) {
-      if (fbRes.status >= 400 && fbRes.status < 500) {
+      if (isDefiniteRejection(fbRes.status) && !isTransientMetaError(fbJson)) {
         const apiErr =
           fbJson?.error && typeof fbJson.error === 'object' && 'message' in fbJson.error
             ? stripLongDashes(String((fbJson.error as { message?: unknown }).message || ''))
