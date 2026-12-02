@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { BrandData } from '@/stores/brand'
+import { brandMayRun } from '@/lib/billing/entitlements'
 import { publishCaption } from '@/lib/sales/redirects'
 import { prepareOfferMedia } from '@/lib/offers/publish'
 import { readLiveOffer } from '@/lib/offers/shopify'
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
         mayPublish: async (r) => {
           const { data: brand } = await admin.from('brands').select('workspace_id, archived_at').eq('id', r.brand_id).maybeSingle()
           if (!brand || brand.archived_at || !r.created_by) return false
+          if (!(await brandMayRun(admin, r.brand_id)).ok) return false
           const { data: m } = await admin.from('workspace_members').select('role, can_publish').eq('workspace_id', brand.workspace_id).eq('user_id', r.created_by).maybeSingle()
           return Boolean(m && (m.role === 'admin' || (m.role === 'marketer' && m.can_publish)))
         },

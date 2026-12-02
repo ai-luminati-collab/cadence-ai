@@ -12,6 +12,7 @@ import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { readLiveOffer } from '@/lib/offers/shopify'
 import { noteOfferHold, prepareOfferMedia } from '@/lib/offers/publish'
 import { updateBrandDocument } from '@/lib/server/brand-document'
+import { brandMayRun } from '@/lib/billing/entitlements'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
 import { getAdmin } from '@/lib/server/admin'
@@ -45,7 +46,11 @@ export async function POST(req: NextRequest) {
   const result = await executePublishRequest(rawBody, {
     authenticate: async (brandId) => {
       const access = await checkBrandAccess(brandId, 'publish')
-      if (access.ok) { actor = access.userId; return { userId: access.userId } }
+      if (access.ok) {
+        const billing = admin ? await brandMayRun(admin, brandId) : { ok: true as const }
+        if (!billing.ok) return { errorStatus: 403, errorMessage: billing.reason }
+        actor = access.userId; return { userId: access.userId }
+      }
       return { errorStatus: access.status, errorMessage: access.status === 401 ? 'Sign in to publish.' : access.error }
     },
     guardContent: async ({ brandId, postId, platform, text, imageUrls }) => {

@@ -1,5 +1,6 @@
 import { runBoostLearning } from '@/lib/boosts/learning'
 import { readSalesActivity, weeklySalesItems } from '@/lib/sales/results'
+import { brandMayRun } from '@/lib/billing/entitlements'
 import { boostsEnabled } from '@/lib/boosts/rules'
 import { runWebsiteOfferReview } from '@/lib/offers/website'
 import { runOwnerEditLearning } from '@/lib/learning/review'
@@ -77,6 +78,8 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
     for (const row of rows.data || []) {
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
+      // Read-only billing state: no automatic work, nothing deleted.
+      if (!(await brandMayRun(admin, brand.id)).ok) continue
       let current = brand
       if (shopifyEnabled() && Date.now() - started < timeoutMs - 20_000) {
         const shop = await admin.from('offer_shopify_connections').select('synced_at').eq('brand_id', brand.id).maybeSingle()

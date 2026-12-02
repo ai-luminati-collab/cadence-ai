@@ -1,5 +1,6 @@
 import { readOffers } from '@/lib/offers/catalog'
 import { outgoingCaption } from '@/lib/sales/redirects'
+import { brandMayRun } from '@/lib/billing/entitlements'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
 import { inboxAccount, graphInbox, type WhatsAppTemplate } from './graph'
@@ -65,6 +66,8 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
     now: Date.now(), inboundAt: thread.last_inbound_at, receivedAt, template: input.template, templates,
   })
   let text = (input.text ?? draft?.text ?? '').trim()
+  const billing = await brandMayRun(admin, row.brand_id)
+  if (!billing.ok) return inboxProblem(billing.reason)
   if (automatic) {
     if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type) ||
         (google && !safeGoogleReview(inbound.stars, inbound.text, text))) return inboxProblem('This reply needs approval.')
