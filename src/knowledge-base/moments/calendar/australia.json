@@ -1,0 +1,214 @@
+[
+ {
+  "name": "New Year's Day",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ },
+ {
+  "name": "Australian Open",
+  "dateRule": "About mid to late January 2027 (Melbourne)",
+  "confirmBy": "ausopen.com, late 2026",
+  "type": "event",
+  "categories": [
+   "food",
+   "cafes",
+   "sportswear",
+   "beverages"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Tennis Australia marks protected for non-sponsors",
+  "tier": "high",
+  "source": "https://ausopen.com/"
+ },
+ {
+  "name": "Australia Day",
+  "date": "2027-01-26",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Contested national day: many small brands sit it out or explain their stance; never a plain party post",
+  "tier": "conditional",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ },
+ {
+  "name": "Easter",
+  "dateRule": "Good Friday 26 Mar, Easter Monday 29 Mar 2027",
+  "type": "calendar",
+  "categories": [
+   "bakeries",
+   "chocolate",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ },
+ {
+  "name": "Anzac Day",
+  "date": "2027-04-25",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn remembrance: no promotions",
+  "tier": "solemn",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ },
+ {
+  "name": "Mother's Day",
+  "date": "2027-05-09",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "florists",
+   "beauty",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Offer opt-outs; cap orders you can fulfil",
+  "tier": "high",
+  "source": "Rule: 2nd Sunday of May"
+ },
+ {
+  "name": "End of financial year (EOFY)",
+  "date": "2027-06-30",
+  "type": "calendar",
+  "categories": [
+   "finance",
+   "accounting",
+   "B2B software",
+   "electronics"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Start in May; no tax advice beyond competence",
+  "tier": "high",
+  "source": "Australian Taxation Office year end"
+ },
+ {
+  "name": "Dry July",
+  "dateRule": "1 to 31 July 2027",
+  "type": "calendar",
+  "categories": [
+   "non-alcoholic drinks",
+   "wellness",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Awareness month: product must fit",
+  "tier": "conditional",
+  "source": "https://www.dryjuly.com/"
+ },
+ {
+  "name": "Father's Day",
+  "date": "2027-09-05",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "electronics",
+   "grooming",
+   "tools"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: 1st Sunday of September (Australia)"
+ },
+ {
+  "name": "R U OK? Day",
+  "dateRule": "Second Thursday of September (9 Sep 2027)",
+  "type": "calendar",
+  "categories": [
+   "workplace",
+   "B2B",
+   "health"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Useful help only; no product push",
+  "tier": "conditional",
+  "source": "https://www.ruok.org.au/"
+ },
+ {
+  "name": "AFL Grand Final",
+  "dateRule": "Late September 2027",
+  "confirmBy": "AFL fixture",
+  "type": "event",
+  "categories": [
+   "food",
+   "pubs",
+   "sportswear"
+  ],
+  "leadTimeDays": 14,
+  "risk": "AFL and club marks protected",
+  "tier": "high",
+  "source": "https://www.afl.com.au/"
+ },
+ {
+  "name": "NRL Grand Final",
+  "dateRule": "Early October 2027",
+  "confirmBy": "NRL fixture",
+  "type": "event",
+  "categories": [
+   "food",
+   "pubs"
+  ],
+  "leadTimeDays": 14,
+  "risk": "NRL marks protected",
+  "tier": "conditional",
+  "source": "https://www.nrl.com/"
+ },
+ {
+  "name": "Melbourne Cup",
+  "date": "2027-11-02",
+  "type": "calendar",
+  "categories": [
+   "fashion",
+   "millinery",
+   "food",
+   "pubs",
+   "barbers"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Divisive (animal welfare, gambling); never promote betting; some brands sit out",
+  "tier": "conditional",
+  "source": "Rule: first Tuesday of November"
+ },
+ {
+  "name": "Black Friday",
+  "date": "2027-11-26",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "D2C"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Australia has the strongest small-brand sit-out culture; opt-out with a named alternative works",
+  "tier": "high",
+  "source": "Rule: day after US Thanksgiving"
+ },
+ {
+  "name": "Christmas",
+  "date": "2027-12-25",
+  "type": "calendar",
+  "categories": [
+   "every category"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ },
+ {
+  "name": "Boxing Day",
+  "date": "2027-12-26",
+  "type": "calendar",
+  "categories": [
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.australia.gov.au/public-holidays (states set their own dates; check the state page)"
+ }
+]

@@ -3,7 +3,7 @@ import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 
-import type { MomentSuggestion } from '@/lib/moments/agent'
+import type { MomentCard, MomentSuggestion } from '@/lib/moments/agent'
 import type { Market } from '@/lib/moments/sources'
 
 export type MetricName = 'likes' | 'comments' | 'saves' | 'shares' | 'views'
@@ -35,6 +35,8 @@ export interface AgentItem {
   planSuggestion?: { topic: string }
   reportLines?: ReportLine[]
   moment?: MomentSuggestion
+  momentMenu?: { month: string; cards: MomentCard[] }
+  momentPause?: { scheduleIds: string[]; clearedAt?: string }
   competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }

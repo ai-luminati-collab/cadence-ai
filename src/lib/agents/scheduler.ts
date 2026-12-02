@@ -6,7 +6,8 @@ import { agentBudget, dailyAgentBudget } from './ai-budget'
 import { runSafety } from './safety'
 import { runAutopilot } from './autopilot'
 import { runCompetitors } from '@/lib/competitors/agent'
-import { runMoments } from '@/lib/moments/agent'
+import { runMomentSafety } from '@/lib/moments/safety'
+import { runMomentMenu, runMomentSweep } from '@/lib/moments/agent'
 import { runReport } from './report'
 import { runPlan } from './plan'
 import { learningReview } from './learning'
@@ -21,15 +22,17 @@ interface JobResult {
 
 export type AgentJob = {
   name: AgentName
-  frequency: 'daily' | 'weekly'
+  frequency: 'daily' | 'weekly' | 'monthly' | 'half-year'
   hour: number
   run: (brand: BrandData, now: Date, admin: SupabaseClient) => Promise<JobResult>
 }
 
 const jobs: AgentJob[] = [
+  { name: 'moments', frequency: 'daily', hour: 2, run: runMomentSafety },
   { name: 'safety', frequency: 'daily', hour: 3, run: runSafety },
   { name: 'competitors', frequency: 'weekly', hour: 3, run: runCompetitors },
-  { name: 'moments', frequency: 'daily', hour: 2, run: (brand, now) => runMoments(brand, now) },
+  { name: 'moments', frequency: 'half-year', hour: 1, run: runMomentSweep },
+  { name: 'moments', frequency: 'monthly', hour: 2, run: runMomentMenu },
   { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
@@ -39,6 +42,11 @@ const jobs: AgentJob[] = [
 export function agentWindow(job: Pick<AgentJob, 'frequency' | 'hour'>, now: Date) {
   const date = new Date(now)
   date.setUTCHours(job.hour, 0, 0, 0)
+  if (job.frequency === 'monthly' || job.frequency === 'half-year') {
+    if (job.frequency === 'half-year' && ![0, 6].includes(now.getUTCMonth())) return null
+    date.setUTCDate(1)
+    return date <= now ? (job.frequency === 'monthly' ? 'menu:' : 'sweep:') + date.toISOString().slice(0, 7) : null
+  }
   if (job.frequency === 'weekly') date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
   return date <= now ? date.toISOString().slice(0, 10) : null
 }

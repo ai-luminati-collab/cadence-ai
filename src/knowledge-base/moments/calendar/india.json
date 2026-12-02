@@ -1,0 +1,535 @@
+[
+ {
+  "name": "New Year",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "categories": [
+   "fitness",
+   "wellness",
+   "finance",
+   "food delivery"
+  ],
+  "leadTimeDays": 21,
+  "risk": "Most crowded lane of the year; skip without a real idea",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Makar Sankranti / Magh Bihu",
+  "date": "2027-01-14",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "home",
+   "regional brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Regional: write for the region (Punjab, Assam, Gujarat, Maharashtra) or skip",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Pongal",
+  "date": "2027-01-15",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "home",
+   "Tamil Nadu brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Tamil-first craft or skip",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Republic Day",
+  "date": "2027-01-26",
+  "type": "calendar",
+  "categories": [
+   "national brands",
+   "finance",
+   "auto"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Flag and emblem rules (Emblems and Names Act 1950); no flag on products or promo graphics",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Martyrs' Day",
+  "date": "2027-01-30",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn: no promotions",
+  "tier": "solemn",
+  "source": "Fixed date (Gandhi death anniversary)"
+ },
+ {
+  "name": "Union Budget Day",
+  "date": "2027-02-01",
+  "confirmBy": "January 2027",
+  "type": "calendar",
+  "categories": [
+   "fintech",
+   "finance",
+   "accounting and B2B software"
+  ],
+  "leadTimeDays": 7,
+  "risk": "No tax advice beyond competence; check facts the same day",
+  "tier": "high",
+  "source": "By convention 1 Feb; confirm on https://www.indiabudget.gov.in/"
+ },
+ {
+  "name": "Valentine's Day",
+  "date": "2027-02-14",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "food",
+   "beauty",
+   "electronics",
+   "D2C"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Include singles; avoid couple-only framing",
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Ramadan begins (expected)",
+  "dateRule": "Islamic calendar; expected around 8 Feb 2027",
+  "confirmBy": "moon sighting, early Feb 2027",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "fashion",
+   "charity"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Respect fasting; giving frames beat sale frames",
+  "tier": "high",
+  "source": "Moon sighting; DoPT lists Id-ul-Fitr 10 Mar 2027"
+ },
+ {
+  "name": "Maha Shivratri",
+  "date": "2027-03-06",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "regional"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Religious: ritual respect, no jokes",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "International Women's Day",
+  "date": "2027-03-08",
+  "type": "calendar",
+  "categories": [
+   "all"
+  ],
+  "leadTimeDays": 14,
+  "risk": "No shock bait; real stories or skip",
+  "tier": "conditional",
+  "source": "Fixed date (UN)"
+ },
+ {
+  "name": "Id-ul-Fitr",
+  "date": "2027-03-10",
+  "confirmBy": "moon sighting, 9 Mar 2027",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "gifting",
+   "fashion"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Date may shift a day; keep creative date-free",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Holika Dahan",
+  "date": "2027-03-22",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "regional"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Religious ritual: respect",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Holi",
+  "date": "2027-03-23",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "fashion",
+   "beauty",
+   "skincare",
+   "electronics",
+   "beverages"
+  ],
+  "leadTimeDays": 21,
+  "risk": "Do not lecture the festival (Swiggy egg billboards); no water-waste or consent jokes",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Good Friday",
+  "date": "2027-03-26",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn: no promotions",
+  "tier": "solemn",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Gudi Padwa / Ugadi",
+  "date": "2027-04-07",
+  "type": "calendar",
+  "categories": [
+   "regional brands",
+   "food",
+   "auto"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Regional language first",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Baisakhi / Vishu / Tamil New Year",
+  "date": "2027-04-14",
+  "type": "calendar",
+  "categories": [
+   "regional brands",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Ram Navami",
+  "date": "2027-04-15",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Religious: respect",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Id-ul-Zuha (Bakrid)",
+  "date": "2027-05-17",
+  "confirmBy": "moon sighting",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "family"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Sacrifice framing is sacred; family and gathering themes only",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Mother's Day",
+  "date": "2027-05-09",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "beauty",
+   "food",
+   "jewellery"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Offer opt-outs; grief-sensitive copy",
+  "tier": "high",
+  "source": "Rule: 2nd Sunday of May"
+ },
+ {
+  "name": "Southwest monsoon onset (Kerala)",
+  "dateRule": "Normal onset about 1 June; IMD announces",
+  "confirmBy": "IMD forecast, May 2027",
+  "type": "calendar",
+  "categories": [
+   "food delivery",
+   "electronics",
+   "rain gear",
+   "OTT",
+   "insurance"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Kill rule: pause all playful rain posts the day a city floods",
+  "tier": "high",
+  "source": "https://mausam.imd.gov.in/"
+ },
+ {
+  "name": "Muharram (Ashura)",
+  "date": "2027-06-16",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn mourning day: no promotions",
+  "tier": "solemn",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Father's Day",
+  "date": "2027-06-20",
+  "type": "calendar",
+  "categories": [
+   "electronics",
+   "grooming",
+   "finance"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: 3rd Sunday of June"
+ },
+ {
+  "name": "Rath Yatra",
+  "date": "2027-07-05",
+  "type": "calendar",
+  "categories": [
+   "regional brands",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Odisha-first craft or skip",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Independence Day",
+  "date": "2027-08-15",
+  "type": "calendar",
+  "categories": [
+   "national brands",
+   "finance",
+   "auto"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Flag rules; data-led progress posts beat flag art",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Raksha Bandhan",
+  "date": "2027-08-17",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "jewellery",
+   "food",
+   "electronics"
+  ],
+  "leadTimeDays": 21,
+  "risk": "Ritual and wardrobe respect (GIVA 2026 pulled ad)",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Janmashtami",
+  "date": "2027-08-25",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "regional"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Religious: respect",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Ganesh Chaturthi",
+  "date": "2027-09-04",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "FMCG",
+   "Maharashtra brands"
+  ],
+  "leadTimeDays": 28,
+  "risk": "Do not brand the deity or idol",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Teachers' Day",
+  "date": "2027-09-05",
+  "type": "calendar",
+  "categories": [
+   "edtech",
+   "B2B",
+   "publishers"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Low crowding; good small-brand slot",
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Onam",
+  "date": "2027-09-12",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "gold",
+   "finance",
+   "Kerala brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Malayalam-first or skip",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Gandhi Jayanti",
+  "date": "2027-10-02",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "No promotions tied to Gandhi's image or name (Emblems and Names Act)",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Durga Puja (Saptami to Navami)",
+  "dateRule": "6 to 8 Oct 2027",
+  "type": "calendar",
+  "categories": [
+   "fashion",
+   "beauty",
+   "food",
+   "Bengal brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Bengal-first craft; no ritual lecturing",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Dussehra",
+  "date": "2027-10-09",
+  "type": "calendar",
+  "categories": [
+   "auto",
+   "electronics",
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Auspicious purchase day",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Karwa Chauth",
+  "date": "2027-10-18",
+  "type": "calendar",
+  "categories": [
+   "jewellery",
+   "beauty",
+   "fashion"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Contested gender framing; review copy carefully",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Dhanteras",
+  "dateRule": "2 days before Diwali (around 27 Oct 2027)",
+  "confirmBy": "panchang, Oct 2027",
+  "type": "calendar",
+  "categories": [
+   "gold",
+   "jewellery",
+   "electronics",
+   "auto"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Purchase-day ritual",
+  "tier": "high",
+  "source": "Panchang; Diwali per DoPT"
+ },
+ {
+  "name": "Diwali",
+  "date": "2027-10-29",
+  "type": "calendar",
+  "categories": [
+   "every category; gifting"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Peak crowding; religious framing rules (Tanishq, Fabindia withdrawals); prepare 6 weeks ahead",
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Bhai Dooj",
+  "date": "2027-10-31",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Chhath Puja",
+  "date": "2027-11-04",
+  "type": "calendar",
+  "categories": [
+   "regional brands",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Bihar and UP-first; ritual respect",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-restricted-holidays-for-the-year-2027.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Children's Day",
+  "date": "2027-11-14",
+  "type": "calendar",
+  "categories": [
+   "edtech",
+   "toys",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Child-ad rules apply",
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Guru Nanak's Birthday",
+  "date": "2027-11-14",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Religious: respect",
+  "tier": "conditional",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ },
+ {
+  "name": "Christmas",
+  "date": "2027-12-25",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "gifting",
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.staffnews.in/2026/07/list-of-holidays-for-the-year-2027-gazetted.html (DoPT O.M. F.No.12/2/2023-JCA, 16 Jul 2026)"
+ }
+]

@@ -1,11 +1,5 @@
-# Calendar moments
+# Moments research
 
-Market files cover India, the US, the UK, the UAE and the EU. Use one JSON array per file. The events file contains sports, cultural and shopping events relevant to one or more markets.
+The calendar, rules, workflow, cases and test labels were copied unchanged from the checked 2 December 2026 research pack at `~/agentic/blanc-research/moments-pack`. Add future research here in the same format. Keep market calendars in `calendar/` and keep source references with every date. Leave dates with unresolved rules unconfirmed until an owner or an official source confirms them.
 
-- Give each entry a stable `id`, a `name`, relevant `categories`, a minimum `leadDays`, `riskNotes` and an official HTTPS `source`.
-- Put confirmed dates in `date` as YYYY-MM-DD or documented fixed annual dates in `annual` as MM-DD. Use `dateRule` and a `confirmBy` month for announcements still pending. Pending dates stay out of suggestions.
-- Use `markets` on event entries. Use `global` for events that apply to all markets.
-- Mark sensitive topics in `riskTags`. Tragedy, war, religion, caste and protests are excluded before scoring.
-- For protected events, supply a neutral `publicName` and list the names and marks in `protectedTerms`. The agent uses only the neutral description in suggestions and public copy. A reference link may identify the source event.
-- Confirm dates directly with the organiser or government. If a date changes, update the existing ID so prior suggestions can still be found.
-- Calendar files supply current data. The search source interface is available for a future provider.
+`cases.json` supplies reference ideas after owner selection. The scoring model never receives `tests.json` answers.

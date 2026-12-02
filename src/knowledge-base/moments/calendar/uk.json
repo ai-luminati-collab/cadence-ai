@@ -1,0 +1,245 @@
+[
+ {
+  "name": "New Year's Day",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Easter Monday",
+  "date": "2027-03-29",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Early May bank holiday",
+  "date": "2027-05-03",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Spring bank holiday",
+  "date": "2027-05-31",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Summer bank holiday (England, Wales, NI)",
+  "date": "2027-08-30",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Boxing Day (substitute)",
+  "date": "2027-12-28",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Shrove Tuesday (Pancake Day)",
+  "date": "2027-02-09",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "flour",
+   "spreads"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: 47 days before Easter (Easter Sunday 28 Mar 2027)"
+ },
+ {
+  "name": "Valentine's Day",
+  "date": "2027-02-14",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "St David's Day",
+  "date": "2027-03-01",
+  "type": "calendar",
+  "categories": [
+   "Welsh brands"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Mothering Sunday",
+  "date": "2027-03-07",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "beauty",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Different date from US and India; offer opt-outs",
+  "tier": "high",
+  "source": "Rule: 3 weeks before Easter Sunday"
+ },
+ {
+  "name": "St Patrick's Day",
+  "date": "2027-03-17",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "drink (Northern Ireland bank holiday)"
+  ],
+  "leadTimeDays": 14,
+  "risk": "No stereotypes",
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Good Friday",
+  "date": "2027-03-26",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Religious day: respect",
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Wimbledon",
+  "dateRule": "28 Jun to 11 Jul 2027 (rule: starts last Monday of June)",
+  "confirmBy": "wimbledon.com, early 2027",
+  "type": "event",
+  "categories": [
+   "food",
+   "fashion",
+   "sportswear"
+  ],
+  "leadTimeDays": 14,
+  "risk": "AELTC marks protected",
+  "tier": "high",
+  "source": "https://www.wimbledon.com/"
+ },
+ {
+  "name": "Father's Day",
+  "date": "2027-06-20",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "electronics"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: 3rd Sunday of June"
+ },
+ {
+  "name": "Remembrance Sunday",
+  "date": "2027-11-14",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn: no promotions; poppy misuse is a known fail",
+  "tier": "solemn",
+  "source": "Rule: 2nd Sunday of November"
+ },
+ {
+  "name": "Armistice Day",
+  "date": "2027-11-11",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Solemn",
+  "tier": "solemn",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Bonfire Night",
+  "date": "2027-11-05",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "gatherings"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Pet and fireworks safety context",
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "St Andrew's Day (Scotland)",
+  "date": "2027-11-30",
+  "type": "calendar",
+  "categories": [
+   "Scottish brands"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ },
+ {
+  "name": "Black Friday",
+  "date": "2027-11-26",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "electronics"
+  ],
+  "leadTimeDays": 14,
+  "risk": "ASA checks \"was/now\" claims; opt-out with proof is a known lane",
+  "tier": "high",
+  "source": "Rule: day after US Thanksgiving"
+ },
+ {
+  "name": "Christmas Day (bank holiday 27 Dec)",
+  "date": "2027-12-25",
+  "type": "calendar",
+  "categories": [
+   "every category"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "https://www.gov.uk/bank-holidays.json"
+ }
+]

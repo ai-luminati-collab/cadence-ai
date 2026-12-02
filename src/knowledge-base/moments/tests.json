@@ -1,0 +1,487 @@
+[
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "IPL season (match nights)",
+  "answer": "join with care",
+  "why": "Non-sponsor rules apply: no IPL marks, logos, or official hashtags; use cricket-season language, live product puns ('when they hit sixes, we drop bass') and matchday offers it can fulfill. boAt/Croma show category fit; Sprite/Royal Stag show the legal lane.",
+  "source": "Fluso",
+  "id": "T01"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "ICC Cricket World Cup (India playing)",
+  "answer": "join with care",
+  "why": "Same non-sponsor lane as IPL; national-temperature regulation rises: keep humor clean and never jingoistic; have the kill-switch ready if India loses badly.",
+  "source": "Fluso",
+  "id": "T02"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "FIFA World Cup",
+  "answer": "join with care",
+  "why": "No FIFA marks, no 'World Cup' wordmarks in ads, no trophy imagery; football-fan language is free. For a small brand the smarter play is local watch-party energy, not tournament references.",
+  "source": "Fluso",
+  "id": "T03"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Diwali",
+  "answer": "join",
+  "why": "Its home market's biggest moment and consumer electronics are gifting-appropriate; pre-build 2-3 weeks out; ritual/product puns beat greetings (Havells' Rishton Ki Grooming); avoid religious framing experiments this season.",
+  "source": "Fluso",
+  "id": "T04"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Exam season (boards + results)",
+  "answer": "join with care",
+  "why": "Products map (focus, noise cancelling) but the audience is minors and stressed parents; encouraging, never mocking; results-day copy must hold both outcomes.",
+  "source": "Fluso",
+  "id": "T05"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "A big music album drop or film release its audience loves",
+  "answer": "join with care",
+  "why": "Audio brand + music moment is direct fit; move inside 24-48h with a listening-ritual angle; no artwork/IP use without licence.",
+  "source": "Fluso",
+  "id": "T06",
+  "note": "Sources disagreed (join); settled as join with care."
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Monsoon season",
+  "answer": "join",
+  "why": "Weather + audio (commutes, rain, playlists) is a natural fit; low cost, high relatability; the kill rule: the day a city floods, all rain-romance creative dies.",
+  "source": "Fluso",
+  "id": "T07"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Spotify Wrapped week",
+  "answer": "join with care",
+  "why": "Only if it has real listener data or a true self-aware joke (Ryanair bar); pasting the template with no data is the visible fail.",
+  "source": "Fluso",
+  "id": "T08"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Valentine's Day",
+  "answer": "join",
+  "why": "Couple-gifting fits the price band; skip couple-only framing; self-care/listening angles include singles.",
+  "source": "Fluso",
+  "id": "T09",
+  "note": "Sources disagreed (join with care); settled as join."
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "A viral meme format (Binod/Pawri pattern)",
+  "answer": "join with care",
+  "why": "This is the small brand's moment: free, fast, wit-scored. One meme, same day, product translated into the meme's grammar; never the second day.",
+  "source": "Fluso",
+  "id": "T10",
+  "note": "Sources disagreed (join); settled as join with care."
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "A national tragedy",
+  "answer": "skip",
+  "why": "Silence. Pause the queue, post nothing promotional, resume slowly. Burger Singh's discount and the Sindoor wave are the permanent evidence.",
+  "source": "Fluso",
+  "id": "T11"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Apple keynote week",
+  "answer": "join with care",
+  "why": "The dunk-on-Apple genre needs Samsung-grade craft; a small brand should instead answer the pricing/ports story with its own product truth ('great sound doesn't cost Rs 30,000'), same day.",
+  "source": "Fluso",
+  "id": "T12"
+ },
+ {
+  "brand": "Example brand: small Indian headphone/earbuds brand, ~3,000 IG + ~800 LinkedIn followers, Rs 1,500-4,000, founder-run, no sponsorships",
+  "moment": "Meta (Instagram/FB) outage",
+  "answer": "join",
+  "why": "Made for it: X/LinkedIn stay up, its buyers are suddenly scrolling X, and the category metaphor is free (Croma's second earbud). Post within 60-90 minutes or don't.",
+  "source": "Fluso",
+  "id": "T13"
+ },
+ {
+  "brand": "Small cafe (3k followers), Pune",
+  "moment": "Holi",
+  "answer": "join with care",
+  "why": "Local ritual + product (colors, water, sweets) fits; one real in-store visual (like Instamart's pani-puri water gun at micro scale) beats any graphic. Avoid 'don't' messaging (Swiggy egg lesson).",
+  "source": "Fluso",
+  "id": "T14"
+ },
+ {
+  "brand": "Neighbourhood salon",
+  "moment": "Pride Month",
+  "answer": "skip",
+  "why": "No receipts, no post: without year-round proof, a June rainbow is performative reading. If the owner has real history, tell that instead.",
+  "source": "Fluso",
+  "id": "T15"
+ },
+ {
+  "brand": "Fintech app (Indian SME accounting)",
+  "moment": "Union Budget Day",
+  "answer": "join",
+  "why": "Its buyers watch the Budget; same-evening plain-English 'what changed for you' posts are category-winning; no tax advice beyond competence.",
+  "source": "Fluso",
+  "id": "T16"
+ },
+ {
+  "brand": "Family bakery",
+  "moment": "National mourning (a public figure's death)",
+  "answer": "skip",
+  "why": "No product tie exists; the UK corpus shows the public punishes logo-grief. A black crest and quiet is the maximum.",
+  "source": "Fluso",
+  "id": "T17"
+ },
+ {
+  "brand": "New gym chain (3 locations)",
+  "moment": "New Year's resolution week",
+  "answer": "join",
+  "why": "Peak sign-up intent of the year; join with a real offer and real capacity; do not body-shame in creative (Peloton lesson).",
+  "source": "Fluso",
+  "id": "T18"
+ },
+ {
+  "brand": "Beauty D2C (small)",
+  "moment": "Spotify Wrapped week",
+  "answer": "join with care",
+  "why": "Only with true self-data ('our best-seller was your top track's opposite'); else skip. SUGAR's Women's Day shows the brand can spend reach on customers instead.",
+  "source": "Fluso",
+  "id": "T19"
+ },
+ {
+  "brand": "B2B SaaS (Indian HR software)",
+  "moment": "Meta outage",
+  "answer": "join with care",
+  "why": "LinkedIn stays up and its buyers are there; one employee-voice joke about the broken tools its product replaces; no dancing on a competitor's outage if they integrate with Meta.",
+  "source": "Fluso",
+  "id": "T20"
+ },
+ {
+  "brand": "Fashion D2C (small)",
+  "moment": "Barbie-style pink wave, week 3",
+  "answer": "skip",
+  "why": "Week 3 of a color wave is when forced tie-ins get mocked; only week-1 entries with a real product story survive.",
+  "source": "Fluso",
+  "id": "T21"
+ },
+ {
+  "brand": "QSR chain (regional)",
+  "moment": "IPL final night",
+  "answer": "join with care",
+  "why": "Order-spike night: bind the offer to the live game (six/wicket triggers) only if ops can serve the spike; else post wit, not deals.",
+  "source": "Fluso",
+  "id": "T22"
+ },
+ {
+  "brand": "Electronics retailer",
+  "moment": "Apple keynote night",
+  "answer": "join",
+  "why": "Category adjacency is direct; the metaphor must be a product truth (Croma's second-earbud pattern), same evening.",
+  "source": "Fluso",
+  "id": "T23"
+ },
+ {
+  "brand": "Jewellery D2C (small)",
+  "moment": "Raksha Bandhan",
+  "answer": "join with care",
+  "why": "Family-festival wardrobe and ritual framing are the message itself; review styling with traditional eyes before posting (GIVA).",
+  "source": "Fluso",
+  "id": "T24"
+ },
+ {
+  "brand": "Ethnic-wear brand",
+  "moment": "Diwali with an interfaith-unity theme",
+  "answer": "skip",
+  "why": "The corpus is unambiguous: Tanishq and Fabindia withdrew; without a crisis spine and board-level commitment, the theme is a veto zone.",
+  "source": "Fluso",
+  "id": "T25"
+ },
+ {
+  "brand": "Craft beer brand",
+  "moment": "Anti-World-Cup protest stance",
+  "answer": "skip",
+  "why": "Unless its supply chain is cleaner than the stance: BrewDog sold in Qatar while protesting Qatar. Audit yourself before auditing FIFA.",
+  "source": "Fluso",
+  "id": "T26"
+ },
+ {
+  "brand": "Big-box retail chain",
+  "moment": "Pride Month",
+  "answer": "join with care",
+  "why": "Only with year-round receipts and a defence decision made in advance; launching then pulling is the worst cell in the matrix.",
+  "source": "Fluso",
+  "id": "T27"
+ },
+ {
+  "brand": "Snack brand (non-sponsor)",
+  "moment": "ICC tournament with official trophy imagery",
+  "answer": "skip",
+  "why": "Protected marks are a legal line, not a creative brief; use players under contract or generic cricket language or nothing.",
+  "source": "Fluso",
+  "id": "T28"
+ },
+ {
+  "brand": "Cafe chain (Mumbai)",
+  "moment": "Monsoon week, city flooding",
+  "answer": "skip",
+  "why": "Weather creative dies the hour flooding starts; switch to useful info or nothing. The regime rule.",
+  "source": "Fluso",
+  "id": "T29"
+ },
+ {
+  "brand": "Headphone brand (example)",
+  "moment": "Exam results day",
+  "answer": "join with care",
+  "why": "Celebrating with toppers alienates the other half; 'whatever the result, take the evening off' framing holds both outcomes.",
+  "source": "Fluso",
+  "id": "T30"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "ICC Cricket World Cup / IPL",
+  "answer": "join with care",
+  "why": "High overlap & watch-party audio utility, but ban all ICC/BCCI marks and player photos.",
+  "source": "Gemini",
+  "id": "T31"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "FIFA World Cup",
+  "answer": "join with care",
+  "why": "Late-night India viewing fit (watch without waking family), zero FIFA marks/countdowns.",
+  "source": "Gemini",
+  "id": "T32"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Diwali",
+  "answer": "join",
+  "why": "Rs 1,500-4,000 is prime gifting range; launch 3-4 weeks early with warm tone, zero lecturing.",
+  "source": "Gemini",
+  "id": "T33"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Exam Season (CBSE/JEE/NEET)",
+  "answer": "join with care",
+  "why": "Direct ANC/focus utility for students; supportive tone, never mock exam anxiety.",
+  "source": "Gemini",
+  "id": "T34",
+  "note": "Sources disagreed (join); settled as join with care."
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Big Music Album / Film / Concert",
+  "answer": "join with care",
+  "why": "Direct audio fit, but commercial posts cannot use copyrighted tracks/stills; use original audio.",
+  "source": "Gemini",
+  "id": "T35"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Southwest Monsoon",
+  "answer": "join",
+  "why": "IPX water/sweat resistance and commute podcasts; pause immediately on severe city floods.",
+  "source": "Gemini",
+  "id": "T36"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Spotify Wrapped Season",
+  "answer": "join with care",
+  "why": "Direct right to speak on listening hours; playful \"earbuds mileage\" graphic within 48h.",
+  "source": "Gemini",
+  "id": "T37",
+  "note": "Sources disagreed (join); settled as join with care."
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Valentine's Day",
+  "answer": "join",
+  "why": "Affordable gifting + lower crowding than flowers; works for couples and solo listeners.",
+  "source": "Gemini",
+  "id": "T38"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "Viral Meme Format on Reels",
+  "answer": "join with care",
+  "why": "Only within 24-48h with natural product link and clean origin; skip after day 5.",
+  "source": "Gemini",
+  "id": "T39"
+ },
+ {
+  "brand": "Example Indian Headphone Brand",
+  "moment": "National Tragedy / Terror Attack",
+  "answer": "skip",
+  "why": "Mandatory silence; pause scheduled promos immediately; zero logos on tributes.",
+  "source": "Gemini",
+  "id": "T40"
+ },
+ {
+  "brand": "Indie Coffee Roaster (India)",
+  "moment": "International Coffee / Emoji Day",
+  "answer": "skip",
+  "why": "Overused filler with high crowding and zero organic lift without a real product drop.",
+  "source": "Gemini",
+  "id": "T41"
+ },
+ {
+  "brand": "Small Handloom Saree Brand (India)",
+  "moment": "Diwali & Festive Handloom",
+  "answer": "join",
+  "why": "Direct craft authenticity; spotlight weavers, avoid jarring non-native naming.",
+  "source": "Gemini",
+  "id": "T42"
+ },
+ {
+  "brand": "Local Bakery/Cafe (Mumbai)",
+  "moment": "Severe Red-Alert Flooding",
+  "answer": "skip",
+  "why": "Never run delivery promos during dangerous floods; post plain safety/hours notice only.",
+  "source": "Gemini",
+  "id": "T43"
+ },
+ {
+  "brand": "Small D2C Skincare (India)",
+  "moment": "Holi",
+  "answer": "join",
+  "why": "Strong pre/post-Holi skin protection utility; launch 10-14 days early, zero lecturing.",
+  "source": "Gemini",
+  "id": "T44"
+ },
+ {
+  "brand": "B2B HR/Payroll SaaS (India)",
+  "moment": "Union Budget / Billboard Banter",
+  "answer": "join",
+  "why": "Direct right to speak; publish via founder's personal LinkedIn (+63% engagement vs page).",
+  "source": "Gemini",
+  "id": "T45"
+ },
+ {
+  "brand": "Small Fintech App (India)",
+  "moment": "\"Make Coffee at Home\" Shaming Meme",
+  "answer": "skip",
+  "why": "Finance brands mocking users' small spending trigger severe backlash due to power asymmetry.",
+  "source": "Gemini",
+  "id": "T46"
+ },
+ {
+  "brand": "Boutique Fitness Studio (India)",
+  "moment": "Indian Olympic Medallist Win",
+  "answer": "join with care",
+  "why": "Never use athlete photo, name, or Olympic rings; celebrate generic fitness spirit only.",
+  "source": "Gemini",
+  "id": "T47"
+ },
+ {
+  "brand": "Indie Bakery (UK)",
+  "moment": "Local Ingredient Regulation Quirk",
+  "answer": "join",
+  "why": "Founder transparency and dry humour on day 0 drives earned press and direct orders.",
+  "source": "Gemini",
+  "id": "T48"
+ },
+ {
+  "brand": "Small Sustainable Apparel (EU)",
+  "moment": "Black Friday",
+  "answer": "join with care",
+  "why": "Join via operational opt-out (\"Make Friday Green Again\" / repair) backed by real action.",
+  "source": "Gemini",
+  "id": "T49"
+ },
+ {
+  "brand": "Small DTC Jewellery (US)",
+  "moment": "Christmas / Holiday Gifting",
+  "answer": "join with care",
+  "why": "High gifting fit, but vet creative for controlling or guilt-tripping partner dynamics.",
+  "source": "Gemini",
+  "id": "T50"
+ },
+ {
+  "brand": "Indie Gym / Pilates Studio (US)",
+  "moment": "Jan 1 New Year Resolution Rush",
+  "answer": "join with care",
+  "why": "Extreme crowding; use contrarian positioning or realistic onboarding rather than generic promos.",
+  "source": "Gemini",
+  "id": "T51"
+ },
+ {
+  "brand": "Dubai Specialty Cafe (UAE)",
+  "moment": "UAE Commemoration Day (Nov 30)",
+  "answer": "skip",
+  "why": "Solemn national remembrance day; pause festive National Day music and promos on Nov 30.",
+  "source": "Gemini",
+  "id": "T52"
+ },
+ {
+  "brand": "Small Perfume/Skincare (UAE)",
+  "moment": "Ramadan & Eid al-Fitr",
+  "answer": "join",
+  "why": "Core regional season; run 3-phase creative and verify creator UAE Advertiser Permit.",
+  "source": "Gemini",
+  "id": "T53"
+ },
+ {
+  "brand": "Local Clinic/Aesthetics (UAE)",
+  "moment": "Unlicensed Influencer Barter Reel",
+  "answer": "skip",
+  "why": "Mandatory UAE Advertiser Permit from Feb 1, 2026 + strict medical ad fines (AED 5k-1M).",
+  "source": "Gemini",
+  "id": "T54"
+ },
+ {
+  "brand": "Indie Optician/Eyewear (UK)",
+  "moment": "Euro / World Cup Refereeing Call",
+  "answer": "join with care",
+  "why": "Strong product pun fit without tournament marks or player faces; post within hours.",
+  "source": "Gemini",
+  "id": "T55"
+ },
+ {
+  "brand": "Small Restaurant (UK)",
+  "moment": "International Women's Day Shock Bait",
+  "answer": "skip",
+  "why": "Clickbait irony fails immediately out of context; share real team stories or skip.",
+  "source": "Gemini",
+  "id": "T56"
+ },
+ {
+  "brand": "Small Fashion Brand (EU)",
+  "moment": "Pre-Shot Editorial Resembling War",
+  "answer": "skip",
+  "why": "Run real-time geopolitical visual audit before publishing; accidental parallels trigger boycotts.",
+  "source": "Gemini",
+  "id": "T57"
+ },
+ {
+  "brand": "Small B2B SaaS (US)",
+  "moment": "Viral Industry Scandal / Outage",
+  "answer": "join with care",
+  "why": "Only if directly affected or product solves the pain; never punch down at workers.",
+  "source": "Gemini",
+  "id": "T58"
+ },
+ {
+  "brand": "Indie Beauty Brand (US/UK)",
+  "moment": "Death of Pop-Culture Icon",
+  "answer": "skip",
+  "why": "Never put product puns or brand logos on celebrity deaths.",
+  "source": "Gemini",
+  "id": "T59"
+ },
+ {
+  "brand": "Small D2C Food Brand (India)",
+  "moment": "World Environment Day Meme",
+  "answer": "join with care",
+  "why": "Require real sustainability proof and screen every film/meme reference for caste/religion.",
+  "source": "Gemini",
+  "id": "T60"
+ }
+]

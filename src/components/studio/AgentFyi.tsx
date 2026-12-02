@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { syncBrandsFromServer } from '@/stores/brand'
+import type { MomentChoice } from '@/lib/moments/agent'
 import type { AgentItem, AgentName } from '@/lib/agents/state'
 
 const labels: Record<AgentName, string> = {
@@ -14,6 +15,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
   const [dismissed, setDismissed] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [dates, setDates] = useState<Record<string, string>>({})
   useEffect(() => {
     const abort = new AbortController()
     const id = new URLSearchParams(window.location.search).get('fyiItem')
@@ -69,6 +71,62 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
     }
   }
 
+  async function actOnMoment(id: string, args: Record<string, string>) {
+    setBusy(id)
+    setError('')
+    try {
+      const response = await fetch('/api/agent-fyi', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId, id, ...args }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
+      if (args.action === 'moment-choice') {
+        setItems(items => items.map(item => item.id === id && item.momentMenu
+          ? { ...item, momentMenu: { ...item.momentMenu, cards: item.momentMenu.cards.filter(card => card.key !== args.key) } } : item))
+        if (data.postIds?.length) { await syncBrandsFromServer(); onMakePost(data.postIds[0]) }
+      } else if (args.action === 'moment-date') {
+        setItems(items => items.map(item => item.id === id && item.momentMenu
+          ? { ...item, momentMenu: { ...item.momentMenu, cards: item.momentMenu.cards.map(card => card.key === args.key
+            ? { ...card, date: args.date, from: undefined, until: args.date } : card) } } : item))
+      } else {
+        setItems(items => items.map(item => item.id === id && item.momentPause
+          ? { ...item, momentPause: { ...item.momentPause, clearedAt: new Date().toISOString() } } : item))
+        if (!data.resumed) setError('The pause is cleared. Choose a new time for posts whose scheduled time has passed.')
+      }
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : 'This Moments change could not be saved.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function momentMenu(item: AgentItem) {
+    if (!item.momentMenu?.cards.length) return null
+    const buttons: Array<[MomentChoice, string]> = [['add','Add to calendar'], ['campaign','Build a campaign'], ['skip','Skip'], ['next','Next time']]
+    return <ul className="space-y-3">{item.momentMenu.cards.map(card => {
+      const stateKey = item.id + ':' + card.key
+      const source = card.moment.source.match(/https:\/\/[^\s)]+/u)?.[0]
+      return <li className="rounded border p-3" key={card.key}>
+        <p><strong>{card.moment.name}</strong> · {card.moment.type} · {card.date || 'Date to confirm'} {source && <a className="underline" href={source} target="_blank" rel="noreferrer">Source</a>}{!source && ' · ' + card.moment.source}</p>
+        <p>Why this brand · {card.score.reason}</p>
+        <p>Window · {card.from ? card.from + ' to ' + card.until : card.date ? 'Through ' + card.date : 'Set after the date is confirmed'}</p>
+        <p>Angle · {card.score.angle}</p>
+        <p>Proof · {card.proof?.source ? <a className="underline" href={card.proof.source} target="_blank" rel="noreferrer">{card.proof.text}</a> : card.proof?.text || 'No matching case in the library'}</p>
+        <p>Risk · {(card.moment.risk ? card.moment.risk + ' · ' : '') + 'Pause if serious news makes this angle unsuitable.'}</p>
+        <p>Cost · {card.score.production}</p>
+        {!card.date && <label className="block">Confirm the date <input type="date" value={dates[stateKey] || ''} onChange={event => setDates(previous => ({ ...previous, [stateKey]: event.target.value }))} />
+          <button type="button" className="underline" disabled={busy !== null || !dates[stateKey]} onClick={() => void actOnMoment(item.id, { action: 'moment-date', key: card.key, date: dates[stateKey] })}>Confirm date</button></label>}
+        {buttons.map(([choice, label]) => <button key={choice} type="button" className="mr-3 underline"
+          disabled={busy !== null || (!card.date && (choice === 'add' || choice === 'campaign'))}
+          onClick={() => void actOnMoment(item.id, { action: 'moment-choice', key: card.key, choice })}>{label}</button>)}
+      </li>
+    })}</ul>
+  }
+
+  const resume = (item: AgentItem | undefined) => item?.momentPause && !item.momentPause.clearedAt
+    ? <button type="button" className="underline" disabled={busy !== null} onClick={() => void actOnMoment(item.id, { action: 'moment-resume' })}>Resume scheduled posts</button>
+    : null
   const suggestion = (item: AgentItem | undefined) => item && (item.moment || item.competitor || item.planSuggestion) ? (
     <div>
       {item.moment && <><p>{item.moment.angle}</p><p>Posting window · {item.moment.from} to {item.moment.until}</p><p>{item.moment.risk}</p></>}
@@ -82,7 +140,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
   const report = items.find(item => item.agent === 'report' && item.reportLines)
   const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
   const covered = new Set(lines?.map(line => line.undoId))
-  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id))
+  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || item.momentMenu.cards.length))
   if (!separate.length && !lines?.length) return null
   return (
     <section aria-label="BLANC FYI" className="mb-4 rounded-xl border p-4">
@@ -98,7 +156,8 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
                 {suggestion(items.find(item => item.id === line.undoId))}
                 {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
                 {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
-                {line.undoId && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!, !!items.find(item => item.id === line.undoId)?.alertId)}>{items.find(item => item.id === line.undoId)?.alertId ? 'Clear alert' : 'Undo'}</button>}
+                {resume(items.find(item => item.id === line.undoId))}
+                {line.undoId && !items.find(item => item.id === line.undoId)?.momentPause && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!, !!items.find(item => item.id === line.undoId)?.alertId)}>{items.find(item => item.id === line.undoId)?.alertId ? 'Clear alert' : 'Undo'}</button>}
               </li>)}</ul>
             </div> : null
           })}
@@ -110,10 +169,12 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
             <small>{labels[item.agent]}</small>
             <p>{item.summary}</p>
             {suggestion(item)}
+            {momentMenu(item)}
+            {resume(item)}
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
             {item.postId && !item.moment && !item.competitor && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
             {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
-            <button type="button" onClick={() => void undo(item.id, !!item.alertId)} disabled={busy !== null} className="underline">{item.alertId ? 'Clear alert' : 'Undo'}</button>
+            {!item.momentMenu && !item.momentPause && <button type="button" onClick={() => void undo(item.id, !!item.alertId)} disabled={busy !== null} className="underline">{item.alertId ? 'Clear alert' : 'Undo'}</button>}
           </li>
         ))}
       </ul>

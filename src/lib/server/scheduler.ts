@@ -7,6 +7,7 @@ import { MAX_LATE_MS } from '@/lib/schedule-contract'
 import { approveTask, getTaskPostId } from '@/lib/task-lifecycle'
 import { canUseAutopilot, needsServiceRecheck, pausePromotion, postType, activeAlertTexts, uninterruptedApprovals } from '@/lib/agents/autonomy-rules'
 import { computePostTextFingerprint, getVerificationStatus } from '@/lib/verification-status'
+import { isMomentSchedulePaused, pauseNote } from '@/lib/moments/safety'
 import { sha256 } from './secret-box'
 
 export interface DueRow {
@@ -46,6 +47,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   const brand = await deps.readBrand(row.brand_id)
   const post = brand?.calendar?.find((p) => p.id === row.post_id)
   if (!brand || !post) return stop('This post is no longer in the calendar.')
+  if (isMomentSchedulePaused(brand, row.id)) return stop(pauseNote)
   if (pausePromotion(brand, post)) return stop('Sales and offers are paused while a service problem is open.')
   if (needsServiceRecheck(brand, post)) return stop('There is a new service alert. Check this draft again before scheduling.')
   if (row.autopilot_type) {

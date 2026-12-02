@@ -1,0 +1,133 @@
+[
+ {
+  "name": "IPL 2027 season",
+  "dateRule": "About late March to late May 2027",
+  "confirmBy": "BCCI schedule, Feb 2027",
+  "type": "event",
+  "categories": [
+   "food delivery",
+   "electronics",
+   "beverages",
+   "QSR",
+   "fintech"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Non-sponsors: no IPL name, logos, team marks or player photos; use cricket-season language",
+  "tier": "high",
+  "source": "https://www.iplt20.com/"
+ },
+ {
+  "name": "ICC Men's Cricket World Cup 2027",
+  "dateRule": "2 Oct to 21 Nov 2027 (South Africa, Zimbabwe, Namibia); India v Australia 7 Oct, Cape Town",
+  "type": "event",
+  "categories": [
+   "food",
+   "beverages",
+   "electronics",
+   "delivery"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Non-sponsors: no ICC names, marks, trophy, footage or player photos; overlaps Navratri and Diwali",
+  "tier": "high",
+  "source": "https://www.icc-cricket.com/news/fixture-schedule-announced-for-icc-men-s-cricket-world-cup-2027"
+ },
+ {
+  "name": "FIFA Women's World Cup 2027 (Brazil)",
+  "dateRule": "June to July 2027",
+  "confirmBy": "FIFA schedule",
+  "type": "event",
+  "categories": [
+   "sportswear",
+   "beverages",
+   "snacks"
+  ],
+  "leadTimeDays": 14,
+  "risk": "FIFA marks protected for non-sponsors",
+  "tier": "high",
+  "source": "https://inside.fifa.com/"
+ },
+ {
+  "name": "CBSE board exams",
+  "dateRule": "From February 2027",
+  "confirmBy": "cbse.gov.in date sheet",
+  "type": "event",
+  "categories": [
+   "edtech",
+   "stationery",
+   "electronics",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Minors and stressed parents: supportive tone; results-day posts must hold both outcomes",
+  "tier": "high",
+  "source": "https://www.cbse.gov.in/"
+ },
+ {
+  "name": "Apple September event",
+  "dateRule": "Early to mid September 2027",
+  "confirmBy": "apple.com/newsroom, a week before",
+  "type": "event",
+  "categories": [
+   "electronics",
+   "accessories"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Answer with your own product truth; no Apple marks",
+  "tier": "conditional",
+  "source": "https://www.apple.com/newsroom/"
+ },
+ {
+  "name": "Amazon Prime Day",
+  "dateRule": "About July 2027",
+  "confirmBy": "Amazon newsroom, ~3 weeks before",
+  "type": "event",
+  "categories": [
+   "e-commerce",
+   "D2C",
+   "electronics"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Only offers you can fulfil",
+  "tier": "conditional",
+  "source": "https://www.aboutamazon.com/news"
+ },
+ {
+  "name": "Big Billion Days / Great Indian Festival",
+  "dateRule": "About late Sep to Oct 2027",
+  "confirmBy": "Flipkart and Amazon India, Sep 2027",
+  "type": "event",
+  "categories": [
+   "e-commerce",
+   "electronics",
+   "fashion"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Competing on discount with giants is costly for small brands",
+  "tier": "conditional",
+  "source": "https://www.aboutamazon.in/news"
+ },
+ {
+  "name": "Spotify Wrapped",
+  "dateRule": "Late November to early December 2027",
+  "confirmBy": "Spotify newsroom",
+  "type": "platform",
+  "categories": [
+   "any brand with its own year data; audio and music first"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Only with real own data; never copy Spotify's look",
+  "tier": "high",
+  "source": "https://newsroom.spotify.com/"
+ },
+ {
+  "name": "Platform year-end recaps",
+  "dateRule": "December 2027",
+  "type": "platform",
+  "categories": [
+   "data-rich brands"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Platform newsrooms"
+ }
+]

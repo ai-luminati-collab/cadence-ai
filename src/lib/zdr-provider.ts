@@ -191,10 +191,11 @@ export function postModels(job?: string): string[] | undefined {
   const fallback = process.env.BLANC_WRITER_FALLBACK_MODEL?.trim() || 'qwen3.5-397b-a17b'
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
+  const thinking = process.env.BLANC_THINKING_MODEL?.trim() || writer
   const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
     : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
-    : job === 'moments_scorer' ? [writer]
-    : job === 'required_facts' ? [fast] : undefined
+    : job === 'moments_scorer' || job === 'moment_reference' ? [thinking]
+    : job === 'required_facts' || job === 'moment_safety' ? [fast] : undefined
   if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
     chain.some(m => /claude|gpt|gemini/i.test(m) || !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
     throw new Error('Choose open models and a separate checker.')

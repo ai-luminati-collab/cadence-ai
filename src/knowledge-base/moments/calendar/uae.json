@@ -1,0 +1,166 @@
+[
+ {
+  "name": "New Year's Day",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "categories": [
+   "hospitality",
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Saudi Founding Day",
+  "date": "2027-02-22",
+  "type": "calendar",
+  "categories": [
+   "Saudi-market brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Heritage craft, not flags",
+  "tier": "conditional",
+  "source": "Fixed date (royal decree)"
+ },
+ {
+  "name": "Ramadan begins (expected)",
+  "dateRule": "Expected around 8 Feb 2027",
+  "confirmBy": "UAE moon-sighting committee",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "charity",
+   "telecom",
+   "retail",
+   "beauty"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Faith-first; no alcohol or pork adjacency; creators need the UAE advertiser permit",
+  "tier": "high",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Eid Al Fitr (expected)",
+  "dateRule": "Expected around 9 to 10 Mar 2027",
+  "confirmBy": "moon sighting on the 29th night",
+  "type": "calendar",
+  "categories": [
+   "fashion",
+   "gifting",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Creative must work a day either side",
+  "tier": "high",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Arafat Day and Eid Al Adha (expected)",
+  "dateRule": "Expected around 15 to 17 May 2027",
+  "confirmBy": "moon sighting",
+  "type": "calendar",
+  "categories": [
+   "family",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Sacred: family and gathering themes only",
+  "tier": "high",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Islamic New Year (expected)",
+  "dateRule": "Expected around 6 Jun 2027",
+  "confirmBy": "moon sighting",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Prophet's Birthday (expected)",
+  "dateRule": "Expected around 15 Aug 2027",
+  "confirmBy": "moon sighting",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Religious: no promotions",
+  "tier": "solemn",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Summer heat season",
+  "dateRule": "June to September",
+  "type": "calendar",
+  "categories": [
+   "delivery",
+   "electronics",
+   "indoor entertainment"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Rider heat-safety content is a good-citizen slot",
+  "tier": "conditional",
+  "source": "Seasonal"
+ },
+ {
+  "name": "Saudi National Day",
+  "date": "2027-09-23",
+  "type": "calendar",
+  "categories": [
+   "Saudi-market brands"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Guest brands honour, never costume",
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Flag Day (UAE)",
+  "date": "2027-11-03",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Formal register only",
+  "tier": "conditional",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Commemoration Day",
+  "date": "2027-11-30",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Martyrs' day: silence, no promotions, pause festive posts",
+  "tier": "solemn",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Eid Al Etihad (UAE National Day)",
+  "dateRule": "2 to 3 Dec 2027",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "food",
+   "airlines",
+   "luxury"
+  ],
+  "leadTimeDays": 28,
+  "risk": "Guest brands honour; heritage craft, no flag filters",
+  "tier": "high",
+  "source": "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+ },
+ {
+  "name": "Dubai Shopping Festival",
+  "dateRule": "December 2027 to January 2028",
+  "confirmBy": "Dubai Festivals and Retail Establishment",
+  "type": "event",
+  "categories": [
+   "retail",
+   "electronics",
+   "gold"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://www.visitdubai.com/en/dubai-shopping-festival"
+ }
+]

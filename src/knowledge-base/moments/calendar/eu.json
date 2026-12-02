@@ -1,0 +1,118 @@
+[
+ {
+  "name": "New Year's Day",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Easter",
+  "dateRule": "Good Friday 26 Mar, Easter Sunday 28 Mar, Easter Monday 29 Mar 2027 (Western)",
+  "type": "calendar",
+  "categories": [
+   "chocolate",
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Orthodox Easter differs (Greece, Cyprus, Romania, Bulgaria)",
+  "tier": "high",
+  "source": "Church computus; confirmed by gov.uk 2027 dates"
+ },
+ {
+  "name": "King's Day (Netherlands)",
+  "date": "2027-04-27",
+  "type": "calendar",
+  "categories": [
+   "Dutch brands"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Europe Day",
+  "date": "2027-05-09",
+  "type": "calendar",
+  "categories": [
+   "EU-wide brands"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "https://european-union.europa.eu/"
+ },
+ {
+  "name": "Festa della Repubblica (Italy)",
+  "date": "2027-06-02",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Bastille Day (France)",
+  "date": "2027-07-14",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "National symbol respect",
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Oktoberfest (Munich)",
+  "dateRule": "About 18 Sep to 3 Oct 2027",
+  "confirmBy": "oktoberfest.de, spring 2027",
+  "type": "event",
+  "categories": [
+   "food",
+   "travel"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Do not dress up as official Oktoberfest beer; drink-driving context",
+  "tier": "high",
+  "source": "https://www.oktoberfest.de/en"
+ },
+ {
+  "name": "German Unity Day",
+  "date": "2027-10-03",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "National day: respect",
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Fiesta Nacional (Spain)",
+  "date": "2027-10-12",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Black Friday",
+  "date": "2027-11-26",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "electronics"
+  ],
+  "leadTimeDays": 14,
+  "risk": "EU rules on honest price reductions (Omnibus Directive)",
+  "tier": "high",
+  "source": "Rule: day after US Thanksgiving"
+ },
+ {
+  "name": "Christmas",
+  "date": "2027-12-25",
+  "type": "calendar",
+  "categories": [
+   "every category"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Fixed date"
+ }
+]

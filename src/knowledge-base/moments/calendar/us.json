@@ -1,0 +1,247 @@
+[
+ {
+  "name": "New Year's Day",
+  "date": "2027-01-01",
+  "type": "calendar",
+  "categories": [
+   "fitness",
+   "wellness",
+   "finance"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Crowded; own one mechanic or skip",
+  "tier": "conditional",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Martin Luther King Jr. Day",
+  "date": "2027-01-18",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Do not commercialise; service framing only or silence",
+  "tier": "solemn",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Super Bowl LXI",
+  "date": "2027-02-14",
+  "type": "event",
+  "categories": [
+   "snacks",
+   "beverages",
+   "delivery",
+   "electronics",
+   "streaming"
+  ],
+  "leadTimeDays": 14,
+  "risk": "NFL marks protected: say \"the big game\"; also Valentine's Day",
+  "tier": "high",
+  "source": "NFL; SoFi Stadium, Inglewood"
+ },
+ {
+  "name": "Valentine's Day",
+  "date": "2027-02-14",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "food",
+   "jewellery"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Same day as the Super Bowl in 2027",
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Presidents' Day",
+  "date": "2027-02-15",
+  "type": "calendar",
+  "categories": [
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Tax Day",
+  "date": "2027-04-15",
+  "type": "calendar",
+  "categories": [
+   "fintech",
+   "tax software"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Relief framing; no tax advice",
+  "tier": "conditional",
+  "source": "https://www.irs.gov/"
+ },
+ {
+  "name": "Mother's Day",
+  "date": "2027-05-09",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "beauty",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Offer opt-outs",
+  "tier": "high",
+  "source": "Rule: 2nd Sunday of May"
+ },
+ {
+  "name": "Memorial Day",
+  "date": "2027-05-31",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Remembrance: no \"Happy Memorial Day\" sales copy",
+  "tier": "solemn",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Pride Month",
+  "dateRule": "1 to 30 June 2027",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "beauty",
+   "fashion"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Only with year-round proof; never launch then retreat (Target, Bud Light)",
+  "tier": "conditional",
+  "source": "Fixed month"
+ },
+ {
+  "name": "Father's Day",
+  "date": "2027-06-20",
+  "type": "calendar",
+  "categories": [
+   "electronics",
+   "grooming",
+   "tools"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: 3rd Sunday of June"
+ },
+ {
+  "name": "Juneteenth",
+  "date": "2027-06-19",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Do not commercialise",
+  "tier": "solemn",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Independence Day",
+  "date": "2027-07-04",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "retail",
+   "outdoor"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Labor Day",
+  "date": "2027-09-06",
+  "type": "calendar",
+  "categories": [
+   "retail"
+  ],
+  "leadTimeDays": 14,
+  "tier": "conditional",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Halloween",
+  "date": "2027-10-31",
+  "type": "calendar",
+  "categories": [
+   "candy",
+   "costumes",
+   "streaming",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Fixed date"
+ },
+ {
+  "name": "Veterans Day",
+  "date": "2027-11-11",
+  "type": "calendar",
+  "leadTimeDays": 14,
+  "risk": "Respect: no promotions without real veteran support",
+  "tier": "solemn",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Thanksgiving",
+  "date": "2027-11-25",
+  "type": "calendar",
+  "categories": [
+   "food",
+   "grocery"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ },
+ {
+  "name": "Black Friday",
+  "date": "2027-11-26",
+  "type": "calendar",
+  "categories": [
+   "retail",
+   "electronics",
+   "D2C"
+  ],
+  "leadTimeDays": 42,
+  "risk": "Discount honestly or opt out with proof (REI)",
+  "tier": "high",
+  "source": "Rule: day after Thanksgiving"
+ },
+ {
+  "name": "Cyber Monday",
+  "date": "2027-11-29",
+  "type": "calendar",
+  "categories": [
+   "e-commerce",
+   "D2C"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "Rule: Monday after Thanksgiving"
+ },
+ {
+  "name": "Hanukkah begins",
+  "date": "2027-12-24",
+  "type": "calendar",
+  "categories": [
+   "gifting",
+   "food"
+  ],
+  "leadTimeDays": 14,
+  "risk": "Do not \"Christmas-ify\" it",
+  "tier": "high",
+  "source": "https://www.hebcal.com (Hebrew calendar)"
+ },
+ {
+  "name": "Christmas",
+  "date": "2027-12-25",
+  "type": "calendar",
+  "categories": [
+   "every category"
+  ],
+  "leadTimeDays": 14,
+  "tier": "high",
+  "source": "5 U.S.C. 6103 (federal holiday rules); https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/"
+ }
+]
