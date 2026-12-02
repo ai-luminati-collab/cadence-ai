@@ -23,10 +23,11 @@ begin
   update public.inbox_reply_trust set enabled_by = case when p_enabled then p_actor else null end
     where brand_id = p_brand and type = p_type and (not p_enabled or approvals >= 10);
   return found or not p_enabled;
-end $$;
+end;
+$$;
 
 create or replace function public.inbox_claim_send(
-  p_brand text, p_id uuid, p_mode text, p_auto boolean, p_actor uuid, p_draft text
+  p_brand text, p_id uuid, p_mode text, p_auto boolean, p_actor uuid, p_draft text, p_version integer
 ) returns boolean language plpgsql set search_path = '' as $$
 declare m public.inbox_messages; t public.inbox_threads; age interval;
 begin
@@ -41,6 +42,9 @@ begin
 
   age := now() - (case when t.surface = 'comment' then m.received_at else t.last_inbound_at end);
   if age < interval '0 seconds' or p_mode not in ('comment','private','message','human','template','hide','delete') then return false; end if;
+  if p_mode not in ('hide','delete') and not exists (
+    select 1 from public.brand_documents where brand_id = p_brand and version = p_version
+  ) then return false; end if;
   if (p_mode in ('comment','private','hide','delete')) <> (t.surface = 'comment') then return false; end if;
   if p_mode = 'private' and (t.platform <> 'instagram' or age >= interval '7 days') or
      p_mode = 'message' and age >= interval '24 hours' or
@@ -66,7 +70,8 @@ begin
   update public.inbox_messages set status = 'sending', processing_at = now(), delivery_mode = p_mode
     where id = p_id;
   return true;
-end $$;
+end;
+$$;
 
 create or replace function public.inbox_finish_send(
   p_brand text, p_id uuid, p_status text, p_content text, p_note text,
@@ -90,11 +95,12 @@ begin
       on conflict (brand_id, type) do update set approvals = inbox_reply_trust.approvals + 1;
   end if;
   return true;
-end $$;
+end;
+$$;
 
 revoke all on function public.inbox_set_auto(text,text,uuid,boolean),
-  public.inbox_claim_send(text,uuid,text,boolean,uuid,text),
+  public.inbox_claim_send(text,uuid,text,boolean,uuid,text,integer),
   public.inbox_finish_send(text,uuid,text,text,text,boolean,boolean,boolean) from public, anon, authenticated;
 grant execute on function public.inbox_set_auto(text,text,uuid,boolean),
-  public.inbox_claim_send(text,uuid,text,boolean,uuid,text),
+  public.inbox_claim_send(text,uuid,text,boolean,uuid,text,integer),
   public.inbox_finish_send(text,uuid,text,text,text,boolean,boolean,boolean) to service_role;

@@ -35,8 +35,9 @@ export async function inboxAccount(admin: SupabaseClient, brandId: string, platf
   }
   const linked = await getConnection(brandId, 'meta')
   const id = graphId(platform === 'instagram' ? linked?.igUserId : linked?.pageId)
-  if (!linked || !id || !graphId(linked.pageId)) return null
-  const page = await graphInbox<{ access_token?: string }>(linked.accessToken, linked.pageId + '?fields=access_token')
+  if (!linked || !id) return null
+  if (platform === 'instagram') return { id, token: linked.accessToken }
+  const page = await graphInbox<{ access_token?: string }>(linked.accessToken, id + '?fields=access_token')
   if (!page.ok || !page.data.access_token) return null
   return { id, token: page.data.access_token }
 }

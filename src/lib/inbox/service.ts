@@ -7,6 +7,7 @@ import { checkInboxReply, type InboxDraft, type InboxGuardrail } from './replies
 import { canAutoReply, canAutoReplyType } from './trust'
 import { approvedTemplateText } from './whatsapp'
 import { inboxEnabled, inboxRetention, inboxSelect, type InboxMessage } from './types'
+import { graphId } from './webhook'
 
 export type InboxTrustRow = { type: string; approvals: number; enabled_by: string | null }
 export const inboxProblem = (error: string, status = 409) => ({ error, status })
@@ -18,13 +19,19 @@ export function storedInboxDraft(row: InboxMessage): InboxDraft | null {
 }
 
 export async function readInboxBrand(admin: SupabaseClient, brand: string) {
-  const [doc, rules] = await Promise.all([
-    admin.from('brand_documents').select('data,brands!inner(archived_at)').eq('brand_id', brand).is('brands.archived_at', null).maybeSingle(),
-    admin.from('beliefs').select('polarity,statement').eq('brand_id', brand).eq('status', 'active').eq('kind', 'guardrail').limit(30),
+  const [doc, rules, facts] = await Promise.all([
+    admin.from('brand_documents').select('data,version,brands!inner(archived_at)').eq('brand_id', brand).is('brands.archived_at', null).maybeSingle(),
+    admin.from('beliefs').select('polarity,statement').eq('brand_id', brand).eq('status', 'active')
+      .in('kind', ['constitution', 'rule']).order('updated_at', { ascending: false }).limit(20),
+    admin.from('beliefs').select('statement').eq('brand_id', brand).eq('status', 'active')
+      .eq('kind', 'fact').eq('origin', 'user').eq('needs_review', false).order('updated_at', { ascending: false }).limit(30),
   ])
-  if (doc.error || rules.error || !doc.data?.data) return null
+  if (doc.error || rules.error || facts.error || !doc.data?.data) return null
   const data = { ...(doc.data.data as BrandData), id: brand }
-  return data.brandInfo ? { brand: data, guardrails: (rules.data || []) as InboxGuardrail[] } : null
+  if (!data.brandInfo) return null
+  const confirmedOwnerFacts = [...new Set([...(data.brandInfo.confirmedOwnerFacts || []), ...facts.data.map(fact => String(fact.statement))])]
+  return { brand: { ...data, brandInfo: { ...data.brandInfo, confirmedOwnerFacts } },
+    version: Number(doc.data.version), guardrails: (rules.data || []) as InboxGuardrail[] }
 }
 
 export async function readInboxMessage(admin: SupabaseClient, brand: string, id: string) {
@@ -67,6 +74,7 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   if (!account || account.id !== thread.account_id) return inboxProblem('Connect the inbox account that received this message.')
   let receivedAt = row.received_at
   if (input.action === 'private') {
+    if (!graphId(inbound.eventId)) return inboxProblem('This comment could not be verified.')
     const result = await graphInbox<{ timestamp?: string }>(account.token, inbound.eventId + '?fields=timestamp')
     if (!result.ok || !result.data.timestamp) return inboxProblem('The comment’s original timestamp could not be verified.')
     receivedAt = result.data.timestamp
@@ -78,18 +86,20 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
     text = approved
   }
   const isModeration = input.action === 'hide' || input.action === 'delete'
+  let checkedVersion: number | null = null
   if (!isModeration) {
     if (!text) return inboxProblem('Enter a reply before approving.')
     const evidence = await readInboxBrand(admin, row.brand_id)
     if (!evidence || !await checkInboxReply(evidence.brand, inboxContext(row), thread.platform, text, Date.now(), evidence))
       return inboxProblem('This reply did not pass the saved fact and safety checks.')
+    checkedVersion = evidence.version
   }
   const selected = chooseMode(account.templates, receivedAt)
   if ('error' in selected) return inboxProblem(selected.error)
   const { mode } = selected
   const claimed = await admin.rpc('inbox_claim_send', { p_brand: row.brand_id, p_id: row.id, p_mode: mode, p_auto: automatic,
-    p_actor: input.actor || null, p_draft: row.draft_enc })
-  if (claimed.error || claimed.data !== true) return inboxProblem('The reply window, permissions, or review status changed. Refresh the inbox.')
+    p_actor: input.actor || null, p_draft: row.draft_enc, p_version: checkedVersion })
+  if (claimed.error || claimed.data !== true) return inboxProblem('The reply window, saved facts, permissions, or review status changed. Refresh the inbox.')
   const finish = async (status: 'review' | 'sent' | 'moderated' | 'uncertain', note: string | null) => admin.rpc('inbox_finish_send', {
     p_brand: row.brand_id, p_id: row.id, p_status: status,
     p_content: status === 'sent' ? sealInboxText(row, text, 'sent') : null, p_note: note, p_auto: automatic,

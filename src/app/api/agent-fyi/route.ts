@@ -81,6 +81,10 @@ export async function POST(req: Request) {
       : Response.json({ error: 'This pause could not be cleared.' }, { status: 503 })
   }
   if (input.action === 'clear') {
+    if (input.id.startsWith('alert:inbox-complaints:')) {
+      const owner = await checkBrandAccess(input.brandId, 'admin')
+      if (!owner.ok || !owner.userId) return Response.json({ error: 'A workspace admin must resume promotions.' }, { status: 403 })
+    }
     let cleared = false
     const saved = await updateBrandDocument(input.brandId, doc => {
       const item = doc.agentItems?.find(entry => entry.id === input.id)

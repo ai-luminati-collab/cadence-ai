@@ -135,7 +135,7 @@ async function sequence(dir: string, files: string[], output: string) {
 
 async function templatePortrait(bytes: Buffer, brandColor?: string) {
   const source = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate()
-  const background = brandColor && /^#[\da-f]{6}$/i.test(brandColor)
+  const background = brandColor && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(brandColor)
     ? sharp({ create: { width: 1080, height: 1920, channels: 3, background: brandColor } })
     : sharp(await source.clone().resize(270, 480, { fit: 'cover' }).flatten({ background: '#363636' })
       .blur(15).linear(0.48, 12).jpeg().toBuffer()).resize(1080, 1920)

@@ -164,7 +164,7 @@ async function renderJob(admin: SupabaseClient, job: ReelJob, deadline: number) 
     if (!checked.verificationReport.passed) {
       return { status: 'held', verification: checked.verificationReport, note: checked.verificationReport.issues.find(issue => issue.severity === 'blocker')?.reason || 'The reel could not pass verification.' }
     }
-    const color = brand.brandInfo?.primaryColorHex
+    const color = brand.brandInfo?.primaryColorHex || brand.visualKit?.palette?.[0]
     const file = clip?.file ?? await makeTemplate(dir, photoBytes, motion, 15, color)
     const rendered = await finishReel(dir, file, photoBytes[0], { hook, subtitles, cards }, musicBytes, color)
     if (motion) {

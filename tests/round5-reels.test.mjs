@@ -75,7 +75,9 @@ test('a 15-second photo template renders to identical MP4 bytes with a real cove
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 1.75, 185) < 10)
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 3, 1420) > 100)
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 7, 1420) < 10)
-      const pixels = await sharp(output.cover).raw().toBuffer()
+      const firstFrame = await exec(ffmpeg, ['-nostdin', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-c:v', 'png',
+        '-f', 'image2pipe', 'pipe:1'], { cwd: dir, encoding: 'buffer', maxBuffer: 1_000_000 })
+      const pixels = await sharp(firstFrame.stdout).raw().toBuffer()
       const red = (x, y) => pixels[(y * 1080 + x) * 3]
       for (const y of [5, 80, 1839, 1914]) {
         for (const x of [5, 270, 540, 810, 1074]) assert.ok(red(x, y) > 45)

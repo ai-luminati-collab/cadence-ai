@@ -56,6 +56,7 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
       const draft = await draftInboxReply(evidence.brand, label, row.thread.platform, content.text, +now, evidence)
       const saved = await update({ status: 'review', processing_at: null,
         draft_enc: draft.draft ? sealInboxText(row, JSON.stringify(draft.draft), 'draft') : null,
+        personal: label.personal || Boolean(content.nonText || draft.draft?.personal),
         owner_note: budget.exhausted ? 'The daily drafting budget has been reached. Review or try drafting again.' : draft.note || null })
       if (saved.data && draft.draft && !label.human && !label.personal && !label.complaint && !content.nonText) {
         const fresh = await readInboxMessage(admin, brandId, id)

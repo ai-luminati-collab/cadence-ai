@@ -4,7 +4,7 @@ import { resolveInboxBrand, storeInboxItem } from './intake'
 import { inboxDay, type IncomingItem } from './types'
 import { graphId } from './webhook'
 
-type GraphComment = { id?: string; from?: { id?: string }; message?: string; text?: string; timestamp?: string; created_time?: string }
+type GraphComment = { id?: string; from?: { id?: string; username?: string }; message?: string; text?: string; timestamp?: string; created_time?: string }
 type GraphPage<T> = { data?: T[]; paging?: { next?: string; cursors?: { after?: string } } }
 
 export async function pollInboxComments(admin: SupabaseClient, brand: string, now: Date, deadline: number) {
@@ -19,7 +19,7 @@ export async function pollInboxComments(admin: SupabaseClient, brand: string, no
     if (!posts.length || Date.now() >= deadline) continue
     const account = await inboxAccount(admin, brand, platform)
     if (!account) continue
-    const fields = platform === 'instagram' ? 'id,from,text,timestamp' : 'id,from,message,created_time'
+    const fields = platform === 'instagram' ? 'id,from{id,username},text,timestamp' : 'id,from,message,created_time'
     for (const post of posts) {
       let after: string | undefined
       for (let page = 0; page < 3 && Date.now() < deadline; page++) {
@@ -33,7 +33,7 @@ export async function pollInboxComments(admin: SupabaseClient, brand: string, no
           const text = (comment.text || comment.message || '').trim().slice(0, 4000)
           if (customerId && customerId !== account.id && eventId && time <= +now && time >= +now - 7 * inboxDay && text) {
             const item: IncomingItem = { platform, accountId: account.id, surface: 'comment', customerId, eventId,
-              parentId: post.external_id, receivedAt: new Date(time).toISOString(), text }
+              parentId: post.external_id, receivedAt: new Date(time).toISOString(), text, senderHandle: comment.from?.username }
             if (await resolveInboxBrand(admin, item) === brand) await storeInboxItem(admin, brand, item)
           }
         }

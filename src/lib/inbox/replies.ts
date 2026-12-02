@@ -35,14 +35,17 @@ function replyFacts(brand: BrandData, context: ReplyContext, now: number) {
   const fresh = stamp <= now && now - stamp < inboxDay && (!offer?.window?.start || day >= offer.window.start) && (!offer?.window?.end || day <= offer.window.end)
   const stock = fresh && stockState && stockState !== 'unknown' && stockState !== 'one_of_a_kind'
     ? ({ in: 'In stock', low: 'In stock', out: 'Out of stock', made_to_order: 'Made to order' } as const)[stockState] : undefined
-  const ownerFacts = (brand.brandInfo?.confirmedOwnerFacts || []).filter(Boolean).slice(-50)
-  const sizes = offer?.detailListConfirmed ? offer.detailList.filter(detail => /size|fit|measurement|dimension/i.test(detail.feature)) : []
+  const ownerFacts = context.type === 'sizing' ? [] : (brand.brandInfo?.confirmedOwnerFacts || []).filter(Boolean).slice(-50)
+  const sizes = [
+    ...(offer?.detailListConfirmed ? offer.detailList.filter(detail => /size|fit|measurement|dimension|taille|talla|tamanho|größe|माप|サイズ/i.test(detail.feature)).map(detail => detail.value) : []),
+    ...(offer?.variants || []).filter(item => /^(?:xx?s|s|m|l|x{1,3}l|small|medium|large|extra large)$/i.test(item.name.trim())).map(item => item.name),
+  ]
   const ingredients = offer?.detailListConfirmed ? offer.detailList.filter(detail => /ingredient|material|allergen|composition/i.test(detail.feature)) : []
   const generalFacts = offer ? offerFacts(offer, variant?.id).filter(fact => fact !== selectedPrice(offer, variant?.id) && fact !== 'DM for price' && !availability.test(fact)) : []
   const sources: InboxSource[] = [
     ...ownerFacts.map((fact, index) => ({ id: 'fact:' + index, label: 'Owner fact', fact })),
     ...[...new Set([...(offer ? [offer.name] : []), price, link, offer?.bookingLink, stock, ...generalFacts,
-      ...(sizes || []).map(detail => detail.value), ...(ingredients || []).map(detail => detail.value)]
+      ...sizes, ...(ingredients || []).map(detail => detail.value)]
       .filter((value): value is string => Boolean(value)))].map((fact, index) => ({ id: 'offer:' + index, label: offer!.name, fact })),
   ]
   return { offer, variant, price, link, stock, ownerFacts, sizes, ingredients, sources }
@@ -83,11 +86,11 @@ export async function draftInboxReply(brand: BrandData, context: ReplyContext, p
   if (context.type === 'availability' && !facts.stock) return { note: required('stock check from the last 24 hours') }
   if (context.type === 'booking' && !facts.offer?.bookingLink) return { note: required('booking link') }
   if (context.type === 'sizing' && !facts.sizes?.length) return { note: required('confirmed sizing on the Offer card') }
-  if (context.type === 'delivery' && !facts.offer?.leadTime && !facts.ownerFacts.some(fact => /ship|dispatch|deliver|lead time/i.test(fact)))
+  if (context.type === 'delivery' && !facts.offer?.leadTime && !facts.ownerFacts.length)
     return { note: required('delivery time') }
-  if (context.type === 'hours or location' && !facts.ownerFacts.some(fact => /\b(hours?|open|closed|location|address)\b/i.test(fact)))
+  if (context.type === 'hours or location' && !facts.ownerFacts.length)
     return { note: required('opening hours or location') }
-  if (context.type === 'ingredients' && !facts.ingredients?.length && !facts.ownerFacts.some(fact => /ingredient|contain|compos/i.test(fact)))
+  if (context.type === 'ingredients' && !facts.ingredients.length && !facts.offer?.description && !facts.ownerFacts.length)
     return { note: required('ingredient list') }
   if (!incoming.trim()) return { note: 'Review this attachment in the original inbox.' }
 

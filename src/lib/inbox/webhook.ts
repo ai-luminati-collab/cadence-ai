@@ -20,7 +20,7 @@ export function verifySubscription(request: Request, token?: string) {
   const query = new URL(request.url).searchParams
   const challenge = query.get('hub.challenge')
   const supplied = query.get('hub.verify_token')
-  if (query.get('hub.mode') !== 'subscribe' || !token || !supplied || !challenge || !/^\d{1,40}$/.test(challenge) ||
+  if (query.get('hub.mode') !== 'subscribe' || !token || !supplied || !challenge || challenge.length > 256 ||
       !same(Buffer.from(token), Buffer.from(supplied))) return new Response(null, { status: 403 })
   return new Response(challenge, { headers: { 'Content-Type': 'text/plain' } })
 }
@@ -38,12 +38,13 @@ export function normalizeInboxWebhook(provider: Webhook, payload: unknown, now: 
   if (!platform) return []
   const output: IncomingItem[] = []
   function add(accountId: string, surface: IncomingItem['surface'], customerId: string, eventId: string, at: unknown, text: string,
-    parentId?: string, nonText = false, businessId?: string) {
+    parentId?: string, nonText = false, businessId?: string, senderHandle?: string) {
     const time = timestamp(at)
     if (!accountId || !customerId || customerId === accountId || !eventId || (!text && !nonText) ||
         !Number.isFinite(time) || time > +now + 60_000 || time < +now - inboxRetention) return
     output.push({ platform: platform!, accountId, surface, customerId, eventId, receivedAt: new Date(Math.min(+now, time)).toISOString(),
-      text, ...(parentId ? { parentId } : {}), ...(nonText ? { nonText } : {}), ...(businessId ? { businessId } : {}) })
+      text, ...(parentId ? { parentId } : {}), ...(nonText ? { nonText } : {}), ...(businessId ? { businessId } : {}),
+      ...(senderHandle ? { senderHandle } : {}) })
   }
   for (const entry of list(envelope.entry)) {
     const accountId = graphId(entry.id)
@@ -58,8 +59,9 @@ export function normalizeInboxWebhook(provider: Webhook, payload: unknown, now: 
     for (const change of list(entry.changes)) {
       const value = object(change.value)
       if (platform === 'instagram' && change.field === 'comments') {
-        add(accountId, 'comment', graphId(object(value.from).id), graphId(value.id), value.timestamp ?? entry.time,
-          bodyText(value.text), graphId(object(value.media).id))
+        const author = object(value.from)
+        add(accountId, 'comment', graphId(author.id), graphId(value.id), value.timestamp ?? entry.time,
+          bodyText(value.text), graphId(object(value.media).id), false, undefined, providerId(author.username))
       }
       if (platform === 'facebook' && change.field === 'feed' && value.item === 'comment' && value.verb === 'add') {
         add(accountId, 'comment', graphId(object(value.from).id), graphId(value.comment_id), value.created_time ?? entry.time,

@@ -18,6 +18,7 @@ export type IncomingItem = {
   surface: InboxSurface
   eventId: string
   customerId: string
+  senderHandle?: string
   parentId?: string
   receivedAt: string
   text: string

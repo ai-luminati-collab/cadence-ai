@@ -25,12 +25,16 @@ export async function resolveInboxBrand(admin: SupabaseClient, item: IncomingIte
     if (result.error) throw new Error('Inbox account lookup failed.')
     return result.data?.brand_id as string | undefined
   }
-  const result = await admin.from('brand_connections').select('brand_id,brands!inner(archived_at)')
+  const result = await admin.from('brand_connections').select('brand_id,account,brands!inner(archived_at)')
     .eq('provider', 'meta').eq(item.platform === 'instagram' ? 'account->>igUserId' : 'account->>pageId', item.accountId)
     .is('brands.archived_at', null).limit(2)
   if (result.error) throw new Error('Inbox account lookup failed.')
   // A shared channel must be assigned to one brand before receiving private customer data.
-  return result.data?.length === 1 ? result.data[0].brand_id as string : undefined
+  if (result.data?.length !== 1) return
+  const route = result.data[0]
+  const username = route.account?.igUsername
+  if (item.platform === 'instagram' && typeof username === 'string' && item.senderHandle?.toLowerCase() === username.toLowerCase()) return
+  return route.brand_id as string
 }
 
 export async function storeInboxItem(admin: SupabaseClient, brand: string, item: IncomingItem, now = Date.now()) {

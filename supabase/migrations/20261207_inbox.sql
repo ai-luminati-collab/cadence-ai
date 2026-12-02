@@ -92,12 +92,13 @@ begin
   if message is null then return null; end if;
   update public.inbox_threads set
     last_inbound_id = case when p_received >= last_inbound_at then message else last_inbound_id end,
-    consecutive_auto = case when last_inbound_id is not null and p_received > last_inbound_at then 0 else consecutive_auto end,
+    consecutive_auto = case when last_inbound_id is not null and p_received >= last_inbound_at then 0 else consecutive_auto end,
     last_inbound_at = greatest(last_inbound_at, p_received),
     human_requested_at = case when p_human then greatest(human_requested_at, p_received) else human_requested_at end
   where id = thread;
   return message;
-end $$;
+end;
+$$;
 
 create or replace function public.inbox_delete_customer(p_brand text, p_thread uuid)
 returns boolean language plpgsql set search_path = '' as $$
@@ -110,7 +111,8 @@ begin
     on conflict (brand_id, customer_key) do update set deleted_at = excluded.deleted_at;
   delete from public.inbox_threads where brand_id = p_brand and customer_key = target;
   return true;
-end $$;
+end;
+$$;
 
 create or replace function public.inbox_expire_content()
 returns void language plpgsql set search_path = '' as $$
@@ -119,7 +121,8 @@ begin
   delete from public.inbox_threads t where t.last_inbound_at < now() - interval '90 days'
     and not exists (select 1 from public.inbox_messages m where m.thread_id = t.id);
   delete from public.inbox_deleted_customers where deleted_at < now() - interval '90 days';
-end $$;
+end;
+$$;
 
 revoke all on function public.inbox_ingest(text,text,text,text,text,text,timestamptz,text,boolean),
   public.inbox_delete_customer(text,uuid), public.inbox_expire_content() from public, anon, authenticated;
