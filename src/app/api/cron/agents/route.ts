@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
+import { runInboxMaintenance } from '@/lib/inbox/worker'
 import { runDueAgents } from '@/lib/agents/scheduler'
 
 export const maxDuration = 300
@@ -12,7 +13,10 @@ export async function GET(req: NextRequest) {
   const admin = getAdmin()
   if (!admin) return Response.json({ enabled: false, ran: 0 })
   try {
-    return Response.json(await runDueAgents(admin, new Date()))
+    const now = new Date()
+    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now)])
+    if (agents.status === 'rejected') throw new Error('Agent jobs could not finish.')
+    return Response.json(agents.value)
   } catch {
     return Response.json({ error: 'BLANC could not run the background jobs.' }, { status: 503 })
   }

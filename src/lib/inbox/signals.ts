@@ -3,6 +3,8 @@ import type { BrandData } from '@/stores/brand'
 import { addAgentItems, type ReportLine } from '@/lib/agents/state'
 import { readOffers } from '@/lib/offers/catalog'
 import { updateBrandDocument } from '@/lib/server/brand-document'
+import { graphInbox, inboxAccount } from './graph'
+import { graphId } from './webhook'
 import { inboxDay, type InboxPlatform } from './types'
 
 export function inboxHighReach(brand: BrandData, platform: InboxPlatform, parent?: string) {
@@ -14,6 +16,19 @@ export function inboxHighReach(brand: BrandData, platform: InboxPlatform, parent
     return uniquePost && published?.status === 'published' && published.externalId === parent &&
       Math.max(metrics?.reach || 0, metrics?.impressions || 0) >= 10_000
   })
+}
+
+export async function verifyInboxReach(admin: SupabaseClient, brand: BrandData, platform: InboxPlatform, accountId: string, parent?: string) {
+  if (!parent || !graphId(parent) || platform === 'whatsapp') return false
+  if (inboxHighReach(brand, platform, parent)) return true
+  const account = await inboxAccount(admin, brand.id, platform)
+  if (!account || account.id !== accountId) return false
+  const metric = platform === 'instagram' ? 'reach' : 'post_total_media_view_unique'
+  const result = await graphInbox<{ data?: Array<{ name: string; values?: Array<{ value?: number }> }> }>(
+    account.token, parent + '/insights?' + new URLSearchParams({ metric, ...(platform === 'facebook' ? { period: 'lifetime' } : {}) }),
+  )
+  const count = result.ok && result.data.data?.find(item => item.name === metric)?.values?.[0]?.value
+  return typeof count === 'number' && count >= 10_000
 }
 
 type ComplaintCount = { complaints: number; high_reach: boolean; newest: string | null }

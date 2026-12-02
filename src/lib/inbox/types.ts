@@ -50,6 +50,10 @@ export type InboxMessage = {
   language: string | null
   urgency: 'low' | 'normal' | 'high' | null
   offer_id: string | null
+  variant_id: string | null
+  owner_note: string | null
+  delivery_mode: string | null
+  learning_pending: boolean
   personal: boolean
   complaint: boolean
   status: InboxStatus
