@@ -6,7 +6,7 @@ import '../tests/helpers/ts-hooks.mjs'
 import fs from 'node:fs'
 const { runAdversarialVerificationAgent } = await import('../src/lib/verification-agent.ts')
 
-const OUT = '/Users/premai/agentic/blanc-research/qwen-test/trial2/'
+const OUT = (process.env.TRIAL_OUT || '/Users/premai/agentic/blanc-research/qwen-test/trial2') + '/'
 fs.mkdirSync(OUT, { recursive: true })
 const KEY = process.env.SCALEWAY_API_KEY?.trim()
 if (!KEY) throw new Error('SCALEWAY_API_KEY missing')

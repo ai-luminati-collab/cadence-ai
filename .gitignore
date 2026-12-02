@@ -45,3 +45,7 @@ next-env.d.ts
 # local scratch files
 test-openai.js
 .temp_pages/
+
+# local trial results and build reports
+trial-output/
+ASTRA_REPORT.md
