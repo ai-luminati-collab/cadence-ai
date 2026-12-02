@@ -7,7 +7,7 @@ import type { AgentItem, AgentName } from '@/lib/agents/state'
 
 const labels: Record<AgentName, string> = {
   learning: 'Weekly review', plan: 'Plan', report: 'FYI', moments: 'Moments',
-  competitors: 'Competitors', safety: 'Checker', autopilot: 'Autopilot',
+  competitors: 'Competitors', safety: 'Checker', autopilot: 'Autopilot', 'owner-feedback': 'Owner feedback',
 }
 
 export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = false }: {
@@ -131,6 +131,24 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
     })}</ul></div>
   }
 
+  async function answerFeedback(id: string, action: 'yes' | 'no') {
+    setBusy(id)
+    setError('')
+    try {
+      const response = await fetch('/api/owner-feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, id, action }) })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error || 'This suggestion could not be saved.')
+      setDismissed(items => [...items, id])
+      setItems(items => items.filter(item => item.id !== id))
+      await syncBrandsFromServer()
+    } catch (err) { setError(err instanceof Error ? err.message : 'This suggestion could not be saved.') }
+    finally { setBusy(null) }
+  }
+  const feedbackButtons = (item?: AgentItem) => item?.learnedPattern || item?.learnedFactEditId ? <div className="flex gap-3">
+    <button type="button" className="underline" disabled={busy !== null} onClick={() => void answerFeedback(item.id, 'yes')}>{item.learnedFactEditId ? 'Confirm change' : 'Yes, save rule'}</button>
+    <button type="button" className="underline" disabled={busy !== null} onClick={() => void answerFeedback(item.id, 'no')}>No</button>
+  </div> : null
+
   const resume = (item: AgentItem | undefined) => item?.momentPause && !item.momentPause.clearedAt
     ? <button type="button" className="underline" disabled={busy !== null} onClick={() => void actOnMoment(item.id, { action: 'moment-resume' })}>Resume scheduled posts</button>
     : null
@@ -169,7 +187,8 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
                 {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
                 {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
                 {resume(items.find(item => item.id === line.undoId))}
-                {line.undoId && !items.find(item => item.id === line.undoId)?.momentPause && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!, !!items.find(item => item.id === line.undoId)?.alertId)}>{items.find(item => item.id === line.undoId)?.alertId ? 'Clear alert' : 'Undo'}</button>}
+                {feedbackButtons(items.find(item => item.id === line.undoId))}
+                {line.undoId && !items.some(item => item.id === line.undoId && (item.momentPause || item.learnedPattern || item.learnedFactEditId)) && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!, !!items.find(item => item.id === line.undoId)?.alertId)}>{items.find(item => item.id === line.undoId)?.alertId ? 'Clear alert' : 'Undo'}</button>}
               </li>)}</ul>
             </div> : null
           })}
@@ -183,10 +202,11 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
             {suggestion(item)}
             {momentMenu(item)}
             {resume(item)}
+            {feedbackButtons(item)}
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
             {item.postId && !item.moment && !item.competitor && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
             {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
-            {!item.momentMenu && !item.momentPause && <button type="button" onClick={() => void undo(item.id, !!item.alertId)} disabled={busy !== null} className="underline">{item.alertId ? 'Clear alert' : 'Undo'}</button>}
+            {!item.momentMenu && !item.momentPause && !item.learnedPattern && !item.learnedFactEditId && <button type="button" onClick={() => void undo(item.id, !!item.alertId)} disabled={busy !== null} className="underline">{item.alertId ? 'Clear alert' : 'Undo'}</button>}
           </li>
         ))}
       </ul>

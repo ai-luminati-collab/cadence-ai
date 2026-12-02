@@ -195,7 +195,7 @@ export function postModels(job?: string): string[] | undefined {
   const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
     : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
     : job === 'moments_scorer' || job === 'moment_reference' ? [thinking]
-    : job === 'required_facts' || job === 'moment_safety' ? [fast] : undefined
+    : job === 'required_facts' || job === 'moment_safety' || job === 'owner_edit' ? [fast] : undefined
   if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
     chain.some(m => /claude|gpt|gemini/i.test(m) || !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
     throw new Error('Choose open models and a separate checker.')
@@ -238,7 +238,7 @@ export async function callZdrChat(params: {
       console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
-        ...((params.job === 'required_facts' || params.job === 'moment_safety') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
+        ...((params.job === 'required_facts' || params.job === 'moment_safety' || params.job === 'owner_edit') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
           ? { reasoning_effort: 'none' as const } : {}),
         ...(momentJudgement && cfg.provider === 'scaleway' && /^(?:qwen3\.[568]|deepseek-v4|glm-5\.3)/i.test(model)
           ? { reasoning_effort: 'low' as const } : {}),

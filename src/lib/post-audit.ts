@@ -7,6 +7,7 @@
  * rewriting a single byte of copy.
  */
 
+import { learnedRuleIssues } from './learning/owner-edits'
 import { readOffers, type OfferSelection } from './offers/catalog'
 import { offerCopyIssues, offerOnPost, offerWriterContext } from './offers/checks'
 import { savedFacts } from './required-facts'
@@ -40,7 +41,7 @@ export interface AuditablePostContent {
 }
 
 export async function runPostVerificationAudit(params: {
-  brandInfo: Pick<BrandInfo, 'name' | 'industry' | 'coreProducts' | 'website' | 'offers' | 'productImages'>
+  brandInfo: Pick<BrandInfo, 'name' | 'industry' | 'coreProducts' | 'website' | 'offers' | 'productImages' | 'learnedEditRules' | 'confirmedOwnerFacts'>
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
@@ -148,7 +149,7 @@ export async function runPostVerificationAudit(params: {
     claimBank,
     verifiedProducts: offer ? [offer.name] : brandInfo.coreProducts || [brandInfo.name],
     savedFacts: [...savedFacts(params), ...(params.extraSavedFacts || [])],
-    hardGuardrails: [...(offer ? [{ polarity: 'do', statement: offerWriterContext(offer, content) }] : []), ...activeRules.map((r) => ({
+    hardGuardrails: [...(brandInfo.learnedEditRules || []).map(rule => ({ polarity: 'do', statement: rule.statement })), ...(offer ? [{ polarity: 'do', statement: offerWriterContext(offer, content) }] : []), ...activeRules.map((r) => ({
       polarity: r.polarity || 'do',
       statement: r.statement,
     }))],
@@ -188,7 +189,7 @@ export async function runPostVerificationAudit(params: {
       ? [{ severity: 'warning', category: 'format', phrase: 'AI image', reason: 'BLANC could not read the text inside this image.', suggestedFix: 'Look at the image yourself before publishing.' }]
       : []
   const copy = [content.innerCopyHeadline, content.innerCopySubcopy, slidesText, ...reelLines,
-    content.outerCaption, extraPlatformText, graphicText].join('\n')
+    content.outerCaption, extraPlatformText, content.hashtags, graphicText].join('\n')
   const sources = [...savedFacts(params), ...(params.extraSavedFacts || []), ...(params.ownerFacts || []), ...(params.operationalAlerts || [])]
   const months = /\b(?:last|next|this) (?:January|February|March|April|May|June|July|August|September|October|November|December)\b/gi
   const dateIssues: VerificationIssue[] = [...new Set(copy.match(months) || [])]
@@ -200,7 +201,10 @@ export async function runPostVerificationAudit(params: {
     : content.offerSelection ? ['Select an offer that is still in the catalog.'] : []).map(reason => ({
     severity: 'blocker', category: 'guardrail_violation', phrase: 'Offer card', reason, suggestedFix: 'Use the confirmed Offer card for this post.',
   }))
-  const mergedIssues: VerificationIssue[] = [...detBlockers, ...dateIssues, ...offerIssues, ...adv.issues, ...unreadImage]
+  const learnedIssues: VerificationIssue[] = learnedRuleIssues(brandInfo.learnedEditRules, {
+    copy, captions: [content.outerCaption, ...Object.values(allPlatformCaptions)], format: content.format,
+  }).map(statement => ({ severity: 'blocker', category: 'guardrail_violation', phrase: 'Learned rule', reason: statement, suggestedFix: 'Follow the approved rule in Brand Brain.' }))
+  const mergedIssues: VerificationIssue[] = [...detBlockers, ...dateIssues, ...offerIssues, ...learnedIssues, ...adv.issues, ...unreadImage]
   const hasAnyBlocker = detHasBlocker || mergedIssues.some((i) => i.severity === 'blocker')
   const advStatus: VerificationStatus = adv.status || (adv.passed && adv.modelUsed ? 'passed' : 'unavailable')
 

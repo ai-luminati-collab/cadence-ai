@@ -80,6 +80,7 @@ interface Stage2ProductionModalProps {
   onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
   onApprovePost: () => void
+  onRejectPost?: (reason: string) => void
   onPublishPost: (platform: string, visuals: PublishVisual[]) => Promise<void>
   onConfirmUnknownPublish: (platform: string, isLive: boolean, visuals: PublishVisual[]) => Promise<void>
   schedules?: ScheduledPost[]
@@ -117,6 +118,7 @@ export function Stage2ProductionModal({
   onVerifyPost,
   onUpdatePost,
   onApprovePost,
+  onRejectPost,
   onPublishPost,
   onConfirmUnknownPublish,
   schedules = [],
@@ -197,6 +199,7 @@ export function Stage2ProductionModal({
   const offerSceneKey = `${brandId || ''}:${post.id}:${offer?.id || ''}`
   const [sceneCandidate, setSceneCandidate] = useState<{ key: string; scene: OfferScene } | null>(null)
   const [scenePlacement, setScenePlacement] = useState<'worn' | 'held' | 'in use' | 'in a setting'>('in a setting')
+  const [rejectionText, setRejectionText] = useState<string | null>(null)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
   const [extraFalRefs, setExtraFalRefs] = useState<Array<{ id: string; name: string; dataUrl: string }>>([])
@@ -1716,6 +1719,13 @@ export function Stage2ProductionModal({
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
               </p>
 
+              {onRejectPost && !approved && activePublishEntry?.status !== 'published' && post.stage2Ready && <div className="space-y-2">
+                {rejectionText === null ? <button type="button" className="text-xs underline" onClick={() => setRejectionText('')}>Reject with a reason</button>
+                  : <><label className="block text-xs">Why are you rejecting this draft?<textarea className="mt-1 block w-full rounded border bg-transparent p-2" value={rejectionText}
+                      maxLength={400} onChange={event => setRejectionText(event.target.value)} /></label>
+                    <button type="button" className="mr-3 text-xs underline" disabled={!rejectionText.trim()} onClick={() => { onRejectPost(rejectionText); setRejectionText(null) }}>Save rejection</button>
+                    <button type="button" className="text-xs underline" onClick={() => setRejectionText(null)}>Cancel</button></>}
+              </div>}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"

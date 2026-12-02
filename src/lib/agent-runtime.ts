@@ -45,6 +45,7 @@ export type SpecialistId =
   | 'community_engagement'
   | 'verification_auditor'
   | 'memory_curator'
+  | 'owner_edit'
   | 'design_to_code'
 
 export type BrainScopeKey =

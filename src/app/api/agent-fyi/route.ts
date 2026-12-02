@@ -32,7 +32,7 @@ export async function GET(req: Request) {
   const hidden = new Set((doc?.agentItems || []).filter(item => item.undoneAt || item.moment).map(item => item.id))
   const items = all.filter(item => !item.undoneAt && (item.agent !== 'report' || !!item.reportLines?.length)).slice(-30).reverse()
   for (const item of all) {
-    if ((item.alertId || (item.momentPause && !item.momentPause.clearedAt)) && !item.undoneAt && !items.some(current => current.id === item.id)) items.push(item)
+    if ((item.learnedPattern || item.learnedFactEditId || item.alertId || (item.momentPause && !item.momentPause.clearedAt)) && !item.undoneAt && !items.some(current => current.id === item.id)) items.push(item)
   }
   const selected = all.find(item => item.id === query.get('fyiItem') && !item.undoneAt)
   if (selected && !items.some(item => item.id === selected.id)) items.unshift(selected)

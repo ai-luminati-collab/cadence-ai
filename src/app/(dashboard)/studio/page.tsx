@@ -2,6 +2,8 @@
 
 import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
 import { AutonomySettings } from '@/components/studio/AutonomySettings'
+import { baselineForEdit, recordOwnerFeedback } from '@/lib/learning/owner-edits'
+import { LearnedRulesPanel } from '@/components/studio/LearnedRulesPanel'
 import { readOffers } from '@/lib/offers/catalog'
 import { offerOnPost } from '@/lib/offers/checks'
 import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
@@ -68,14 +70,12 @@ import {
   type SpecialistRole,
 } from '@/lib/task-lifecycle'
 import {
-  curateNetDiffBatchAction,
   generateFullMonthCalendarAction,
   generatePresentationStrategyAction,
   generateStudioPostDraftAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
   produceStage2PostAction,
-  recordInlineTaskEdit,
   runBlancAgentAction,
   verifyPostAction,
   type LearnedInsightProposal,
@@ -106,7 +106,7 @@ import {
   markVerificationStale,
   reconcileVerificationResult,
 } from '@/lib/verification-status'
-import { findConflictingRule, upsertNetDiff, type BrainRuleEntry } from '@/lib/brain-curator'
+import { findConflictingRule, type BrainRuleEntry } from '@/lib/brain-curator'
 import { createBelief } from '@/actions/beliefs'
 import { generateStaticVisual } from '@/actions/imageGen'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
@@ -349,7 +349,6 @@ function StudioInner() {
     setAgencyTasksForBrand,
     upsertAgencyTaskForBrand,
     appendNiksMessageForBrand,
-    setNetDiffBufferForBrand,
     addAiKnowledgeForBrand,
     removeAiKnowledgeForBrand,
     setCalendar,
@@ -357,7 +356,6 @@ function StudioInner() {
     addAiKnowledge,
     removeAiKnowledge,
     addRejectedBrainRule,
-    setNetDiffBuffer,
     setAgencyTasks,
     upsertAgencyTask,
     appendNiksMessage,
@@ -1273,8 +1271,10 @@ function StudioInner() {
       Boolean(before && needsFreshCheck(before)) &&
       ((cleanPatch.platform !== undefined && cleanPatch.platform !== before?.platform) ||
         (cleanPatch.format !== undefined && cleanPatch.format !== before?.format))
+    const baseline = baselineForEdit(before, cleanPatch)
     updateCalendarPost(postId, {
       ...cleanPatch,
+      ...(baseline ? { draftEditBaseline: baseline } : {}),
       ...(rulesChanged ? { qcPassed: false, verificationReport: markVerificationStale(before?.verificationReport) } : {}),
     })
 
@@ -1312,7 +1312,6 @@ function StudioInner() {
     const ownerFacts = ownerInput && revisionInstruction
       ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, targetPost.pendingQuestions?.length ? 'answer' : 'brief')
       : targetPost.ownerFacts
-    const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
     updateCalendarPostForBrand(targetBrandId, postId, {
       ownerFacts, operationalAlerts,
       ...(ownerInput ? { verificationReport: markVerificationStale(targetPost.verificationReport), qcPassed: false } : {}),
@@ -1420,42 +1419,12 @@ function StudioInner() {
         )
       }
 
-      // Wire Stage 2 founder edits (excluding automatic verification auto-fix) straight into the 5-edit net-diff Self-Learning Buffer!
-      if (revisionInstruction && revisionInstruction.trim() && !revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')) {
-        const freshBrand = useBrandStore.getState().brands[targetBrandId]
-        const currentBuffer = freshBrand?.netDiffBuffer || []
-        const afterText = produced.outerCaption || produced.innerCopyHeadline || ''
-        const { nextBuffer, readyForBatchCuration } = upsertNetDiff(currentBuffer, {
-          postId,
-          platform: targetPost.platform,
-          field: 'caption',
-          originalText: beforeText,
-          finalText: `[Instruction: ${revisionInstruction.trim()}] ${afterText}`,
-        })
-        setNetDiffBufferForBrand(targetBrandId, nextBuffer)
-        if (readyForBatchCuration) {
-          if (useBrandStore.getState().activeBrandId === targetBrandId) {
-            setStage2LearningNotice('Self-learning: 5/5 distinct edits captured. Analyzing recurring taste rule...')
-          }
-          const curated = await curateNetDiffBatchAction({
-            brandId: targetBrandId,
-            brandName: brandInfo.name,
-            diffs: nextBuffer,
-            rejectedRules: freshBrand?.rejectedBrainRules || [],
-          }).catch(() => ({ success: false as const, data: undefined }))
-          setNetDiffBufferForBrand(targetBrandId, [])
-          if (curated.success && curated.data?.proposedRule) {
-            handleProposedInsight(curated.data.proposedRule, 'Self-Learning (5-Edit Pattern)', 'permanent')
-            if (useBrandStore.getState().activeBrandId === targetBrandId) {
-              setStage2LearningNotice(
-                `Self-learning: 5/5 edits distilled -> 1 new rule proposed in Brand Brain & Today Approvals ("${curated.data.proposedRule.statement.slice(0, 72)}").`
-              )
-            }
-          } else if (useBrandStore.getState().activeBrandId === targetBrandId) {
-            setStage2LearningNotice('Self-learning: 5/5 edits reviewed (no single recurring pattern detected yet).')
-          }
-        } else if (useBrandStore.getState().activeBrandId === targetBrandId) {
-          setStage2LearningNotice(`Self-learning: ${nextBuffer.length}/5 distinct post edits captured toward next rule proposal.`)
+      if (revisionInstruction?.trim() && !automatic && !revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')) {
+        const baseline = baselineForEdit(targetPost, { outerCaption: produced.outerCaption, innerCopyHeadline: produced.innerCopyHeadline,
+          innerCopySubcopy: produced.innerCopySubcopy, platformCaptions: produced.platformCaptions })
+        if (baseline) {
+          updateCalendarPostForBrand(targetBrandId, postId, { draftEditBaseline: baseline })
+          if (useBrandStore.getState().activeBrandId === targetBrandId) setStage2LearningNotice('BLANC will review this edit after you approve the draft.')
         }
       }
 
@@ -1725,7 +1694,9 @@ function StudioInner() {
     }
     if (explicit) useBrandStore.setState(state => {
       const live = state.brands[targetBrandId]
-      return live ? { brands: { ...state.brands, [targetBrandId]: captureUneditedApproval(live, postId) } } : state
+      if (!live) return state
+      const captured = recordOwnerFeedback(live, postId, new Date())
+      return { brands: { ...state.brands, [targetBrandId]: captured === live ? captureUneditedApproval(live, postId) : captured } }
     })
     return true
   }
@@ -1739,6 +1710,20 @@ function StudioInner() {
       })
       return
     }
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const handleRejectStage2Post = (postId: string, reason: string) => {
+    const targetBrandId = brand.id
+    useBrandStore.setState(state => {
+      const live = state.brands[targetBrandId]
+      if (!live) return state
+      const rejected = recordOwnerFeedback(live, postId, new Date(), reason)
+      if (rejected === live) return state
+      return { brands: { ...state.brands, [targetBrandId]: { ...rejected, agencyTasks: rejected.agencyTasks?.map(task =>
+        getTaskPostId(task) === postId && task.status === 'approved' ? { ...task, status: 'needs_review' } : task) } } }
+    })
+    setStage2LearningNotice('Rejection saved. Revise the draft before checking it again.')
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
@@ -2075,40 +2060,11 @@ function StudioInner() {
       ? (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === linkedPostId)
       : undefined
     if (linkedPost && (field === 'hook' || field === 'caption')) {
-      updateCalendarPostForBrand(
-        targetBrandId,
-        linkedPost.id,
-        buildPostCopyPatch(linkedPost, field === 'hook' ? { headline: cleanAfter } : { caption: cleanAfter })
-      )
+      const patch = buildPostCopyPatch(linkedPost, field === 'hook' ? { headline: cleanAfter } : { caption: cleanAfter })
+      const baseline = baselineForEdit(linkedPost, patch)
+      updateCalendarPostForBrand(targetBrandId, linkedPost.id, { ...patch, ...(baseline ? { draftEditBaseline: baseline } : {}) })
     }
 
-    // Hardened 5-Post Net-Diff Buffer (collapses repeated saves on same post; zero spam)
-    const diffRes = upsertNetDiff(brand.netDiffBuffer || [], {
-      postId: task.id,
-      platform: String(task.payload?.platform || 'Social'),
-      field,
-      originalText: before,
-      finalText: cleanAfter,
-    })
-    if (diffRes.readyForBatchCuration) {
-      setNetDiffBuffer([])
-      void curateNetDiffBatchAction({
-        brandId: brand.id,
-        brandName: brandInfo.name,
-        diffs: diffRes.nextBuffer,
-        rejectedRules: brand.rejectedBrainRules || [],
-      })
-        .then((res) => {
-          if (res.success && res.data?.proposedRule) {
-            handleProposedInsight(res.data.proposedRule, '5-Post Edit Pattern')
-          }
-        })
-        .catch(() => {})
-    } else {
-      setNetDiffBuffer(diffRes.nextBuffer)
-    }
-
-    void recordInlineTaskEdit({ brandId: brand.id, taskId: task.id, field, before, after: cleanAfter }).catch(() => {})
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
@@ -3212,7 +3168,7 @@ function StudioInner() {
                 />
               )}
 
-              {activeTab === 'brain' && (
+              {activeTab === 'brain' && (<><LearnedRulesPanel brandId={brand.id} rules={brandInfo.learnedEditRules || []} />
                 <BrandBrainWorkspace
                   key={brand.id}
                   brandId={brand.id}
@@ -3239,7 +3195,7 @@ function StudioInner() {
                     void flushBrandSync(useBrandStore.getState().brands)
                   }}
                 />
-              )}
+              </>)}
 
               {activeTab === 'connectors' && (
                 <>
@@ -3434,6 +3390,7 @@ function StudioInner() {
             onVerifyPost={() => handleVerifyPost(activeStage2Post.id)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
             onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}
+            onRejectPost={reason => handleRejectStage2Post(activeStage2Post.id, reason)}
             onPublishPost={(platform, visuals) => handlePublishPost(activeStage2Post.id, platform, visuals)}
             onConfirmUnknownPublish={(platform, isLive, visuals) =>
               handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, visuals)

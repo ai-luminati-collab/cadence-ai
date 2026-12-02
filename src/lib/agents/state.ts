@@ -1,3 +1,4 @@
+import type { EditPattern } from '@/lib/learning/owner-edits'
 import { isPostLiveOrPossiblyLive, mergeAgentCalendar } from '@/lib/agent-calendar-merge'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
@@ -12,7 +13,7 @@ export interface MetricBaseline {
   platform: string
   metrics: Partial<Record<MetricName, { median: number; count: number }>>
 }
-export type AgentName = 'learning' | 'plan' | 'report' | 'moments' | 'competitors' | 'safety' | 'autopilot'
+export type AgentName = 'learning' | 'plan' | 'report' | 'moments' | 'competitors' | 'safety' | 'autopilot' | 'owner-feedback'
 export interface ReportLine {
   id: string
   group: 'What I did' | 'What I found' | 'Ready to approve' | 'Needs you'
@@ -40,6 +41,8 @@ export interface AgentItem {
   competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }
+  learnedPattern?: EditPattern
+  learnedFactEditId?: string
   edit?: { before: string; after: string }
   calendarChange?: { before: CalendarPost | null; after: CalendarPost | null; beforeIndex?: number }
 }

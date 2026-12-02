@@ -30,7 +30,7 @@ export function savedFacts(params: {
   activeRules?: Array<{ kind?: string; statement: string }>
 }) {
   const b = params.brandInfo
-  return [b.name, b.industry, b.website, b.usp, ...b.primaryAudiences || [], ...b.coreProducts || [],
+  return [b.name, b.industry, b.website, b.usp, ...b.primaryAudiences || [], ...b.coreProducts || [], ...b.confirmedOwnerFacts || [],
     ...readOffers(b).filter(offer => offer.confirmedAt && !offer.removedAt && offer.focus !== 'rest').slice(0, 50).flatMap(offer => offerFacts(offer)),
     ...(params.claimBank || []).filter(c => c.approved && c.source !== 'hypothesis').map(c => c.claim),
     ...(params.activeRules || []).filter(r => r.kind === 'fact').map(r => r.statement),

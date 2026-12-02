@@ -15,7 +15,7 @@ export function buildMorningReport(doc: BrandData, now: Date): AgentItem | null 
   for (const item of items) {
     if (item.agent === 'report' || item.momentMenu || item.undoneAt || Date.parse(item.createdAt) < cutoff || Date.parse(item.createdAt) >= now.getTime()) continue
     lines.push({
-      id: item.id, group: item.agent === 'plan' ? 'What I did' : item.agent === 'safety' ? 'Needs you' : 'What I found',
+      id: item.id, group: item.agent === 'plan' ? 'What I did' : (item.agent === 'safety' || item.agent === 'owner-feedback') ? 'Needs you' : 'What I found',
       text: item.summary, postId: item.postId, source: item.source, undoId: item.id,
     })
   }

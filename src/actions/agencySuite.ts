@@ -1122,17 +1122,6 @@ export async function recordInlineTaskEdit(params: {
   await guardAI()
   const signal = analyzeInlineEdit(params.field, stripLongDashes(params.before), stripLongDashes(params.after))
 
-  if (signal.isSubstantialEdit && signal.candidateRuleHint) {
-    await createBelief(params.brandId, {
-      kind: 'lesson',
-      polarity: 'do',
-      statement: stripLongDashes(signal.candidateRuleHint),
-      status: 'proposed',
-      origin: 'edit_pattern',
-      confidence: 0.65,
-      evidence: [{ sourceType: 'edit', sourceRef: params.taskId, note: signal.summary }],
-    }).catch(() => {})
-  }
 
   return {
     success: true,
