@@ -32,10 +32,11 @@ import {
   type CustomPresentationDeck,
 } from './presentation-agent'
 import {
+  produceStage2PostSpecialist,
   runGrowthIntelligenceSpecialist,
   type GrowthIntelDigest,
 } from './specialist-agents'
-import { reconcilePillarWeights, runDeterministicQC, type QCReport } from './qc-gate'
+import { reconcilePillarWeights, type QCReport } from './qc-gate'
 import { propagateGlobalCorrectionAgent } from './verification-agent'
 import {
   detectBrainMaintenanceItems,
@@ -885,10 +886,6 @@ ${inhibitedList.join('\n') || '- (none)'}`
         const postsOnDate = workingCalendar.filter((p) => p.date === draftRef)
         const draftTarget =
           workingCalendar.find((p) => p.id === draftRef) || (postsOnDate.length === 1 ? postsOnDate[0] : undefined)
-        const hook = stripLongDashes(String(args.hook || ''))
-        const caption = stripLongDashes(String(args.caption || ''))
-        const hashtags = stripLongDashes(String(args.hashtags || ''))
-        const visualDirective = stripLongDashes(String(args.visualDirective || ''))
         if (!draftTarget) {
           // Never write a draft into whichever post happens to be first or open
           toolOutput = JSON.stringify({
@@ -902,18 +899,14 @@ ${inhibitedList.join('\n') || '- (none)'}`
             status: 'warning',
           })
         } else {
-          const qcReport = runDeterministicQC({
-            platform: draftTarget.platform || String(args.platform || 'LinkedIn'),
-            format: draftTarget.format || String(args.format || 'Carousel'),
-            hook,
-            caption,
-            hashtags,
-            coreProducts: input.brandInfo.coreProducts,
-            operationalAlerts: findOperationalAlerts([
-              ...input.recentHistory.filter((m) => m.role === 'user').map((m) => m.content),
-              input.userMessage,
-            ]),
+          const result = await produceStage2PostSpecialist({
+            ...input, activeRules: input.activeBrainRules, post: draftTarget,
+            revisionInstruction: input.userMessage,
           })
+          if (!result.ok) throw new Error(result.error)
+          const { qcReport, innerCopyHeadline: hook, outerCaption: caption } = result.data
+          const hashtags = ''
+          const visualDirective = result.data.assetBrief || result.data.innerCopySubcopy
           draftedPost = {
             postId: draftTarget.id,
             hook,

@@ -34,6 +34,7 @@ import type { StrategySlideDeck } from '@/actions/agencySuite'
 export type SpecialistId =
   | 'growth_intelligence'
   | 'calendar_strategist'
+  | 'required_facts'
   | 'copy_narrative'
   | 'visual_reel_director'
   | 'community_engagement'
@@ -142,6 +143,7 @@ export async function runSpecialistJson<T = Record<string, unknown>>(params: {
 }): Promise<{ ok: true; data: T; model: string; provider: string } | { ok: false; error: string }> {
   try {
     const res = await callZdrChat({
+      job: params.specialist,
       system: params.system,
       user: params.user,
       maxTokens: params.maxTokens ?? 4500,

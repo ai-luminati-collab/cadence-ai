@@ -170,6 +170,10 @@ async function withScriptedModel(replies, run) {
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
       if (req.url.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'qwen3-235b' }] }))
+      const request = JSON.parse(body)
+      if (!request.tools && request.model.startsWith('deepseek')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: '{"innerCopyHeadline":"Hook","outerCaption":"Text"}' } }] }))
+      }
       const isSweep = /GLOBAL|correction/i.test(JSON.parse(body).messages?.[0]?.content || '') && !JSON.parse(body).tools
       const message = isSweep
         ? { role: 'assistant', content: '{"updatedDeck":{},"changeList":["x"]}' }

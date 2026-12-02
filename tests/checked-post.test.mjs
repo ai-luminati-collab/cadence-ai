@@ -1,0 +1,31 @@
+import './helpers/ts-hooks.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+const { postModels, callZdrChat } = await import('../src/lib/zdr-provider.ts')
+
+test('post jobs have independent open models', () => {
+  assert.deepEqual(postModels('copy_narrative'), ['deepseek-v4.1-flash-1017','qwen3.5-397b-a17b'])
+  assert.deepEqual(postModels('visual_reel_director'), postModels('copy_narrative'))
+  assert.deepEqual(postModels('verification_auditor'), ['qwen3-235b-a22b-instruct-2507'])
+  assert.deepEqual(postModels('required_facts'), ['gemma-4-26b-a4b-it'])
+  assert.equal(postModels('growth_intelligence'), undefined)
+})
+
+test('empty and truncated writer replies try the fallback once', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  for (const finish of ['stop','length']) {
+    const calls = []
+    const fetch = t.mock.method(globalThis, 'fetch', async (_, opts) => {
+      const request = JSON.parse(opts.body)
+      calls.push(request.model)
+      assert.ok(request.max_tokens >= 8000)
+      const first = calls.length === 1
+      const content = '<think>private</think>' + (first && finish === 'stop' ? '' : '{"outerCaption":"Hello"}')
+      return Response.json({ choices: [{ finish_reason: first ? finish : 'stop', message: { content } }] })
+    })
+    const result = await callZdrChat({job:'copy_narrative',system:'',user:'',maxTokens:100})
+    assert.deepEqual(calls, postModels('copy_narrative'))
+    assert.equal(result.text,'{"outerCaption":"Hello"}')
+    fetch.mock.restore()
+  }
+})

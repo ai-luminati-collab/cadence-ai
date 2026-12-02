@@ -184,7 +184,23 @@ export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
   return chain[0] || SCALEWAY_FALLBACK_MODELS[0]
 }
 
+export function postModels(job?: string): string[] | undefined {
+  const writer = process.env.BLANC_WRITER_MODEL?.trim() || 'deepseek-v4.1-flash-1017'
+  const fallback = process.env.BLANC_WRITER_FALLBACK_MODEL?.trim() || 'qwen3.5-397b-a17b'
+  const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
+  const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
+  const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
+    : job === 'verification_auditor' ? [checker]
+    : job === 'required_facts' ? [fast] : undefined
+  if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
+    chain.some(m => !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
+    throw new Error('Choose open models and a separate checker.')
+  }
+  return chain
+}
+
 export async function callZdrChat(params: {
+  job?: string
   system: string
   user: string
   maxTokens?: number
@@ -196,15 +212,16 @@ export async function callZdrChat(params: {
   }
 
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL })
-  const modelChain = await resolveOpenModelChain(cfg)
+  const routed = postModels(params.job)
+  const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
 
   for (const model of modelChain.slice(0, 3)) {
     try {
-      console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} via ${cfg.baseURL}...`)
+      console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
-        max_tokens: params.maxTokens ?? 8192,
+        max_tokens: Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192),
         temperature: params.temperature ?? 0.65,
         messages: [
           { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
@@ -214,7 +231,11 @@ export async function callZdrChat(params: {
 
       const raw = response.choices[0]?.message?.content || ''
       const cleaned = stripLongDashes(stripReasoningTags(raw))
-      if (cleaned) {
+      if (cleaned && (!routed || (response.choices[0]?.finish_reason !== 'length' && !/<think>/i.test(cleaned)))) {
+        if (routed?.length === 2) {
+          const draft = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))
+          if (!draft.outerCaption?.trim()) throw new Error('Incomplete post.')
+        }
         return { text: cleaned, model, provider: cfg.provider }
       }
       lastError = new Error(`Open model (${cfg.provider}/${model}) returned empty content.`)
@@ -225,7 +246,7 @@ export async function callZdrChat(params: {
       if (/403|401|insufficient permissions|unauthorized/i.test(msg)) {
         throw new Error(formatOpenProviderError(cfg.provider, err))
       }
-      console.warn(`⚠️ Open model ${model} failed on ${cfg.provider}, trying next open model:`, msg)
+      console.warn(`⚠️ Open model ${model} failed on ${cfg.provider}, trying next open model.`)
     }
   }
 
