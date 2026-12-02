@@ -16,6 +16,7 @@
  *      - PREM_API_KEY + PREM_ZDR_BASE_URL
  */
 
+import { agentBudget, reserveAutomaticModelCall } from './agents/ai-budget'
 import OpenAI from 'openai'
 
 const NO_DASH_SYSTEM_RULE =
@@ -214,19 +215,25 @@ export async function callZdrChat(params: {
     throw new Error('No open-source AI provider configured. Set SCALEWAY_API_KEY in Vercel Environment Variables.')
   }
 
-  const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL })
+  const automatic = agentBudget.getStore()
+  const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL, ...(automatic ? { maxRetries: 0, timeout: 45_000 } : {}) })
   const routed = postModels(params.job)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
 
   for (const model of modelChain.slice(0, 3)) {
+    const maxTokens = Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192)
+    if (automatic) {
+      const bytes = Buffer.byteLength(params.system + params.user + (params.evidence || '') + JSON.stringify(params.jsonSchema || {}))
+      await reserveAutomaticModelCall(cfg.provider, model, bytes, maxTokens)
+    }
     try {
       console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
         ...(params.job === 'required_facts' && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
           ? { reasoning_effort: 'none' as const } : {}),
-        max_tokens: Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192),
+        max_tokens: maxTokens,
         temperature: params.temperature ?? 0.65,
         ...(params.jsonSchema && cfg.provider === 'scaleway' ? {
           response_format: { type: 'json_schema' as const, json_schema: { name: 'post_requirements', schema: params.jsonSchema } },

@@ -1,0 +1,101 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { BrandData } from '@/stores/brand'
+import { isMissingTable } from '@/lib/server/admin'
+import { updateBrandDocument } from '@/lib/server/brand-document'
+import { agentBudget, dailyAgentBudget } from './ai-budget'
+import { learningReview } from './learning'
+import { addAgentItems, type AgentItem, type AgentName } from './state'
+
+interface JobResult {
+  summary: string
+  items?: AgentItem[]
+  change?: (live: BrandData) => BrandData
+}
+
+export type AgentJob = {
+  name: AgentName
+  frequency: 'daily' | 'weekly'
+  hour: number
+  run: (brand: BrandData, now: Date, admin: SupabaseClient) => Promise<JobResult>
+}
+
+const jobs: AgentJob[] = [
+  { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
+]
+
+export function agentWindow(job: Pick<AgentJob, 'frequency' | 'hour'>, now: Date) {
+  const date = new Date(now)
+  date.setUTCHours(job.hour, 0, 0, 0)
+  if (job.frequency === 'weekly') date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
+  return date <= now ? date.toISOString().slice(0, 10) : null
+}
+
+export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs = 180_000) {
+  const started = Date.now()
+  const probe = await admin.from('agent_runs').select('id').limit(1)
+  if (isMissingTable(probe.error)) return { enabled: false, ran: 0 }
+  if (probe.error) throw new Error('Agent runs could not be read.')
+  let ran = 0
+  for (let offset = 0; ; offset += 50) {
+    const rows = await admin.from('brand_documents').select('brand_id, data, brands!inner (archived_at)')
+      .is('brands.archived_at', null).order('brand_id').range(offset, offset + 49)
+    if (rows.error) throw new Error('Brand documents could not be read.')
+    for (const row of rows.data || []) {
+      const brand = row.data as BrandData
+      if (!brand.brandInfo) continue
+      let current = brand
+      for (const job of jobs) {
+        if (Date.now() - started > timeoutMs) return { enabled: true, ran }
+        const windowKey = agentWindow(job, now)
+        if (!windowKey) continue
+        const claim = await admin.from('agent_runs').insert({
+          brand_id: row.brand_id, agent: job.name, window_key: windowKey, status: 'running',
+        }).select('id').single()
+        if (claim.error?.code === '23505') continue
+        if (claim.error || !claim.data) throw new Error('An agent run could not be reserved.')
+        const runId = claim.data.id as string
+        const context = {
+          exhausted: false,
+          reserve: async (amount: number) => {
+            const result = await admin.rpc('reserve_agent_cost', { run_id: runId, expected_cost: amount, daily_cap: dailyAgentBudget() })
+            if (result.error) throw new Error('The daily AI budget could not be checked.')
+            return result.data === true
+          },
+        }
+        let status = 'completed'
+        let summary = ''
+        try {
+          const outcome = await agentBudget.run(context, () => job.run(current, now, admin))
+          summary = outcome.summary
+          if (outcome.items?.length || outcome.change) {
+            const saved = await updateBrandDocument(row.brand_id, live => {
+              current = addAgentItems(outcome.change?.(live) ?? live, outcome.items || [])
+              return current === live ? null : current
+            })
+            if (!saved) throw new Error('The agent changes could not be saved.')
+          }
+        } catch {
+          status = 'failed'
+          summary = 'BLANC could not finish this run.'
+        }
+        if (context.exhausted) {
+          status = 'blocked'
+          summary = 'The daily AI budget has been reached.'
+          await updateBrandDocument(row.brand_id, live => addAgentItems(live, [{
+            id: 'budget:' + job.name + ':' + windowKey, agent: job.name, summary, createdAt: now.toISOString(),
+          }]))
+        }
+        if (job.name === 'learning' && summary.startsWith('Not enough posts yet')) {
+          await updateBrandDocument(row.brand_id, live => addAgentItems(live, [{
+            id: 'learning:' + windowKey, agent: job.name, summary, createdAt: now.toISOString(),
+          }]))
+        }
+        await admin.from('agent_runs').update({
+          status, summary, finished_at: new Date().toISOString(), error: status === 'failed' ? summary : null,
+        }).eq('id', runId)
+        ran++
+      }
+    }
+    if ((rows.data?.length ?? 0) < 50) return { enabled: true, ran }
+  }
+}

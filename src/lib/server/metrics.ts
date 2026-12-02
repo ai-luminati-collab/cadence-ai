@@ -27,13 +27,21 @@ export async function fetchPostMetrics(
     if (!base) return null
     const value = (name: string) => {
       const row = ((insights?.data as Json[]) || []).find((d) => d.name === name)
-      return num(((row?.values as Json[]) || [])[0]?.value)
+      return ((row?.values as Json[]) || [])[0]?.value
     }
-    m = { likes: num(base.like_count), comments: num(base.comments_count), shares: value('shares'), saves: value('saved'), views: value('views'), reach: value('reach'), snapshots: [] }
+    m = { likes: num(base.like_count), comments: num(base.comments_count), shares: num(value('shares')), saves: num(value('saved')), views: num(value('views')), reach: num(value('reach')), snapshots: [],
+      availableMetrics: ([
+        ['likes', base.like_count], ['comments', base.comments_count],
+        ['shares', value('shares')], ['saves', value('saved')], ['views', value('views')],
+      ] as const).filter(([, count]) => typeof count === 'number').map(([name]) => name) }
   } else if (platform === 'facebook') {
     const base = await graph(`${externalId}?fields=likes.summary(true).limit(0),comments.summary(true).limit(0),shares`, token, fetchFn)
     if (!base) return null
-    m = { likes: total(base.likes), comments: total(base.comments), shares: num((base.shares as Json)?.count), saves: 0, views: 0, snapshots: [] }
+    m = { likes: total(base.likes), comments: total(base.comments), shares: num((base.shares as Json)?.count), saves: 0, views: 0, snapshots: [],
+      availableMetrics: ([
+        ['likes', (base.likes as Json)?.summary], ['comments', (base.comments as Json)?.summary],
+        ['shares', base.shares],
+      ] as const).filter(([, field]) => field != null).map(([name]) => name) }
   } else {
     return null // LinkedIn does not share results of personal posts
   }

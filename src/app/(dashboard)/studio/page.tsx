@@ -1,5 +1,6 @@
 'use client'
 
+import { AgentFyi } from '@/components/studio/AgentFyi'
 import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -3207,6 +3208,8 @@ function StudioInner() {
               )}
 
               {activeTab === 'today' && (
+                <>
+                <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={handleOpenStage2Post} />
                 <TodayApprovalsView
                   brandName={brandInfo.name}
                   approvals={unifiedApprovals}
@@ -3232,6 +3235,7 @@ function StudioInner() {
                   onOpenBlanc={() => handleStartNewChat()}
                   onOpenCalendar={() => setActiveTab('calendar')}
                 />
+                </>
               )}
 
               {activeTab === 'schedules' && (
