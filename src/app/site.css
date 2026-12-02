@@ -787,76 +787,180 @@ button.d-day[aria-pressed='true'] {
   color: var(--vanilla);
   background: #7a2e17;
 }
-.o-post > p {
+.o-li > p,
+.o-fb > p {
   font-size: 18px;
   line-height: 1.5;
 }
-.o-post > p:first-of-type {
+.o-li > p:first-of-type,
+.o-fb > p:first-of-type {
   font: 500 24px/1.25 var(--display);
   letter-spacing: -0.028em;
 }
-.o-post > p + p {
+.o-li > p + p,
+.o-fb > p + p {
   margin-top: 14px;
 }
 .o-ig {
   background: #f6f4f6;
+  padding: 20px 20px 22px;
 }
-.o-slides {
+.o-ig header {
+  margin-bottom: 14px;
+}
+.ig-frame {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ig-track {
   display: flex;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
-.o-slides::-webkit-scrollbar {
+.ig-track::-webkit-scrollbar {
   display: none;
 }
-.o-slide {
-  position: relative;
-  flex: 0 0 88%;
+.ig-slide {
+  --bg: #f4ead9;
+  --fg: #2b1a14;
+  --mute: #7d6555;
+  --hot: #d9542c;
+  flex: 0 0 100%;
   aspect-ratio: 4 / 5;
   scroll-snap-align: start;
-  padding: clamp(24px, 2.6vw, 40px);
+  scroll-snap-stop: always;
+  padding: 9% 9% 10%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #7a2e17;
-  color: var(--vanilla);
+  background: var(--bg);
+  color: var(--fg);
+  container-type: inline-size;
 }
-.o-slide span {
-  font: 500 22px var(--display);
+.ig-cover,
+.ig-end {
+  --bg: #2b1a14;
+  --fg: #f4ead9;
+  --mute: #b89e88;
 }
-.o-slide p {
-  font: 500 clamp(40px, 4.4vw, 64px)/1 var(--display);
+.ig-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: max(11px, 3.1cqi);
+  letter-spacing: 0.01em;
+  color: var(--mute);
+}
+.ig-slide h4 {
+  margin: 0;
+  font: 500 10.5cqi/1.02 var(--display);
   letter-spacing: -0.045em;
   text-wrap: balance;
 }
-.o-bean {
-  position: absolute;
-  right: -14%;
-  top: -6%;
-  width: 82%;
+.ig-slide p {
+  margin-top: 4.5cqi;
+  font-size: max(12px, 4.4cqi);
+  line-height: 1.42;
+  color: var(--mute);
+  text-wrap: pretty;
 }
-.o-slide-0 {
-  overflow: hidden;
+.ig-bean {
+  width: 11cqi;
+  margin-bottom: 7cqi;
+  color: var(--hot);
 }
-.o-slide-1,
-.o-slide-3,
-.o-slide-5 {
-  background: var(--vanilla);
-  color: #7a2e17;
+.ig-cover h4 {
+  font-size: 12.5cqi;
 }
-.o-slide-2,
-.o-slide-4 {
-  background: var(--tomato);
-  color: var(--ink);
+.ig-cover p {
+  color: var(--hot);
 }
-.o-ig footer {
-  display: flex;
-  justify-content: space-between;
+.ig-num {
+  display: block;
+  font: 500 30cqi/0.8 var(--display);
+  letter-spacing: -0.06em;
+  color: var(--hot);
+  margin-bottom: 7cqi;
+}
+.ig-tip p {
+  padding-top: 4.5cqi;
+  border-top: 1.5px solid #dcc9b2;
+  color: #5b4335;
+}
+.ig-end h4 {
+  font-size: 12cqi;
+}
+.ig-nav {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 16px 24px;
+  margin-top: 12px;
+}
+.ig-arrow {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--white);
+  cursor: pointer;
+  transition: opacity 200ms, transform 200ms var(--out);
+}
+.ig-arrow svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ig-arrow:hover {
+  transform: scale(1.08);
+}
+.ig-arrow[disabled] {
+  opacity: 0.35;
+  cursor: default;
+  transform: none;
+}
+.ig-prev {
+  grid-column: 1;
+}
+.ig-next {
+  grid-column: 3;
+}
+.ig-dots {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.ig-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cdc8ce;
+  transition: background 200ms;
+}
+.ig-dots span[data-on='true'] {
+  background: var(--blue);
+}
+.o-ig .ig-caption {
+  margin-top: 10px;
+  font: 400 15px/1.45 var(--text);
+  letter-spacing: 0;
+  line-height: 1.45;
+  color: #3d3b43;
+}
+.ig-caption b {
+  display: inline;
+  font-weight: 500;
+  color: var(--ink);
+  margin-right: 4px;
 }
 
 /* ---------- What Blanc will not do ---------- */
@@ -1332,7 +1436,9 @@ button.d-day[aria-pressed='true'] {
   .o-ig {
     grid-column: 1 / -1;
     grid-row: 1;
-    max-width: 560px;
+    width: 100%;
+    max-width: 480px;
+    justify-self: center;
   }
   .o-li,
   .o-fb {

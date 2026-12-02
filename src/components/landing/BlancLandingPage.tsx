@@ -3,6 +3,7 @@ import { SITE } from '@/lib/site-config'
 import { SiteShell } from '@/components/site/chrome'
 import { Composer } from '@/components/site/composer'
 import { Field } from '@/components/site/field'
+import { Carousel } from './Carousel'
 import { Demo } from './Demo'
 
 const WONT: Array<{ title: string; body: string }> = [
@@ -22,26 +23,6 @@ const WONT: Array<{ title: string; body: string }> = [
     title: 'Post the same thing twice.',
     body: 'Publishing is recorded before it is sent. A second try, on any device, is refused.',
   },
-]
-
-function Bean() {
-  return (
-    <svg className="o-bean" viewBox="0 0 400 400" fill="none" aria-hidden="true">
-      <g transform="rotate(34 200 200)">
-        <ellipse cx="200" cy="200" rx="128" ry="182" fill="#FF5A36" />
-        <path d="M206 18c-52 62 46 104 8 182s-44 118-18 182" stroke="#7A2E17" strokeWidth="22" strokeLinecap="round" />
-      </g>
-    </svg>
-  )
-}
-
-const SLIDES = [
-  'Five ways to ruin a good coffee bean.',
-  'Keep it in the fridge.',
-  'Grind a week ahead.',
-  'Pour on boiling water.',
-  'Store it in a clear jar.',
-  'Ignore the roast date.',
 ]
 
 const FAQ: Array<{ q: string; a: React.ReactNode }> = [
@@ -164,21 +145,7 @@ export function BlancLandingPage({ isSignedIn }: { isSignedIn: boolean }) {
               <p>We kept the rule anyway. Coffee at its best has a date on it, and we would rather you knew ours.</p>
             </article>
 
-            <article className="o-post o-ig" aria-label="Sample Instagram carousel">
-              <div className="o-slides" tabIndex={0} role="group" aria-label="Carousel slides, scroll sideways">
-                {SLIDES.map((t, i) => (
-                  <div key={t} className={`o-slide o-slide-${i}`}>
-                    {i === 0 ? <Bean /> : null}
-                    <span>{i === 0 ? '' : i}</span>
-                    <p>{t}</p>
-                  </div>
-                ))}
-              </div>
-              <footer>
-                <b>Marlow Coffee</b>
-                <small>Instagram carousel, day 3</small>
-              </footer>
-            </article>
+            <Carousel />
 
             <article className="o-post o-fb" aria-label="Sample Facebook post">
               <header>
