@@ -1,16 +1,50 @@
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
 
-export const scarcity = /\b(?:only \d+ left|(?:only )?(?:a )?few left|low stock|almost sold out|selling fast|limited stock|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
+export const scarcity = /\b(?:only \d+ left|(?:only |just )?(?:a )?few (?:\p{L}+ )?left|(?:only |just )\d+ (?:\p{L}+ )?left|\d+ (?:pieces|pcs|units|items) left|low stock|almost sold out|selling (?:fast|out)|going fast|limited stock|limited (?:pieces|quantit(?:y|ies)|units)|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
 const stockLanguage = /\b(?:in stock|out of stock|sold out|available now|still available|made to order|back in stock|pre[- ]?order)\b/iu
-const currencies = 'USD|EUR|GBP|INR|CAD|AUD|AED|JPY|CHF|SGD|NZD|Rs\\.?|rupees?|dirhams?|dollars?|euros?|pounds?'
-const prices = new RegExp(`(?:\\p{Sc}|\\b(?:${currencies})(?=\\s*\\d))\\s*\\d[\\d,.]*(?:[–-]\\d[\\d,.]*)?|\\b\\d[\\d,.]*\\s*(?:\\p{Sc}|(?:${currencies})\\b)|\\b(?:priced at|costs?|price is)\\s+\\d[\\d,.]*`, 'giu')
+// Discounts and promotions must come from the Offer card (claimsAllowed), never from the writer.
+const promotion = /\b(?:\d{1,3}\s?%\s?(?:off|discount)|flat \d+|(?:buy|get) (?:one|1|two|2) (?:get )?(?:one|1|two|2)? ?free|bogo|free (?:shipping|delivery)|discounted|on sale|sale (?:ends|price|now|is live)|clearance|coupon|promo code|cashback)\b/iu
+
+// Money is compared by amount and currency, so "Rs. 4,999", "INR 4999" and "₹4,999" are the same price,
+// and cue words ("Price: 3999", "@ 3999", "3999/-", "for just 3,999") are caught even without a currency.
+const currencyWord = String.raw`(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|CHF|SGD|NZD|Rs\.?|rupees?|dirhams?|dollars?|euros?|pounds?)`
+const amount = String.raw`(\d[\d,]*(?:\.\d+)?)`
+const notAQuantity = String.raw`(?!\s*(?:hours?|hrs?|mins?|minutes?|days?|weeks?|months?|years?|am|pm|people|persons?|pieces|pcs|items|units|kg|g|gm|ml|l|ltr|cm|mm|m|inch(?:es)?|ft|%)\b)`
+const moneyPatterns = [
+  { re: new RegExp(String.raw`(\p{Sc}|\b${currencyWord}(?=\s*\d))\s*${amount}`, 'giu'), cur: 1, num: 2 },
+  { re: new RegExp(String.raw`\b${amount}\s*(\p{Sc}|${currencyWord}\b)`, 'giu'), cur: 2, num: 1 },
+  { re: new RegExp(String.raw`(?:\bpric(?:e|ed|es)\b(?:\s*(?:is|at|of))?\s*[:\-–]?|\bcosts?\b|@|\bfor (?:just|only)\b|\bat (?:just|only)\b|\bstarting (?:at|from)\b)\s*${amount}${notAQuantity}`, 'giu'), cur: 0, num: 1 },
+  { re: new RegExp(String.raw`\b${amount}\s*\/-`, 'giu'), cur: 0, num: 1 },
+]
+const currencyCode = (token = '') => {
+  const t = token.toLowerCase().replace(/\.$/, '')
+  if (!t) return undefined
+  if (/^(?:₹|rs|inr|rupees?)$/u.test(t)) return 'INR'
+  if (/^(?:€|eur|euros?)$/u.test(t)) return 'EUR'
+  if (/^(?:£|gbp|pounds?)$/u.test(t)) return 'GBP'
+  if (/^(?:aed|dirhams?)$/u.test(t)) return 'AED'
+  if (/^(?:\$|dollars?)$/u.test(t)) return '$'
+  if (/^(?:¥|jpy)$/u.test(t)) return 'JPY'
+  return t.toUpperCase()
+}
+const dollarCodes = new Set(['USD', 'CAD', 'AUD', 'SGD', 'NZD'])
+const sameCurrency = (a?: string, b?: string) => !a || !b || a === b || a === '$' && dollarCodes.has(b) || b === '$' && dollarCodes.has(a)
+export function moneyMentions(text: string) {
+  return moneyPatterns.flatMap(({ re, cur, num }) => [...text.matchAll(re)].map(match => ({
+    raw: match[0], value: Number(match[num].replace(/,/g, '')), currency: cur ? currencyCode(match[cur]) : undefined,
+  }))).filter(item => Number.isFinite(item.value))
+}
+function priceMatches(cardPrice: string, mention: { value: number; currency?: string }) {
+  const card = moneyMentions(cardPrice)
+  const values = card.length ? card : [...cardPrice.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(match => ({ value: Number(match[0].replace(/,/g, '')), currency: undefined }))
+  return values.some(item => item.value === mention.value && sameCurrency(item.currency, mention.currency))
+}
 const urlPattern = /(?:https?:\/\/|www\.)[^\s<>]+/giu
 const fold = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ')
 const canonical = (value: string) => {
   try { return new URL(value.replace(/^www\./i, 'https://www.')).href.replace(/\/$/, '') } catch { return '' }
 }
-const priceKey = (value: string) => fold(value).replace(/^(?:priced at|costs?|price is)\s+/, '').replace(/[.,](?=\s|$)/g, '').replace(/\s+/g, '')
 
 export function offerOnPost(offers: Offer[], post: Pick<CalendarPost, 'topic' | 'offerSelection'>): Offer | undefined {
   if (post.offerSelection) return offers.find(offer => offer.id === post.offerSelection?.offerId)
@@ -28,13 +62,17 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
   const issues: string[] = []
   const variant = offer.variants.find(item => item.id === selection?.variantId)
   const price = selectedPrice(offer, variant?.id)
-  const amounts = [...copy.matchAll(prices)].map(match => match[0]).filter(value => /\d/.test(value))
-  if (amounts.some(value => !price || ![priceKey(price), ...[...price.matchAll(prices)].map(match => priceKey(match[0]))].includes(priceKey(value))) ||
+  const amounts = moneyMentions(copy)
+  if (amounts.some(mention => !price || !priceMatches(price, mention)) ||
       /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(copy) && !(offer.priceOnRequest && offer.confirmedAt)) {
     issues.push('The price in the post must match the confirmed Offer card.')
   }
   if (scarcity.test(copy) && (!checkedStock(offer, variant?.id, now) || (variant?.stock || offer.stock) !== 'low')) {
     issues.push('Remove scarcity or urgency wording unless low stock was checked within 24 hours.')
+  }
+  const promo = copy.match(promotion)?.[0]
+  if (promo && !offer.claimsAllowed.some(claim => fold(claim).includes(fold(promo)) || fold(promo).includes(fold(claim)))) {
+    issues.push('Remove the discount or offer unless it is on the Offer card.')
   }
   const quantities = [...copy.matchAll(/\b(?:only )?\d+ (?:units? |items? )?left\b/giu)].map(match => match[0].toLowerCase())
   if (quantities.some(quantity => !offer.claimsAllowed.some(claim => claim.toLowerCase().includes(quantity)))) {
@@ -89,7 +127,7 @@ export async function recheckOffer(brand: BrandData, post: CalendarPost, copy: s
   if (!card) return post.offerSelection ? 'This offer was removed. Choose another offer before publishing.' : null
   const variantId = post.offerSelection?.variantId
   const source = await Promise.resolve().then(() => options.source ? options.source(card) : card).catch(() => undefined)
-  const dependsOnSource = [...copy.matchAll(prices)].length || scarcity.test(copy) || stockLanguage.test(copy) || /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(copy)
+  const dependsOnSource = moneyMentions(copy).length || promotion.test(copy) || scarcity.test(copy) || stockLanguage.test(copy) || /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(copy)
   if (source === undefined && (dependsOnSource || options.autopilot)) return `${card.name}: the source could not be reached. Check the price and stock before publishing.`
   if (source === null || card.removedAt || card.stock === 'out' || source?.removedAt || source?.stock === 'out') return `${card.name} is out of stock or removed. The post is on hold.`
   const current = source || card

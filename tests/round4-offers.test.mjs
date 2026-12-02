@@ -431,3 +431,19 @@ test('website changes require confirmation and preserve owner photo and focus da
   assert.equal(updates[0].photos[0].id, 'owner-photo')
   assert.equal(brand.brandInfo.offers[0].price, original.price)
 })
+
+test('price, urgency and discount wording is judged by meaning, not by one spelling', () => {
+  const now = Date.now()
+  const at = new Date(now).toISOString()
+  const saree = { ...newOffer('saree', 'Banarasi silk saree'), price: '₹4,999', priceConfirmedAt: at, confirmedAt: at, link: 'https://example-sarees.in/p/banarasi' }
+  const flag = copy => offerCopyIssues(saree, undefined, copy, [], now)
+  for (const same of ['Our Banarasi silk saree, ₹4,999.', 'Banarasi silk saree at Rs. 4,999 only.', 'Banarasi silk saree for INR 4999.']) assert.deepEqual(flag(same), [], same)
+  for (const wrong of ['Now ₹3,999!', 'Price: 3999', 'Banarasi silk saree @ 3999/-', 'Get it for just 3,999 rupees', 'Only $4999.']) {
+    assert.match(flag(wrong)[0] || '', /price in the post must match/, wrong)
+  }
+  assert.match(flag('Only a few pieces left!')[0] || '', /scarcity/)
+  assert.match(flag('Flat 20% off this week.')[0] || '', /discount or offer/)
+  assert.deepEqual(offerCopyIssues({ ...saree, claimsAllowed: ['Flat 20% off till Sunday'] }, undefined, 'Flat 20% off till Sunday.', [], now), [])
+  for (const plain of ['Weaving takes 2 weeks. Open at 11am.', 'We weave for just 2 hours a day on the border.', 'Woven since 1998, 6 yards long.',
+    'Pairs well with our 50 ml oil.', 'Visit shop no. 12, Lajpat Nagar.', 'Blend: 20% cotton, 80% silk.']) assert.deepEqual(flag(plain), [], plain)
+})
