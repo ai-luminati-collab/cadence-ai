@@ -16,6 +16,7 @@
  * - Returns a visible `toolTrace` so the founder sees every real tool BLANC ran.
  */
 
+import { appendOwnerFact } from './owner-facts'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
 import {
@@ -750,6 +751,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
               usageStory: item.usageStory ? String(item.usageStory) : '',
             })
           )
+          for (const post of added) post.ownerFacts = appendOwnerFact([], input.userMessage, 'chat')
           workingCalendar = [...workingCalendar, ...added]
           calendarChanged = true
           toolOutput = JSON.stringify({ ok: true, addedCount: added.length, addedIds: added.map((a) => a.id) })
@@ -809,7 +811,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
                 : {}),
             }
             workingCalendar = workingCalendar.map((p) =>
-              p.id === matchedPost.id ? { ...p, ...mergedPatch } : p
+              p.id === matchedPost.id ? { ...p, ...mergedPatch, ownerFacts: appendOwnerFact(p.ownerFacts, input.userMessage, 'chat') } : p
             )
             calendarChanged = true
             toolOutput = JSON.stringify({
@@ -845,6 +847,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
               pillar: stripLongDashes(String(p.pillar || 'Brand Launch')),
               bucketName: p.bucketName ? stripLongDashes(String(p.bucketName)) : 'Launch Sequence',
               topic,
+              ownerFacts: appendOwnerFact([], input.userMessage, 'chat'),
               conceptSummary: summary,
               psychTrigger: stripLongDashes(String(p.psychTrigger || 'First-impression launch momentum')),
               usageStory: usage,
@@ -899,6 +902,8 @@ ${inhibitedList.join('\n') || '- (none)'}`
             status: 'warning',
           })
         } else {
+          draftTarget.ownerFacts = appendOwnerFact(draftTarget.ownerFacts, input.userMessage, 'chat')
+          calendarChanged = true
           const result = await produceStage2PostSpecialist({
             ...input, activeRules: input.activeBrainRules, post: draftTarget,
             revisionInstruction: input.userMessage,

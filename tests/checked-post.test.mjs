@@ -29,3 +29,12 @@ test('empty and truncated writer replies try the fallback once', async t => {
     fetch.mock.restore()
   }
 })
+
+const { appendOwnerFact } = await import('../src/lib/owner-facts.ts')
+test('legacy posts preserve exact owner input across JSON storage', () => {
+  const text = '  2–3 weeks\n₹450  '
+  const facts = appendOwnerFact(undefined, text, 'brief')
+  assert.equal(JSON.parse(JSON.stringify(facts))[0].text, text)
+  assert.equal(appendOwnerFact(facts,text,'brief').length,1)
+  assert.ok(Date.parse(facts[0].createdAt))
+})

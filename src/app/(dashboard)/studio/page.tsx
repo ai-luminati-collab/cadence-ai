@@ -1,5 +1,6 @@
 'use client'
 
+import { appendOwnerFact } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -1389,14 +1390,18 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handleProduceSinglePost = async (postId: string, revisionInstruction?: string) => {
+  const handleProduceSinglePost = async (postId: string, revisionInstruction?: string, ownerInput = false) => {
     const targetBrandId = brand.id
     const latestBrand = useBrandStore.getState().brands[targetBrandId]
     const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
+    const ownerFacts = ownerInput && revisionInstruction
+      ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, 'brief')
+      : targetPost.ownerFacts
     const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
     updateCalendarPostForBrand(targetBrandId, postId, {
+      ownerFacts,
       productionStatus: 'producing',
       productionError: null,
     })
@@ -1410,7 +1415,7 @@ function StudioInner() {
           brandInfo: lightBrandInfo,
           strategy: latestBrand?.strategy || brand.strategy,
           deck: resolvedDeck,
-          post: targetPost,
+          post: { ...targetPost, ownerFacts },
           claimBank: latestBrand?.claimBank || brand.claimBank || [],
           inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
           savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
@@ -2302,8 +2307,8 @@ function StudioInner() {
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault()
-    const text = chatInput.trim()
-    if (!text || chatSending) return
+    const text = chatInput
+    if (!text.trim() || chatSending) return
     const targetBrandId = brand.id
     const targetBrandInfo = brandInfo
     setChatInput('')
@@ -3425,7 +3430,7 @@ function StudioInner() {
               setStage2PublishNotice(null)
               setStage2LearningNotice(null)
             }}
-            onProduce={(rev) => handleProduceSinglePost(activeStage2Post.id, rev)}
+            onProduce={(rev, ownerInput) => handleProduceSinglePost(activeStage2Post.id, rev, ownerInput)}
             onVerifyPost={() => handleVerifyPost(activeStage2Post.id)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
             onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}

@@ -72,7 +72,7 @@ interface Stage2ProductionModalProps {
   learningNotice?: string | null
   savedReelReferences?: Array<{ id: string; url: string; note: string }>
   onClose: () => void
-  onProduce: (revisionInstruction?: string) => Promise<void>
+  onProduce: (revisionInstruction?: string, ownerInput?: boolean) => Promise<void>
   onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
   onApprovePost: () => void
@@ -422,9 +422,9 @@ export function Stage2ProductionModal({
   const handleRunBlancEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!blancEditPrompt.trim() || isProducing) return
-    const instruction = blancEditPrompt.trim()
+    const instruction = blancEditPrompt
     setBlancEditPrompt('')
-    await onProduce(instruction)
+    await onProduce(instruction, true)
   }
 
   const handleRunVerificationCheck = async () => {
