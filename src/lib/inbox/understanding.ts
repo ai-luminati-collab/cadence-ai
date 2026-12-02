@@ -17,7 +17,7 @@ const classification = z.object({
 export type InboxLabel = z.infer<typeof classification>
 const fallback: InboxLabel = { type: 'other', language: 'und', urgency: 'normal', offerId: null, variantId: null,
   personal: true, human: false, complaint: false }
-const numericContact = /(?:\+\s*\d|\b(?:my|your) (?:phone|number|mobile|address|order(?: id| number)?|email|name)|\b(?:order|tracking|booking)\s*(?:#|id\b|number\b)|\b\d{7,}\b|(?<!\d)\d{3}[-.\s]\d{3}[-.\s]\d{4}(?!\d)|[\p{L}\d._%+-]+@[\p{L}\d.-]+\.[a-z]{2,}|(?:^|\s)@[\w.]+)/iu
+const numericContact = /(?:\+\s*\d|\b(?:my|your) (?:phone|number|mobile|address|order(?: id| number)?|email|name)|\b(?:order|tracking|booking)\s*(?:#|id\b|number\b)|\b\d{7,}\b|(?<!\d)\d{3}[-.\s]\d{3}[-.\s]\d{4}(?!\d)|(?<![\w.,])\d(?:[ .()-]*\d){7,}(?![\w.,])|[\p{L}\d._%+-]+@[\p{L}\d.-]+\.[a-z]{2,}|(?:^|\s)@[\w.]+)/iu
 
 export function containsPersonalData(text: string) {
   return numericContact.test(text.normalize('NFKC'))

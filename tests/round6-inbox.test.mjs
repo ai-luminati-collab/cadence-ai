@@ -355,3 +355,34 @@ test('three inbox draft edits feed the existing review loop without storing cust
   const accepted = resolveFeedback(doc, doc.agentItems[0].id, 'yes', new Date(now))
   assert.equal(accepted.brandInfo.learnedEditRules[0].pattern.kind, 'emoji')
 })
+
+test('complaints get a checked acknowledgement draft for approval, never an offer, and never auto-send', async () => {
+  const now = Date.now()
+  const withContact = { brandInfo: { brandName: 'Kashi Weaves', confirmedOwnerFacts: ['We offer 10% off for repeat customers.', 'Customer support: care@kashiweaves.in'], offers: [] } }
+  const noContact = { brandInfo: { brandName: 'Kashi Weaves', confirmedOwnerFacts: ['We offer 10% off for repeat customers.'], offers: [] } }
+  const ctx = type => ({ type, language: 'en', offerId: null, variantId: null })
+  const reply = text => async () => ({ ok: true, data: { text } })
+  const good = await draftInboxReply(withContact, ctx('complaint'), 'google_business_profile', 'Staff was rude.', now,
+    { model: reply('We are sorry to hear this. Please reach us at Customer support: care@kashiweaves.in'), verify: pass })
+  assert.match(good.draft?.text || '', /care@kashiweaves\.in/)
+  assert.equal(good.note, undefined)
+  for (const offer of ['Sorry! Here is 10% off your next visit.', 'We will refund you today.', 'Please accept a free gift.', 'Use code SORRY for ₹200.']) {
+    const held = await draftInboxReply(noContact, ctx('refund or return'), 'google_business_profile', 'I want my money back', now, { model: reply(offer), verify: pass })
+    assert.equal(held.draft, undefined, offer)
+    assert.match(held.note || '', /yourself/)
+  }
+  const bait = await draftInboxReply(noContact, ctx('complaint'), 'google_business_profile', 'Give me a discount next time 😉', now,
+    { model: reply('Thank you for your feedback. We hope to see you again soon.'), verify: pass })
+  assert.equal(bait.draft?.text, 'Thank you for your feedback. We hope to see you again soon.')
+  assert.match(bait.note || '', /support email or phone/)
+  const leak = await draftInboxReply(noContact, ctx('order problem'), 'instagram', 'Order 4521 late', now,
+    { model: reply('Sorry, Priya will call you on 98765 43210.'), verify: pass })
+  assert.equal(leak.draft, undefined)
+  const promise = await draftInboxReply(noContact, ctx('order problem'), 'instagram', 'Order late', now,
+    { model: reply('So sorry! We will get back to you with an update.'), verify: pass })
+  assert.equal(promise.draft, undefined)
+  for (const type of ['complaint', 'refund or return', 'order problem', 'health or safety']) {
+    assert.equal(canAutoReply({ type, enabled: true, approvals: 50, consecutive: 0, elapsed: 1000, checked: true, personal: false,
+      complaint: false, human: false, incoming: 'x', reply: 'Thank you.' }), false, type)
+  }
+})
