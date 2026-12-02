@@ -3,7 +3,7 @@
 import { ARTBOARD_DIMENSIONS, sanitizeArtboardHtml, type ArtboardAspect } from './code-visual-utils'
 
 /** One picture exactly as shown on screen: a picture address, or a code-rendered artboard. */
-export type PublishVisual = { src: string } | { html: string; aspect: ArtboardAspect }
+export type PublishVisual = { src: string; useOriginal?: boolean } | { html: string; aspect: ArtboardAspect }
 
 const WIDTH = 1080
 const proxied = (src: string) => (/^https:\/\//i.test(src) ? `/api/proxy-image?url=${encodeURIComponent(src)}` : src)
@@ -64,6 +64,10 @@ async function pictureCanvas(src: string): Promise<HTMLCanvasElement> {
 export async function uploadPublishVisuals(visuals: PublishVisual[], brandId: string): Promise<string[]> {
   const urls: string[] = []
   for (const visual of visuals) {
+    if ('src' in visual && visual.useOriginal && /^https:\/\//i.test(visual.src)) {
+      urls.push(visual.src)
+      continue
+    }
     const canvas = 'html' in visual ? await artboardCanvas(visual.html, visual.aspect) : await pictureCanvas(visual.src)
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
     if (!blob) throw new Error('Could not render an image.')

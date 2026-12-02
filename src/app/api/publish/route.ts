@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { executePublishRequest } from '@/lib/publish-service'
-import { recheckOffer } from '@/lib/offers/checks'
+import { hasAiOfferMedia, recheckOffer } from '@/lib/offers/checks'
 import { readLiveOffer } from '@/lib/offers/shopify'
 import { noteOfferHold } from '@/lib/offers/publish'
 import { updateBrandDocument } from '@/lib/server/brand-document'
@@ -22,6 +22,7 @@ export async function POST(req: NextRequest) {
   const rawBody = await req.json().catch(() => null)
   const admin = getAdmin()
   let checkedPost: CalendarPost | undefined
+  let aiMade = false
   const result = await executePublishRequest(rawBody, {
     authenticate: async (brandId) => {
       const access = await checkBrandAccess(brandId, 'publish')
@@ -44,9 +45,11 @@ export async function POST(req: NextRequest) {
         return hold
       }
       checkedPost = post
+      aiMade = hasAiOfferMedia(doc, post, imageUrls)
       return null
     },
     readBrandCookie: (provider, brandId) => getConnection(brandId, provider, req),
+    aiMade: () => aiMade,
     claim: claimPublish,
     finish: finishPublish,
   })

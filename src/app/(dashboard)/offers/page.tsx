@@ -130,7 +130,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
     {cards.length ? <section className="space-y-4">
       <h2 className="text-xl font-semibold">Confirm your offers</h2>
       <p className="text-sm">Which 1–3 matter most? Choose Hero. Anything to launch or clear soon? Choose Push and set a window. Anything we should never post? Choose Rest.</p>
-      {cards.map((offer, index) => <OfferEditor key={offer.id} offer={offer} onChange={patch => setCards(current => current.map((item, i) => i === index ? { ...item, ...patch } : item))}
+      {cards.map((offer, index) => <OfferEditor key={offer.id} brandId={brandId} offer={offer} onChange={patch => setCards(current => current.map((item, i) => i === index ? { ...item, ...patch } : item))}
         onRemove={initial ? () => setCards(current => current.filter((_, i) => i !== index)) : undefined} />)}
       <div className="flex flex-wrap gap-2">
         <button className={primary} disabled={busy} onClick={() => void save()}>Confirm offers</button>
@@ -166,7 +166,18 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
   </main>
 }
 
-function OfferEditor({ offer, onChange, onRemove }: { offer: Offer; onChange: (patch: Partial<Offer>) => void; onRemove?: () => void }) {
+function OfferEditor({ brandId, offer, onChange, onRemove }: { brandId: string; offer: Offer; onChange: (patch: Partial<Offer>) => void; onRemove?: () => void }) {
+  const [detailing, setDetailing] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  async function readDetails() {
+    setDetailing(true); setDetailError('')
+    try {
+      const result = await responseData<{ details: Offer['detailList'] }>(await fetch('/api/offers/scenes', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, offerId: offer.id, action: 'details' }) }))
+      onChange({ detailList: result.details, detailListConfirmed: false })
+    } catch (err) { setDetailError(err instanceof Error ? err.message : 'The details could not be read.') }
+    finally { setDetailing(false) }
+  }
   function photoChange(id: string, patch: Partial<OfferPhoto>) {
     onChange({ photos: offer.photos.map(photo => photo.id === id ? { ...photo, ...patch } : photo) })
   }
@@ -198,6 +209,14 @@ function OfferEditor({ offer, onChange, onRemove }: { offer: Offer; onChange: (p
       {offer.type === 'service' && <label className={label}><input type="checkbox" checked={Boolean(photo.beforeAfter)} onChange={event => photoChange(photo.id, { beforeAfter: event.target.checked, consent: false })} /> Before-and-after photo</label>}
       {photo.beforeAfter && <label className={label}><input type="checkbox" checked={Boolean(photo.consent)} onChange={event => photoChange(photo.id, { consent: event.target.checked })} /> The client consented to publication</label>}
     </div>)}</div>}
+    {offer.confirmedAt && offer.photos.some(photo => photo.ownPhoto && photo.grade !== 'not_usable') && <div className="space-y-2">
+      <h3 className="font-semibold">Details for AI scenes</h3>
+      {!offer.detailListConfirmed && !offer.detailList.length && <button className={button} disabled={detailing} onClick={() => void readDetails()}>{detailing ? 'Reading photos…' : 'Read product details'}</button>}
+      {detailError && <p role="alert">{detailError}</p>}
+      {offer.detailList.map((detail, index) => <label className={label} key={index}>{detail.feature}{detail.exact ? ' (exact text)' : ''}<input className={field} value={detail.value}
+        onChange={event => onChange({ detailListConfirmed: false, detailList: offer.detailList.map((item, i) => i === index ? { ...item, value: event.target.value } : item) })} /></label>)}
+      {!!offer.detailList.length && <label className={label}><input type="checkbox" checked={offer.detailListConfirmed} onChange={event => onChange({ detailListConfirmed: event.target.checked })} /> I confirm these details against my real photos</label>}
+    </div>}
     {onRemove && <button className="text-sm underline" onClick={onRemove}>Skip this offer</button>}
   </article>
 }

@@ -36,6 +36,7 @@ export interface PublishServiceDeps {
   fetchImpl?: typeof fetch
   linkedinApiVersion?: string
   allowedMediaHosts?: string[]
+  aiMade?: () => boolean
   wait?: (ms: number) => Promise<void>
 }
 
@@ -84,7 +85,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   let result: PublishResult
   try {
     result = await publishToPlatform({
-      platform, text, imageUrls, credentials,
+      platform, text, imageUrls, credentials, aiMade: deps.aiMade?.(),
       fetchImpl: deps.fetchImpl, linkedinApiVersion: deps.linkedinApiVersion, allowedMediaHosts: deps.allowedMediaHosts, wait: deps.wait,
     })
   } catch {

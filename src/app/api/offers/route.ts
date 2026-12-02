@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,10 +10,11 @@ import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { getConnection } from '@/lib/server/connections'
-import { readOffers, offerSchema, webLink } from '@/lib/offers/catalog'
+import { readOffers, offerSchema, webLink, sceneRefs } from '@/lib/offers/catalog'
 import { parseSpreadsheet } from '@/lib/offers/intake'
 import { ownerSite, readWebsite } from '@/lib/offers/website'
 import { draftOfferPosts } from '@/lib/offers/planning'
+import { saveSuggestedDetails } from '@/lib/offers/scenes'
 import { offersFromMenu, offersFromPhotos } from '@/lib/offers/vision'
 import { getShopConnection, shopifyEnabled, shopProducts } from '@/lib/offers/shopify'
 
@@ -81,7 +83,7 @@ export async function POST(req: Request) {
         confirmed = offers.map(offer => {
           const old = prior.find(item => item.id === offer.id)
           const available = offer.stock === old?.stock
-          return { ...offer, confirmedAt: old?.confirmedAt || now.toISOString(),
+          return { ...offer, scenes: old?.scenes, sceneChecks: old?.sceneChecks, confirmedAt: old?.confirmedAt || now.toISOString(),
             priceConfirmedAt: offer.price || offer.priceOnRequest || offer.variants.some(variant => variant.price) ? now.toISOString() : undefined,
             priceSource: offer.price !== old?.price && old ? 'owner' : offer.priceSource || 'owner',
             stockSource: available ? offer.stockSource : offer.stockSource || 'owner',
@@ -94,6 +96,10 @@ export async function POST(req: Request) {
         posts = existing.length || !initial ? existing : draftOfferPosts(next, confirmed, requestId, now)
         return { ...next, calendar: existing.length || !posts.length ? live.calendar : [...(live.calendar || []), ...posts] }
       })
+      if (saved) {
+        const awaiting = confirmed.filter(offer => !offer.detailListConfirmed && !offer.detailList.length && sceneRefs(offer).length).slice(0, 4)
+        if (awaiting.length) after(() => Promise.allSettled(awaiting.map(offer => saveSuggestedDetails(brandId, offer))))
+      }
       return saved ? Response.json({ offers: confirmed, posts }) : fail('The offer cards could not be saved. Try again.', 503)
     }
     if (method === 'website' && typeof payload.url === 'string' && payload.ownsDomain === true) {

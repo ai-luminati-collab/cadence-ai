@@ -45,7 +45,7 @@ export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseC
     if (!connection || (connection.expiresAt && connection.expiresAt <= runAt)) continue
     if (platform === 'linkedin' ? !connection.personUrn : platform === 'instagram' ? !connection.igUserId : !connection.pageId) continue
     // Only use media that was already checked and stored with this post.
-    const image = post.offerSelection ? post.uploadedPhotoUrl : post.generatedImageUrl
+    const image = post.offerSelection ? post.generatedImageUrl || post.uploadedPhotoUrl : post.generatedImageUrl
     const imageUrls = image?.startsWith('https://') ? [image] : []
     if ((platform === 'instagram' || post.format === 'Static') && !imageUrls.length) continue
     const risk = await runSpecialistJson<{ safe?: boolean }>({

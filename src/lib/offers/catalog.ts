@@ -1,3 +1,4 @@
+import { computePostTextFingerprint } from '@/lib/verification-status'
 import { z } from 'zod'
 
 const text = z.string().trim().max(500)
@@ -12,6 +13,10 @@ export const photoSchema = z.object({
   rightsConfirmed: z.boolean().optional(), reshootTip: text.optional(),
   beforeAfter: z.boolean().optional(), consent: z.boolean().optional(),
 })
+const sceneSchema = z.object({ id: text, url: webLink, model: text, checkedAt: timestamp, approvedAt: timestamp.optional(),
+  variantId: text.optional(), referenceKey: text, aiMade: z.boolean() })
+export type OfferScene = z.infer<typeof sceneSchema>
+export const offerDetailSchema = z.object({ feature: text.min(1), value: text.min(1), exact: z.boolean() })
 export const offerSchema = z.object({
   id: text.min(1), name: text.min(1), type: z.enum(['product', 'service', 'bundle', 'event']),
   description: text.optional(), category: text.optional(), targetSegment: text.optional(),
@@ -25,8 +30,10 @@ export const offerSchema = z.object({
   window: z.object({ start: date.optional(), end: date.optional() }).optional(),
   marginBand: z.enum(['high', 'normal', 'low']).optional(),
   duration: text.optional(), included: z.array(text).default([]), bookingLink: webLink.optional(), timing: text.optional(), leadTime: text.optional(),
-  detailList: z.array(z.object({ feature: text.min(1), value: text.min(1), exact: z.boolean() })).max(40).default([]),
+  detailList: z.array(offerDetailSchema).max(40).default([]),
   detailListConfirmed: z.boolean().default(false), confirmedAt: timestamp.optional(), removedAt: timestamp.optional(),
+  scenes: z.array(sceneSchema).optional(),
+  sceneChecks: z.array(z.object({ id: text, model: text, at: timestamp, passed: z.boolean(), issue: text.optional() })).optional(),
   sourceId: text.optional(), language: text.optional(),
 })
 export type Offer = z.infer<typeof offerSchema>
@@ -64,6 +71,23 @@ export function available(offer: Offer, day: string) {
 
 export function usablePhoto(photo: OfferPhoto) {
   return photo.grade !== 'not_usable' && (photo.ownPhoto || photo.rightsConfirmed === true) && (!photo.beforeAfter || photo.consent === true)
+}
+
+export function sceneRefs(offer: Offer, variantId?: string) {
+  const variant = offer.variants.find(item => item.id === variantId)
+  if (variantId && !variant) return []
+  const photos = offer.photos.filter(photo => photo.ownPhoto && usablePhoto(photo) && (!variant || variant.photoIds.includes(photo.id)))
+  return [...new Map(photos.map(photo => [photo.url, photo])).values()].slice(0, 5)
+}
+
+export function referenceKey(offer: Offer, variantId?: string) {
+  return computePostTextFingerprint({ outerCaption: JSON.stringify([variantId, sceneRefs(offer, variantId).map(photo => photo.url), offer.detailList]) })
+}
+
+export function approvedOfferScenes(offer: Offer, variantId?: string) {
+  if (!offer.detailListConfirmed) return []
+  const key = referenceKey(offer, variantId)
+  return (offer.scenes || []).filter(scene => scene.approvedAt && scene.referenceKey === key && scene.variantId === variantId)
 }
 
 export function selectPhoto(offer: Offer, variantId?: string) {

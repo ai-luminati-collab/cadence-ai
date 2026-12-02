@@ -197,6 +197,7 @@ export async function generateFalVisual(params: {
   referenceImageUrls?: string[]
   preferTextFree?: boolean
   hasProductPhotos?: boolean
+  timeoutMs?: number
 }): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
   // Only pass raster images (png/jpeg/webp/https) to fal.ai edit endpoints; SVG data URLs are rejected by vision encoders
@@ -271,7 +272,7 @@ export async function generateFalVisual(params: {
   }
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 55000)
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs || 55_000)
 
   try {
     const response = await fetch(`https://fal.run/${resolvedEndpoint}`, {

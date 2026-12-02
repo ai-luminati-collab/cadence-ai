@@ -1,5 +1,8 @@
 'use client'
 
+import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
+import { readOffers, type OfferScene } from '@/lib/offers/catalog'
+import { offerOnPost } from '@/lib/offers/checks'
 import { explainIssue } from '@/lib/owner-facts'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -189,6 +192,11 @@ export function Stage2ProductionModal({
   const [falEngine, setFalEngine] = useState<FalEngineId>('auto')
   const [falPrompt, setFalPrompt] = useState(post.assetBrief || post.topic || '')
   const [falTextFree, setFalTextFree] = useState(true)
+  const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
+  const offer = offerOnPost(readOffers(info), post)
+  const offerSceneKey = `${brandId || ''}:${post.id}:${offer?.id || ''}`
+  const [sceneCandidate, setSceneCandidate] = useState<{ key: string; scene: OfferScene } | null>(null)
+  const [scenePlacement, setScenePlacement] = useState<'worn' | 'held' | 'in use' | 'in a setting'>('in a setting')
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
   const [extraFalRefs, setExtraFalRefs] = useState<Array<{ id: string; name: string; dataUrl: string }>>([])
@@ -288,11 +296,40 @@ export function Stage2ProductionModal({
     }
   }
 
+  async function requestScene(action: 'generate' | 'approve', sceneId?: string) {
+    const response = await fetch('/api/offers/scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brandId, postId: post.id, action, sceneId, prompt: (falPrompt || post.topic).slice(0, 600), placement: scenePlacement,
+        model: falEngine === 'gpt-image-2' || falEngine === 'nano-banana-2.1' ? falEngine : undefined }) })
+    const result = await response.json() as { scene?: OfferScene; error?: string }
+    if (!response.ok || !result.scene) throw new Error(result.error || 'The scene could not be checked.')
+    return result.scene
+  }
+  async function useScene(scene: OfferScene) {
+    await syncBrandsFromServer()
+    onUpdatePost({ generatedImageUrl: scene.url, generatedImageModel: scene.model, offerSceneId: scene.id, aiMadeVisual: scene.aiMade,
+      hybridOverlayEnabled: false }, scene.aiMade ? 'Applied an approved AI scene' : 'Applied the real photo layout')
+    setSceneCandidate(null)
+    setVisualTierTab('fal')
+  }
+  async function approveScene(sceneId: string) {
+    setFalGenerating(true)
+    setFalError(null)
+    try { await useScene(await requestScene('approve', sceneId)) }
+    catch (err) { setFalError(err instanceof Error ? err.message : 'The scene could not be saved.') }
+    finally { setFalGenerating(false) }
+  }
+
   const handleGenerateFalVisual = async () => {
     if (falGenerating) return
     setFalGenerating(true)
     setFalError(null)
     try {
+      if (offer && brandId) {
+        const scene = await requestScene('generate')
+        if (scene.approvedAt) await useScene(scene)
+        else setSceneCandidate({ key: offerSceneKey, scene })
+        return
+      }
       const refs = attachedFalRefs.map((r) => r.url)
       const res = await withClientTimeout(
         generateFalVisualAction({
@@ -321,8 +358,8 @@ export function Stage2ProductionModal({
         `Generated visual via ${res.data.engineLabel}`
       )
       setVisualTierTab('fal')
-    } catch {
-      setFalError('Could not reach fal.ai right now. Please retry.')
+    } catch (err) {
+      setFalError(err instanceof Error ? err.message : 'Could not reach fal.ai right now. Please retry.')
     } finally {
       setFalGenerating(false)
     }
@@ -374,6 +411,7 @@ export function Stage2ProductionModal({
   const publishVisuals = (): PublishVisual[] => {
     if (isReel || isTextOnly) return []
     const photo = visualTierTab === 'photo' ? post.uploadedPhotoUrl : visualTierTab === 'fal' ? post.generatedImageUrl : undefined
+    if (offer && photo && /^https:\/\//i.test(photo)) return [{ src: photo, useOriginal: true }]
     const first: PublishVisual = photo
       ? post.hybridOverlayEnabled
         ? {
@@ -1090,10 +1128,18 @@ export function Stage2ProductionModal({
                       </div>
                     )}
 
+                    {offer && <label className="block text-xs">Scene placement <select className="bg-transparent underline" value={scenePlacement}
+                      onChange={event => setScenePlacement(event.target.value as typeof scenePlacement)}>{['worn', 'held', 'in use', 'in a setting'].map(value => <option key={value}>{value}</option>)}</select></label>}
+                    {sceneCandidate?.key === offerSceneKey && <div className="space-y-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- Checked scene is stored on the brand media host. */}
+                      <img alt="AI-made scene that passed the product check" src={sceneCandidate.scene.url} className="max-h-72 w-full object-contain" />
+                      <button className="mr-3 text-xs underline" disabled={falGenerating} type="button" onClick={() => void approveScene(sceneCandidate.scene.id)}>Approve and save AI scene</button>
+                      <button className="text-xs underline" type="button" onClick={() => setSceneCandidate(null)}>Keep the real photo</button>
+                    </div>}
                     {post.generatedImageUrl && (
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                          <span>{post.generatedImageModel || 'fal.ai Visual'}</span>
+                          <span>{post.generatedImageModel || 'fal.ai Visual'}{post.aiMadeVisual && ' · AI-made'}</span>
                           <button
                             type="button"
                             onClick={() => {

@@ -51,6 +51,8 @@ export interface VerifiablePostLike {
   hashtags?: string
   codeArtboardHtml?: string
   generatedImageUrl?: string
+  uploadedPhotoUrl?: string
+  offerSelection?: { offerId: string; variantId?: string; photoId?: string }
   verificationReport?: VerificationReportLike | null
 }
 
@@ -95,6 +97,7 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
     `ht:${normText(post.hashtags)}`,
     // Words inside graphics. Added only when present so earlier fingerprints stay valid.
     ...(post.codeArtboardHtml ? [`art:${extractArtboardText(post.codeArtboardHtml)}`] : []),
+    ...(post.offerSelection ? [`offer:${post.offerSelection.offerId}:${post.offerSelection.variantId || ''}:${post.offerSelection.photoId || ''}:${post.uploadedPhotoUrl || ''}`] : []),
     ...(post.generatedImageUrl ? [`img:${post.generatedImageUrl}`] : []),
   ].join('\u001f')
 

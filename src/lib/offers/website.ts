@@ -24,32 +24,49 @@ for (const [prefix, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) blocked.addSubnet(prefix, bits)
 
-async function publicPage(url: URL): Promise<{ status: number; text: string; redirect?: string }> {
+async function publicResource(url: URL, image = false): Promise<{ status: number; bytes: Buffer; redirect?: string }> {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || isIP(url.hostname)) throw new Error('Invalid public URL.')
   const addresses = await lookup(url.hostname, { family: 4, all: true })
   if (!addresses.length || addresses.some(({ address }) => blocked.check(address))) throw new Error('Invalid website address.')
   return new Promise((resolve, reject) => {
     const request = https.get(url, { agent: false, family: 4, lookup: (_, options, callback) => {
       if (options.all) callback(null, addresses)
       else callback(null, addresses[0].address, 4)
-    }, headers: { 'User-Agent': 'BLANCOfferReader/1.0', Accept: 'text/html, application/xml, text/plain' }, signal: AbortSignal.timeout(6000) }, response => {
+    }, headers: { 'User-Agent': 'BLANCOfferReader/1.0', Accept: image ? 'image/png, image/jpeg, image/webp' : 'text/html, application/xml, text/plain' }, signal: AbortSignal.timeout(6000) }, response => {
       const status = response.statusCode || 500
       if (status !== 200) {
         response.resume()
-        resolve({ status, text: '', redirect: response.headers.location })
+        resolve({ status, bytes: Buffer.alloc(0), redirect: response.headers.location })
+        return
+      }
+      if (image && !/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers['content-type'] || '')) {
+        response.resume()
+        reject(new Error('The photo is not a supported raster image.'))
         return
       }
       const chunks: Buffer[] = []
       let bytes = 0
       response.on('data', (chunk: Buffer) => {
         bytes += chunk.length
-        if (bytes > 2_000_000) request.destroy(new Error('Page too large.'))
+        if (bytes > (image ? 7_000_000 : 2_000_000)) request.destroy(new Error('Page too large.'))
         else chunks.push(chunk)
       })
       response.on('error', reject)
-      response.on('end', () => resolve({ status, text: Buffer.concat(chunks).toString('utf8') }))
+      response.on('end', () => resolve({ status, bytes: Buffer.concat(chunks) }))
     })
     request.on('error', reject)
   })
+}
+
+async function publicPage(url: URL) {
+  const { bytes, ...response } = await publicResource(url)
+  return { ...response, text: bytes.toString('utf8') }
+}
+
+export async function readOfferPhoto(url: string) {
+  const result = await publicResource(new URL(url), true)
+  if (result.status !== 200 || !result.bytes.length) throw new Error('Could not read the offer photo.')
+  return result.bytes
 }
 
 export function robotsAllows(robots: string, url: URL) {

@@ -8,7 +8,7 @@ import { approveTask, getTaskPostId } from '@/lib/task-lifecycle'
 import { canUseAutopilot, needsServiceRecheck, pausePromotion, postType, activeAlertTexts, uninterruptedApprovals } from '@/lib/agents/autonomy-rules'
 import { computePostTextFingerprint, getVerificationStatus } from '@/lib/verification-status'
 import { isMomentSchedulePaused, pauseNote } from '@/lib/moments/safety'
-import { recheckOffer } from '@/lib/offers/checks'
+import { hasAiOfferMedia, recheckOffer } from '@/lib/offers/checks'
 import { noteOfferHold } from '@/lib/offers/publish'
 import type { Offer } from '@/lib/offers/catalog'
 import { sha256 } from './secret-box'
@@ -78,7 +78,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
 
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
-    { ...deps.publish, authenticate: async () => ({ userId: row.created_by }) }
+    { ...deps.publish, aiMade: () => hasAiOfferMedia(brand, post, row.image_urls), authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)
   const result: PublishResult = body

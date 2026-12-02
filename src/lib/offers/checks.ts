@@ -1,5 +1,5 @@
 import type { BrandData, CalendarPost } from '@/stores/brand'
-import { available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
+import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
 
 export const scarcity = /\b(?:only \d+ left|(?:only )?(?:a )?few left|low stock|almost sold out|selling fast|limited stock|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
 const stockLanguage = /\b(?:in stock|out of stock|sold out|available now|still available|made to order|back in stock|pre[- ]?order)\b/iu
@@ -49,11 +49,21 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
     issues.push('Every link must point to this offer’s confirmed listing or booking page.')
   }
   const photos = offer.photos.filter(photo => usablePhoto(photo) && (!variant || variant.photoIds.includes(photo.id)))
-  if (selection?.photoId && !photos.some(photo => photo.id === selection.photoId) || media.some(url => !photos.some(photo => photo.url === url))) {
+  const scenes = approvedOfferScenes(offer, variant?.id)
+  if (selection?.photoId && !photos.some(photo => photo.id === selection.photoId) ||
+      media.some(url => !photos.some(photo => photo.url === url) && !scenes.some(scene => scene.url === url))) {
     issues.push('Use a photo that belongs to this offer and its selected variant.')
+  }
+  if (scenes.some(scene => scene.aiMade && media.includes(scene.url)) && /\b(?:as seen on (?:the|our) model|fits like|fits (?:small|large|true to size)|runs (?:small|large)|sits (?:high|low|snug)|hugs your|falls to (?:the|your))\b/iu.test(copy)) {
+    issues.push('Remove fit or sizing claims inferred from the AI scene.')
   }
   if (offer.claimsBanned.some(claim => claim && fold(copy).includes(fold(claim)))) issues.push('Remove the claim banned on the Offer card.')
   return issues
+}
+
+export function hasAiOfferMedia(brand: BrandData, post: CalendarPost, media: string[]) {
+  const offer = offerOnPost(readOffers(brand.brandInfo), post)
+  return Boolean(offer && approvedOfferScenes(offer, post.offerSelection?.variantId).some(scene => scene.aiMade && media.includes(scene.url)))
 }
 
 export function offerAutopilotAllowed(brand: BrandData, post: CalendarPost, now = Date.now()) {

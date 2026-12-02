@@ -31,6 +31,7 @@ export interface PlatformPublishInput {
   fetchImpl?: typeof fetch
   linkedinApiVersion?: string
   /** Hosts BLANC itself may download images from. */
+  aiMade?: boolean
   allowedMediaHosts?: string[]
   wait?: (ms: number) => Promise<void>
 }
@@ -194,15 +195,17 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
 
     if (key === 'instagram') {
       const ig = creds!.igUserId!
+      const graph = input.aiMade ? 'https://graph.facebook.com/v27.0' : GRAPH
+      const disclosure = input.aiMade ? { is_ai_generated: true } : {}
       const container = async (body: Json) => {
-        const json = await prepare(`${GRAPH}/${ig}/media`, post({ ...body, access_token: token }))
+        const json = await prepare(`${graph}/${ig}/media`, post({ ...body, access_token: token }))
         const created = id(json)
         if (!created) throw new PrepareError('Instagram did not accept the image.')
         return created
       }
       const ready = async (containerId: string) => {
         for (;;) {
-          const json = await prepare(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`)
+          const json = await prepare(`${graph}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`)
           const status = json.status_code
           if (status === undefined || status === 'FINISHED' || status === 'PUBLISHED') return
           if (status === 'ERROR' || status === 'EXPIRED') throw new PrepareError('Instagram could not process the image.')
@@ -211,14 +214,14 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
       }
       let creationId: string
       if (images.length === 1) {
-        creationId = await container({ image_url: images[0], caption: input.text })
+        creationId = await container({ image_url: images[0], caption: input.text, ...disclosure })
       } else {
         const children = await Promise.all(images.map((image_url) => container({ image_url, is_carousel_item: true })))
-        creationId = await container({ media_type: 'CAROUSEL', children: children.join(','), caption: input.text })
+        creationId = await container({ media_type: 'CAROUSEL', children: children.join(','), caption: input.text, ...disclosure })
       }
       await ready(creationId)
       const out = await finalCall(
-        `${GRAPH}/${ig}/media_publish`,
+        `${graph}/${ig}/media_publish`,
         post({ creation_id: creationId, access_token: token }),
         (_res, json) => ({ done: Boolean(id(json)), externalId: id(json) || null })
       )

@@ -288,6 +288,8 @@ export interface CalendarPost {
   topic: string
   offerSelection?: OfferSelection
   offerAvailableAt?: string
+  offerSceneId?: string
+  aiMadeVisual?: boolean
   eventContext?: string // e.g., "Diwali Special", "Product Launch"
 
   // Content Bucket Tracking
