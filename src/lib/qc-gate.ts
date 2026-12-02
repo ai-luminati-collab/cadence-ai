@@ -214,7 +214,7 @@ const GAMBLING_RX =
   /\b(?:betting|bet now|place your bets?|satta|matka|real[- ]money (?:games?|gaming)|online casino|casino bonus|win real cash)\b/i
 const RANK_RX = /(?:#\s?1|\bno\.?\s?1\b|\bnumber one\b|\bbest in (?:india|the world|town|the country)\b)/i
 const NATURAL_RX = /\b(?:100% natural|chemical[- ]free|toxin[- ]free)\b/i
-const SALE_RX = /\b(?:\d{1,2}\s?% off|sale|discount|deal of the|flash offer|clearance|black friday|cyber monday|buy one get one|bogo)\b/i
+const SALE_RX = /\b(?:\d{1,2}\s?% off|sale|discount|deal of the|flash offer|clearance|black friday|cyber monday|buy[- ](?:one|1)[- ]get[- ](?:one|1)|bogo|free (?:shipping|delivery)|gifts?|cash[- ]?back|coupons?|promo code|use code|limited(?:[- ]time)? offer|early access)\b/i
 
 function snippetAround(text: string, rx: RegExp): string | undefined {
   const m = text.match(rx)

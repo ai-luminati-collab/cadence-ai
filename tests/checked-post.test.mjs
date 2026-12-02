@@ -78,3 +78,34 @@ test('both writer attempts and checks receive the original words', async t => {
   }
   assert.ok(requests[3].messages[1].content.includes('No evidence'))
 })
+
+const { runAdversarialVerificationAgent: verify } = await import('../src/lib/verification-agent.ts')
+const { checkShouldPost } = await import('../src/lib/qc-gate.ts')
+const auditInput = {brandName:'Shop',industry:'retail',platform:'Instagram',format:'Static',claimBank:[],verifiedProducts:[],hardGuardrails:[],inhibitedClaims:[]}
+const verdict = issues => ({ok:true,model:'test',data:{factualPassed:!issues.length,guardrailPassed:true,formatPassed:true,issues}})
+test('a silent blocker gets exactly one more check', async () => {
+  for (const recover of [true,false]) {
+    let calls = 0
+    const result = await verify({...auditInput,draftPayload:{outerCaption:'Text'},runJsonOverride:async () =>
+      verdict(++calls === 2 && recover ? [] : [{severity:'blocker'}])})
+    assert.equal(calls,2)
+    assert.equal(result.passed,recover)
+    if (!recover) assert.match(result.issues[0].reason,/gave no detail/)
+  }
+})
+test('normalized owner claims clear only factual false alarms', async () => {
+  for (const [phrase,category,pass] of [
+    ['140 orders, 2-3 weeks late','unsupported_claim',true],['Rs 450','unsupported_claim',true],
+    ['450 rs','unsupported_claim',true],['140 weeks late','unsupported_claim',false],
+    ['₹450','regulated_risk',false],
+  ]) {
+    const result = await verify({...auditInput,ownerFacts:['140 orders are 2–3 weeks late. ₹450'],draftPayload:{outerCaption:phrase},
+      runJsonOverride:async () => verdict([{severity:'blocker',category,phrase,reason:'Check this'}])})
+    assert.equal(result.passed,pass,phrase)
+  }
+})
+test('promotional perks block during stock problems', () => {
+  for (const text of ['Free shipping on everything this week','gift','buy-one-get-one','cashback','coupon code','limited offer','early access']) {
+    assert.ok(checkShouldPost({text,operationalAlerts:['hero product out of stock']}).some(i=>i.severity==='blocker'))
+  }
+})

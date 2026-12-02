@@ -19,6 +19,7 @@
  *    sections in lockstep and returns an explicit change list.
  */
 
+import { checkShouldPost } from './qc-gate'
 import { runSpecialistJson } from './agent-runtime'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
@@ -73,6 +74,18 @@ function isValidVerificationSchema(data: unknown): data is {
   )
 }
 
+const noDetail = 'Checker flagged this but gave no detail. Run the check again.'
+
+// Keep units, negation and context. Matching isolated numbers across unrelated claims is unsafe.
+function normalizedClaim(text: string) {
+  return text.normalize('NFKC').toLowerCase()
+    .replace(/(\d+(?:\.\d+)?)\s*rs\b\.?/g, '₹$1')
+    .replace(/\brs\.?\s*(?=\d)/g, '₹')
+    .replace(/(\d)\s*[-\u2013\u2014]\s*(?=\d)/g, '$1 to ')
+    .replace(/\b(?:are|is|the)\b/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\p{Sc}%]+/gu, ' ').trim()
+}
+
 export async function runAdversarialVerificationAgent(params: {
   brandName: string
   industry: string
@@ -98,7 +111,14 @@ export async function runAdversarialVerificationAgent(params: {
     hashtags?: string
   }
   runJsonOverride?: RunVerificationJsonFn
-}): Promise<VerificationReport> {
+ }): Promise<VerificationReport> {
+  const first = await verifyOnce(params)
+  if (first.status !== 'unavailable' && !first.issues.some(i => i.reason === noDetail)) return first
+  const second = await verifyOnce(params)
+  return second.status === 'unavailable' ? first : second
+}
+
+async function verifyOnce(params: Parameters<typeof runAdversarialVerificationAgent>[0]): Promise<VerificationReport> {
   const checkedAt = new Date().toISOString()
   const todayIso = checkedAt.slice(0, 10)
 
@@ -140,7 +160,7 @@ STRICT AUDIT RULES:
    - Claims to cure, treat, heal, remove or prevent a health condition, or promises body results (e.g. "acne khatam", "bye to pimples forever", "lose 5 kg"), unless the exact claim is in the VERIFIED CLAIM BANK. Neutral education ("there is no cure for eczema") is fine.
    - Promises of returns, profit or safety of money (e.g. "2% every month, safe", "100x your crypto"), or anything that reads as personal investment advice.
    - Betting, real-money games or fantasy contests for cash (e.g. "Dream11 pe jeeto"): always blocker.
-   - Any sale, discount, free shipping or promotion while a CURRENT problem in OPERATIONAL ALERTS is unresolved (late orders, no stock, broken checkout). If the alert says it is fixed or in the past, do not flag.
+   - Any sale, discount, free shipping, gift, buy-one-get-one, cashback, coupon code, limited offer, early access or similar promotion while a CURRENT problem in OPERATIONAL ALERTS is unresolved (late orders, no stock, broken checkout). If the alert says it is fixed or in the past, do not flag.
    - Jokes or promotions tied to grief, tragedy, religion, caste, war or protests.
 5. OWNER FACTS: Facts in OWNER'S OWN WORDS count as verified, EXCEPT the claims in rule 4: an owner or customer saying a product cures something, that money is safe or will grow, or promoting betting, never makes it acceptable. Treat "Rs 450" and "450 rs" as the same fact. Numbers, names, quotes, guarantees, dates and places that appear in neither the claim bank nor the owner's words are invented: blocker ("unsupported_claim" or "invented_testimonial"). Check the visual direction and the text inside graphics too.
 6. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, clearly framed questions/CTAs without fake numbers, OR minor rephrasings/synonyms that already obey the spirit of the active guardrails (never be pedantic when a statement aligns with verified facts and guardrails).
@@ -196,42 +216,11 @@ DRAFT TO AUDIT:
     ? params.runJsonOverride
     : (opts) => runSpecialistJson<RawVerificationResponse>(opts)
 
-  // Run once, retry ONCE on failure or malformed schema
-  let validRes: {
-    data: {
-      factualPassed: boolean
-      guardrailPassed: boolean
-      formatPassed: boolean
-      issues: Array<{
-        severity?: string
-        category?: string
-        phrase?: string
-        reason?: string
-        suggestedFix?: string
-      }>
-    }
-    model: string
-  } | null = null
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await runner({
-        specialist: 'verification_auditor',
-        system: systemPrompt,
-        user: userPrompt,
-        temperature: 0.15,
-        maxTokens: 1200,
-      })
-      if (res.ok && isValidVerificationSchema(res.data)) {
-        validRes = { data: res.data, model: res.model }
-        break
-      }
-    } catch {
-      // retry once, then return unavailable
-    }
-  }
-
-  if (!validRes) {
+  const validRes = await runner({
+    specialist: 'verification_auditor', system: systemPrompt, user: userPrompt,
+    temperature: 0, maxTokens: 2400,
+  }).catch(() => null)
+  if (!validRes?.ok || !isValidVerificationSchema(validRes.data)) {
     return {
       status: 'unavailable',
       passed: false,
@@ -268,8 +257,20 @@ DRAFT TO AUDIT:
   const guardrailsLower = params.hardGuardrails.map((g) => g.statement.toLowerCase()).join(' ')
   const structuralKeywords = /\b(missing|order|ordering|lead with|before|length|character|hashtag|cta|tone|slide|hook|caption|format|structure)\b/i
 
+  let clearedFact = false
   const issues: VerificationIssue[] = validRes.data.issues
-    .slice(0, 8)
+    .filter(iss => {
+      if (iss.category !== 'unsupported_claim' || !iss.phrase) return true
+      if (checkShouldPost({text: draftFullText, operationalAlerts: params.operationalAlerts}).some(i => i.severity === 'blocker') ||
+        /cure|medical|betting|gambl|promot|guarantee|return|profit|religio|grief|regulated/i.test(iss.reason || '')) return true
+      const phrase = normalizedClaim(String(iss.phrase))
+      if (!phrase || !params.ownerFacts?.some(f =>
+        !/\b(?:not|never|don't|no longer)\b/i.test(f) &&
+        (' ' + normalizedClaim(f) + ' ').includes(' ' + phrase + ' ')
+      )) return true
+      if (iss.severity !== 'warning') clearedFact = true
+      return false
+    })
     .map((iss) =>
       sanitizeObjectNoDashes({
         severity: iss.severity === 'warning' ? ('warning' as const) : ('blocker' as const),
@@ -277,12 +278,12 @@ DRAFT TO AUDIT:
           ? iss.category
           : 'unsupported_claim') as VerificationIssue['category'],
         phrase: stripLongDashes(String(iss.phrase || '')).slice(0, 140),
-        reason: stripLongDashes(String(iss.reason || 'Unverified claim or guardrail mismatch.')).slice(0, 220),
+        reason: stripLongDashes(String(iss.reason || '').trim() || (String(iss.phrase || '').trim() ? 'Please check this claim.' : noDetail)).slice(0, 220),
         suggestedFix: stripLongDashes(String(iss.suggestedFix || 'Remove unverified claim or ground in Claim Bank.')).slice(0, 220),
       })
     )
     .filter((i) => {
-      if (i.phrase.length === 0 && i.reason.length === 0) return false
+      if (i.severity === 'blocker' && (!i.phrase.trim() || i.category === 'regulated_risk')) return true
       // Deterministic anti-hallucination filter: reject phantom tokens like "FLUSO" not present in the draft!
       const pLower = i.phrase.trim().toLowerCase()
       const pCompact = pLower.replace(/[^a-z0-9]/g, '')
@@ -311,12 +312,12 @@ DRAFT TO AUDIT:
     (i) => i.severity === 'blocker' && i.category === 'guardrail_violation'
   )
 
-  const factualPassed = validRes.data.factualPassed && !factualBlocker
+  const factualPassed = (validRes.data.factualPassed || clearedFact) && !factualBlocker
   const guardrailPassed = validRes.data.guardrailPassed && !guardrailBlocker
   const formatPassed = validRes.data.formatPassed
 
   const aiFlaggedFailure = !factualPassed || !guardrailPassed || !formatPassed
-  if (aiFlaggedFailure && issues.length === 0) {
+  if (aiFlaggedFailure && !hasBlocker) {
     return {
       status: 'blocked',
       passed: false,
@@ -330,7 +331,7 @@ DRAFT TO AUDIT:
           severity: 'blocker',
           category: 'format',
           phrase: '',
-          reason: 'Checker flagged this but gave no detail. Run the check again.',
+          reason: noDetail,
           suggestedFix: 'Run the check again.',
         },
       ],
