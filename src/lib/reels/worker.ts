@@ -164,8 +164,9 @@ async function renderJob(admin: SupabaseClient, job: ReelJob, deadline: number) 
     if (!checked.verificationReport.passed) {
       return { status: 'held', verification: checked.verificationReport, note: checked.verificationReport.issues.find(issue => issue.severity === 'blocker')?.reason || 'The reel could not pass verification.' }
     }
-    const file = clip?.file ?? await makeTemplate(dir, photoBytes, motion)
-    const rendered = await finishReel(dir, file, photoBytes[0], { hook, subtitles, cards }, musicBytes)
+    const color = brand.brandInfo?.primaryColorHex
+    const file = clip?.file ?? await makeTemplate(dir, photoBytes, motion, 15, color)
+    const rendered = await finishReel(dir, file, photoBytes[0], { hook, subtitles, cards }, musicBytes, color)
     if (motion) {
       const savedInsert = await admin.storage.from('reel-inputs').upload(`motion/${job.brand_id}/${job.id}.mp4`, motion,
         { contentType: 'video/mp4', upsert: false })

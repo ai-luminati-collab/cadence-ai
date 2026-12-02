@@ -133,12 +133,18 @@ async function sequence(dir: string, files: string[], output: string) {
   await ff(dir, ['-f', 'concat', '-safe', '1', ...input('sequence.txt'), '-c', 'copy', output], 12_000)
 }
 
-async function portrait(bytes: Buffer, width: number, height: number) {
-  return sharp(bytes, { limitInputPixels: 40_000_000 }).rotate().resize(width, height, { fit: 'contain', background: '#121212' })
-    .flatten({ background: '#121212' }).jpeg({ quality: 92 }).toBuffer()
+async function templatePortrait(bytes: Buffer, brandColor?: string) {
+  const source = sharp(bytes, { limitInputPixels: 40_000_000 }).rotate()
+  const background = brandColor && /^#[\da-f]{6}$/i.test(brandColor)
+    ? sharp({ create: { width: 1080, height: 1920, channels: 3, background: brandColor } })
+    : sharp(await source.clone().resize(270, 480, { fit: 'cover' }).flatten({ background: '#363636' })
+      .blur(15).linear(0.48, 12).jpeg().toBuffer()).resize(1080, 1920)
+  const backdrop = await background.png().toBuffer()
+  const foreground = await source.resize(1044, 1836, { fit: 'inside' }).png().toBuffer()
+  return sharp(backdrop).composite([{ input: foreground, gravity: 'centre' }]).jpeg({ quality: 94 }).toBuffer()
 }
 
-export async function makeTemplate(dir: string, photos: Buffer[], motion?: Buffer, duration = 15) {
+export async function makeTemplate(dir: string, photos: Buffer[], motion?: Buffer, duration = 15, brandColor?: string) {
   if (!photos.length || photos.length > 6 || duration < 7 || duration > 30) throw new Error('Choose usable photos for the reel.')
   const inputs: string[] = []
   const filters: string[] = []
@@ -155,9 +161,9 @@ export async function makeTemplate(dir: string, photos: Buffer[], motion?: Buffe
   for (const [index, photo] of photos.entries()) {
     const file = `photo-${index}.jpg`
     const frames = Math.floor(totalFrames * (index + 1) / photos.length) - Math.floor(totalFrames * index / photos.length)
-    await writeFile(join(dir, file), await portrait(photo, 1020, 1814))
+    await writeFile(join(dir, file), await templatePortrait(photo, brandColor))
     inputs.push(...input(file))
-    filters.push(`[${index}:v]pad=${canvas}:(ow-iw)/2:(oh-ih)/2:color=0x121212,scale=2160:3840,zoompan=z='1+0.028*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${frames}:s=1080x1920:fps=30,setsar=1,format=yuv420p[p${index}]`)
+    filters.push(`[${index}:v]scale=2160:3840,zoompan=z='1+0.02*on/${frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${frames}:s=1080x1920:fps=30,setsar=1,format=yuv420p[p${index}]`)
     turns.push(`[p${index}]`)
   }
   if (motion) {
@@ -174,7 +180,7 @@ export async function makeTemplate(dir: string, photos: Buffer[], motion?: Buffe
 const font = join(process.cwd(), 'src/lib/reels/fonts/NotoSans.ttf')
 
 export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
-  layers: { hook: string; subtitles: ReelCue[]; cards: ReelCue[] }, music?: Buffer) {
+  layers: { hook: string; subtitles: ReelCue[]; cards: ReelCue[] }, music?: Buffer, brandColor?: string) {
   const original = await inspectVideo(dir, file)
   const duration = Math.min(original.duration, 30)
   const text = [
@@ -200,9 +206,11 @@ export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
     })
     const name = `caption-${index}.txt`
     await writeFile(join(dir, name), lines.join('\n'))
-    const y = cue.lane === 'hook' ? '215' : cue.lane === 'card' ? 'h*0.64-text_h/2' : 'h*0.78-text_h/2'
-    const fontsize = cue.lane === 'hook' ? 64 : cue.lane === 'card' ? 42 : 50
-    filters.push(`drawtext=fontfile=font.ttf:textfile=${name}:expansion=none:fontsize=${fontsize}:fontcolor=white:line_spacing=7:box=1:boxcolor=black@0.72:boxborderw=19:x=(w-text_w)/2:y=${y}:enable='gte(t,${cue.start.toFixed(3)})*lt(t,${cue.end.toFixed(3)})'`)
+    const y = cue.lane === 'hook' ? '215' : cue.lane === 'card' ? 'min(1320,1575-text_h)' : 'min(1450,1575-text_h)'
+    const baseSize = cue.lane === 'hook' ? 64 : cue.lane === 'card' ? 42 : 50
+    const widest = Math.max(1, ...lines.map(line => Array.from(line).length))
+    const fontsize = Math.min(baseSize, Math.floor(820 / widest), Math.max(12, Math.floor(260 / lines.length) - 7))
+    filters.push(`drawtext=fontfile=font.ttf:textfile=${name}:expansion=none:fontsize=${fontsize}:fontcolor=white:line_spacing=7:box=1:boxcolor=black@0.72:boxborderw=19:x=(1020-text_w)/2:y='${y}':enable='gte(t,${cue.start.toFixed(3)})*lt(t,${cue.end.toFixed(3)})'`)
   }
   if (music) await writeFile(join(dir, 'music'), music)
   await ff(dir, [...input(file), ...(music ? ['-stream_loop', '-1', ...input('music'),
@@ -214,7 +222,7 @@ export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
   const bytes = await readFile(join(dir, 'reel.mp4'))
   if (info.visual.width !== 1080 || info.visual.height !== 1920 || info.visual.codec_name !== 'h264' || info.sound?.codec_name !== 'aac' ||
       info.duration < 7 || info.duration > 30.05 || bytes.length > MAX_REEL_BYTES) throw new Error('The reel did not meet the publishing video limits.')
-  return { bytes, cover: await portrait(coverPhoto, 1080, 1920), duration: info.duration }
+  return { bytes, cover: await templatePortrait(coverPhoto, brandColor), duration: info.duration }
 }
 
 export async function sampleReelFrames(dir: string, file: string, prefix: string, count = 5) {

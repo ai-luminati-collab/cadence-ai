@@ -75,6 +75,13 @@ test('a 15-second photo template renders to identical MP4 bytes with a real cove
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 1.75, 185) < 10)
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 3, 1420) > 100)
       assert.ok(await frameWhitePixels(dir, 'reel.mp4', 7, 1420) < 10)
+      const pixels = await sharp(output.cover).raw().toBuffer()
+      const red = (x, y) => pixels[(y * 1080 + x) * 3]
+      for (const y of [5, 80, 1839, 1914]) {
+        for (const x of [5, 270, 540, 810, 1074]) assert.ok(red(x, y) > 45)
+      }
+      const sharpWidth = Array.from({ length: 1080 }, (_, x) => red(x, 960)).filter(value => value > 115).length
+      assert.ok(sharpWidth > 1020 && sharpWidth < 1080, `Uncropped sharp width: ${sharpWidth}`)
       return hash(output.bytes)
     }))
   }
