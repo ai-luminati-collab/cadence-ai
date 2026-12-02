@@ -279,6 +279,32 @@ test('SPF 30 cannot pass a scene for SPF 50, even if a model says the values mat
   assert.equal(JSON.stringify(made).includes('bad.jpg'), false)
 })
 
+test('accuracy check reads exact text in code, even when the model merges rows', () => {
+  const details = [
+    { feature: 'shape', value: 'rectangular', exact: false },
+    { feature: 'label text', value: 'SPF 50', exact: true },
+    { feature: 'label text', value: 'PA++++', exact: true },
+  ]
+  // Live vision models often return one combined row. A correct label must still pass on exact text...
+  const merged = { complete: true, matches: [{ index: 0, observed: "rectangular tube, label reads 'SPF 50', 'PA++++'", matches: true }] }
+  assert.equal(compareSceneDetails(details, merged), null)
+  // ...a wrong number must fail even when the model claims everything matches...
+  const wrong = { complete: true, matches: [{ index: 0, observed: "rectangular tube, label reads 'SPF 30', 'PA++++'", matches: true }] }
+  assert.match(compareSceneDetails(details, wrong), /should read SPF 50/)
+  // ...a near-miss label is not a substring pass...
+  const shortPa = { complete: true, visibleText: ['SPF 50', 'PA+++'], matches: [{ index: 0, observed: 'rectangular', matches: true }] }
+  assert.match(compareSceneDetails(details, shortPa), /should read PA\+\+\+\+/)
+  // ...and SPF 500 does not count as SPF 50.
+  const bigger = { complete: true, visibleText: ['SPF 500', 'PA++++'], matches: [{ index: 0, observed: 'rectangular', matches: true }] }
+  assert.match(compareSceneDetails(details, bigger), /should read SPF 50/)
+  const extraPlus = { complete: true, visibleText: ['SPF 50', 'PA+++++'], matches: [{ index: 0, observed: 'rectangular', matches: true }] }
+  assert.match(compareSceneDetails(details, extraPlus), /should read PA\+\+\+\+/)
+  // Non-exact details still need their own row.
+  const noShape = { complete: true, visibleText: ['SPF 50', 'PA++++'], matches: [] }
+  assert.match(compareSceneDetails(details, noShape), /shape should be rectangular/)
+  assert.match(compareSceneDetails(details, { ...merged, complete: false }), /obscured/)
+})
+
 test('only a checked and explicitly approved scene can be reused and sent', async () => {
   const opts = { offer: checkedOffer, brandId: 'brand', brandName: 'Brand', industry: 'Retail', placement: 'held', prompt: 'On a shelf' }
   const result = await generateOfferScene(opts, {

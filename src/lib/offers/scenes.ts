@@ -31,23 +31,49 @@ export async function saveSuggestedDetails(brandId: string, offer: Offer) {
   return details
 }
 
-const accuracyOutput = z.object({ complete: z.boolean(), matches: z.array(z.object({ index: z.number().int().nonnegative(),
-  observed: z.string(), matches: z.boolean(), issue: z.string().optional() })), issue: z.string().optional() })
+const accuracyOutput = z.object({ complete: z.boolean(), visibleText: z.array(z.string()).optional(),
+  matches: z.array(z.object({ index: z.number().int().nonnegative(), observed: z.string(), matches: z.boolean(), issue: z.string().optional() })),
+  issue: z.string().optional() })
 type Accuracy = z.infer<typeof accuracyOutput>
 
+// Exact details (label text, numbers) are checked in code against everything the model transcribed from the new image,
+// so a model that merges rows or says "matches" cannot pass a wrong label. "SPF 50" must appear as a whole token run.
+const squash = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const containsExact = (texts: string[], value: string) => {
+  const target = squash(value)
+  if (!target) return false
+  // Boundaries are spaces or quoting punctuation only, so "SPF 500" and "PA+++++" do not pass for "SPF 50" and "PA++++".
+  const pattern = new RegExp(`(?:^|[\\s"'“”‘’,;:()\\[\\]|/])${escape(target)}(?:$|[\\s"'“”‘’,;:.!?()\\[\\]|/])`, 'u')
+  return texts.some(text => pattern.test(squash(text)))
+}
+
 export function compareSceneDetails(details: Offer['detailList'], verdict: Accuracy): string | null {
-  if (!verdict.complete || verdict.matches.length !== details.length) return verdict.issue || 'The product or a required detail was obscured.'
+  if (!verdict.complete) return verdict.issue || 'The product or a required detail was obscured.'
+  const texts = [...(verdict.visibleText || []), ...verdict.matches.map(item => item.observed)]
   for (const [index, detail] of details.entries()) {
-    const matches = verdict.matches.filter(item => item.index === index)
-    if (matches.length !== 1 || !matches[0].matches || !matches[0].observed.trim() || detail.exact && matches[0].observed !== detail.value) {
-      return `${detail.feature} should read ${detail.value}. Observed ${matches[0]?.observed || 'an unreadable detail'}.`.slice(0, 500)
+    const rows = verdict.matches.filter(item => item.index === index)
+    if (detail.exact) {
+      if (!containsExact(texts, detail.value)) {
+        const seen = rows[0]?.observed || (verdict.visibleText || []).join(' | ') || 'an unreadable detail'
+        return `${detail.feature} should read ${detail.value}. Observed ${seen}.`.slice(0, 500)
+      }
+      continue
+    }
+    if (rows.length !== 1 || !rows[0].matches || !rows[0].observed.trim()) {
+      return `${detail.feature} should be ${detail.value}. Observed ${rows[0]?.observed || 'nothing for this detail'}.`.slice(0, 500)
     }
   }
   return null
 }
 
-async function checkImage(offer: Offer, refs: OfferPhoto[], image: string) {
-  return visionJson(accuracyOutput, `The first images are real reference photos. The last image is the new scene. Compare the product directly. Separate scene/background changes from product changes. Return {"complete":true,"matches":[{"index":0,"observed":"exact transcription or observation from the final image","matches":true,"issue":""}],"issue":""}. Set complete false if anything is hidden, too small or unreadable. Include every detail once. Copy visible text including punctuation and numbers exactly, even if it differs. Confirm shape, color, parts, pattern, and logo from the photographs. Checked details: ${JSON.stringify(offer.detailList)}`, [...refs.map(photo => photo.url), image], 18_000)
+export async function checkImage(offer: Offer, refs: OfferPhoto[], image: string) {
+  const numbered = offer.detailList.map((detail, index) => `${index}. ${detail.feature}: ${detail.value}${detail.exact ? ' (exact text)' : ''}`).join('\n')
+  return visionJson(accuracyOutput, `The first images are real reference photos. The last image is the new scene. Compare the product in the last image with the references. Ignore background, lighting and scene changes; judge only the product.
+Checked details, numbered:
+${numbered}
+Return JSON: {"complete":true,"visibleText":["each piece of text visible on the product in the LAST image, copied verbatim"],"matches":[{"index":0,"observed":"what the last image shows for detail 0","matches":true,"issue":""}],"issue":""}.
+Rules: "matches" must contain exactly ${offer.detailList.length} rows, one per numbered detail, using that detail's number as index. Never merge details into one row. Copy text and numbers exactly as they appear in the last image, even if they differ from the references. Set complete false if the product is hidden, too small or unreadable.`, [...refs.map(photo => photo.url), image], 18_000)
 }
 
 async function realPhotoLayout(brandId: string, photo: OfferPhoto) {
