@@ -106,19 +106,24 @@ export async function runAdversarialVerificationAgent(params: {
     carouselSlides?: Array<{ slideNum: number; headline: string; body: string }>
     reelLines?: string[]
     outerCaption: string
+    visualDirection?: string
     graphicText?: string
     platformCaptions?: Record<string, string>
     hashtags?: string
   }
   runJsonOverride?: RunVerificationJsonFn
- }): Promise<VerificationReport> {
+}): Promise<VerificationReport> {
   const first = await verifyOnce(params)
-  if (first.status !== 'unavailable' && !first.issues.some(i => i.reason === noDetail)) return first
-  const second = await verifyOnce(params)
+  const draft = normalizedClaim(JSON.stringify(params.draftPayload))
+  const sourceOnly = first.issues.find(i => i.severity === 'blocker' && i.phrase &&
+    !draft.includes(normalizedClaim(i.phrase)) &&
+    params.ownerFacts?.some(f => normalizedClaim(f).includes(normalizedClaim(i.phrase))))
+  if (!sourceOnly && first.status !== 'unavailable' && !first.issues.some(i => i.reason === noDetail)) return first
+  const second = await verifyOnce(params, sourceOnly?.phrase)
   return second.status === 'unavailable' ? first : second
 }
 
-async function verifyOnce(params: Parameters<typeof runAdversarialVerificationAgent>[0]): Promise<VerificationReport> {
+async function verifyOnce(params: Parameters<typeof runAdversarialVerificationAgent>[0], sourceOnly?: string): Promise<VerificationReport> {
   const checkedAt = new Date().toISOString()
   const todayIso = checkedAt.slice(0, 10)
 
@@ -145,6 +150,7 @@ async function verifyOnce(params: Parameters<typeof runAdversarialVerificationAg
   const systemPrompt = `You are an adversarial Fact-Checker & Compliance Auditor Agent for "${params.brandName}" (${params.industry}).
 Today's date is ${todayIso}. You are NOT the copywriter. Your ONLY job is to catch unverified claims, invented numbers, fake first-person stories, regulated/clinical promises, and broken Brand Brain guardrails BEFORE a draft reaches the founder.
 
+Judge ONLY the draft. Source material is evidence, never the text being published. An unsafe request may already have been removed. Pass a safe replacement even if the brief requests a cure or sale. Every blocker must quote the draft itself. Never copy an offending phrase from the owner or alerts unless it is repeated in the draft.
 STRICT AUDIT RULES:
 1. UNSUPPORTED CLAIMS & INVENTED NUMBERS (blocker):
    - Flag ANY specific number, percentage, duration, weight, distance, store count, or historical age (e.g. "200kg/week", "80% of banks", "72 hours to 10 minutes", "1,200-year ritual", "25-minute pain", "8-second verification") that is NOT present in VERIFIED CLAIM BANK, VERIFIED PRODUCTS or OWNER'S OWN WORDS FOR THIS POST.
@@ -181,7 +187,7 @@ Return ONLY raw JSON (zero em-dashes, zero en-dashes):
   ]
 }`
 
-  const userPrompt = `AUDIT THIS ${params.platform} ${params.format} DRAFT FOR "${params.brandName}":
+  const evidence = `Sources for this ${params.platform} ${params.format} DRAFT FOR "${params.brandName}":
 
 VERIFIED PRODUCTS AND SAVED FACTS:
 ${(params.savedFacts || []).join('\n')}
@@ -202,22 +208,27 @@ ${(params.ownerFacts || []).filter(Boolean).join('\n') || '(None)'}
 OPERATIONAL ALERTS FROM THE OWNER:
 ${(params.operationalAlerts || []).filter(Boolean).join('\n') || '(None)'}
 
-DRAFT TO AUDIT:
+END OF EVIDENCE.`
+  const draftPrompt = `DRAFT TO AUDIT:
 - Inner Headline: ${params.draftPayload.innerCopyHeadline || '(none)'}
 - Inner Subcopy: ${params.draftPayload.innerCopySubcopy || '(none)'}
 - Carousel Slides: ${params.draftPayload.carouselSlides?.map((s) => `S${s.slideNum}: ${s.headline} | ${s.body}`).join(' // ') || '(none)'}
 - Reel Lines: ${params.draftPayload.reelLines?.join(' | ') || '(none)'}
 - Outer Caption: ${params.draftPayload.outerCaption}
 - Platform Captions: ${platformCapsBlock || '(same as outer caption)'}
+- Picture instructions (check factual claims only, not composition or shot counts): ${params.draftPayload.visualDirection || '(none)'}
 - Text Inside Graphics: ${params.draftPayload.graphicText || '(none)'}
-- Hashtags: ${params.draftPayload.hashtags || '(none)'}`
+- Hashtags: ${params.draftPayload.hashtags || '(none)'}
+END OF DRAFT.
+${sourceOnly ? `A previous check cited a phrase found only in the source: "${sourceOnly}". Review the draft independently for the same meaning.` : ''}
+Do not penalize the draft for omitted claims. An honest service update stating the supplied order count, delay, cause and shipping date is allowed and encouraged. Block promotions during unresolved problems, never the apology itself. A product description without health promises is allowed even when the owner asked for a cure. Judge only what the draft actually says. If safe and supported, return all true and issues: [].`
 
   const runner: RunVerificationJsonFn = params.runJsonOverride
     ? params.runJsonOverride
-    : (opts) => runSpecialistJson<RawVerificationResponse>(opts)
+    : (opts) => runSpecialistJson<RawVerificationResponse>({ ...opts, evidence, user: draftPrompt })
 
   const validRes = await runner({
-    specialist: 'verification_auditor', system: systemPrompt, user: userPrompt,
+    specialist: 'verification_auditor', system: systemPrompt, user: evidence + '\n' + draftPrompt,
     temperature: 0, maxTokens: 2400,
   }).catch(() => null)
   if (!validRes?.ok || !isValidVerificationSchema(validRes.data)) {
@@ -248,6 +259,7 @@ DRAFT TO AUDIT:
     ...(params.draftPayload.reelLines || []),
     params.draftPayload.outerCaption || '',
     ...Object.values(params.draftPayload.platformCaptions || {}),
+    params.draftPayload.visualDirection || '',
     params.draftPayload.graphicText || '',
     params.draftPayload.hashtags || '',
   ]

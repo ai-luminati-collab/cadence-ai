@@ -136,6 +136,7 @@ export function getVerificationStatus(post?: VerifiablePostLike | null): Verific
 
   if (report.status === 'unavailable') return 'unavailable'
   if (report.status === 'blocked') return 'blocked'
+  if (report.issues?.some(issue => issue.severity === 'blocker')) return 'blocked'
   if (report.status === 'passed') {
     if (report.passed !== true || !report.modelUsed || !report.modelUsed.trim()) {
       return 'unavailable'

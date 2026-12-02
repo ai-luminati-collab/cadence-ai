@@ -136,6 +136,7 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
  */
 export async function runSpecialistJson<T = Record<string, unknown>>(params: {
   specialist: SpecialistId
+  evidence?: string
   system: string
   user: string
   maxTokens?: number
@@ -144,6 +145,7 @@ export async function runSpecialistJson<T = Record<string, unknown>>(params: {
   try {
     const res = await callZdrChat({
       job: params.specialist,
+      evidence: params.evidence,
       system: params.system,
       user: params.user,
       maxTokens: params.maxTokens ?? 4500,

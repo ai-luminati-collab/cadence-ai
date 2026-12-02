@@ -3,7 +3,7 @@
  *
  * Replaces static single-pass prompt chat with a real agentic tool loop:
  * - Supports OpenAI-compatible function calling across Scaleway / Prem ZDR
- *   (GLM -> Kimi -> Claude -> Qwen) and OpenAI fallback.
+ *   with open models only.
  * - Executes up to 5 autonomous tool steps per user request:
  *     1. read_brand_brain       (Facts + Tight Voice Rules + Rejected Rules)
  *     2. search_live_web        (Live web search for trends & competitors)
@@ -23,7 +23,6 @@ import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/reso
 import {
   formatOpenProviderError,
   getZdrConfig,
-  isOpenModelsOnlyMode,
   resolveZdrModel,
   stripReasoningTags,
 } from './zdr-provider'
@@ -420,16 +419,6 @@ function getAgentClient(): { client: OpenAI; modelPromise: Promise<string>; prov
       client: new OpenAI({ apiKey: zdr.apiKey, baseURL: zdr.baseURL }),
       modelPromise: resolveZdrModel(zdr),
       provider: zdr.provider,
-    }
-  }
-  if (!isOpenModelsOnlyMode()) {
-    const openaiKey = process.env.OPENAI_API_KEY?.trim()
-    if (openaiKey && !openaiKey.includes('YOUR_KEY_HERE')) {
-      return {
-        client: new OpenAI({ apiKey: openaiKey }),
-        modelPromise: Promise.resolve(process.env.OPENAI_MODEL || 'gpt-4.1'),
-        provider: 'openai',
-      }
     }
   }
   return null

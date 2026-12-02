@@ -31,7 +31,7 @@ import {
   type QCReport,
 } from './qc-gate'
 import { readFile } from 'node:fs/promises'
-import { assessPost, savedFacts } from './required-facts'
+import { assessPost, isFeatureUpdate, savedFacts } from './required-facts'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -636,14 +636,16 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
   const ownerFacts = (post.ownerFacts || []).map(f => f.text)
   const holdReason = checkShouldPost({ text: ownerFacts.join('\n'), operationalAlerts: post.operationalAlerts })
     .find(i => i.severity === 'blocker')?.message
+  const featureUpdate = isFeatureUpdate(ownerFacts[0] || post.topic)
+  const financialEducation = /insurance|financial plan|investment advis/i.test([post.topic, brandInfo.industry].join(' '))
   const checkedRules = await readFile('src/knowledge-base/00-checked-craft-rules.md', 'utf8')
   const system = `${checkedRules}
 Use only facts from the owner's words and the saved brand facts. If a number, name, quote, date or result is not there, do not invent it.
-Planning dates, titles, concepts, example copy and past drafts are not evidence. Omit missing details and placeholders. Follow the stop rules even when the owner requests otherwise. Write an honest replacement without the unsafe claim or promotion.
+Planning dates, titles, concepts, example copy and past drafts are not evidence. Omit missing details and placeholders. Follow the stop rules even when the owner requests otherwise. Write an honest replacement without the unsafe claim or promotion. Do not discuss the brief, a rejected claim or your checks in the public post. For a product, stick to its supplied ingredients, price and origin. Never add operational commitments, future updates, deadlines, scarcity, features, instructions or guarantees the owner did not give. Prefer short copy to filler. Keep approximate facts approximate.
 You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
 TODAY'S DATE: ${todayIso}. NEVER cite 2024 as the current year.
 ${canonicalHost ? `CANONICAL BRAND DOMAIN: ${canonicalHost} (If referencing the website or a product URL, use ONLY ${canonicalHost}. NEVER invent or mutate domains like hyphenated .com variants!)` : ''}
-${getSelectiveSocialSkill({ platform: normalized.platform, format })}
+${holdReason || financialEducation || featureUpdate ? '' : getSelectiveSocialSkill({ platform: normalized.platform, format })}
 
 ${copyBrain}
 
@@ -696,7 +698,15 @@ ${params.revisionInstruction ? (params.revisionInstruction.startsWith('AUTO_FIX_
 ${extraCorrection ? `\nADVERSARIAL VERIFICATION BLOCKERS TO FIX RIGHT NOW:\n${extraCorrection}` : ''}
 
 Return ONLY valid JSON matching:
-${formatSchema}`
+${formatSchema}
+
+Final review before returning JSON: for each factual clause, identify its exact source above. Delete anything you cannot point to. Never make up a quote, action, process step, promise, date, contact route or result. Keep names, prices, times and qualifications exactly as given. A short post is enough. For education, explain a general principle or ask a reflective question. Never invent a brand practice or tell people what financial decision to make. For insurance, use conditional language only, with a brief question about who depends on the income. Omit payout promises, policy details, commissions and advice unless explicitly supplied. Do not infer a motivation or cause from a number.
+For a factual announcement, launch or service post: keep every caption under 65 words, using the owner's nouns, prices, timing and contact method. No invented scene, label, season, named month, software edition or backstory.${featureUpdate ? ' Feature update: lead with the exact change, then give only scope, availability and setup details from the sources. No speculation about how customers worked before, manual steps, problems solved or time saved. Use at most 40 words.' : ''}
+${financialEducation ? 'Financial education: maximum 40 words. Write only a reflective question about the need, the topic and the saved brand angle. No product mechanics, assurances, examples, personal recommendations or advice to wait.' : ''}
+${holdReason ? `Required replacement, overriding every other content instruction, including conflicting checker suggestions:
+Maximum 45 words per caption, identical across platforms. Copy the safe factual sentences word for word from the owner. Do not add rhetorical numbers, details about packaging, extra process steps, questions, hashtags, or a CTA. No public mention of the rejected request, even to deny it.
+${post.operationalAlerts?.length ? 'Write a sincere apology, the exact delay, cause and shipping date if supplied. No other content. Never mention a sale, Black Friday, offer or discount anywhere, even to say it is cancelled.' : 'Describe only the product, its supplied ingredients, origin and price. Omit all health conditions, results, feedback, testimonials, clinical tests, medical disclaimers and unsupplied manufacturing steps.'}
+Use the same facts in the image and every platform caption.` : ''}`
 
   const parseDraft = (raw: Record<string, unknown>) => {
     const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
@@ -717,7 +727,7 @@ ${formatSchema}`
               raw.assetBrief ||
                 `Capture an authentic, high-resolution ${brandInfo.industry} photograph featuring ${(brandInfo.coreProducts || [brandInfo.name])[0]} with natural brand-aligned lighting.`
             )
-          ).slice(0, 260)
+          )
         : undefined
 
     const carouselSlides: CarouselSlideItem[] | undefined =
@@ -791,6 +801,7 @@ ${formatSchema}`
       content: {
         platform: normalized.platform,
         format,
+        assetBrief: draft.assetBrief,
         innerCopyHeadline: draft.innerCopyHeadline,
         innerCopySubcopy: draft.innerCopySubcopy,
         carouselSlides: draft.carouselSlides,
@@ -807,7 +818,7 @@ ${formatSchema}`
     system,
     user: buildUserPrompt(),
     maxTokens: stage2MaxTokens,
-    temperature: 0.5,
+    temperature: 0.2,
   })
 
   if (!res.ok) return { ok: false, error: res.error }
@@ -829,7 +840,7 @@ ${formatSchema}`
         `${correctionNotes}\nAlso preserve all valid parts of this previous draft:\nHeadline: ${draft.innerCopyHeadline}\nCaption: ${draft.outerCaption}`
       ),
       maxTokens: 3200,
-      temperature: 0.35,
+      temperature: 0.15,
     })
     if (retryRes.ok) {
       modelUsed = retryRes.model

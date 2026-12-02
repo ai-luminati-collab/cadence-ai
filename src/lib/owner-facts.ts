@@ -40,3 +40,7 @@ export function explainIssue(issue: import('@/stores/brand').VerificationIssue) 
   }
   return [issue.phrase && `This says “${issue.phrase}”.`, issue.reason, issue.suggestedFix].filter(Boolean).join(' ')
 }
+
+export function evidenceKey(post: { ownerFacts?: OwnerFact[]; operationalAlerts?: string[] }) {
+  return JSON.stringify([post.ownerFacts || [], post.operationalAlerts || []])
+}

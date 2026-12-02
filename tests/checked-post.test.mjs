@@ -114,3 +114,108 @@ test('promotional perks block during stock problems', () => {
     assert.ok(checkShouldPost({text,operationalAlerts:['hero product out of stock']}).some(i=>i.severity==='blocker'))
   }
 })
+
+test('server evidence and questions survive a chat merge but tool arguments cannot forge them', async () => {
+  const {mergeAgentCalendar,pickAgentPostUpdates} = await import('../src/lib/agent-calendar-merge.ts')
+  const base = [{id:'p'}]
+  const patch = {ownerFacts:appendOwnerFact([], '  exact  ','chat'),pendingQuestions:['When?'],needsDetails:true,operationalAlerts:['late orders']}
+  assert.deepEqual(pickAgentPostUpdates(patch),{})
+  const agent = [{...base[0],...patch}]
+  assert.deepEqual(mergeAgentCalendar({base,agent,live:base}).calendar,agent)
+})
+
+test('BLANC resumes a pending chat post and checks the exact answer', async t => {
+  const {runBlancAgent} = await import('../src/lib/blanc-agent.ts')
+  const {mergeAgentCalendar} = await import('../src/lib/agent-calendar-merge.ts')
+  const brief = '  bread, Saturday, DM  '
+  const answer = '  Rs 450\nper loaf  '
+  const prompts = []
+  process.env.SCALEWAY_MODEL = 'qwen3-235b'
+  t.mock.method(globalThis,'fetch',async (_,opts) => {
+    const req = JSON.parse(opts.body)
+    prompts.push(req)
+    let message
+    if (req.tools) message = {role:'assistant',tool_calls:[{id:'1',type:'function',function:{name:'draft_and_qc_post',arguments:'{"postId":"p"}'}}]}
+    else {
+      const data = req.model.startsWith('gemma') ? {
+        type:'launch',evidence:{product:'bread',when:'Saturday','how to buy':'DM',price:'Rs 450'},questions:{price:'Price?'}
+      } : req.model.startsWith('deepseek') ? {outerCaption:'Bread for Rs 450. DM to order.'} : verdict([]).data
+      message = {role:'assistant',content:JSON.stringify(data)}
+    }
+    return Response.json({choices:[{message}]})
+  })
+  const base = [{id:'p',platform:'Instagram',format:'Static',topic:'AI plan'}]
+  const input = {brandInfo:{name:'Shop',industry:'Bakery'},activeBrainRules:[],calendarPosts:base,recentHistory:[],userMessage:brief}
+  const first = await runBlancAgent(input)
+  assert.equal(first.reply,'Price?')
+  const calendarPosts = mergeAgentCalendar({base,live:base,agent:first.updatedCalendar}).calendar
+  const second = await runBlancAgent({...input,calendarPosts,userMessage:answer,recentHistory:[{role:'niks',content:first.reply}]})
+  assert.deepEqual(second.updatedCalendar[0].ownerFacts.map(f=>[f.source,f.text]),[['chat',brief],['answer',answer]])
+  assert.deepEqual(second.updatedCalendar[0].pendingQuestions,[])
+  assert.ok(second.draftedPost.asset.verificationReport.passed)
+  for (const req of prompts.slice(-3)) {
+    assert.ok(req.messages[1].content.includes(brief))
+    assert.ok(req.messages[1].content.includes(answer))
+  }
+})
+
+test('a contradictory passed report with a blocker cannot authorize a send', async () => {
+  const {computePostTextFingerprint} = await import('../src/lib/verification-status.ts')
+  const {runPublishAttempt} = await import('../src/lib/publish-attempt.ts')
+  const post = {outerCaption:'An unchecked claim'}
+  post.verificationReport = {status:'passed',passed:true,modelUsed:'qwen',checkedTextHash:computePostTextFingerprint(post),issues:[{severity:'blocker'}]}
+  await runPublishAttempt({platform:'Instagram',readPost:()=>post,notify:()=>{},send:()=>assert.fail('blocked')})
+})
+
+test('model overrides reject closed models and writer/checker overlap', () => {
+  const old = process.env.BLANC_CHECKER_MODEL
+  try {
+    process.env.BLANC_CHECKER_MODEL = 'qwen3-32b'
+    assert.deepEqual(postModels('verification_auditor'),['qwen3-32b'])
+    for (const model of ['claude-sonnet','gpt-4.1','deepseek-v4.1-flash-1017','qwen3.5-397b-a17b']) {
+      process.env.BLANC_CHECKER_MODEL = model
+      assert.throws(()=>postModels('verification_auditor'))
+    }
+  } finally {
+    if (old === undefined) delete process.env.BLANC_CHECKER_MODEL
+    else process.env.BLANC_CHECKER_MODEL = old
+  }
+})
+
+test('a skipped or automatic post records missing details without asking', async t => {
+  const {assessPost} = await import('../src/lib/required-facts.ts')
+  t.mock.method(globalThis,'fetch',async () => Response.json({choices:[{message:{content:'{"type":"launch","evidence":{}}'}}]}))
+  for (const [text,interactive] of [['just write it',true],['skip',true],['launch',false]]) {
+    assert.deepEqual(await assessPost({ownerFacts:appendOwnerFact([],text,'brief')},[],interactive),{questions:[],needsDetails:true})
+  }
+})
+
+test('a stop issue quoted only from the brief needs a fresh checker verdict', async () => {
+  const phrase = 'cures eczema'
+  const blocked = verdict([{severity:'blocker', category:'regulated_risk', phrase, reason:'Medical claim'}])
+  for (const second of [verdict([]), blocked, {ok:false,error:'unavailable'}]) {
+    let calls = 0
+    const result = await verify({...auditInput,ownerFacts:[phrase],draftPayload:{outerCaption:'Handmade soap'},
+      runJsonOverride:async params => {
+        if (++calls === 1) return blocked
+        assert.match(params.user,/found only in the source/)
+        return second
+      }})
+    assert.equal(calls,2)
+    assert.equal(result.passed,second.ok && second.data.factualPassed)
+  }
+})
+
+test('an update live on every plan already supplies timing and audience', () => {
+  const data = {type:'announcement', evidence:{change:'sync'}, questions:{}}
+  assert.deepEqual(selectQuestions(data,['We now sync on every plan'],true),{needsDetails:false,questions:[]})
+})
+
+test('unsupported calendar references and payout promises block even if the AI misses them', async () => {
+  const {runPostVerificationAudit} = await import('../src/lib/post-audit.ts')
+  for (const outerCaption of ['The sound you have ignored since last June.', 'The insurer pays your nominee.']) {
+    const audit = await runPostVerificationAudit({brandInfo:{name:'Shop',industry:'services'},
+      content:{platform:'Instagram',format:'Static',outerCaption},runJsonOverride:async()=>verdict([])})
+    assert.equal(audit.verificationReport.status,'blocked')
+  }
+})

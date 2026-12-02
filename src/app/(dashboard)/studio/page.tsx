@@ -1,6 +1,6 @@
 'use client'
 
-import { appendOwnerFact, findOperationalAlerts } from '@/lib/owner-facts'
+import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -1405,6 +1405,7 @@ function StudioInner() {
     const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
     updateCalendarPostForBrand(targetBrandId, postId, {
       ownerFacts, operationalAlerts,
+      ...(ownerInput ? { verificationReport: markVerificationStale(targetPost.verificationReport), qcPassed: false } : {}),
       productionStatus: 'producing',
       productionError: null,
     })
@@ -1428,10 +1429,15 @@ function StudioInner() {
           revisionInstruction,
         }),
         new Promise<{ success: false; error: string }>((resolve) =>
-          setTimeout(() => resolve({ success: false, error: 'Stage 2 production timed out after 75s. Please retry.' }), 75000)
+          setTimeout(() => resolve({ success: false, error: 'I could not finish the draft in time. Please retry.' }), 300000)
         ),
       ])
 
+      const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
+      if (!current || evidenceKey(current) !== evidenceKey({ownerFacts, operationalAlerts})) {
+        if (current) updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
+        return
+      }
       if ('questions' in res && res.questions?.length) {
         updateCalendarPostForBrand(targetBrandId, postId, {
           productionStatus: 'queued', pendingQuestions: res.questions, needsDetails: true,
@@ -1685,7 +1691,7 @@ function StudioInner() {
 
       const liveBrandAfter = useBrandStore.getState().brands[targetBrandId]
       const livePostAfter = (liveBrandAfter?.calendar || []).find((p) => p.id === postId)
-      if (!livePostAfter) return
+      if (!livePostAfter || evidenceKey(livePostAfter) !== evidenceKey(targetPost)) return
 
       const unavailableReport = {
         status: 'unavailable' as const,
@@ -2377,8 +2383,8 @@ function StudioInner() {
           rejectedRules: freshBrand.rejectedBrainRules || [],
           recentHistory: threadHistory,
         }),
-        75000,
-        'BLANC Agent timed out after 75s. Please try again.'
+        300000,
+        'I could not finish in time. Please try again.'
       )
 
       if (res.success && res.data) {
@@ -2404,7 +2410,8 @@ function StudioInner() {
           const editedMeanwhile =
             postBeforeMerge &&
             basePost &&
-            computePostTextFingerprint(postBeforeMerge) !== computePostTextFingerprint(basePost)
+            (evidenceKey(postBeforeMerge) !== evidenceKey(basePost) ||
+              computePostTextFingerprint(postBeforeMerge) !== computePostTextFingerprint(basePost))
           if (!livePost) {
             replyNotes.push('The post I drafted is no longer in your calendar, so I did not save the draft.')
           } else if (editedMeanwhile) {

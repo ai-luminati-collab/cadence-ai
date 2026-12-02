@@ -141,7 +141,8 @@ export function formatOpenProviderError(provider: string, err: unknown): string 
 }
 
 export async function resolveOpenModelChain(cfg: ZdrProviderConfig): Promise<string[]> {
-  if (cfg.preferredModel) {
+  const closed = /claude|gpt(?!-oss)|gemini|(?:^|\/)o[134](?:-|$)/i
+  if (cfg.preferredModel && !closed.test(cfg.preferredModel)) {
     return [cfg.preferredModel, ...SCALEWAY_FALLBACK_MODELS.filter((m) => m !== cfg.preferredModel)]
   }
 
@@ -155,7 +156,7 @@ export async function resolveOpenModelChain(cfg: ZdrProviderConfig): Promise<str
     const list = await client.models.list()
     const rawIds = (list.data || [])
       .map((m) => m.id)
-      .filter((id): id is string => Boolean(id) && !/embed|whisper|bge|rerank|pixtral-embed/i.test(id))
+      .filter((id): id is string => Boolean(id) && !closed.test(id) && !/embed|whisper|bge|rerank|pixtral-embed/i.test(id))
 
     if (rawIds.length > 0) {
       const ranked: string[] = []
@@ -193,7 +194,7 @@ export function postModels(job?: string): string[] | undefined {
     : job === 'verification_auditor' ? [checker]
     : job === 'required_facts' ? [fast] : undefined
   if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
-    chain.some(m => !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
+    chain.some(m => /claude|gpt|gemini/i.test(m) || !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
     throw new Error('Choose open models and a separate checker.')
   }
   return chain
@@ -201,6 +202,7 @@ export function postModels(job?: string): string[] | undefined {
 
 export async function callZdrChat(params: {
   job?: string
+  evidence?: string
   system: string
   user: string
   maxTokens?: number
@@ -221,15 +223,21 @@ export async function callZdrChat(params: {
       console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
+        ...(params.job === 'required_facts' && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
+          ? { reasoning_effort: 'none' as const } : {}),
         max_tokens: Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192),
         temperature: params.temperature ?? 0.65,
         messages: [
           { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
+          ...(params.evidence ? [
+            { role: 'user' as const, content: params.evidence },
+            { role: 'assistant' as const, content: 'I will use those sources only for comparison. Please send the actual draft. I will flag violations in that draft only.' },
+          ] : []),
           { role: 'user', content: params.user },
         ],
       })
 
-      const raw = response.choices[0]?.message?.content || ''
+      const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job === 'required_facts' ? '$&' : '$1-')
       const cleaned = params.job === 'required_facts' ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))
       if (cleaned && (!routed || (response.choices[0]?.finish_reason !== 'length' && !/<think>/i.test(cleaned)))) {
         if (routed?.length === 2) {

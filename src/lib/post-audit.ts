@@ -16,15 +16,16 @@ import { computePostTextFingerprint, type VerificationStatus } from './verificat
 import type { BrandInfo, VerificationIssue, VerificationReport, VerifiedClaimItem } from '@/stores/brand'
 
 export interface AuditablePostContent {
+  assetBrief?: string
   platform: string
   format: string
   innerCopyHeadline?: string
   innerCopySubcopy?: string
-  carouselSlides?: Array<{ slideNum: number; headline: string; body: string }>
+  carouselSlides?: Array<{ slideNum: number; headline: string; body: string; visualNote?: string }>
   reelShootSheet?: {
     hookLine?: string
     ctaLine?: string
-    shots?: Array<{ onScreenText?: string; spokenLine?: string }>
+    shots?: Array<{ visualAction?: string; onScreenText?: string; spokenLine?: string }>
   }
   outerCaption: string
   platformCaptions?: Record<string, string>
@@ -153,6 +154,8 @@ export async function runPostVerificationAudit(params: {
       reelLines,
       outerCaption: content.outerCaption,
       platformCaptions: allPlatformCaptions,
+      visualDirection: [content.assetBrief, ...(content.carouselSlides || []).map(s => s.visualNote),
+        ...(content.reelShootSheet?.shots || []).map(s => s.visualAction)].filter(Boolean).join('\n'),
       graphicText,
       hashtags: extractedHashtags,
     },
@@ -175,7 +178,15 @@ export async function runPostVerificationAudit(params: {
     imageRead && !imageRead.ok
       ? [{ severity: 'warning', category: 'format', phrase: 'AI image', reason: 'BLANC could not read the text inside this image.', suggestedFix: 'Look at the image yourself before publishing.' }]
       : []
-  const mergedIssues: VerificationIssue[] = [...detBlockers, ...adv.issues, ...unreadImage]
+  const copy = [content.innerCopyHeadline, content.innerCopySubcopy, slidesText, ...reelLines,
+    content.outerCaption, extraPlatformText, graphicText].join('\n')
+  const sources = [...savedFacts(params), ...(params.ownerFacts || []), ...(params.operationalAlerts || [])]
+  const months = /\b(?:last|next|this) (?:January|February|March|April|May|June|July|August|September|October|November|December)\b/gi
+  const dateIssues: VerificationIssue[] = [...new Set(copy.match(months) || [])]
+    .filter(date => !sources.some(s => s.toLowerCase().includes(date.toLowerCase())))
+    .map(phrase => ({ severity: 'blocker', category: 'unsupported_claim', phrase,
+      reason: 'The owner and saved facts do not give this date.', suggestedFix: 'Remove the date.' }))
+  const mergedIssues: VerificationIssue[] = [...detBlockers, ...dateIssues, ...adv.issues, ...unreadImage]
   const hasAnyBlocker = detHasBlocker || mergedIssues.some((i) => i.severity === 'blocker')
   const advStatus: VerificationStatus = adv.status || (adv.passed && adv.modelUsed ? 'passed' : 'unavailable')
 
@@ -205,7 +216,7 @@ export async function runPostVerificationAudit(params: {
   const verificationReport: VerificationReport = {
     status,
     passed,
-    factualPassed: status === 'unavailable' ? false : adv.factualPassed,
+    factualPassed: status === 'unavailable' ? false : adv.factualPassed && !dateIssues.length,
     guardrailPassed:
       status === 'unavailable'
         ? false

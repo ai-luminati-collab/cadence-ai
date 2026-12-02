@@ -1757,6 +1757,7 @@ export async function verifyPostAction(params: {
       content: {
         platform: params.post.platform,
         format: params.post.format,
+        assetBrief: params.post.assetBrief,
         innerCopyHeadline: params.post.innerCopyHeadline,
         innerCopySubcopy: params.post.innerCopySubcopy,
         carouselSlides: params.post.carouselSlides,

@@ -216,6 +216,10 @@ const RANK_RX = /(?:#\s?1|\bno\.?\s?1\b|\bnumber one\b|\bbest in (?:india|the wo
 const NATURAL_RX = /\b(?:100% natural|chemical[- ]free|toxin[- ]free)\b/i
 const SALE_RX = /\b(?:\d{1,2}\s?% off|sale|discount|deal of the|flash offer|clearance|black friday|cyber monday|buy[- ](?:one|1)[- ]get[- ](?:one|1)|bogo|free (?:shipping|delivery)|gifts?|cash[- ]?back|coupons?|promo code|use code|limited(?:[- ]time)? offer|early access)\b/i
 
+export function isPromotion(text: string) {
+  return SALE_RX.test(text)
+}
+
 function snippetAround(text: string, rx: RegExp): string | undefined {
   const m = text.match(rx)
   if (!m || m.index === undefined) return undefined
@@ -240,6 +244,14 @@ export function checkShouldPost(params: {
       suggestedFix: 'Describe what the product is and how it feels to use, not what it cures. Share a customer quote only as their experience, with no medical claim.',
     })
   }
+  const payout = /\b(?:insurer|insurance|policy) (?:will pay|pays|guarantees)\b/i
+  if (payout.test(text)) {
+    issues.push({
+      code: 'should_not_post', severity: 'blocker', snippet: snippetAround(text, payout),
+      message: 'This promises an insurance payout without explaining the conditions.',
+      suggestedFix: 'Remove the payout promise. Ask who depends on the income instead.',
+    })
+  }
   if (RETURNS_RX.test(text)) {
     issues.push({
       code: 'should_not_post',
@@ -259,7 +271,7 @@ export function checkShouldPost(params: {
     })
   }
   const alerts = (params.operationalAlerts || []).map((a) => a.trim()).filter(Boolean)
-  if (alerts.length && SALE_RX.test(text)) {
+  if (alerts.length && isPromotion(text)) {
     issues.push({
       code: 'should_not_post',
       severity: 'blocker',
