@@ -10,7 +10,13 @@ const labels: Record<AgentName, string> = {
   competitors: 'Competitors', safety: 'Checker', autopilot: 'Autopilot',
 }
 
-export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string; onOpenPost: (id: string) => void; onMakePost: (id: string) => void }) {
+export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = false }: {
+  brandId: string
+  onOpenPost: (id: string) => void
+  onMakePost: (id: string) => void
+  menuId?: string
+  hideMenus?: boolean
+}) {
   const [items, setItems] = useState<AgentItem[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -18,7 +24,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
   const [dates, setDates] = useState<Record<string, string>>({})
   useEffect(() => {
     const abort = new AbortController()
-    const id = new URLSearchParams(window.location.search).get('fyiItem')
+    const id = menuId || new URLSearchParams(window.location.search).get('fyiItem')
     const query = new URLSearchParams({ brandId })
     if (id) query.set('fyiItem', id)
     fetch('/api/agent-fyi?' + query, { signal: abort.signal })
@@ -26,7 +32,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
       .then(data => { if (!abort.signal.aborted) setItems(data.items || []) })
       .catch(() => {})
     return () => abort.abort()
-  }, [brandId])
+  }, [brandId, menuId])
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('fyiItem')
     if (id) document.getElementById('fyi-' + id)?.scrollIntoView({ block: 'nearest' })
@@ -137,10 +143,15 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
     </div>
   ) : null
 
+  if (menuId) {
+    const menu = items.find(item => item.id === menuId)
+    return menu ? <div className="mt-2">{momentMenu(menu)}{error && <p role="alert">{error}</p>}</div> : null
+  }
+
   const report = items.find(item => item.agent === 'report' && item.reportLines)
   const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
   const covered = new Set(lines?.map(line => line.undoId))
-  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || item.momentMenu.cards.length))
+  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || (!hideMenus && item.momentMenu.cards.length)))
   if (!separate.length && !lines?.length) return null
   return (
     <section aria-label="BLANC FYI" className="mb-4 rounded-xl border p-4">

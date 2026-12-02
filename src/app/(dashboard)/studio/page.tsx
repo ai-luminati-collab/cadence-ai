@@ -3072,7 +3072,7 @@ function StudioInner() {
 
               {activeTab === 'chat' && (
                 <div className="flex flex-col min-h-screen">
-                  {!activeChatThread?.id.startsWith('post:') && <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} onMakePost={handleOpenStage2Post} />}
+                  {!activeChatThread?.id.startsWith('post:') && <AgentFyi key={brand.id} brandId={brand.id} hideMenus onOpenPost={openPostById} onMakePost={handleOpenStage2Post} />}
                   {/* Dedicated Chat Thread Top Bar */}
                   <div
                     className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10"
@@ -3144,9 +3144,12 @@ function StudioInner() {
                         <ChatMessageBubble
                           key={m.id}
                           message={m}
-                  onOpenPost={openPostById}
+                          onOpenPost={openPostById}
+                          onOpenVisual={handleOpenStage2Post}
                           onOpenCalendar={() => setActiveTab('calendar')}
-                        />
+                        >
+                          {m.momentMenuId && <AgentFyi brandId={brand.id} menuId={m.momentMenuId} onOpenPost={openPostById} onMakePost={handleOpenStage2Post} />}
+                        </ChatMessageBubble>
                       ))
                     )}
                     <div ref={chatBottomRef} />

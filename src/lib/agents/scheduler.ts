@@ -7,7 +7,7 @@ import { runSafety } from './safety'
 import { runAutopilot } from './autopilot'
 import { runCompetitors } from '@/lib/competitors/agent'
 import { runMomentSafety } from '@/lib/moments/safety'
-import { runMomentMenu, runMomentSweep } from '@/lib/moments/agent'
+import { momentMenuWaitingForSweep, runMomentMenu, runMomentSweep } from '@/lib/moments/agent'
 import { runReport } from './report'
 import { runPlan } from './plan'
 import { learningReview } from './learning'
@@ -67,8 +67,12 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       let current = brand
       for (const job of jobs) {
         if (Date.now() - started > timeoutMs) return { enabled: true, ran }
-        const windowKey = agentWindow(job, now)
-        if (!windowKey) continue
+        const window = agentWindow(job, now)
+        if (!window) continue
+        if (job.run === runMomentMenu && momentMenuWaitingForSweep(current, now)) continue
+        const shortlist = current.moments?.shortlist
+        const continuingSweep = job.run === runMomentSweep && shortlist?.window === window.slice(-7) && shortlist.pending?.length
+        const windowKey = continuingSweep ? window + ':' + now.toISOString().slice(0, 13) : window
         const claim = await admin.from('agent_runs').insert({
           brand_id: row.brand_id, agent: job.name, window_key: windowKey, status: 'running',
         }).select('id').single()

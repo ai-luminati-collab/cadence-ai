@@ -82,7 +82,7 @@ function post(i, extra = {}) {
   p.verificationReport = { status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true, checkedAt: '2026-12-01T10:00:00Z', modelUsed: 'qwen3-235b', checkedTextHash: computePostTextFingerprint(p), issues: [] }
   return p
 }
-function seed() {
+function seed(withMomentMenu = false) {
   const day = (i) => new Date(Date.now() + i * 86400000).toLocaleDateString('sv')
   const calendar = Array.from({ length: 12 }, (_, k) => post(k + 1, k + 1 > 4 ? { date: day(Math.floor((k + 1 - 5) / 2) + 1) } : {}))
   calendar[3] = post(4, { platforms: ['LinkedIn', 'Instagram'] })
@@ -96,7 +96,15 @@ function seed() {
     brandInfo: { name, industry: 'B2B SaaS', usp: 'Source-linked summaries', website: 'https://gistt.ink', platforms: ['LinkedIn', 'Instagram'], coreProducts: ['Gist'] },
     calendar: cal, agencyTasks: tasks,
   })
-  return { state: { activeBrandId: 'brand_a', brands: { brand_a: brand('brand_a', 'Gist Alpha', calendar, agencyTasks), brand_b: brand('brand_b', 'Kaya Beta', [{ ...post(1), id: 'b_1', topic: 'Beta Topic end' }], []) } }, version: 0 }
+  const alpha = brand('brand_a', 'Gist Alpha', calendar, agencyTasks)
+  if (withMomentMenu) {
+    const stamp = new Date().toISOString()
+    alpha.chatThreads = [{ id: 'blanc:moment-menus', title: 'Moments', createdAt: stamp, updatedAt: stamp, messages: [{
+      id: 'moments-menu:test', momentMenuId: 'moments-menu:test', role: 'niks', mode: 'blanc',
+      deskLabel: 'Moments', content: 'Next month: Winter Design Week', createdAt: stamp,
+    }] }]
+  }
+  return { state: { activeBrandId: 'brand_a', brands: { brand_a: alpha, brand_b: brand('brand_b', 'Kaya Beta', [{ ...post(1), id: 'b_1', topic: 'Beta Topic end' }], []) } }, version: 0 }
 }
 
 // ------------------------------------------------------------------ Chrome
@@ -208,13 +216,13 @@ try {
       await cdp.until(`${THEME} === ${JSON.stringify(theme)}`, `theme ${theme}`)
     }
   }
-  const reset = async () => {
+  const reset = async (withMomentMenu) => {
     net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; net.momentItems = []; net.momentRequests = []; net.rejectMoment = false; llmDelay.ms = 0
     await cdp.send('Page.navigate', { url: `${BASE}/login` })
     await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
     await cdp.eval(`
       await new Promise((r) => { const q = indexedDB.deleteDatabase('keyval-store'); q.onsuccess = q.onerror = q.onblocked = () => r() })
-      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed()))})`)
+      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed(withMomentMenu)))})`)
     await open()
   }
   const click = async (text, scope = 'document') => {
@@ -424,11 +432,12 @@ try {
           key: 'winter design week', date: '2027-01-15', from: '2027-01-01', until: '2027-01-15',
           moment: { name: 'Winter Design Week', type: 'event', source: 'https://example.com/events' },
           score: { reason: 'Relevant readers.', angle: 'Show a source-linked summary.', production: 'One photo.' },
+          proof: { text: 'A checked example', source: 'https://example.com/case' },
         }] },
       }]
-      await click('Today & Queue', `document.querySelector('nav')`)
-      const fyi = `document.querySelector('[aria-label="BLANC FYI"]')`
-      await cdp.until(`${fyi}?.innerText.includes('Winter Design Week')`, 'Moments card')
+      await click('Moments')
+      const fyi = `[...document.querySelectorAll('main div')].find(div => div.textContent.includes('Winter Design Week') && div.querySelector('a[href="https://example.com/case"]'))`
+      await cdp.until(`${fyi} && document.body.innerText.includes('Add to calendar')`, 'Moments card and proof in the chat')
       net.rejectMoment = true
       await click('Add to calendar', fyi)
       await cdp.until(`${fyi}?.innerText.includes('too few open slots')`, 'rejected choice')
@@ -505,7 +514,7 @@ try {
     for (const [name, fn] of Object.entries(tests)) {
       if (only && !name.startsWith(only)) continue
       try {
-        await reset()
+        await reset(name.startsWith('M Moments'))
         await fn()
         const seen = await cdp.eval(`return ${THEME}`)
         assert.equal(seen, theme, 'theme changed during the test')

@@ -6,6 +6,9 @@ import { getConnection } from '@/lib/server/connections'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { approvedCompetitors } from '@/lib/competitors/data'
 import { readInstagramBusiness } from '@/lib/competitors/sources'
+import { buildEditorialCardHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
+import { activeAlertTexts } from '@/lib/agents/autonomy-rules'
+import { runPostVerificationAudit } from '@/lib/post-audit'
 import { savedFacts } from '@/lib/required-facts'
 import { normalizePlatformFormat } from '@/lib/qc-gate'
 import { reconcilePostTasks } from '@/lib/task-lifecycle'
@@ -13,14 +16,15 @@ import { addAgentItems } from '@/lib/agents/state'
 import { occupiedDays } from '@/lib/agents/plan'
 import { produceStage2PostSpecialist } from '@/lib/specialist-agents'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { referenceCases, sourceUrl, type MomentCard, type MomentChoice } from './agent'
+import { momentFacts, referenceCases, sourceUrl, type MomentCard, type MomentChoice } from './agent'
 import { dayMs, isoDay, monthStart } from './sources'
+import { hardSkip } from './scoring'
 
 export function currentCard(doc: BrandData, id: string, key: string, now: Date) {
   const menu = doc.agentItems?.find(item => item.id === id && !item.undoneAt)?.momentMenu
   if (!menu || menu.month < isoDay(monthStart(now)).slice(0, 7)) return null
   const card = menu.cards.find(card => card.key === key)
-  if (!card || doc.moments?.choices?.[key]?.year === Number(menu.month.slice(0, 4))) return null
+  if (!card?.proof?.source || !sourceUrl(card.moment.source) || hardSkip(card.moment, momentFacts(doc)) || doc.moments?.choices?.[key]?.year === Number(menu.month.slice(0, 4))) return null
   const year = Number(menu.month.slice(0, 4))
   const date = doc.moments?.dates?.[key + ':' + year] || card.date
   if (date && date <= isoDay(now)) return null
@@ -53,6 +57,7 @@ export function chooseMoment(doc: BrandData, menuId: string, key: string, choice
   for (let day = Math.max(Date.parse(isoDay(now)), before); day <= Date.parse(card.date) && posts.length < count; day += dayMs) {
     const post: CalendarPost = { id: menuId + ':' + key + ':' + (posts.length + 1), date: isoDay(new Date(day)),
       platform: normalized.platform, format: normalized.format, productionStatus: 'queued', pillar: 'Moments', topic: card.score.angle,
+      operationalAlerts: activeAlertTexts(doc),
       momentContext: { name: forbidden.length ? 'The event' : card.moment.name, date: card.date, restrictedNames: forbidden,
         source: sourceUrl(card.moment.source) || '' } }
     if (occupiedDays(post).some(k => taken.has(k))) continue
@@ -124,6 +129,37 @@ async function referenceBrief(brand: BrandData, card: MomentCard) {
   return stripLongDashes(result.data.brief).trim().slice(0, 3500)
 }
 
+type ActiveRules = NonNullable<Parameters<typeof runPostVerificationAudit>[0]['activeRules']>
+
+export async function finishMomentPicture(
+  brand: BrandData, post: CalendarPost, rules: ActiveRules, verify = runPostVerificationAudit,
+): Promise<CalendarPost> {
+  if (!brand.brandInfo || !post.verificationReport?.passed || post.automaticMissingFacts?.length) return post
+  if (post.deliverableMode === 'text_only') return { ...post, momentPicture: 'not_required' }
+  if (post.deliverableMode === 'photo_required' || post.deliverableMode === 'reel_shoot' || post.format === 'Carousel') {
+    return { ...post, momentPicture: 'needs_media' }
+  }
+  const headline = post.innerCopyHeadline?.trim()
+  if (!headline) return { ...post, momentPicture: 'needs_review' }
+  const aspect: ArtboardAspect = post.format === 'Story' ? '9:16' : ['x', 'twitter'].includes(post.platform.toLowerCase()) ? '16:9' : '4:5'
+  const artboard = buildEditorialCardHtml({
+    brandName: brand.brandInfo.name, headline, subcopy: post.innerCopySubcopy, aspect,
+    background: brand.brandInfo.primaryColorHex, text: brand.brandInfo.secondaryColorHex,
+  })
+  const candidate: CalendarPost = { ...post, codeArtboardHtml: artboard.html, codeArtboardAspect: aspect,
+    codeArtboardDesignType: 'Editorial card' }
+  const check = await verify({
+    brandInfo: brand.brandInfo, activeRules: rules, claimBank: brand.claimBank,
+    inhibitedClaims: [...(brand.inhibitedClaims || []), ...(post.momentContext?.restrictedNames || [])],
+    ownerFacts: post.ownerFacts?.map(fact => fact.text), operationalAlerts: post.operationalAlerts,
+    extraSavedFacts: post.momentContext ? [post.momentContext.name, post.momentContext.date] : [],
+    content: { ...candidate, outerCaption: candidate.outerCaption || '' },
+  }).catch(() => null)
+  if (!check?.verificationReport.passed) return { ...post, momentPicture: 'needs_review' }
+  return { ...candidate, momentPicture: 'ready', verificationReport: check.verificationReport,
+    qcPassed: check.qcReport.passed, qcScore: check.qcReport.score }
+}
+
 export async function makeChosenMoments(brand: BrandData, card: MomentCard, posts: CalendarPost[], admin: SupabaseClient) {
   if (!brand.brandInfo || !posts.length) return
   const brief = await referenceBrief(brand, card).catch(() => undefined)
@@ -135,12 +171,15 @@ export async function makeChosenMoments(brand: BrandData, card: MomentCard, post
       interactive: false, revisionInstruction: [brief, posts.length > 1 ? 'Campaign post ' + (index + 1) + ' of ' + posts.length +
         (index ? '. Write a distinct follow-up angle.' : '. Introduce the angle.') : ''].filter(Boolean).join('\n') }).catch(() => null)
     const draft = result?.ok ? result.data : null
+    const prepared: CalendarPost = draft ? await finishMomentPicture(brand, {
+      ...post, ...draft, stage2Ready: true, qcPassed: draft.qcReport.passed,
+      qcScore: draft.qcReport.score, productionStatus: 'ready', momentBrief: brief,
+    }, rules.data || []) : { ...post, momentBrief: brief }
     await updateBrandDocument(brand.id, live => {
       const base = live.calendar || []
       const slot = base.find(entry => entry.id === post.id)
       if (!slot || JSON.stringify(slot) !== JSON.stringify(post)) return null
-      const replacement: CalendarPost = draft ? { ...slot, ...draft, stage2Ready: true, qcPassed: draft.qcReport.passed,
-        qcScore: draft.qcReport.score, productionStatus: 'ready', momentBrief: brief } : { ...slot, momentBrief: brief }
+      const replacement = prepared
       const merged = mergeAgentCalendar({ base, live: base, agent: base.map(entry => entry.id === post.id ? replacement : entry) })
       const calendar = merged.calendar.map(entry => entry.id === post.id ? replacement : entry)
       return { ...live, calendar, agentItems: live.agentItems?.map(item => item.id === post.id + ':added'
@@ -150,5 +189,8 @@ export async function makeChosenMoments(brand: BrandData, card: MomentCard, post
 }
 
 declare module '@/stores/brand' {
-  interface CalendarPost { momentBrief?: string }
+  interface CalendarPost {
+    momentBrief?: string
+    momentPicture?: 'ready' | 'needs_media' | 'needs_review' | 'not_required'
+  }
 }

@@ -1,5 +1,6 @@
-import type { BrandData } from '@/stores/brand'
+import type { BrandChatThread, BrandData } from '@/stores/brand'
 import type { AgentItem } from '@/lib/agents/state'
+import { agentBudget } from '@/lib/agents/ai-budget'
 import { savedFacts } from '@/lib/required-facts'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import library from '../../knowledge-base/moments/cases.json' with { type: 'json' }
@@ -31,6 +32,7 @@ export interface MomentCard extends ShortlistedMoment {
   until?: string
   proof?: { text: string; source?: string }
 }
+export const MOMENTS_THREAD_ID = 'blanc:moment-menus'
 export type MomentChoice = 'add' | 'campaign' | 'skip' | 'next'
 export interface MomentChoiceRecord {
   choice: MomentChoice
@@ -39,7 +41,7 @@ export interface MomentChoiceRecord {
   postIds?: string[]
 }
 export interface MomentSettings {
-  shortlist?: { window: string; moments: ShortlistedMoment[] }
+  shortlist?: { window: string; moments: ShortlistedMoment[]; pending?: Array<{ moment: Moment; attempts: number }>; unavailable?: number }
   choices?: Record<string, MomentChoiceRecord>
   dates?: Record<string, string>
 }
@@ -47,6 +49,7 @@ export interface MomentSettings {
 declare module '@/stores/brand' {
   interface BrandData { moments?: MomentSettings }
   interface BrandInfo { markets?: Market[] }
+  interface NiksChatMessage { momentMenuId?: string }
 }
 
 export function brandMarkets(brand: BrandData): Market[] {
@@ -71,46 +74,70 @@ export function sourceUrl(source: string | undefined) {
 
 export function referenceCases(entry: Moment, brand: BrandData) {
   const markets = brandMarkets(brand)
-  const tokens = (value: string) => momentKey(value).split(' ').filter(word => word.length > 2 && !['the','day','and','season','week'].includes(word))
+  const tokens = (value: string) => [...new Set(momentKey(value).split(' ').filter(word =>
+    word.length > 2 && !['the','day','and','season','week','event','campaign','with','brand'].includes(word)))]
   const names = tokens(entry.name)
   const profile = new Set(tokens([brand.brandInfo?.industry, ...(brand.brandInfo?.coreProducts || []), ...(entry.categories || [])].join(' ')))
   return library.cases.flatMap(example => {
     const overlap = tokens(example.moment).filter(word => names.includes(word)).length
-    if (!overlap) return []
+    if (!overlap || !sourceUrl(example.link) || !example.ideaToReuse.trim()) return []
     const local = markets.includes(example.market.toLowerCase() as Market) || markets.some(market => (example.country || '').toLowerCase().includes(market))
     const category = tokens(example.category).some(word => profile.has(word))
     return [{ example, weight: 8 * overlap + 4 * Number(example.size === 'small') + 3 * Number(local) + 2 * Number(category) }]
   }).sort((a, b) => b.weight - a.weight).slice(0, 3).map(row => row.example)
 }
 
+export const momentFacts = (brand: BrandData) => savedFacts({ brandInfo: brand.brandInfo || {}, claimBank: brand.claimBank })
+
+const scoreOrder = (moment: Moment, year: number) => moment.date?.slice(0, 7) ||
+  [...statedMonths(moment.confirmBy, year), ...statedMonths(moment.dateRule, year)].sort()[0] || ''
+
+export function momentMenuWaitingForSweep(brand: BrandData, now: Date) {
+  const shortlist = brand.moments?.shortlist
+  const next = isoDay(monthStart(now, 1)).slice(0, 7)
+  return shortlist?.window === isoDay(monthStart(now)).slice(0, 7) && shortlist.pending?.some(({ moment }) =>
+    moment.date ? moment.date.startsWith(next) :
+      [...statedMonths(moment.confirmBy, Number(next.slice(0, 4))), ...statedMonths(moment.dateRule, Number(next.slice(0, 4)))].includes(next))
+}
+
 export async function runMomentSweep(brand: BrandData, now: Date) {
-  const candidates = sweepMoments(brandMarkets(brand), now).filter(moment => !hardSkip(moment))
-  const facts = savedFacts({ brandInfo: brand.brandInfo || {}, claimBank: brand.claimBank })
-  const shortlist: ShortlistedMoment[] = []
-  let failedBatches = 0
-  for (let start = 0; start < candidates.length; start += 9) {
-    const batches = Array.from({ length: 3 }, (_, index) => candidates.slice(start + index * 3, start + index * 3 + 3))
-      .filter(batch => batch.length)
-    const results = await Promise.allSettled(batches.map(batch => scoreMoments(facts, batch)))
-    for (const [batchIndex, result] of results.entries()) {
-      if (result.status === 'rejected' || result.value.every(score => !score)) { failedBatches++; continue }
-      for (const [index, moment] of batches[batchIndex].entries()) {
-        const score = result.value[index]
-        if (!score || judgeScore(moment, score) === 'skip' || typeof score.reason !== 'string' ||
-          typeof score.angle !== 'string' || /\b(?:use|show|add|copy|recreate) (?:an? |the )?(?:official |team |event )?(?:logo|trophy|footage|celebrity photo)\b/i.test(score.angle) ||
-          typeof score.production !== 'string') continue
-        const concise = (value: string, limit: number) => stripLongDashes(value).replace(/\s+/g, ' ').trim().slice(0, limit)
-        shortlist.push({ key: momentKey(moment.name), moment, score: { ...score,
-          reason: concise(score.reason, 190), angle: concise(score.angle, 210), production: concise(score.production, 145),
-        } })
+  const window = isoDay(monthStart(now)).slice(0, 7)
+  const previous = brand.moments?.shortlist?.window === window ? brand.moments.shortlist : undefined
+  const facts = momentFacts(brand)
+  const pending = (previous?.pending || (previous ? [] : sweepMoments(brandMarkets(brand), now)
+    .sort((a, b) => scoreOrder(a, now.getUTCFullYear()).localeCompare(scoreOrder(b, now.getUTCFullYear())))
+    .map(moment => ({ moment, attempts: 0 })))).filter(({ moment }) => !hardSkip(moment, facts))
+  const shortlist = [...(previous?.moments || [])]
+  let unavailable = previous?.unavailable || 0
+  const remaining = pending.slice(9)
+  const batches = [pending.slice(0, 3), pending.slice(3, 6), pending.slice(6, 9)].filter(batch => batch.length)
+  const results = await Promise.allSettled(batches.map(batch => scoreMoments(facts, batch.map(row => row.moment))))
+  const budget = agentBudget.getStore()
+  const deadlineReached = budget?.deadline !== undefined && budget.deadline - Date.now() < 1500
+  for (const [batchIndex, result] of results.entries()) {
+    for (const [index, { moment, attempts }] of batches[batchIndex].entries()) {
+      const score = result.status === 'fulfilled' ? result.value[index] : null
+      if (!score) {
+        if (budget?.exhausted) remaining.push({ moment, attempts })
+        else if (deadlineReached && attempts < 2) remaining.push({ moment, attempts: attempts + 1 })
+        else unavailable++
+        continue
       }
+      if (judgeScore(moment, score, facts) === 'skip' || !score.angle.trim() ||
+        /\b(?:use|show|add|copy|recreate) (?:an? |the )?(?:official |team |event )?(?:logo|trophy|footage|celebrity photo)\b/i.test(score.angle)) continue
+      const concise = (value: string, limit: number) => stripLongDashes(value).replace(/\s+/g, ' ').trim().slice(0, limit)
+      shortlist.push({ key: momentKey(moment.name), moment, score: { ...score,
+        reason: concise(score.reason, 190), angle: concise(score.angle, 210), production: concise(score.production, 145),
+      } })
     }
   }
-  if (candidates.length && failedBatches === Math.ceil(candidates.length / 3)) throw new Error('The moment shortlist could not be scored.')
-  const window = isoDay(monthStart(now)).slice(0, 7)
-  return { summary: failedBatches ? 'Saved a partial Moments shortlist. Some dates could not be scored.' : 'Saved the six-month Moments shortlist.', change: (live: BrandData) => ({
-    ...live, moments: { ...live.moments, shortlist: { window, moments: shortlist } },
-  }) }
+  const summary = remaining.length ? 'Saved Moments scores. The remaining dates will be checked in the next run.'
+    : unavailable ? 'Saved a partial Moments shortlist. Some dates could not be scored.' : 'Saved the six-month Moments shortlist.'
+  return { summary, change: (live: BrandData) => {
+    const latest = live.moments?.shortlist
+    if (latest?.window === window && JSON.stringify(latest) !== JSON.stringify(previous)) return live
+    return { ...live, moments: { ...live.moments, shortlist: { window, moments: shortlist, pending: remaining, unavailable } } }
+  } }
 }
 
 export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null {
@@ -118,17 +145,22 @@ export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null 
   const year = Number(next.slice(0, 4))
   const today = isoDay(now)
   const keys = new Set<string>()
+  const facts = momentFacts(brand)
   const cards = [...(brand.moments?.shortlist?.moments || [])].sort((a, b) => totalScore(b.score) - totalScore(a.score)).flatMap(entry => {
     const { key, moment, score } = entry
-    if (hardSkip(moment) || judgeScore(moment, score) === 'skip' || keys.has(key) || brand.moments?.choices?.[key]?.year === year) return []
+    if (judgeScore(moment, score, facts) === 'skip' || keys.has(key) || brand.moments?.choices?.[key]?.year === year) return []
     const date = brand.moments?.dates?.[key + ':' + year] || moment.date
     if (date ? date <= today || !date.startsWith(next) :
       ![...statedMonths(moment.confirmBy, year), ...statedMonths(moment.dateRule, year)].includes(next)) return []
+    // A publishable recommendation needs both a linked calendar source and real case evidence.
+    const calendarSource = sourceUrl(moment.source)
     const [example] = referenceCases(moment, brand)
+    const evidenceSource = sourceUrl(example?.link)
+    if (!calendarSource || !example || !evidenceSource) return []
     keys.add(key)
     return [{
       ...entry, date, ...(date ? { from: [today, isoDay(new Date(Date.parse(date) - moment.leadTimeDays * dayMs))].sort()[1], until: date } : {}),
-      proof: example ? { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse).slice(0, 220), source: sourceUrl(example.link) } : undefined,
+      proof: { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse).slice(0, 220), source: evidenceSource },
     } satisfies MomentCard]
   }).slice(0, 5)
   if (!cards.length) return null
@@ -138,5 +170,18 @@ export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null 
 
 export async function runMomentMenu(brand: BrandData, now: Date) {
   const menu = buildMonthlyMenu(brand, now)
-  return { summary: menu ? 'Prepared the monthly Moments menu.' : 'No suitable moments next month.', items: menu ? [menu] : [] }
+  if (!menu) return { summary: 'No suitable moments with sources next month.' }
+  return { summary: 'Prepared the monthly Moments menu.', items: [menu], change: (live: BrandData) => {
+    const threads = live.chatThreads || []
+    const existing = threads.find(thread => thread.id === MOMENTS_THREAD_ID)
+    if (existing?.messages.some(message => message.id === menu.id)) return live
+    const thread: BrandChatThread = {
+      id: MOMENTS_THREAD_ID, title: 'Moments', scopeLabel: 'Monthly menus', createdAt: existing?.createdAt || menu.createdAt,
+      updatedAt: menu.createdAt, messages: [...(existing?.messages || []), {
+        id: menu.id, momentMenuId: menu.id, mode: 'blanc', role: 'niks', deskLabel: 'Moments',
+        content: menu.summary, createdAt: menu.createdAt,
+      }],
+    }
+    return { ...live, chatThreads: [thread, ...threads.filter(item => item.id !== thread.id)] }
+  } }
 }

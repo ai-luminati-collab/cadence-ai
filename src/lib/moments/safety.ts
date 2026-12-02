@@ -24,7 +24,7 @@ export async function readSafetyHeadlines(markets: Market[], transport = fetch):
   const query = '("mass casualties" OR "terror attack" OR "natural disaster" OR "state of emergency" OR earthquake OR flooding OR wildfire OR "war declared" OR "war escalates" OR "national mourning" OR "has died" OR "dies at" OR obituary) ' + location
   try {
     const response = await transport(gdelt + '?' + new URLSearchParams({ query: query.trim(), mode: 'artlist',
-      format: 'json', timespan: '24h', maxrecords: '40', sort: 'HybridRel' }), { signal: AbortSignal.timeout(7000) })
+      format: 'json', timespan: '24h', maxrecords: '40', sort: 'HybridRel' }), { signal: AbortSignal.timeout(30_000) })
     if (!response.ok) return null
     const payload = await response.json()
     if (!Array.isArray(payload.articles)) return null

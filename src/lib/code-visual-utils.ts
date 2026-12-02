@@ -50,6 +50,30 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;')
 }
 
+/** Render checked copy into an editorial card without a model or an external asset. */
+export function buildEditorialCardHtml(params: {
+  brandName: string
+  headline: string
+  subcopy?: string
+  aspect: ArtboardAspect
+  background?: string
+  text?: string
+}) {
+  const { width, height } = ARTBOARD_DIMENSIONS[params.aspect]
+  const colorsAreSet = [params.background, params.text].every(color => typeof color === 'string' && /^#[\da-f]{6}$/i.test(color))
+  const background = colorsAreSet ? params.background : '#111827'
+  const text = colorsAreSet ? params.text : '#F9FAFB'
+  const size = params.headline.length > 80 ? 58 : 76
+  const html = `<div style="width:${width}px;height:${height}px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;padding:8%;background:${background};color:${text};font-family:Inter,Arial,sans-serif;">
+    <div style="display:flex;flex-direction:column;justify-content:center;flex:1;gap:24px;overflow-wrap:anywhere;">
+      <div style="font-size:${size}px;font-weight:700;line-height:1.06;letter-spacing:-0.035em;">${escapeHtml(params.headline)}</div>
+      ${params.subcopy ? `<div style="max-width:85%;font-size:32px;line-height:1.32;">${escapeHtml(params.subcopy)}</div>` : ''}
+    </div>
+    <div style="border-top:1px solid currentColor;padding-top:24px;font-size:24px;">${escapeHtml(params.brandName)}</div>
+  </div>`
+  return { html, aspect: params.aspect }
+}
+
 /**
  * Tier 3: Hybrid Mode (Real Brand Photo or fal.ai Photo + Pixel-Exact Code Overlay).
  * Composites crisp, pixel-accurate code typography, gradient scrim, and brand wordmark

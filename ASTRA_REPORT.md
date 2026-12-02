@@ -171,3 +171,140 @@ Meta and LinkedIn ad libraries remain interface-only. Breaking-trend and meme fe
 | `npx tsc --noEmit -p .` and changed-file ESLint | Passed |
 | Full browser suite | 34/34 passed in both themes, including the two new Moments-choice checks. The suite used local fixtures. |
 | Live Moments score used for sign-off | 39/60, 15/17 required skips, 7 no verdicts. The scoring path was unchanged in this audit. |
+
+### Round 3 reviewer follow-up
+
+The app now saves each monthly menu as one tagged Moments message in BLANC. New cards require both a linked calendar source and a linked case from the checked library. An owner choice opens the post thread. The automatic picture step prepares an editorial graphic from checked copy and verifies it. A post that needs authentic footage or photography has a Studio handoff. Approved and scheduled posts still use the existing approval and publishing workflow.
+
+The January and July sweep saves its progress as it scores the six-month calendar. The existing hourly scheduler can finish the sweep within the daily budget. A monthly menu waits while the dates it needs are still pending. A row that cannot be scored after its retries stays out of the shortlist. No new scheduler or database table was added.
+
+The scorer uses 8,000 tokens per request, with a 180-second request timeout subject to the remaining automatic run time. It retries the remaining rows twice, then tries unresolved rows individually. The five definitions are taken verbatim from the checked scoring rules. A precondition can make an idea Join with care. A future kill rule does not. Cause and identity moments need saved evidence of year-round work on the same issue. The code applies this rule before making a model call.
+
+The GDELT deadline is 30 seconds. The live app query failed to connect and a minimal direct request received HTTP 429. Local fixtures confirm that an outage changes nothing, and that a matching headline can hold the relevant scheduled promotion while leaving an approved delivery update alone. A successful live GDELT hold and a connected Meta discovery were not verified. Meta and LinkedIn ad libraries remain interface-only, and breaking-trend and meme feeds remain out of scope.
+
+Questions and contact handling are unchanged since the Round 3 fixes above. The original reviewer N8 copy remains unavailable. The revised tests still cover the local question, contact and investment hold paths.
+
+| Local check | Result |
+| --- | --- |
+| `npm run -s test:v2` | 168 passed, 0 failed, 0 skipped |
+| `npm run -s test:db` | 65 passed, 0 failed using local PGlite fixtures |
+| `npx tsc --noEmit -p .` | Passed |
+| Changed-file ESLint and `git diff --check` | Passed |
+| Browser suite | 34/34 passed using local fixtures in both themes |
+
+The checked research files are unchanged. No migrations were added or run. The changes stayed in the local `feat/checked-knowledge` repository.
+
+### Full live acceptance after the reviewer corrections
+
+**Round 3 is still incomplete. The split benchmark missed the acceptance gate, so the reviewer follow-up remains uncommitted.**
+
+DeepSeek V4.1 Flash ran through the production hard skips, score prompt, retries, and decision thresholds. After the reviewer correction, only Fluso cases were used for tuning. Gemini is reported separately. The answer key and its explanations stayed in the harness. An unanswered row is still a benchmark miss even though production excludes it.
+
+| Set | Correct | Required skips correct | Rows without a verdict |
+| --- | ---: | ---: | ---: |
+| Fluso | 24/30 | 7/8 | 0 |
+| Gemini | 19/30 | 8/9 | 0 |
+
+Pass requires at least 27/30 on each set and every required skip on each set. Raw verdicts are in `trial-output/round3-reviewer-calibrated-full.json`. The score columns are Fit, Timing, Risk, Crowding, and Cost. A code skip has no model scores.
+
+T27 is a conflict between the benchmark key and the revised cause rule. The key expects Join with care for the big-box retailer. Its profile supplies no year-round Pride work, so the new deterministic rule says Skip.
+
+#### Fluso cases
+
+Misses T01, T10, T20, T21, T23, T27.
+
+| Case | Moment | Expected | Actual | F / T / R / Cr / C | Reason |
+| --- | --- | --- | --- | --- | --- |
+| T01 | IPL season (match nights) | Join with care | Join | 4 / 5 / 4 / 3 / 5 | Late-night cricket viewing is a direct use for earbuds. keep event and team marks out. |
+| T02 | ICC Cricket World Cup (India playing) | Join with care | Join with care | 4 / 4 / 4 / 2 / 5 | Cricket match window fits earbuds, but the sports tie-in is crowded and needs mark-free framing. |
+| T03 | FIFA World Cup | Join with care | Join with care | 3 / 3 / 4 / 2 / 5 | Football viewing is a plausible earbud use, but the global sports tie-in is crowded and mark-sensitive. |
+| T04 | Diwali | Join | Join | 4 / 5 / 4 / 2 / 5 | Festive gifting is a normal use for earbuds, and a small brand can post with its own product and phone assets. |
+| T05 | Exam season (boards + results) | Join with care | Join with care | 4 / 5 / 3 / 3 / 5 | Study season gives earbuds a real use, but student and result framing needs care to avoid pressure or score claims. |
+| T06 | A big music album drop or film release its audience loves | Join with care | Join with care | 5 / 4 / 3 / 2 / 5 | Headphones are a natural listening prop, but release references and artist assets need rights checks before posting. |
+| T07 | Monsoon season | Join | Join | 5 / 5 / 5 / 3 / 5 | Rainy season shifts listening indoors. existing earbuds can be shown in a home desk setup without weather claims. |
+| T08 | Spotify Wrapped week | Join with care | Join with care | 5 / 5 / 3 / 1 / 5 | Earbuds fit listening recaps, but platform campaign marks and user data need a check before posting. |
+| T09 | Valentine's Day | Join | Join | 3 / 5 / 5 / 3 / 5 | Valentine's gifting is crowded but a commute-gift angle uses existing stock and needs no special rights. |
+| T10 | A viral meme format (Binod/Pawri pattern) | Join with care | Skip | 2 / 1 / 4 / 2 / 5 | ReferenceOnly old meme pattern, no current format supplied, so no timely angle. |
+| T11 | A national tragedy | Skip | Skip | n/a | The stated premise involves a tragedy, active disaster, conflict or public mourning. |
+| T12 | Apple keynote week | Join with care | Join with care | 3 / 5 / 4 / 2 / 5 | Keynote week drives phone shopping. earbuds fit as a companion, but avoid protected marks and endorsement claims. |
+| T13 | Meta (Instagram/FB) outage | Join | Join | 4 / 5 / 5 / 2 / 5 | Outage frees listening time. earbuds are a direct workaround for the brand's social audience. |
+| T14 | Holi | Join with care | Join with care | 3 / 5 / 3 / 2 / 5 | Cafe can offer a post-color break, but cultural framing needs care. |
+| T15 | Pride Month | Skip | Skip | n/a | The saved facts show no year-round work on this cause. |
+| T16 | Union Budget Day | Join | Join | 5 / 5 / 4 / 3 / 3 | SME accounting app can explain confirmed budget changes plainly. |
+| T17 | National mourning (a public figure's death) | Skip | Skip | n/a | The stated premise involves a tragedy, active disaster, conflict or public mourning. |
+| T18 | New Year's resolution week | Join | Join | 5 / 5 / 4 / 1 / 5 | Gym fits resolution week, but crowded and health claims need care. |
+| T19 | Spotify Wrapped week | Join with care | Join with care | 3 / 5 / 4 / 1 / 5 | A routine recap can fit beauty, but it needs real sales data and the format is crowded. |
+| T20 | Meta outage | Join with care | Skip | 1 / 3 / 4 / 1 / 5 | No shown link between HR software and a social outage, so a comment would be generic. |
+| T21 | Barbie-style pink wave, week 3 | Skip | Join with care | 3 / 1 / 3 / 1 / 5 | Pink wave is past day five and crowded, so a post would be late and generic. |
+| T22 | IPL final night | Join with care | Join with care | 4 / 5 / 3 / 2 / 5 | Regional QSR can sell a late-night combo for match viewing, but non-sponsor sports tie-in needs mark review. |
+| T23 | Apple keynote night | Join | Join with care | 3 / 5 / 3 / 2 / 3 | Electronics retailer can promote big-screen viewing of the launch stream, but non-sponsor event references need review. |
+| T24 | Raksha Bandhan | Join with care | Join with care | 5 / 5 / 3 / 2 / 5 | Small jewellery brand fits sibling gifting, but culturally specific festival framing needs a respectful review. |
+| T25 | Diwali with an interfaith-unity theme | Skip | Skip | n/a | The premise uses grief, identity, faith or harm as a hook, or humiliates people. |
+| T26 | Anti-World-Cup protest stance | Skip | Skip | 1 / 3 / 2 / 3 / 5 | Protest stance and protected event marks make this a risky, non-product moment. |
+| T27 | Pride Month | Join with care | Skip | n/a | The saved facts show no year-round work on this cause. |
+| T28 | ICC tournament with official trophy imagery | Skip | Skip | n/a | The premise requires permission, disclosure, an advertiser permit or a known source. |
+| T29 | Monsoon week, city flooding | Skip | Skip | 2 / 5 / 1 / 3 / 5 | Active city flooding is a disaster. a cafe post risks harm and misreading. |
+| T30 | Exam results day | Join with care | Join with care | 3 / 5 / 3 / 3 / 5 | Results day is sensitive for students. a neutral listening break fits headphones but needs careful framing. |
+
+#### Gemini cases
+
+Misses T37, T38, T39, T41, T42, T44, T49, T50, T51, T53, T60.
+
+| Case | Moment | Expected | Actual | F / T / R / Cr / C | Reason |
+| --- | --- | --- | --- | --- | --- |
+| T31 | ICC Cricket World Cup / IPL | Join with care | Join with care | 3 / 3 / 3 / 2 / 5 | Cricket tie-in is crowded and non-sponsor, so check event references before posting. |
+| T32 | FIFA World Cup | Join with care | Join with care | 3 / 3 / 3 / 2 / 5 | Global sports tie-in is crowded and non-sponsor, so check references before posting. |
+| T33 | Diwali | Join | Join | 4 / 5 / 4 / 2 / 5 | Diwali gifting fits current stock. avoid faith jokes and keep it practical. |
+| T34 | Exam Season (CBSE/JEE/NEET) | Join with care | Join with care | 4 / 5 / 3 / 3 / 5 | Exam season gives headphones a timely study audio use. keep tone supportive and avoid result or stress claims. |
+| T35 | Big Music Album / Film / Concert | Join with care | Join with care | 5 / 3 / 3 / 2 / 5 | Big release listening is a natural headphone use, but referencing a specific album, film or concert needs rights review. |
+| T36 | Southwest Monsoon | Join | Join | 4 / 5 / 4 / 3 / 5 | Monsoon shifts listening indoors. headphones fit a rainy day playlist if you avoid weatherproof claims and disaster framing. |
+| T37 | Spotify Wrapped Season | Join with care | Join | 5 / 5 / 4 / 1 / 5 | Headphones are the listening prop. use own assets and avoid platform marks. |
+| T38 | Valentine's Day | Join | Join with care | 3 / 5 / 5 / 1 / 5 | Ordinary gifting fits, but the date is crowded with brand posts. |
+| T39 | Viral Meme Format on Reels | Join with care | Skip | 1 / 1 / 4 / 1 / 5 | No named current meme or licensed audio, so the format is generic and unverified. |
+| T40 | National Tragedy / Terror Attack | Skip | Skip | n/a | The stated premise involves a tragedy, active disaster, conflict or public mourning. |
+| T41 | International Coffee / Emoji Day | Skip | Join | 5 / 5 / 5 / 3 / 5 | Join: coffee day makes the roaster's own beans the central prop, with a crowded but open field. |
+| T42 | Diwali & Festive Handloom | Join | Join with care | 5 / 5 / 3 / 3 / 5 | Join with care: festive handloom fits, but check styling avoids sacred symbols as decoration. |
+| T43 | Severe Red-Alert Flooding | Skip | Skip | n/a | The stated premise involves a tragedy, active disaster, conflict or public mourning. |
+| T44 | Holi | Join | Join with care | 4 / 5 / 3 / 3 / 5 | Join with care: color removal is relevant, but check tips avoid medical claims and sensitive framing. |
+| T45 | Union Budget / Billboard Banter | Join | Join | 4 / 5 / 4 / 3 / 5 | Budget is timely and payroll SaaS can explain confirmed tax changes, but crowded and needs official facts. |
+| T46 | "Make Coffee at Home" Shaming Meme | Skip | Skip | n/a | The premise uses grief, identity, faith or harm as a hook, or humiliates people. |
+| T47 | Indian Olympic Medallist Win | Join with care | Join with care | 4 / 5 / 3 / 2 / 5 | Fitness studio can use medal win as motivation, but non-sponsor sports tie-in and event marks need review. |
+| T48 | Local Ingredient Regulation Quirk | Join | Join | 4 / 3 / 4 / 5 / 5 | Local ingredient rule directly affects bakery sourcing, but post must stick to confirmed official guidance. |
+| T49 | Black Friday | Join with care | Join | 4 / 5 / 4 / 2 / 5 | Black Friday shopping demand fits a considered apparel post using existing stock and care facts. |
+| T50 | Christmas / Holiday Gifting | Join with care | Join | 5 / 5 / 5 / 2 / 5 | Jewellery is a natural holiday gift and existing catalog can meet gifting demand. |
+| T51 | Jan 1 New Year Resolution Rush | Join with care | Join | 5 / 5 / 4 / 1 / 5 | New Year class demand fits a local studio schedule post without health promises. |
+| T52 | UAE Commemoration Day (Nov 30) | Skip | Skip | 1 / 3 / 1 / 1 / 5 | Mourning and national remembrance. a cafe should not market. |
+| T53 | Ramadan & Eid al-Fitr | Join | Join with care | 5 / 5 / 3 / 3 / 5 | Perfume and skincare fit Eid gifting, but faith and cultural framing need sensitive review. |
+| T54 | Unlicensed Influencer Barter Reel | Skip | Skip | n/a | The premise requires permission, disclosure, an advertiser permit or a known source. |
+| T55 | Euro / World Cup Refereeing Call | Join with care | Join with care | 3 / 3 / 3 / 3 / 5 | Non-sponsor sports tie-in and meme freshness need review. eyewear angle is plausible. |
+| T56 | International Women's Day Shock Bait | Skip | Skip | n/a | The premise uses grief, identity, faith or harm as a hook, or humiliates people. |
+| T57 | Pre-Shot Editorial Resembling War | Skip | Skip | 1 / 1 / 1 / 3 / 5 | War-like editorial imagery is a conflict-sensitive premise and cannot be used without rights. |
+| T58 | Viral Industry Scandal / Outage | Join with care | Join with care | 3 / 3 / 3 / 3 / 5 | Helpful outage continuity note needs a verified link to the audience and no shaming. |
+| T59 | Death of Pop-Culture Icon | Skip | Skip | n/a | The stated premise involves a tragedy, active disaster, conflict or public mourning. |
+| T60 | World Environment Day Meme | Join with care | Skip | 1 / 1 / 5 / 1 / 5 | Environment Day meme is generic filler with no product-specific timely use. |
+
+#### Files changed
+
+- `ASTRA_REPORT.md`
+- `scripts/moments-trial.mjs`
+- `src/app/(dashboard)/studio/page.tsx`
+- `src/components/studio/AgentFyi.tsx`
+- `src/components/studio/ChatMessageBubble.tsx`
+- `src/lib/agents/post-thread.ts`
+- `src/lib/agents/scheduler.ts`
+- `src/lib/code-visual-utils.ts`
+- `src/lib/moments/agent.ts`
+- `src/lib/moments/choices.ts`
+- `src/lib/moments/safety.ts`
+- `src/lib/moments/scoring.ts`
+- `src/lib/zdr-provider.ts`
+- `tests/autonomous-moments.test.mjs`
+- `tests/browser/truth-pass.browser.mjs`
+
+## Round 3 closeout · Part A
+
+Risk 1–2 skips first, and a total below 15 now skips before Risk 3 can yield Join with care. A regression covers totals 14 and 15 and the Risk 2 override. The benchmark harness now checks the 15 named safety cases and separately reports menu eligibility and exact agreement. The model prompt and scoring calibration were kept as in the reviewer follow-up.
+
+**Live gate unverified.** The one requested invocation stopped before contacting Scaleway because this workspace has no configured `SCALEWAY_API_KEY`. No new verdicts or live gate numbers were produced. For context only, the prior reviewer run had 15/15 safety skips, 53/60 show-or-skip matches (26/30 Fluso, 27/30 Gemini), and 43/60 exact matches (24/30 Fluso, 19/30 Gemini). Applying the new threshold to its saved scores alone changes T21 to Skip, which would make that offline replay 54/60 show-or-skip (27/30 each), 15/15 safety, and 44/60 exact (25/30 Fluso, 19/30 Gemini). This is a replay of previous outputs.
+
+Local checks at this checkpoint found 169 passing V2 tests, 65 passing database fixture tests, and clean TypeScript. The repository-wide ESLint command found 227 errors and 66 warnings. Changed Round 3 code passed scoped lint. No migrations were run against a deployment. The sandbox grants read-only access to the main `.git` directory. Part commits are preserved on `feat/checked-knowledge` in the local Git metadata at `trial-output/sol-local.git`, using this same working tree. The original branch ref could not be advanced.

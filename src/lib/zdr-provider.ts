@@ -218,9 +218,11 @@ export async function callZdrChat(params: {
   }
 
   const automatic = agentBudget.getStore()
-  const momentJudgement = params.job === 'moments_scorer' || params.job === 'moment_reference'
+  const momentScoring = params.job === 'moments_scorer'
+  const momentJudgement = momentScoring || params.job === 'moment_reference'
+  const requestTimeout = momentScoring ? 180_000 : automatic ? 45_000 : 75_000
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL,
-    ...(automatic || momentJudgement ? { maxRetries: 0, timeout: automatic ? 45_000 : 75_000 } : {}) })
+    ...(automatic || momentJudgement ? { maxRetries: 0, timeout: requestTimeout } : {}) })
   const routed = postModels(params.job)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
@@ -238,7 +240,7 @@ export async function callZdrChat(params: {
         model,
         ...((params.job === 'required_facts' || params.job === 'moment_safety') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
           ? { reasoning_effort: 'none' as const } : {}),
-        ...(momentJudgement && cfg.provider === 'scaleway' && /^(?:qwen3\.5|deepseek-v4)/i.test(model)
+        ...(momentJudgement && cfg.provider === 'scaleway' && /^(?:qwen3\.[568]|deepseek-v4|glm-5\.3)/i.test(model)
           ? { reasoning_effort: 'low' as const } : {}),
         max_tokens: maxTokens,
         temperature: params.temperature ?? 0.65,
@@ -253,7 +255,7 @@ export async function callZdrChat(params: {
           ] : []),
           { role: 'user', content: params.user },
         ],
-      }, automatic?.deadline ? { timeout: Math.max(1000, Math.min(45_000, automatic.deadline - Date.now())) } : undefined)
+      }, automatic?.deadline ? { timeout: Math.max(1000, Math.min(requestTimeout, automatic.deadline - Date.now())) } : undefined)
 
       const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job?.startsWith('required_facts') ? '$&' : '$1-')
       const cleaned = params.job?.startsWith('required_facts') ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))

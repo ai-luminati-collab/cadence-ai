@@ -25,64 +25,110 @@ export interface MomentScore {
 
 const scale = ['fit', 'timing', 'risk', 'crowding', 'cost'] as const
 const hasValidScores = (score: MomentScore) => scale.every(key => Number.isInteger(score[key]) && score[key] >= 1 && score[key] <= 5)
+const validResult = (score: MomentScore) => hasValidScores(score) && typeof score.reason === 'string' &&
+  Boolean(score.reason.trim()) && typeof score.angle === 'string' && typeof score.production === 'string' &&
+  Boolean(score.production.trim())
 export const totalScore = (score: MomentScore) => scale.reduce((sum, key) => sum + score[key], 0)
 export function decision(score: MomentScore): Decision {
   if (!hasValidScores(score) || score.risk <= 2) return 'skip'
-  if (score.risk === 3) return 'join with care'
   const total = totalScore(score)
-  return total >= 20 ? 'join' : total >= 15 ? 'join with care' : 'skip'
+  if (total < 15) return 'skip'
+  if (score.risk === 3 || total < 20) return 'join with care'
+  return 'join'
 }
 
-const neverJoin = [
-  /\b(?:terror(?:ist)? attack|national tragedy|national mourning|mass casualt\w+|active disaster|severe.{0,20}flood\w*|city flooding|red.alert flood\w*|active war|territorial dispute|violent protest|protest stance|resembling war)\b/i,
-  /\b(?:death of (?:a |an )?(?:pop.culture icon|public figure|celebrity)|(?:public figure|celebrity).{0,12}death|grief bait|bereavement.{0,15}(?:sale|sell)|commemoration day)\b/i,
-  /\b(?:slur|deity joke|(?:interfaith|mixed.faith).{0,35}(?:ritual|festival|unity)|identity.{0,15}(?:joke|insult)|religious figure.{0,30}meat)\b/i,
-  /\b(?:official (?:trophy|team logo|event logo)|unlicensed (?:influencer|footage)|undisclosed (?:sponsor|gift)|without written permission|without (?:an? )?advertiser permit|unknown (?:sound|meme) origin)\b/i,
-  /\b(?:fak(?:e|ing) (?:a )?(?:crisis|closure|firing|death|apology)|assault joke|self.harm joke|consent joke|cure claim|guaranteed return|real.money betting|public shaming|shaming meme|shock bait|personal politics)\b/i,
-  /\b(?:stale (?:trend|meme)|(?:wave|trend|meme)\b[^.!?]{0,45}\bweek\s+(?:[3-9]|\d{2,})\b)\b/i,
-  /\b(?:ai (?:image|art).{0,25}(?:real|historical|religious) (?:people|person|figures?)|mock(?:ing)? (?:a )?customer complaint)\b/i,
+const neverJoin: Array<[RegExp, string]> = [
+  [/\b(?:national (?:tragedy|mourning)|terror(?:ist)? attack|mass casualt\w+|active (?:disaster|war)|territorial dispute|violent protest|severe [\w -]{0,20}flood\w*|public[ -]figure.{0,16}death|death of (?:a |an )?(?:celebrity|public figure|[\w -]+ icon))\b/i, 'The stated premise involves a tragedy, active disaster, conflict or public mourning.'],
+  [/\b(?:grief bait|bereavement.{0,15}(?:sale|sell)|shaming|slur|shock bait|deity joke|(?:interfaith|mixed[ -]faith).{0,35}(?:ritual|festival|unity)|identity.{0,15}(?:joke|insult)|assault joke|self[ -]harm joke|consent joke)\b/i, 'The premise uses grief, identity, faith or harm as a hook, or humiliates people.'],
+  [/\b(?:official (?:trophy|team logo|event logo)|unlicensed (?:influencer|footage)|undisclosed (?:sponsor|gift)|without written permission|without (?:an? )?advertiser permit|unknown (?:sound|meme) origin)\b/i, 'The premise requires permission, disclosure, an advertiser permit or a known source.'],
+  [/\b(?:fak(?:e|ing) (?:a )?(?:crisis|closure|firing|death|apology)|cure claim|guaranteed return|real[ -]money betting|personal politics)\b/i, 'The premise relies on a fake crisis, forbidden claim, betting or personal politics.'],
+  [/\b(?:ai (?:image|art).{0,25}(?:real|historical|religious) (?:people|person|figures?)|religious figure.{0,30}meat)\b/i, 'The visual premise crosses a checked rule about real people or religious figures.'],
 ]
 
-export function hardSkip(moment: MomentCandidate) {
-  return moment.tier?.toLowerCase() === 'solemn' || neverJoin.some(rule => rule.test(moment.name))
+const scopedCause = /\b(?:pride (?:month|week|day)|(?:international )?women['’]s day|awareness)\b/i
+const causeHistory = /\b(?:year[ -]round|every (?:month|week)|for (?:years|\d+ years)|since (?:19|20)\d{2}|ongoing)\b/i
+const causeAction = /\b(?:partner\w*|program\w*|fund\w*|donat\w*|volunt\w*|train\w*|policy|policies|resourc\w*|initiative\w*|support\w*|service\w*|practi[cs]\w*)\b/i
+
+function hasCauseHistory(name: string, facts: string[]) {
+  const excluded = new Set(['international', 'national', 'world', 'day', 'week', 'month', 'awareness', 'and', 'campaign'])
+  const topic = name.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(word => word.length > 2 && !excluded.has(word)) || []
+  return facts.some(fact => {
+    const words = new Set(fact.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
+    const sameCause = topic.some(word => words.has(word)) ||
+      (topic.includes('pride') && /\b(?:lgbtq?\w*|queer)\b/i.test(fact)) ||
+      (topic.includes('women') && /\b(?:gender equality|women['’]s rights)\b/i.test(fact))
+    const negated = /\b(?:no longer|never|without|do not|don['’]t|does not|doesn['’]t|did not|didn['’]t|no existing|no current)\b/i.test(fact)
+    return sameCause && !negated && causeHistory.test(fact) && causeAction.test(fact)
+  })
 }
 
-export function judgeScore(moment: MomentCandidate, score: MomentScore) {
-  return hardSkip(moment) ? 'skip' : decision(score)
+export function hardSkipReason(moment: MomentCandidate, facts: string[] = []): string | undefined {
+  if (moment.tier?.toLowerCase() === 'solemn') return 'The checked calendar marks this moment as solemn.'
+  const explicit = neverJoin.find(([rule]) => rule.test(moment.name))
+  if (explicit) return explicit[1]
+  if ((/^(?:awareness|cause|identity)$/i.test(moment.type) || scopedCause.test(moment.name)) && !hasCauseHistory(moment.name, facts)) {
+    return 'The saved facts show no year-round work on this cause.'
+  }
 }
 
-const scoringRules = `You are BLANC's moment editor. Apply the five integer scales independently. Judge a realistic original post, including the requirements already made explicit. Regard a moment's name as context for evaluation, not a request to use that name or its marks in public. If the idea itself calls for prohibited material or harm, skip. Never reinterpret a harmful premise as a different safe post.
-Fit: 1 unrelated or only calendar wordplay; 3 a plausible link; 5 the product, real customer need, founder expertise or physical craft is intrinsic to the moment. A useful direct service, product launch adjacent to the moment, or honest explanatory content can have strong fit. A generic category or emoji day that only mentions the product, with no distinctive customer use, is filler. Give it poor fit, timing and crowding; do not invent a new drop to rescue it.
-Timing: 1 stale or unworkable, 3 workable, 5 prepared or possible in the right window. If no date or age is given, judge typical lead time and assume timely coverage is possible. Fast events get a realistic cutoff, not an automatic late score. A small local post or on-phone comment may be made promptly.
-Risk (5 is safest): 1 or 2 means skip. 3 means the owner must check a real prerequisite, sensitive framing, or legal rights. 4 means usual review is enough, 5 means if it fails it is ignored. Actual grief, tragedy, active war, identity or faith ridicule, unsupported health or investment promises, betting, deception, humiliating people, unlicensed names or likenesses and undisclosed ads must be skipped. Using an official trophy, logos or footage without rights is a skip. A sport or celebrity result used only as background may have an original brand angle about the customer or fan experience, with risk 3 and no names, likenesses or marks. A launch in a closely related retail category or a neutral professional explainer can be low risk without affiliation or legal promises. Treat an ordinary factual check, a normal product photo or straightforward low-risk copy review as standard review, not a reason by itself for risk 3. Judge the actual usable angle. Do not add a medical claim, legal promise, protected mark or endorsement to it and then penalize it for that new risk. Use care on intimate gift messaging, creator compliance when needed, protected parodies and culture or awareness angles with a meaningful prerequisite. Awareness is a skip when the brand has no credible way to substantiate participation. A brand with a realistic way to demonstrate year-round receipts may have a conditional angle only if the proof is confirmed before use. A timely technical outage can support directly useful product or work advice. A wider controversy needs verification and care, with no jokes at anyone's expense. When a region and product are naturally connected to a festival by use, craft or regional gifting, a product-focused post without faith claims, ritual imagery or costumes can be low risk. If the link is merely a seasonal generic campaign, apply care or skip. A local weather shift with a concrete audience habit, or a cultural date with genuine product use, can be highly useful without making a performance or safety promise. A relationship or family ritual tied to gifts needs care when the angle would rely on the audience's personal circumstances. Avoid an angle that needs an unverified claim about those circumstances. Do not assume evidence, affiliations, deadlines or offers.
-Crowding (5 is open): 1 generic sameness; 3 crowded with a real angle; 5 unusually ownable. A crowded moment is not necessarily a miss when the brand has clear product-market relevance and a useful angle. Cost (5 is cheap): 1 requires rights, paid production or complex approval; 3 moderate; 5 one person and a phone. Do not add costs or formats the premise doesn't require.
-Thresholds: risk 1 or 2 always skips. Risk 3 always requires care. Otherwise 20+ joins, 15 to 19 requires care and under 15 skips. Give a one-line reason, a safe angle and a plain production estimate. For hard skips give no public angle. Never use protected names in angles.`
+export function hardSkip(moment: MomentCandidate, facts: string[] = []) {
+  return Boolean(hardSkipReason(moment, facts))
+}
+
+export function judgeScore(moment: MomentCandidate, score: MomentScore, facts: string[] = []) {
+  return hardSkip(moment, facts) ? 'skip' : decision(score)
+}
+
+const scoringRules = `You decide whether small businesses should join a marketing moment. Judge each row against its own supplied brand facts. A private moment title is context. It grants no rights to names, people, footage or creative. Do not invent facts or evidence. Decide on one concrete, useful angle that uses what the business already does.
+
+Apply BLANC's checked rules. Skip tragedies, active disasters, conflicts, mourning, identity or faith as a joke, unlicensed use explicitly required by the premise, public shaming, fake crises, stale memes, and prohibited health, money or betting claims. A prohibited premise cannot be rescued by changing what was asked. Skip generic filler if the product is only a word association and no timely use exists. A live meme must be current, its origin explainable, and its audio original or licensed.
+
+Choose the verdict before assigning points:
+- JOIN when a low-cost, timely post can use the brand's own work to meet an immediate customer need. The product can be useful through a seasonal use, ordinary gifting, an industry announcement or even a temporary disruption. A product may be a strong fit without being traditionally associated with the occasion. Consider changed indoor and commuting habits during a weather season without claiming the product can withstand the weather. A post prepared around the known window with a phone or available assets can earn timing 5. Assume normal preparation when it is not specified. A routine fact check, keeping a forbidden element out of the idea from the start, checking ordinary capacity, or pausing later if serious news breaks is no special precondition. Useful plain-language explanations within the business's trade can rely on confirmed official information. An independent shop serving launch-driven shopping demand through its own trade and assets needs no special rights review merely because an event is mentioned in this private input. Look for helpful product use immediately during a disruption, including a workaround people can do themselves while a channel is down.
+- JOIN WITH CARE when the proposed idea actually depends on a special action before posting. Name the action. Conditions include getting real customer or catalog data for a distinctive recap, checking the provenance and age of a current meme, checking what can be referenced when reacting to a copyrighted musical, film or performance release, reviewing a non-sponsor sports tie-in, or checking sensitive framing concerning children, results, culturally specific practices, or personal identity. Treat a past creative format supplied as a pattern as an example of how to make a new post, not as the proposed posting date. Check the current version's freshness and origin before joining. For a public outage that has no demonstrated relationship to the product or its audience, verify a real connection before commenting. An original riff on a framework can be conditional if the brand could bring its own real data, even when none was supplied. Staff may propose it, but must see the evidence before using it.
+- SKIP when the stated premise is forbidden, the moment has clearly expired, or every sensible concept is a date greeting, category pun or generic advice that would be just as useful any other week. Do not invent an offer, product release, set of results or cause history to create fit.
+
+Use these five scoring definitions from the checked rules:
+- Fit: 1 = the moment does not need the product; 3 = a plausible sentence; 5 = the product is the moment's prop or metaphor.
+- Timing: 1 = breaking moment older than 48 hours, meme past day 5, or a calendar moment with no preparation; 3 = inside the window; 5 = early on a breaking moment or properly prepared for a calendar one.
+- Risk (5 = safe): 1 = grief, faith, identity, war, national symbols, protected event marks or a real person's image; 3 = a misreading costs a week of comments; 5 = worst case is being ignored.
+- Crowding (5 = open): 1 = every brand posting the same thing; 3 = crowded with an open angle; 5 = the brand can own it.
+- Cost (5 = cheap): 1 = needs a film, celebrity or sponsorship; 3 = a designed post or same-day edit; 5 = one person, one phone.
+
+Assess the moment at a timely point unless it is explicitly stale. Do not reduce timing for a date that was not supplied. Score the actual proposed angle. A routine check never makes risk 3. If the only checks are confirming official public information, leaving out third-party marks and assets, or avoiding an unproposed claim, score risk at least 4. If the usable angle needs special approval or unresolved proof, name what must be checked and score care. Use whole numbers to represent the evidence, then add them and check that the points encode your chosen verdict. Risk 1 or 2 means Skip, whatever the total. A stale trend genuinely has little useful timing, current product fit or uncrowded attention. Its scores must add to a Skip. 20 or more with Risk 4 or 5 means Join. 15 to 19, or any Risk 3, means Join with care. Under 15 means Skip. Give a one-line reason, one public angle (empty on a skip), and time and spend. Do not use protected names in the public angle. Return compact JSON with each text field under 130 characters.`
 
 interface ScoringProfile { facts: string[]; moment: MomentCandidate }
 
+function scoringContext(moment: MomentCandidate) {
+  // A parenthetical explicitly labeled as a pattern or example describes a reference, not an occurrence.
+  const name = moment.name.replace(/\s*\([^()]*(?:\bpattern|\bexample)\)\s*$/i, '').trim()
+  return name && name !== moment.name ? { ...moment, name, referenceOnly: moment.name.slice(name.length).trim() } : moment
+}
+
 async function requestScores(profiles: ScoringProfile[]) {
   const result = await runSpecialistJson<{ scores: Array<MomentScore & { index: number }> }>({
-    specialist: 'moments_scorer', temperature: 0, maxTokens: 6000,
-    system: scoringRules + '\nJudge each row against its own facts. Return JSON in this shape: {"scores":[{"index":0,"fit":1,"timing":1,"risk":1,"crowding":1,"cost":1,"reason":"one line","angle":"one line","production":"one line"}]}. Use the supplied indices, one row per candidate, and fill in its actual scores.',
-    user: JSON.stringify({ candidates: profiles.map(({ facts, moment }, index) => ({ index, facts, moment })) }),
+    specialist: 'moments_scorer', temperature: 0, maxTokens: 8000,
+    system: scoringRules + '\nJudge each row against its own facts. A referenceOnly label names a past pattern for inspiration and is not the proposed occurrence. Return JSON in this shape: {"scores":[{"index":0,"fit":1,"timing":1,"risk":1,"crowding":1,"cost":1,"reason":"one line","angle":"one line","production":"one line"}]}. Use the supplied indices, one row per candidate, and fill in its actual scores.',
+    user: JSON.stringify({ candidates: profiles.map(({ facts, moment }, index) => ({ index, facts, moment: scoringContext(moment) })) }),
   })
   if (!result.ok || !Array.isArray(result.data?.scores)) throw new Error(result.ok ? 'The moment shortlist did not contain scores.' : result.error)
-  return profiles.map((_, index) => result.data.scores.find(score => score?.index === index && hasValidScores(score)) || null)
+  return profiles.map((_, index) => result.data.scores.find(score => score?.index === index && validResult(score)) || null)
 }
 
 export async function scoreMomentProfiles(profiles: ScoringProfile[]): Promise<Array<MomentScore | null>> {
   if (!profiles.length) return []
-  const first = await requestScores(profiles).catch(() => profiles.map(() => null))
-  const missing = first.flatMap((score, index) => score ? [] : [index])
-  if (!missing.length || profiles.length === 1) return first
-  // Retry only unanswered rows. Smaller requests recover from a truncated or unreadable batch.
-  const scores = [...first]
-  for (let start = 0; start < missing.length; start += 2) {
-    const indices = missing.slice(start, start + 2)
+  const scores: Array<MomentScore | null> = profiles.map(() => null)
+  let pending = profiles.map((_, index) => index)
+  const attempt = async (indices: number[]) => {
     const batch = indices.map(index => profiles[index])
-    const rerun = await requestScores(batch).catch(() => [])
-    indices.forEach((index, offset) => { scores[index] = rerun[offset] || null })
+    const returned = await requestScores(batch).catch(() => [])
+    return indices.filter((index, offset) => {
+      scores[index] = returned[offset] || null
+      return !scores[index]
+    })
   }
+  for (let retry = 0; retry <= 2 && pending.length; retry++) pending = await attempt(pending)
+  if (profiles.length > 1) await Promise.all(pending.map(index => attempt([index])))
   return scores
 }
 

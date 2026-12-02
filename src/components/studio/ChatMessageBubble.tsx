@@ -10,9 +10,11 @@ interface ChatMessageBubbleProps {
   compact?: boolean
   onOpenCalendar?: () => void
   onOpenPost?: (id: string) => void
+  onOpenVisual?: (id: string) => void
+  children?: React.ReactNode
 }
 
-export function ChatMessageBubble({ message, compact = false, onOpenCalendar, onOpenPost }: ChatMessageBubbleProps) {
+export function ChatMessageBubble({ message, compact = false, onOpenCalendar, onOpenPost, onOpenVisual, children }: ChatMessageBubbleProps) {
   const updatedCalendarTrace = message.toolTrace?.some(
     (t) => t.tool === 'manage_calendar_posts' && t.status === 'ok'
   )
@@ -65,7 +67,9 @@ export function ChatMessageBubble({ message, compact = false, onOpenCalendar, on
       )}
 
       <div className="whitespace-pre-wrap">{message.content}</div>
+      {children}
 
+      {message.visualPostId && onOpenVisual && <button type="button" className="mt-2 underline" onClick={() => onOpenVisual(message.visualPostId!)}>Open picture in Studio</button>}
       {message.linkedTaskId && onOpenPost && <button type="button" className="mt-2 underline" onClick={() => onOpenPost(message.linkedTaskId!)}>Open post thread</button>}
 
       {updatedCalendarTrace && onOpenCalendar && (
