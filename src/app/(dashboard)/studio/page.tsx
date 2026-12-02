@@ -1462,7 +1462,7 @@ function StudioInner() {
         stage2Ready: true,
         productionStatus: 'ready',
         productionError: null,
-        pendingQuestions: [], needsDetails: produced.needsDetails,
+        pendingQuestions: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason,
         deliverableMode: produced.deliverableMode,
         assetBrief: produced.assetBrief,
         visualLayout: produced.visualLayout,
@@ -1964,6 +1964,11 @@ function StudioInner() {
     const findPost = () =>
       (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === targetPostId)
     const postAtStart = findPost()
+    if (postAtStart && targetPostId) {
+      setActiveStage2PostId(postAtStart.id)
+      await handleProduceSinglePost(postAtStart.id)
+      return
+    }
     const textAtStart = postAtStart ? computePostTextFingerprint(postAtStart) : ''
     const showError = (message: string) => {
       if (useBrandStore.getState().activeBrandId === targetBrandId) setPostError(message)
@@ -2405,11 +2410,20 @@ function StudioInner() {
           } else if (editedMeanwhile) {
             replyNotes.push('You edited that post while I was drafting, so I kept your version.')
           } else {
-            const caption = composeCaption(drafted)
+            const asset = drafted.asset
+            const caption = asset.outerCaption
             updateCalendarPostForBrand(
               targetBrandId,
               livePost.id,
-              buildPostCopyPatch(livePost, { caption, headline: drafted.hook || undefined })
+              {
+                ...buildPostCopyPatch(livePost, { caption, headline: drafted.hook }),
+                stage2Ready: true, productionStatus: 'ready', holdReason: asset.holdReason,
+                innerCopyHeadline: asset.innerCopyHeadline, innerCopySubcopy: asset.innerCopySubcopy,
+                carouselSlides: asset.carouselSlides, reelShootSheet: asset.reelShootSheet,
+                assetBrief: asset.assetBrief, visualLayout: asset.visualLayout, deliverableMode: asset.deliverableMode,
+                outerCaption: caption, platformCaptions: asset.platformCaptions,
+                verificationReport: asset.verificationReport, qcPassed: asset.qcReport.passed, qcScore: asset.qcReport.score,
+              }
             )
             const targetTask = (liveBrand?.agencyTasks || []).find((t) => getTaskPostId(t) === livePost.id)
             if (targetTask) {

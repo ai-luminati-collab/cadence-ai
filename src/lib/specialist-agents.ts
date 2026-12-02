@@ -24,6 +24,7 @@ import {
 } from './agent-runtime'
 import { getSelectiveSocialSkill } from './skills/social-first-skill'
 import {
+  checkShouldPost,
   classifyDeliverableMode,
   isAllowlistOrCatalogRule,
   normalizePlatformFormat,
@@ -94,6 +95,7 @@ export interface ReelShootSheet {
 }
 
 export interface Stage2ProducedAsset {
+  holdReason?: string
   needsDetails: boolean
   postId: string
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
@@ -632,6 +634,8 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
   })()
 
   const ownerFacts = (post.ownerFacts || []).map(f => f.text)
+  const holdReason = checkShouldPost({ text: ownerFacts.join('\n'), operationalAlerts: post.operationalAlerts })
+    .find(i => i.severity === 'blocker')?.message
   const checkedRules = await readFile('src/knowledge-base/00-checked-craft-rules.md', 'utf8')
   const system = `${checkedRules}
 Use only facts from the owner's words and the saved brand facts. If a number, name, quote, date or result is not there, do not invent it.
@@ -670,6 +674,8 @@ SAVED FACTS:
 ${savedFacts(params).join('\n')}
 CURRENT OPERATIONAL PROBLEMS:
 ${(post.operationalAlerts || []).join('\n')}
+${holdReason ? `Hold the original request: ${holdReason} Write only the replacement. For a service problem, acknowledge the delay without any offer or invented remedy.` : ''}
+If the original request breaks a stop rule, put a short explanation in a separate JSON field "holdReason". Never include it in the caption.
 PLANNING ONLY:
 - Date: ${post.date}
 - Platform(s): ${crossPlatforms.join(', ')}
@@ -806,6 +812,7 @@ ${formatSchema}`
 
   if (!res.ok) return { ok: false, error: res.error }
 
+  let modelUsed = res.model
   let draft = parseDraft(res.data)
   let audit = await runTwoLayerAudit(draft, 0)
 
@@ -825,6 +832,7 @@ ${formatSchema}`
       temperature: 0.35,
     })
     if (retryRes.ok) {
+      modelUsed = retryRes.model
       draft = parseDraft(retryRes.data)
       audit = await runTwoLayerAudit(draft, 1)
     }
@@ -833,6 +841,7 @@ ${formatSchema}`
   return {
     ok: true,
     data: {
+      holdReason: holdReason || (typeof res.data.holdReason === 'string' ? res.data.holdReason : undefined),
       needsDetails: details.needsDetails,
       postId: post.id,
       format,
@@ -847,7 +856,7 @@ ${formatSchema}`
       platformCaptions: draft.platformCaptions,
       qcReport: audit.qcReport,
       verificationReport: audit.verificationReport,
-      modelUsed: res.model,
+      modelUsed,
     },
   }
 }

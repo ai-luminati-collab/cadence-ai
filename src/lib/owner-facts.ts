@@ -13,6 +13,7 @@ export function appendOwnerFact(facts: OwnerFact[] = [], text: string, source: O
 declare module '@/stores/brand' {
   interface CalendarPost {
     operationalAlerts?: string[]
+    holdReason?: string
     needsDetails?: boolean
     pendingQuestions?: string[]
     ownerFacts?: OwnerFact[]
@@ -31,4 +32,11 @@ export function findOperationalAlerts(messages: string[]): string[] {
     }
   }
   return [...new Set(out)]
+}
+
+export function explainIssue(issue: import('@/stores/brand').VerificationIssue) {
+  if (issue.category === 'unsupported_claim' && issue.phrase) {
+    return `This says “${issue.phrase}”. I could not confirm that. Remove it or tell me if it is true.`
+  }
+  return [issue.phrase && `This says “${issue.phrase}”.`, issue.reason, issue.suggestedFix].filter(Boolean).join(' ')
 }

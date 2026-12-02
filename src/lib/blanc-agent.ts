@@ -17,7 +17,7 @@
  */
 
 export { findOperationalAlerts } from './owner-facts'
-import { appendOwnerFact, findOperationalAlerts } from './owner-facts'
+import { explainIssue, appendOwnerFact, findOperationalAlerts } from './owner-facts'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
 import {
@@ -88,6 +88,7 @@ export interface BlancAgentResult {
   updatedDeck?: StrategySlideDeck | null
   updatedCalendar?: CalendarPost[] | null
   draftedPost?: {
+    asset: import('./specialist-agents').Stage2ProducedAsset
     postId: string
     hook: string
     caption: string
@@ -550,7 +551,15 @@ ${inhibitedList.join('\n') || '- (none)'}`
     post.needsDetails = result.data.needsDetails
     const { qcReport, innerCopyHeadline: hook, outerCaption: caption } = result.data
     toolTrace.push({ id: post.id, tool: 'draft_and_qc_post', summary: 'Checked your draft', status: qcReport.passed ? 'ok' : 'warning' })
-    return { ...response, reply: caption, draftedPost: {
+    const report = result.data.verificationReport
+    const reply = [
+      result.data.holdReason && `I held the original request. ${result.data.holdReason} Here is a replacement.`,
+      caption, !report.passed && 'This draft cannot be published yet.',
+      ...report.issues.filter(i => i.severity === 'blocker').map(explainIssue),
+      report.status === 'unavailable' && 'I could not finish the check. Please check it again.',
+    ].filter(Boolean).join('\n\n')
+    return { ...response, reply, draftedPost: {
+      asset: result.data,
       postId: post.id, hook, caption, hashtags: '',
       visualDirective: result.data.assetBrief || result.data.innerCopySubcopy, qcReport,
     } }

@@ -1459,6 +1459,7 @@ export async function runBlancAgentAction(params: {
     updatedDeck?: StrategySlideDeck | null
     updatedCalendar?: CalendarPost[] | null
     draftedPost?: {
+      asset: Stage2ProducedAsset
       postId: string
       hook: string
       caption: string

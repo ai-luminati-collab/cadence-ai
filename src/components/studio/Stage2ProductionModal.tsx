@@ -1,5 +1,6 @@
 'use client'
 
+import { explainIssue } from '@/lib/owner-facts'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   X,
@@ -144,7 +145,7 @@ export function Stage2ProductionModal({
   const [blancEditPrompt, setBlancEditPrompt] = useState('')
   const [autoFixing, setAutoFixing] = useState(false)
   const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
-  const [showVerificationDetails, setShowVerificationDetails] = useState(false)
+  const [showVerificationDetails, setShowVerificationDetails] = useState(true)
   const [pendingFutureConfirm, setPendingFutureConfirm] = useState(false)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
@@ -1470,8 +1471,8 @@ export function Stage2ProductionModal({
                                       : 'Check'}
                               </span>
                             </div>
-                            <div className="text-[11px] truncate" style={{ color: 'var(--studio-ink-muted)' }}>
-                              {iss.suggestedFix || iss.reason}
+                            <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                              {explainIssue(iss)}
                             </div>
                           </div>
                           {onVerifyClaimIntoBank && iss.category === 'unsupported_claim' && iss.phrase && (
@@ -1491,6 +1492,7 @@ export function Stage2ProductionModal({
                 </div>
               )}
 
+              {post.holdReason && <p>I held the original request. {post.holdReason} This draft is a replacement.</p>}
               {post.pendingQuestions?.length ? (
                 <p role="status">BLANC: {post.pendingQuestions.join(' ')} Reply below or type “skip”.</p>
               ) : post.needsDetails ? <p>Needs details</p> : null}

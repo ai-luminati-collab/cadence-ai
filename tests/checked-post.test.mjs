@@ -71,6 +71,11 @@ test('both writer attempts and checks receive the original words', async t => {
     id:'p',platform:'Instagram',format:'Static',topic:'PLAN ONLY',ownerFacts:appendOwnerFact([],words,'brief')
   }})
   assert.ok(result.ok)
+  assert.equal(result.data.verificationReport.status, 'blocked')
+  const { runPublishAttempt } = await import('../src/lib/publish-attempt.ts')
+  let sent = false
+  await runPublishAttempt({platform:'Instagram', readPost:()=>result.data, notify:()=>{}, send:()=>{sent=true}})
+  assert.equal(sent,false)
   assert.equal(requests.length,5)
   for (const req of requests) {
     assert.ok(req.messages[1].content.includes(words))
