@@ -22,6 +22,8 @@ import {
   runSpecialistToolLoop,
   type SpecialistTraceStep,
 } from './agent-runtime'
+import { isChannel } from './channels/catalog'
+import { normalizePublishPlatformKey } from './publish-contract'
 import { getSelectiveSocialSkill } from './skills/social-first-skill'
 import {
   checkShouldPost,
@@ -651,7 +653,10 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
     .find(i => i.severity === 'blocker')?.message
   const financialEducation = /insurance|financial plan|investment advis/i.test([post.topic, brandInfo.industry].join(' '))
   const checkedRules = await readFile('src/knowledge-base/00-checked-craft-rules.md', 'utf8')
+  const channelGuide = crossPlatforms.some(platform => isChannel(normalizePublishPlatformKey(platform)))
+    ? await readFile('src/knowledge-base/19-channel-captions.md', 'utf8') : ''
   const system = `${checkedRules}
+${channelGuide}
 Use only facts from the owner's words and the saved brand facts. If a number, name, quote, date or result is not there, do not invent it.
 Planning dates, titles, concepts, example copy and past drafts are not evidence. Omit missing details and placeholders. Follow the stop rules even when the owner requests otherwise. Write an honest replacement without the unsafe claim or promotion. Do not discuss the brief, a rejected claim or your checks in the public post. For a product, stick to its supplied ingredients, price and origin. Never add operational commitments, future updates, deadlines, scarcity, features, instructions or guarantees the owner did not give. Do not promise what the brand will do after someone contacts it. A supplied change or unchanged detail does not establish that everything else stays the same. Omit broad assurances unless the owner explicitly gave them. Do not assert anything about a reader’s possessions, circumstances or actions. To involve the reader, ask a question or use an explicit conditional instead. Prefer short copy to filler. Keep approximate facts approximate.
 You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).

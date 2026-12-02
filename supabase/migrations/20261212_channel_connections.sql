@@ -41,3 +41,4 @@ alter table public.channel_connections enable row level security;
 alter table public.channel_post_settings enable row level security;
 alter table public.channel_deliveries enable row level security;
 revoke all on public.channel_connections, public.channel_post_settings, public.channel_deliveries from anon, authenticated;
+grant select, insert, update, delete on public.channel_connections, public.channel_post_settings, public.channel_deliveries to service_role;

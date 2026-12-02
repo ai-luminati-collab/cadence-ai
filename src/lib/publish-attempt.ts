@@ -62,6 +62,8 @@ export type PublishAttemptOutcome =
   | 'needs_media'
   | 'failed'
   | 'unknown'
+  | 'processing'
+  | 'queued'
 
 export async function runPublishAttempt(deps: PublishAttemptDeps): Promise<PublishAttemptOutcome> {
   const { platform, readPost, updatePost, notify } = deps
@@ -135,7 +137,8 @@ export async function runPublishAttempt(deps: PublishAttemptDeps): Promise<Publi
   }
 
   // Signed out, not allowed or bad input: refused before any platform was contacted
-  if (response.status === 401 || response.status === 403 || response.status === 400) {
+  if (response.status === 401 || response.status === 403 || response.status === 400 ||
+      response.status === 409 && typeof (json as { error?: unknown } | null)?.error === 'string') {
     restore()
     const serverError = (json as { error?: unknown } | null)?.error
     notify(
@@ -154,10 +157,10 @@ export async function runPublishAttempt(deps: PublishAttemptDeps): Promise<Publi
   if (result.status === 'published') {
     record({ status: 'published', at: timestamp(), externalId: result.externalId, url: result.url })
     deps.onPublished()
-  } else if (result.status === 'not_connected' || result.status === 'needs_media') {
+  } else if (result.status === 'not_connected' || result.status === 'needs_media' || result.status === 'queued') {
     restore()
   } else {
-    record({ status: result.status, at: timestamp() })
+    record({ status: result.status === 'processing' ? 'unknown' : result.status, at: timestamp() })
   }
   // Tell the founder right away. Saving can wait behind other work.
   notify(

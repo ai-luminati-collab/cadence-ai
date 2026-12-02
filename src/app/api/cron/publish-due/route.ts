@@ -9,6 +9,8 @@ import { getConnection } from '@/lib/server/connections'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { claimPublish, finishPublish } from '@/lib/server/ledger'
 import { notePublishedCheck } from '@/lib/agents/published-check'
+import { deliverChannel, pollChannelDeliveries } from '@/lib/channels/delivery'
+import { CHANNELS, channelEnabled } from '@/lib/channels/catalog'
 import { checkedReelForPublish } from '@/lib/reels/records'
 import { runScheduledPost, takeDueRow } from '@/lib/server/scheduler'
 
@@ -29,6 +31,8 @@ export async function GET(req: NextRequest) {
     .eq('status', 'running')
     .lt('updated_at', new Date(Date.now() - 10 * 60_000).toISOString())
 
+  if (CHANNELS.some(channelEnabled)) await pollChannelDeliveries(admin, new Date()).catch(() => {})
+
   const results: Record<string, string> = {}
   const started = Date.now()
   while (Date.now() - started < 170_000) {
@@ -48,6 +52,10 @@ export async function GET(req: NextRequest) {
           return Boolean(m && (m.role === 'admin' || (m.role === 'marketer' && m.can_publish)))
         },
         publish: { readBrandCookie: (provider, id) => getConnection(id, provider), claim: claimPublish, finish: finishPublish },
+        sendChannel: (scheduled, brand, post, channel, input) => deliverChannel(admin, brand, post, channel, {
+          ...input, approval: scheduled.channel_approval || undefined, scheduleId: scheduled.id,
+          queued: async () => true,
+        }),
         autopilotAuthorized: async row => {
           const result = await admin.from('agent_autopilot_settings').select('authorized_by').eq('brand_id', row.brand_id)
             .eq('post_type', row.autopilot_type!).maybeSingle()
@@ -57,11 +65,10 @@ export async function GET(req: NextRequest) {
         afterPublished: (scheduled, post, result, sentText) => notePublishedCheck(admin, scheduled.brand_id, post,
           scheduled.platform, result.externalId, post.reel ? 1 : scheduled.image_urls.length, result.url, sentText),
         finishRow: async (id, patch) => {
-          await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
+          await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'running')
         },
       })
-    } catch (err) {
-      console.error('Scheduled publish failed:', err)
+    } catch {
       results[row.id] = 'unknown'
       await admin.from('scheduled_posts').update({ status: 'unknown', note: 'Something went wrong. Check the account before trying again.', updated_at: new Date().toISOString() }).eq('id', row.id)
     }

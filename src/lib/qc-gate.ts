@@ -557,7 +557,9 @@ export function normalizePlatformFormat(
   if (p.includes('linkedin')) cleanPlatform = 'LinkedIn'
   else if (p === 'x' || p.includes('twitter')) cleanPlatform = 'X'
   else if (p.includes('youtube')) cleanPlatform = 'YouTube'
-  else if (p.includes('tiktok')) cleanPlatform = 'Instagram'
+  else if (p.includes('tiktok')) cleanPlatform = 'TikTok'
+  else if (p === 'google business profile' || p === 'google_business_profile' || p === 'gbp') cleanPlatform = 'Google Business Profile'
+  else if (p === 'pinterest') cleanPlatform = 'Pinterest'
   else if (p.includes('instagram') || p.includes('meta') || p.includes('facebook')) cleanPlatform = 'Instagram'
   else if (p.includes('github')) cleanPlatform = 'LinkedIn'
   else cleanPlatform = 'Instagram'
@@ -579,6 +581,8 @@ export function normalizePlatformFormat(
     if (cleanFormat === 'Reel' || cleanFormat === 'Carousel' || cleanFormat === 'Story') cleanFormat = 'Thread'
   } else if (cleanPlatform === 'YouTube') {
     cleanFormat = 'Reel'
+  } else if (['TikTok', 'Pinterest'].includes(cleanPlatform) && cleanFormat !== 'Reel' || cleanPlatform === 'Google Business Profile') {
+    cleanFormat = 'Static'
   }
 
   return { platform: cleanPlatform, format: cleanFormat }
@@ -600,6 +604,7 @@ export function classifyDeliverableMode(params: {
 
   if (f === 'reel') return 'reel_shoot'
   if (f === 'text' || f === 'thread') return 'text_only'
+  if (['tiktok', 'google business profile', 'google_business_profile', 'pinterest'].includes(params.platform.toLowerCase())) return 'photo_required'
 
   const isVisualProductCategory =
     /qsr|food|restaurant|cafe|coffee|bakery|beverage|sandwich|skincare|beauty|cosmetic|fashion|apparel|luxury|hospitality|hotel|resort|travel|real estate|interior|jewel/i.test(

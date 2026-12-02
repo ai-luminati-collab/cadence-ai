@@ -1,5 +1,6 @@
 'use client'
 
+import { ChannelConnections } from './PublishingChannels'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, Loader2, Plug, Terminal, Trash2 } from 'lucide-react'
 import { useBrandStore, type WorkspaceConnector } from '@/stores/brand'
@@ -186,6 +187,7 @@ export function ConnectorsMcpView({ brandId, brandName, connectors }: Connectors
       <div className="pb-5 border-b space-y-1" style={{ borderColor: 'var(--studio-border)' }}>
         <h1 className="text-2xl font-semibold tracking-tight">Connectors &amp; MCP</h1>
         <p className="text-xs max-w-2xl" style={muted}>Accounts are connected for {brandName} only, and work on every device you sign in on.</p>
+        <ChannelConnections key={brandId} brandId={brandId} />
       </div>
 
       {(banner || setup) && (

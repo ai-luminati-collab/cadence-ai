@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
+import { ChannelError } from '@/lib/channels/http'
+import { channelPostSettings, savedChannelImages } from '@/lib/channels/post'
 import type { BrandData } from '@/stores/brand'
 import { getPublishText } from '@/lib/post-copy'
 import { canStartPublish, getEffectivePublishEntry, normalizePublishPlatformKey } from '@/lib/publish-contract'
@@ -36,7 +39,9 @@ export async function POST(req: NextRequest) {
   if (when) return fail(400, when)
   const platform = normalizePublishPlatformKey(body.platform)
   const provider = platform === 'linkedin' ? 'linkedin' : platform === 'instagram' || platform === 'facebook' ? 'meta' : null
-  if (!provider) return fail(400, 'This platform cannot be scheduled yet.')
+  const newChannel = isChannel(platform)
+  if (newChannel && !channelEnabled(platform)) return fail(409, CHANNEL_NAMES[platform] + ' is turned off.')
+  if (!provider && !newChannel) return fail(400, 'This platform cannot be scheduled yet.')
   const { data: row } = await admin.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
   const brand = row?.data as BrandData | undefined
   const post = brand?.calendar?.find((p) => p.id === body.postId)
@@ -47,19 +52,24 @@ export async function POST(req: NextRequest) {
   if (!getPublishText(post, body.platform)) return fail(400, 'This post has no caption.')
   if (!canStartPublish(getEffectivePublishEntry(post, platform))) return fail(409, 'This post is already published, or may be.')
   // Browser-only connections cannot be used while you are away
-  const connection = await getConnection(brandId, provider)
+  const connection = provider ? await getConnection(brandId, provider) : null
   const connected = connection && (platform === 'linkedin' ? connection.personUrn : platform === 'instagram' ? connection.igUserId : connection.pageId)
-  if (!connected) return fail(409, 'Connect this account again under Connectors & MCP so BLANC can publish while you are away.')
+  if (!newChannel && !connected) return fail(409, 'Connect this account again under Connectors & MCP so BLANC can publish while you are away.')
   const runAt = new Date(String(body.runAt)).toISOString()
-  if (connection.expiresAt && connection.expiresAt <= runAt) return fail(409, 'The account connection ends before that time. Connect it again first.')
+  if (connection?.expiresAt && connection.expiresAt <= runAt) return fail(409, 'The account connection ends before that time. Connect it again first.')
 
-  const imageUrls = (Array.isArray(body.imageUrls) ? body.imageUrls : []).filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
+  const imageUrls = newChannel ? savedChannelImages(post) : (Array.isArray(body.imageUrls) ? body.imageUrls : []).filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
   if (post.format === 'Reel' && (imageUrls.length || !await checkedReelForPublish(admin, { ...brand, id: brandId }, post)))
     return fail(409, 'Render, verify and review the reel in Studio before scheduling.')
   if (post.format !== 'Reel' && platform === 'instagram' && imageUrls.length === 0) return fail(400, 'Instagram needs at least one image.')
+  let channelApproval: string | undefined
+  if (newChannel) {
+    try { channelApproval = (await channelPostSettings(admin, { ...brand, id: brandId }, post, platform)).key }
+    catch (error) { return fail(409, error instanceof ChannelError ? error.message : 'Could not check channel publishing approval.') }
+  }
   const { data, error } = await admin
     .from('scheduled_posts')
-    .insert({ brand_id: brandId, post_id: post.id, platform, run_at: runAt, text_hash: scheduleHash(post, platform), image_urls: imageUrls, created_by: access.userId })
+    .insert({ brand_id: brandId, post_id: post.id, platform, run_at: runAt, text_hash: scheduleHash(post, platform), image_urls: imageUrls, created_by: access.userId, ...(channelApproval ? { channel_approval: channelApproval } : {}) })
     .select(COLUMNS)
     .single()
   if (error) return isMissingTable(error) ? fail(503, SETUP_NEEDED) : fail(error.code === '23505' ? 409 : 500, error.code === '23505' ? 'This post is already scheduled there.' : 'Could not schedule. Please retry.')

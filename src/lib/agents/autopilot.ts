@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
+import { isChannel } from '@/lib/channels/catalog'
+import { channelPostSettings, savedChannelImages } from '@/lib/channels/post'
 import { offerAutopilotAllowed } from '@/lib/offers/checks'
 import { runSpecialistJson } from '@/lib/agent-runtime'
 import { runPostVerificationAudit } from '@/lib/post-audit'
@@ -38,18 +40,22 @@ export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseC
     const userId = authorized.get(type)
     if (!userId || userId !== brand.autonomy?.autopilotBy[type]) continue
     const platform = normalizePublishPlatformKey(post.platform)
-    if (!['instagram','facebook','linkedin'].includes(platform) || !['Static','Text','Reel'].includes(post.format)) continue
+    const newChannel = isChannel(platform)
+    if ((!newChannel && !['instagram','facebook','linkedin'].includes(platform)) || !['Static','Text','Reel'].includes(post.format)) continue
     const prior = await admin.from('scheduled_posts').select('id').eq('brand_id', brand.id).eq('post_id', post.id).eq('platform', platform).limit(1)
     if (prior.error || prior.data?.length) continue
-    const connection = await getConnection(brand.id, platform === 'linkedin' ? 'linkedin' : 'meta')
+    // New channels require the owner to have already approved the exact media and destination.
+    const channelApproval = newChannel ? await channelPostSettings(admin, brand, post, platform).catch(() => null) : null
+    if (newChannel && !channelApproval) continue
+    const connection = newChannel ? null : await getConnection(brand.id, platform === 'linkedin' ? 'linkedin' : 'meta')
     const runAt = new Date(post.date + 'T09:00:00Z').toISOString()
-    if (!connection || (connection.expiresAt && connection.expiresAt <= runAt)) continue
-    if (platform === 'linkedin' ? !connection.personUrn : platform === 'instagram' ? !connection.igUserId : !connection.pageId) continue
+    if (!newChannel && (!connection || connection.expiresAt && connection.expiresAt <= runAt ||
+        (platform === 'linkedin' ? !connection.personUrn : platform === 'instagram' ? !connection.igUserId : !connection.pageId))) continue
     // Only use media that was already checked and stored with this post.
     const image = post.offerSelection ? post.generatedImageUrl || post.uploadedPhotoUrl : post.generatedImageUrl
     const reel = post.format === 'Reel' ? await checkedReelForPublish(admin, brand, post) : null
     if (post.format === 'Reel' && !reel?.approvedAt) continue
-    const imageUrls = !reel && image?.startsWith('https://') ? [image] : []
+    const imageUrls = newChannel ? savedChannelImages(post) : !reel && image?.startsWith('https://') ? [image] : []
     if (!reel && (platform === 'instagram' || post.format === 'Static') && !imageUrls.length) continue
     const risk = await runSpecialistJson<{ safe?: boolean }>({
       specialist: 'verification_auditor', temperature: 0, maxTokens: 500,
@@ -75,6 +81,7 @@ export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseC
     const scheduled = await admin.from('scheduled_posts').insert({
       brand_id: brand.id, post_id: post.id, platform, run_at: runAt, image_urls: imageUrls,
       text_hash: scheduleHash(post, platform), created_by: userId,
+      ...(channelApproval ? { channel_approval: channelApproval.key } : {}),
       autopilot_type: type, autopilot_verified_hash: computePostTextFingerprint(post),
     }).select('id').maybeSingle()
     if (scheduled.error || !scheduled.data) continue

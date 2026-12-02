@@ -70,7 +70,16 @@ export function businessPostPayload(content: ChannelContent) {
   if (!offer?.confirmedAt || !startDate || !endDate || start! > end! || offer.name.length > 58) {
     throw new ChannelError('Confirm the Offer card’s title and start and end dates before creating this Google post.')
   }
-  const event = { title: offer.name, schedule: { startDate, endDate } }
+  const timing = offer.timing?.trim()
+  const hours = /^(\d{2}):(\d{2})\s*(?:to|-)\s*(\d{2}):(\d{2})$/i.exec(timing || '')
+  const allDay = /^all[ -]day$/i.test(timing || '') || settings.kind === 'offer' && !timing
+  if (!allDay && (!hours || +hours[1] > 23 || +hours[3] > 23 || +hours[2] > 59 || +hours[4] > 59 ||
+      start === end && +hours[1] * 60 + +hours[2] >= +hours[3] * 60 + +hours[4])) {
+    throw new ChannelError('Confirm the Offer card’s timing as All day or HH:MM to HH:MM in the location’s local time.')
+  }
+  const startTime = allDay ? { hours: 0, minutes: 0, seconds: 0 } : { hours: +hours![1], minutes: +hours![2], seconds: 0 }
+  const endTime = allDay ? { hours: 23, minutes: 59, seconds: 59 } : { hours: +hours![3], minutes: +hours![4], seconds: 0 }
+  const event = { title: offer.name, schedule: { startDate, startTime, endDate, endTime } }
   if (settings.kind === 'event') {
     if (offer.type !== 'event') throw new ChannelError('Choose a confirmed Event card for this Google post.')
     return { ...base, topicType: 'EVENT', event, callToAction }
@@ -91,8 +100,8 @@ export async function submitBusinessPost(content: ChannelContent, token: string,
   if (typeof data.name !== 'string' || !localPostName.test(data.name) || !data.name.startsWith(content.target + '/')) {
     throw new ChannelError('Google did not provide a reference for the post.', '', true)
   }
-  return { id: data.name, expected: { text: payload.summary, title: payload.event?.title, target: content.target,
-    link: payload.callToAction?.url || payload.offer?.redeemOnlineUrl } }
+  return { id: data.name, expected: { text: payload.summary, title: 'event' in payload ? payload.event?.title : undefined, target: content.target,
+    link: 'callToAction' in payload ? payload.callToAction?.url : payload.offer?.redeemOnlineUrl } }
 }
 
 export async function checkBusinessPost(id: string, token: string, expected: ExpectedDelivery, transport: typeof fetch = fetch): Promise<DeliveryCheck> {
@@ -115,7 +124,9 @@ export async function businessReviews(location: string, token: string, cutoff: n
     const query = new URLSearchParams({ pageSize: '50', orderBy: 'updateTime desc' })
     if (pageToken) query.set('pageToken', pageToken)
     const data = await googleBusiness(api + location + '/reviews?' + query, token, transport)
-    const items = Array.isArray(data.reviews) ? data.reviews : []
+    const items = (Array.isArray(data.reviews) ? data.reviews : []) as Array<{
+      name: string; updateTime: string; starRating: string; comment?: string; reviewReply?: unknown; reviewer?: { displayName?: string }
+    }>
     for (const review of items) {
       if (!reviewName.test(review.name) || !review.name.startsWith(location + '/reviews/') || review.reviewReply ||
           !stars[review.starRating] || !(Date.parse(review.updateTime) >= cutoff)) continue

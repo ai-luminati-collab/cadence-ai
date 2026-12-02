@@ -119,11 +119,11 @@ export function InboxView({ brandId }: { brandId: string }) {
     {page?.canManage && <details className={panel}>
       <summary className="cursor-pointer font-medium">Reply settings</summary>
       <div className="mt-4 space-y-3">
-        {page.trust.map(setting => <div key={setting.type === 'google review' ? 'Google review thank-you replies (4–5 stars)' : setting.type} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--studio-border)] pb-2">
-          <div><p className="text-sm capitalize">{setting.type === 'google review' ? 'Google review thank-you replies (4–5 stars)' : setting.type}</p><p className={muted}>{Math.min(10, setting.approvals)} of 10 unedited approvals</p></div>
+        {page.trust.map(setting => <div key={setting.type} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--studio-border)] pb-2">
+          <div><p className="text-sm capitalize">{setting.type === 'google review' ? 'Google review thank-you replies (4 or 5 stars)' : setting.type}</p><p className={muted}>{Math.min(10, setting.approvals)} of 10 unedited approvals</p></div>
           <select className={field} aria-label={setting.type + ' reply mode'} value={setting.enabled ? 'auto' : 'suggest'} disabled={!!busy}
             onChange={event => void action('settings', { action: 'trust', type: setting.type, enabled: event.target.value === 'auto' }, 'Reply settings saved.')}>
-            <option value="suggest">Suggest</option><option value="auto" disabled={setting.approvals < 10}>Auto-send</option>
+            <option value="suggest">Suggest</option><option value="auto" disabled={setting.approvals < 10}>{setting.type === 'google review' ? 'Allow automatic public thank-you replies' : 'Auto-send'}</option>
           </select>
         </div>)}
         <WhatsAppSetup connected={page.whatsappConnected} busy={!!busy} run={action} />

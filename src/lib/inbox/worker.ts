@@ -78,7 +78,9 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
       }
       if (label.complaint) await updateInboxComplaintAlert(admin, evidence.brand, now)
       const draft = await draftInboxReply(evidence.brand, label, row.thread.platform,
-        google ? (content.text || 'Rating only.') + ' (' + content.stars + ' stars)' : content.text, +now, evidence)
+        google ? (content.text || 'Rating only.') + ' (' + content.stars + ' stars)' : content.text, +now, {
+          ...evidence, safeReviewThanks: google && safeGoogleReview(content.stars, content.text, GOOGLE_REVIEW_THANKS),
+        })
       const saved = await update({ status: 'review', processing_at: null,
         draft_enc: draft.draft ? sealInboxText(row, JSON.stringify(draft.draft), 'draft') : null,
         personal: label.personal || Boolean(content.nonText || draft.draft?.personal),

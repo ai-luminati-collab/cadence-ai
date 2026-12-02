@@ -8,7 +8,7 @@ import { checkShouldPost } from '@/lib/qc-gate'
 import { runAdversarialVerificationAgent } from '@/lib/verification-agent'
 import type { BrandData } from '@/stores/brand'
 import { containsPersonalData, scrubInboxText, type InboxLabel, type InboxModel } from './understanding'
-import { unauthorizedReviewOffer } from './google-reviews'
+import { GOOGLE_REVIEW_THANKS, unauthorizedReviewOffer } from './google-reviews'
 import { inboxDay, type InboxPlatform } from './types'
 
 export type InboxSource = { id: string; label: string; fact: string }
@@ -79,8 +79,12 @@ export async function checkInboxReply(brand: BrandData, context: ReplyContext, p
 }
 
 export async function draftInboxReply(brand: BrandData, context: ReplyContext, platform: InboxPlatform, incoming: string,
-  now: number, options: { model?: InboxModel; guardrails?: InboxGuardrail[]; verify?: typeof runAdversarialVerificationAgent } = {}):
+  now: number, options: { model?: InboxModel; guardrails?: InboxGuardrail[]; verify?: typeof runAdversarialVerificationAgent; safeReviewThanks?: boolean } = {}):
   Promise<{ draft?: InboxDraft; note?: string }> {
+  if (platform === 'google_business_profile' && options.safeReviewThanks &&
+      await checkInboxReply(brand, context, platform, GOOGLE_REVIEW_THANKS, now, options)) {
+    return { draft: { text: GOOGLE_REVIEW_THANKS, sources: [], personal: false } }
+  }
   const facts = replyFacts(brand, context, now)
   if (context.type === 'spam') return { note: 'Review or skip this suspected spam.' }
   if (['price', 'availability', 'sizing'].includes(context.type) && !facts.offer) return { note: required('confirmed Offer card') }

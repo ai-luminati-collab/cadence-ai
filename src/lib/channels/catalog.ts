@@ -18,7 +18,7 @@ export function channelEnabled(channel: Channel) {
 
 export const TIKTOK_PRIVATE = "TikTok posts will be private until BLANC's app passes TikTok's audit."
 export const YOUTUBE_PRIVATE = "BLANC will upload privately until its YouTube project review is confirmed."
-export const PINTEREST_PRIVATE = 'Pinterest Trial access creates Pins visible only to their creator.'
+export const PINTEREST_PRIVATE = 'Pinterest Trial Pins are creator-only. Studio publishing opens after Standard access is approved.'
 
 export function visibilityNotice(channel: Channel) {
   if (channel === 'tiktok' && process.env.BLANC_TIKTOK_AUDITED !== 'true') return TIKTOK_PRIVATE

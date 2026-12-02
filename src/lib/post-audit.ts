@@ -24,6 +24,7 @@ export interface AuditablePostContent {
   uploadedPhotoUrl?: string
   assetBrief?: string
   platform: string
+  platforms?: string[]
   format: string
   innerCopyHeadline?: string
   innerCopySubcopy?: string
@@ -222,6 +223,7 @@ export async function runPostVerificationAudit(params: {
 
   const passed = status === 'passed'
   const checkedTextHash = computePostTextFingerprint({
+    platform: content.platform, platforms: content.platforms,
     innerCopyHeadline: content.innerCopyHeadline,
     innerCopySubcopy: content.innerCopySubcopy,
     carouselSlides: content.carouselSlides,

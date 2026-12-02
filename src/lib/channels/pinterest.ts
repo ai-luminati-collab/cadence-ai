@@ -5,13 +5,11 @@ import { channelFetch, ChannelError, getVideoBytes, jsonRequest } from './http'
 import type { ChannelContent, ChannelSubmission, DeliveryCheck, ExpectedDelivery } from './types'
 
 const api = 'https://api.pinterest.com/v5/'
-const sandbox = 'https://api-sandbox.pinterest.com/v5/'
 const pinId = /^\d{1,32}$/
 const mediaId = /^[\w:-]{1,120}$/
-const pinterestBase = () => visibilityNotice('pinterest') ? sandbox : api
 
 async function pinterest(path: string, token: string, transport: typeof fetch, body?: unknown, createsPin = false) {
-  const response = await channelFetch(pinterestBase() + path, jsonRequest(token, body, body === undefined ? 'GET' : 'POST'), transport).catch(() => null)
+  const response = await channelFetch(api + path, jsonRequest(token, body, body === undefined ? 'GET' : 'POST'), transport).catch(() => null)
   if (!response) throw new ChannelError('Pinterest did not confirm this request.', '', createsPin)
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
@@ -87,11 +85,12 @@ async function pinterestVideo(url: string, token: string, transport: typeof fetc
 
 export async function submitPinterest(content: ChannelContent, token: string, transport: typeof fetch = fetch, load = getVideoBytes,
   wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))): Promise<ChannelSubmission> {
+  if (visibilityNotice('pinterest')) throw new ChannelError('Pinterest publishing through Studio requires Standard access.')
   const details = pinDetails(content)
   if (!content.video && content.images.length !== 1) throw new ChannelError('Choose one checked vertical photo for the Pinterest Pin.')
   const source = content.video ? { source_type: 'video_id', cover_image_url: content.video.coverUrl,
     media_id: await pinterestVideo(content.video.url, token, transport, load, wait) }
-    : { source_type: 'image_url', url: content.images[0] }
+    : { source_type: 'image_url', url: content.images[0], is_standard: true }
   const result = await pinterest('pins', token, transport, { ...details, media_source: source }, true)
   if (typeof result.id !== 'string' || !pinId.test(result.id)) throw new ChannelError('Pinterest did not provide a Pin reference.', '', true)
   return { id: result.id, expected: { text: details.description, title: details.title, link: details.link,

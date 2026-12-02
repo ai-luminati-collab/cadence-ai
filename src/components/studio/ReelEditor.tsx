@@ -1,5 +1,6 @@
 'use client'
 
+import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
@@ -197,7 +198,7 @@ export function ReelEditor({ brandId, post, linkedOffer, blocked, onChange }: Pr
           <input type="file" accept="image/jpeg,image/png,image/webp" className="ml-2 max-w-full"
             disabled={working} onChange={event => void uploadCover(event.target.files?.[0])} />
         </label>}
-        {linkedOffer && <label className="block"><input type="checkbox" checked={endCard} onChange={event => setEndCard(event.target.checked)} /> Include confirmed price and link</label>}
+        {linkedOffer && normalizePublishPlatformKey(post.platform) !== 'tiktok' && <label className="block"><input type="checkbox" checked={endCard} onChange={event => setEndCard(event.target.checked)} /> Include confirmed price and link</label>}
         {setup.tracks.length > 0 && <label className="block">Music
           <select value={musicId} onChange={event => setMusic(event.target.value)} className="ml-2 rounded border p-1">
             <option value="">No music</option>

@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
+import { ChannelError } from '@/lib/channels/http'
+import { channelPostSettings, savedChannelImages } from '@/lib/channels/post'
+import { deliverChannel } from '@/lib/channels/delivery'
+import { queueYouTube } from '@/lib/channels/queue'
+import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { executePublishRequest } from '@/lib/publish-service'
 import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
 import { publishCaption } from '@/lib/sales/redirects'
@@ -31,13 +37,19 @@ export async function POST(req: NextRequest) {
   let catalog: Offer[] = []
   let linkedOffer: Offer | undefined
   let sentText: string | undefined
+  let checkedBrand: BrandData | undefined
+  let approval: string | undefined
+  let actor: string | null = null
+  const channel = normalizePublishPlatformKey(typeof rawBody?.platform === 'string' ? rawBody.platform : '')
+  const newChannel = isChannel(channel)
   const result = await executePublishRequest(rawBody, {
     authenticate: async (brandId) => {
       const access = await checkBrandAccess(brandId, 'publish')
-      if (access.ok) return { userId: access.userId }
+      if (access.ok) { actor = access.userId; return { userId: access.userId } }
       return { errorStatus: access.status, errorMessage: access.status === 401 ? 'Sign in to publish.' : access.error }
     },
     guardContent: async ({ brandId, postId, platform, text, imageUrls }) => {
+      if (newChannel && !channelEnabled(channel)) return CHANNEL_NAMES[channel] + ' is turned off.'
       const row = await admin?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
       const doc = row?.data?.data as BrandData | undefined
       const post = doc?.calendar?.find(item => item.id === postId)
@@ -52,13 +64,23 @@ export async function POST(req: NextRequest) {
         if (!reel) return 'Render, verify and review the reel in Studio before publishing.'
       }
       const checked = { ...post, ...(reel ? { reel } : {}), offerAvailableAt: rawBody?.confirmedOfferAvailable === true ? new Date().toISOString() : undefined }
-      const hold = await recheckOffer(doc, checked, text, reel?.sourceUrls || imageUrls, { source: offer => readLiveOffer(brandId, offer) })
+      const media = newChannel ? savedChannelImages(checked) : imageUrls
+      const hold = await recheckOffer(doc, checked, text, reel?.sourceUrls || media, { source: offer => readLiveOffer(brandId, offer) })
       if (hold) {
         await updateBrandDocument(brandId, live => noteOfferHold(live, post, hold))
         return hold
       }
+      if (newChannel && admin) {
+        const active = await admin.from('scheduled_posts').select('id, note').match({ brand_id: brandId, post_id: postId, platform: channel })
+          .in('status', ['scheduled','running']).limit(1)
+        if (active.error) return 'Could not check scheduled deliveries.'
+        if (active.data?.length) return active.data[0].note || 'This post is already scheduled for this channel.'
+        try { approval = (await channelPostSettings(admin, { ...doc, id: brandId }, checked, channel)).key }
+        catch (error) { return error instanceof ChannelError ? error.message : 'Could not check channel publishing approval.' }
+      }
+      checkedBrand = { ...doc, id: brandId }
       checkedPost = checked
-      aiMade = reel?.aiMade || hasAiOfferMedia(doc, post, imageUrls)
+      aiMade = reel?.aiMade || hasAiOfferMedia(doc, post, media) || (newChannel && post.aiMadeVisual === true)
       catalog = readOffers(doc.brandInfo)
       linkedOffer = offerOnPost(catalog, post)
       return null
@@ -68,7 +90,11 @@ export async function POST(req: NextRequest) {
     video: () => reel,
     prepareText: (text, platform) => publishCaption(admin, String(rawBody.brandId).trim(), linkedOffer, checkedPost!.id, platform, text, catalog),
     onSentText: text => { sentText = text },
-    prepareMedia: urls => linkedOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    prepareMedia: urls => !newChannel && linkedOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    sendChannel: admin && newChannel ? (ledgerId, text) => deliverChannel(admin, checkedBrand!, checkedPost!, channel, {
+      ledgerId, text, aiMade, approval,
+      queued: () => queueYouTube(admin, checkedBrand!.id, checkedPost!, actor, approval!),
+    }) : undefined,
     claim: claimPublish,
     finish: finishPublish,
   })
@@ -87,6 +113,8 @@ export async function PATCH(req: NextRequest) {
   if (!body.brandId || !body.postId || !body.platform) return NextResponse.json({ error: 'Missing details.' }, { status: 400 })
   const access = await checkBrandAccess(body.brandId, 'publish')
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status })
-  await markLive(body.brandId, body.postId, body.platform)
+  if (!await markLive(body.brandId, body.postId, body.platform)) {
+    return NextResponse.json({ error: 'BLANC is still checking this delivery with the provider.' }, { status: 409 })
+  }
   return NextResponse.json({ ok: true })
 }

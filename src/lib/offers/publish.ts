@@ -8,7 +8,7 @@ export function noteOfferHold(brand: BrandData, post: CalendarPost, reason: stri
 }
 
 /** The source URLs were checked against the offer in the publish guard. Store a JPEG for platform upload. */
-export async function prepareOfferMedia(brandId: string, media: string[]) {
+export async function prepareOfferMedia(brandId: string, media: string[], frame?: 'pin') {
   if (!media.length) return media
   const [{ default: sharp }, { getAdmin }, { readOfferPhoto }] = await Promise.all([
     import('sharp'), import('@/lib/server/admin'), import('./website'),
@@ -18,9 +18,12 @@ export async function prepareOfferMedia(brandId: string, media: string[]) {
   const storageOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://unconfigured.invalid').origin
   const rendered = await Promise.all(media.map(async url => {
     const source = new URL(url)
-    if (source.origin === storageOrigin && source.pathname.startsWith('/storage/v1/object/public/brand-media/') && /\.jpe?g$/i.test(source.pathname)) return url
+    if (!frame && source.origin === storageOrigin && source.pathname.startsWith('/storage/v1/object/public/brand-media/') && /\.jpe?g$/i.test(source.pathname)) return url
     const bytes = await readOfferPhoto(url)
-    const image = await sharp(bytes, { limitInputPixels: 24_000_000 }).rotate().resize(1440, 1440, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 95 }).toBuffer()
+    const upright = sharp(bytes, { limitInputPixels: 24_000_000 }).rotate()
+    const sized = frame === 'pin' ? upright.resize(1000, 1500, { fit: 'contain', background: '#ffffff' })
+      : upright.resize(1440, 1440, { fit: 'inside', withoutEnlargement: true })
+    const image = await sized.jpeg({ quality: 95 }).toBuffer()
     const bucket = admin.storage.from('brand-media')
     const key = `offer-publish/${encodeURIComponent(brandId)}/${crypto.randomUUID()}.jpg`
     let upload = await bucket.upload(key, image, { contentType: 'image/jpeg' })

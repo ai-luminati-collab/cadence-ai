@@ -1,5 +1,12 @@
 export class ChannelError extends Error {
-  constructor(message: string, readonly code = '', readonly uncertain = false) { super(message) }
+  readonly code: string
+  readonly uncertain: boolean
+
+  constructor(message: string, code = '', uncertain = false) {
+    super(message)
+    this.code = code
+    this.uncertain = uncertain
+  }
 }
 
 export function channelFetch(url: string | URL, options: RequestInit = {}, transport: typeof fetch = fetch, timeout = 12_000) {

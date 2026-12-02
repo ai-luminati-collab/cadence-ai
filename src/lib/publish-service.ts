@@ -1,4 +1,5 @@
 import { httpStatusForPublishResult, normalizePublishPlatformKey, unknownConfirmationMessage, displayPlatformName, type PublishResult } from './publish-contract'
+import { isChannel } from './channels/catalog'
 import { publishToPlatform, type PlatformCredentials, type PlatformVideo } from './publish-platforms'
 
 export interface PublishRequestPayload {
@@ -40,6 +41,7 @@ export interface PublishServiceDeps {
   video?: () => PlatformVideo | undefined
   prepareText?: (text: string, platform: string) => Promise<{ text: string; link?: string }>
   onSentText?: (text: string) => void
+  sendChannel?: (id: string | null, text: string) => Promise<PublishResult>
   prepareMedia?: (urls: string[]) => Promise<string[]>
   wait?: (ms: number) => Promise<void>
 }
@@ -66,11 +68,15 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   if (guard) return error(409, guard)
   const key = normalizePublishPlatformKey(platform)
   const name = displayPlatformName(platform)
-  const credentials = await credentialsFor(key, brandId, deps)
+  const newChannel = isChannel(key)
+  if (newChannel && (!deps.guardContent || !deps.sendChannel || !deps.claim || !deps.finish)) {
+    return error(409, 'This channel needs a saved and checked publishing approval.')
+  }
+  const credentials = newChannel ? null : await credentialsFor(key, brandId, deps)
 
   // Anything that stops before a platform is contacted needs no claim
   const video = deps.video?.()
-  const dryStop = await stopBeforeSending({ platform, text, imageUrls, credentials, video })
+  const dryStop = !newChannel && await stopBeforeSending({ platform, text, imageUrls, credentials, video })
   if (dryStop) return respond(dryStop)
 
   let preparedMedia = imageUrls
@@ -98,7 +104,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   try {
     const prepared = deps.prepareText ? await deps.prepareText(text, key) : { text }
     deps.onSentText?.(prepared.text)
-    result = await publishToPlatform({
+    result = newChannel ? await deps.sendChannel!(claim.id, prepared.text) : await publishToPlatform({
       platform, text: prepared.text, link: prepared.link, imageUrls: preparedMedia, video, credentials, aiMade: deps.aiMade?.(),
       fetchImpl: deps.fetchImpl, linkedinApiVersion: deps.linkedinApiVersion, allowedMediaHosts: deps.allowedMediaHosts, wait: deps.wait,
     })
@@ -107,7 +113,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   }
   await deps
     .finish?.(claim.id, {
-      status: result.status === 'published' ? 'published' : result.status === 'unknown' ? 'unknown' : 'failed',
+      status: result.status === 'published' ? 'published' : result.status === 'unknown' || result.status === 'processing' ? 'unknown' : 'failed',
       externalId: result.status === 'published' ? result.externalId : null,
       url: result.status === 'published' ? result.url : null,
     })

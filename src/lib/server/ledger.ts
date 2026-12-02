@@ -1,4 +1,5 @@
 import { normalizePublishPlatformKey, STALE_PUBLISHING_MS } from '@/lib/publish-contract'
+import { isChannel } from '@/lib/channels/catalog'
 import { getAdmin, isMissingTable } from './admin'
 
 export type Claim =
@@ -45,6 +46,10 @@ export async function claimPublish(params: {
     const stillRunning = existing.status === 'publishing' && Date.now() - Date.parse(existing.started_at) < STALE_PUBLISHING_MS
     if (stillRunning) return { kind: 'in_progress' }
     if (!params.confirmedNotLive) return { kind: 'unknown' }
+    if (isChannel(platform)) {
+      const delivery = await admin.from('channel_deliveries').select('provider_id,completed_at').eq('ledger_id', existing.id).maybeSingle()
+      if (delivery.error || delivery.data?.provider_id && !delivery.data.completed_at) return { kind: 'in_progress' }
+    }
     await admin
       .from('publish_ledger')
       .update({ status: 'failed', finished_at: new Date().toISOString() })
@@ -63,13 +68,20 @@ export async function finishPublish(
     ?.from('publish_ledger')
     .update({ status: result.status, external_id: result.externalId ?? null, url: result.url ?? null, finished_at: new Date().toISOString() })
     .eq('id', id)
+    .eq('status', 'publishing')
 }
 
 /** The founder checked the account and says the post is live. */
-export async function markLive(brandId: string, postId: string, platform: string): Promise<void> {
-  await getAdmin()
-    ?.from('publish_ledger')
-    .update({ status: 'published', finished_at: new Date().toISOString() })
+export async function markLive(brandId: string, postId: string, platform: string): Promise<boolean> {
+  const admin = getAdmin()
+  const key = normalizePublishPlatformKey(platform)
+  if (admin && isChannel(key)) {
+    const pending = await admin.from('channel_deliveries').select('ledger_id').match({ brand_id: brandId, post_id: postId, channel: key })
+      .not('provider_id', 'is', null).is('completed_at', null).limit(1)
+    if (pending.error || pending.data?.length) return false
+  }
+  await admin?.from('publish_ledger').update({ status: 'published', finished_at: new Date().toISOString() })
     .match({ brand_id: brandId, post_id: postId, platform: normalizePublishPlatformKey(platform) })
     .in('status', ['publishing', 'unknown'])
+  return true
 }

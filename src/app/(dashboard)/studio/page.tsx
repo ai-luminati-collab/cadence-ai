@@ -124,6 +124,7 @@ import { StudioPostWorkbench } from '@/components/studio/StudioPostWorkbench'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
 import { SchedulesView } from '@/components/studio/SchedulesView'
+import { isChannel } from '@/lib/channels/catalog'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
@@ -1786,7 +1787,7 @@ function StudioInner() {
     try {
       let imageUrls: string[]
       try {
-        imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
+        imageUrls = isChannel(normalizePublishPlatformKey(platform)) ? [] : await uploadPublishVisuals(visuals, targetBrandId)
       } catch {
         if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setStage2PublishNotice({ tone: 'failed', message: 'Could not prepare the images. Nothing was sent. Please retry.' })
@@ -1846,7 +1847,7 @@ function StudioInner() {
     try {
       // The server checks and schedules the SAVED post, so save first
       await withClientTimeout(flushBrandSync(useBrandStore.getState().brands), PUBLISH_SAVE_TIMEOUT_MS, 'Saving timed out.')
-      const imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
+      const imageUrls = isChannel(normalizePublishPlatformKey(platform)) ? [] : await uploadPublishVisuals(visuals, targetBrandId)
       const res = await fetch('/api/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3442,6 +3443,7 @@ function StudioInner() {
               handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, visuals)
             }
             schedules={scheduledPosts.filter((x) => x.post_id === activeStage2Post.id)}
+            onSyncChannelDraft={() => flushBrandSync(useBrandStore.getState().brands)}
             onSchedule={(platform, runAt, visuals) => handleSchedulePost(activeStage2Post.id, platform, runAt, visuals)}
             onCancelSchedule={handleCancelSchedule}
             onChatWithBlanc={handleChatWithBlancOnPost}

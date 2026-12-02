@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { planConnections, localPlanDays, requiredPlanFormat } from '@/lib/channels/planning'
+import { getPublishText } from '@/lib/post-copy'
+import { isChannel } from '@/lib/channels/catalog'
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
@@ -85,7 +89,10 @@ type Proposal = { action?: string; postId?: string; date?: string; format?: stri
 
 export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient) {
   if (!brand.brandInfo) return { summary: 'Add a brand profile before planning.' }
-  const locked = await scheduledIds(admin, brand.id)
+  const [locked, platforms] = await Promise.all([scheduledIds(admin, brand.id), planConnections(admin, brand)])
+  if (!platforms.length) return { summary: 'Connect a publishing channel before planning.' }
+  const connected = new Map(platforms.map(platform => [platform.channel, platform.label]))
+  const channelGuide = await readFile('src/knowledge-base/19-channel-captions.md', 'utf8')
   const start = now.toISOString().slice(0, 10)
   const end = new Date(now.getTime() + 13 * 86_400_000).toISOString().slice(0, 10)
   const slots = (brand.calendar || []).filter(post => post.date >= start && post.date <= end)
@@ -98,19 +105,29 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   const offers = readOffers(brand.brandInfo)
   const result = await runSpecialistJson<{ changes: Proposal[] }>({
     specialist: 'autonomous_plan', maxTokens: 1500, temperature: 0,
-    system: (reelsEnabled() ? 'Reel is an available format for a visual process, real customer footage, FAQ or offer close-up. Use only confirmed proof. ' : '') + 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, an optional evidenceId, and productSlot true only for an offer showcase. Keep at least half the calendar non-product (story, education, process or customer questions). Move only for a clear reason. Leave the calendar alone if no change helps.',
+    system: channelGuide + ' Use only the connectedChannels supplied. For Google Business Profile use the localPostDates for one photo post in each available week. ' + (reelsEnabled() ? 'Reel is an available format for a visual process, real customer footage, FAQ or offer close-up. Use only confirmed proof. ' : '') + 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, an optional evidenceId, and productSlot true only for an offer showcase. Keep at least half the calendar non-product (story, education, process or customer questions). Move only for a clear reason. Leave the calendar alone if no change helps.',
     user: JSON.stringify({
-      start, end, facts, catalog: offers.filter(offer => offer.confirmedAt && offer.focus !== 'rest' && !offer.removedAt).slice(0, 50).map(offer => offer.name), goals: brand.brandInfo.primaryGoals, strategy: brand.strategy,
+      start, end, facts, connectedChannels: platforms, localPostDates: connected.has('google_business_profile') ? localPlanDays(slots, now) : [], catalog: offers.filter(offer => offer.confirmedAt && offer.focus !== 'rest' && !offer.removedAt).slice(0, 50).map(offer => offer.name), goals: brand.brandInfo.primaryGoals, strategy: brand.strategy,
       observations: observations.map(({ id, summary }) => ({ id, summary })),
       calendar: slots.map(post => ({ id: post.id, date: post.date, platform: post.platform, format: post.format, topic: post.topic, ownerFacts: post.ownerFacts,
         locked: !!(isProtected(brand, post, locked) || post.stage2Ready || post.outerCaption) })),
     }),
   })
   if (!result.ok || !Array.isArray(result.data?.changes)) throw new Error('Planning could not finish.')
+  const captionKey = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+  const usedCaptions = new Set(slots.flatMap(post =>
+    [post.platform, ...(post.platforms || [])].map(platform => captionKey(getPublishText(post, platform)))).filter(Boolean))
   const changes: PlanChange[] = []
   const suggestions: AgentItem[] = []
-  const platforms = brand.brandInfo.platforms || []
-  const proposals = result.data.changes.slice(0, 4).sort((a, b) => String(a?.date || '').localeCompare(String(b?.date || '')))
+  const modelProposals = result.data.changes.slice(0, 4).filter(proposal => proposal && typeof proposal === 'object')
+  const localDays = connected.has('google_business_profile') ? localPlanDays(slots, now) : []
+  const local = modelProposals.filter(proposal => proposal.action === 'add' && normalizePublishPlatformKey(proposal.platform) === 'google_business_profile')
+  const localProposals = localDays.map((date, index) => ({ action: 'add', platform: 'Google Business Profile', date, format: 'Static',
+    topic: 'A confirmed local Offer or booking update', ...local[index], ...(local[index] ? { date } : {}) }))
+  const proposals: Proposal[] = [...localProposals, ...modelProposals.filter(proposal =>
+    normalizePublishPlatformKey(proposal.platform) !== 'google_business_profile' && !slots.some(post => post.id === proposal.postId &&
+      [post.platform, ...(post.platforms || [])].some(platform => normalizePublishPlatformKey(platform) === 'google_business_profile')))]
+    .slice(0, 4).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
   for (const proposal of proposals) {
     if (!proposal || typeof proposal !== 'object') continue
     const prior = slots.find(post => post.id === proposal.postId)
@@ -122,16 +139,29 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
       changes.push({ before: prior, after: null, reason: 'Removed an unapproved calendar idea to make room in the next two weeks.' + context })
     }
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < start || date > end || !Number.isFinite(Date.parse(date))) continue
-    if (proposal.action === 'move' && prior && !prior.stage2Ready && !prior.outerCaption && date !== prior.date && !isProtected(brand, prior, locked)) {
+    if (proposal.action === 'move' && prior && [prior.platform, ...(prior.platforms || [])].every(platform => connected.has(normalizePublishPlatformKey(platform))) && !prior.stage2Ready && !prior.outerCaption && date !== prior.date && !isProtected(brand, prior, locked)) {
       changes.push({ before: prior, after: { ...prior, date }, reason: 'Moved the ' + prior.format.toLowerCase() + ' draft to ' + date + '.' + context })
     }
     if (proposal.action !== 'add') continue
     const slot = pickAgentPostUpdates(proposal)
-    if (!slot.topic || !slot.format || !slot.platform || !platforms.includes(slot.platform)) continue
+    if (!slot.topic || !slot.format || !slot.platform) continue
+    const channel = normalizePublishPlatformKey(slot.platform)
+    const platform = connected.get(channel)
+    if (!platform) continue
     const post: CalendarPost = { id: randomUUID(), date, topic: stripLongDashes(slot.topic).slice(0, 140),
-      platform: slot.platform, format: slot.format, pillar: 'Plan', productionStatus: 'queued', agentDraft: true, operationalAlerts: activeAlertTexts(brand) }
+      platform, format: requiredPlanFormat(channel) || slot.format, pillar: 'Plan', productionStatus: 'queued', agentDraft: true, operationalAlerts: activeAlertTexts(brand) }
     const planned = changes.flatMap(change => change.after || [])
-    const productSlot = proposal.productSlot === true || Boolean(offerOnPost(offers, post))
+    if (channel === 'google_business_profile' || channel === 'pinterest') {
+      const usable = offers.filter(offer => offer.confirmedAt && !offer.removedAt &&
+        (offer.link || channel === 'google_business_profile' && offer.bookingLink))
+      const row = offerForSlot(usable, [...(brand.calendar || []), ...planned], date)
+      if (row) {
+        post.offerSelection = row.selection
+        post.uploadedPhotoUrl = row.photo?.url
+        post.topic = row.offer.name + ' · ' + slot.topic
+      } else if (channel === 'pinterest') continue
+    }
+    const productSlot = !post.offerSelection && (proposal.productSlot === true || Boolean(offerOnPost(offers, post)))
     if (productSlot && offers.length) {
       const occupied = slots.filter(item => item.offerSelection).length + planned.filter(item => item.offerSelection).length
       if (occupied >= Math.max(0, Math.floor((slots.length + result.data.changes.filter(change => change.action === 'add').length) / 2))) continue
@@ -168,9 +198,16 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
     const draft = await produceStage2PostSpecialist({
       brandInfo: brand.brandInfo, strategy: brand.strategy, deck: brand.strategyDeck, claimBank: brand.claimBank,
       inhibitedClaims: brand.inhibitedClaims, activeRules, post, interactive: false,
-      revisionInstruction: post.experiment ? 'Open with a single real question about the verified subject. Keep the format, timing and facts as planned.' : undefined,
+      revisionInstruction: [
+        isChannel(channel) ? channelGuide : '',
+        post.experiment ? 'Open with a single real question about the verified subject. Keep the format, timing and facts as planned.' : '',
+      ].filter(Boolean).join('\n') || undefined,
     })
     if (!draft.ok) continue
+    const checkedCaption = captionKey(getPublishText({ ...post, outerCaption: draft.data.outerCaption,
+      platformCaptions: draft.data.platformCaptions }, post.platform))
+    if (checkedCaption && usedCaptions.has(checkedCaption)) continue
+    if (checkedCaption) usedCaptions.add(checkedCaption)
     const { holdReason, needsDetails, automaticMissingFacts, deliverableMode, visualLayout, assetBrief, innerCopyHeadline, innerCopySubcopy,
       reelShootSheet, carouselSlides, outerCaption, platformCaptions, verificationReport, qcReport } = draft.data
     changes.push({ before: null, after: { ...post, holdReason, needsDetails, automaticMissingFacts, deliverableMode, visualLayout, assetBrief,

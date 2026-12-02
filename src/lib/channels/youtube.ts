@@ -42,9 +42,9 @@ async function youtubeJson(response: Response, uncertain = false) {
 export async function youtubeTargets(token: string, transport: typeof fetch = fetch) {
   const response = await channelFetch(readApi + 'channels?mine=true&part=snippet', jsonRequest(token, undefined, 'GET'), transport)
   const data = await youtubeJson(response)
-  const items = Array.isArray(data.items) ? data.items : []
+  const items = (Array.isArray(data.items) ? data.items : []) as Array<{ id?: string; snippet?: { title?: string } }>
   return items.filter(row => typeof row?.id === 'string' && typeof row.snippet?.title === 'string')
-    .map(row => ({ id: String(row.id), label: String(row.snippet.title) }))
+    .map(row => ({ id: String(row.id), label: String(row.snippet?.title) }))
 }
 
 function uploadSession(value: string | null) {

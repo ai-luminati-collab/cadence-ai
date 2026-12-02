@@ -5,7 +5,7 @@
  * Studio Post Workbench, Performance/Calendar views, and `node --test`.
  */
 
-export type PublishResultStatus = 'published' | 'not_connected' | 'needs_media' | 'failed' | 'unknown'
+export type PublishResultStatus = 'published' | 'not_connected' | 'needs_media' | 'failed' | 'unknown' | 'processing' | 'queued'
 
 export type PublishResult =
   | {
@@ -15,6 +15,7 @@ export type PublishResult =
       url: string | null
       message: string
     }
+  | { status: 'processing' | 'queued'; platform: string; message: string }
   | {
       status: 'not_connected'
       platform: string
@@ -50,7 +51,7 @@ const VALID_PUBLISH_STATUSES = new Set<PublishResultStatus>([
   'not_connected',
   'needs_media',
   'failed',
-  'unknown',
+  'unknown', 'processing', 'queued',
 ])
 
 export function normalizePublishPlatformKey(platform?: string | null): string {
@@ -60,6 +61,7 @@ export function normalizePublishPlatformKey(platform?: string | null): string {
   if (raw.includes('instagram') || raw === 'ig') return 'instagram'
   if (raw.includes('facebook') || raw === 'fb') return 'facebook'
   if (raw === 'x' || raw.includes('twitter')) return 'x'
+  if (raw === 'gbp' || raw === 'google business profile' || raw === 'google business') return 'google_business_profile'
   if (raw.includes('youtube') || raw === 'yt') return 'youtube'
   return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'unknown'
 }
@@ -70,7 +72,10 @@ export function displayPlatformName(platform?: string | null): string {
   if (key === 'instagram') return 'Instagram'
   if (key === 'facebook') return 'Facebook'
   if (key === 'x') return 'X'
-  if (key === 'youtube') return 'YouTube'
+  if (key === 'youtube') return 'YouTube Shorts'
+  if (key === 'tiktok') return 'TikTok'
+  if (key === 'google_business_profile') return 'Google Business Profile'
+  if (key === 'pinterest') return 'Pinterest'
   return (platform || 'Platform').trim() || 'Platform'
 }
 
@@ -78,6 +83,9 @@ export function httpStatusForPublishResult(status: PublishResultStatus): number 
   switch (status) {
     case 'published':
       return 200
+    case 'queued':
+    case 'processing':
+      return 202
     case 'not_connected':
       return 409
     case 'needs_media':
@@ -156,6 +164,7 @@ export function parsePublishResult(
     }
   }
 
+  if (httpOk && (rawStatus === 'queued' || rawStatus === 'processing')) return { status: rawStatus, platform, message }
   if (rawStatus === 'not_connected') {
     return { status: 'not_connected', platform, message }
   }

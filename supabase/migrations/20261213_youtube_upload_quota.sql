@@ -4,6 +4,7 @@ create table if not exists public.youtube_upload_quota (
 );
 alter table public.youtube_upload_quota enable row level security;
 revoke all on public.youtube_upload_quota from anon, authenticated;
+grant select, insert, update on public.youtube_upload_quota to service_role;
 
 create or replace function public.reserve_youtube_upload(p_limit integer)
 returns boolean language plpgsql set search_path = public as $$

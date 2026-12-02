@@ -26,10 +26,15 @@ async function tiktok(path: string, token: string, body: unknown, transport: typ
   let response: Response
   try { response = await channelFetch(api + path, jsonRequest(token, body), transport) }
   catch { throw new ChannelError('TikTok did not confirm its response.', '', mutation) }
-  const raw = await response.text()
+  const raw = await response.text().catch(() => '')
   // TikTok sends int64 IDs as JSON numbers. Keep every digit before parsing.
-  const json = JSON.parse(raw.replace(/("publicaly_available_post_id"\s*:\s*\[)([\d,\s]+)(\])/g,
-    (_, start: string, ids: string, end: string) => start + ids.replace(/\d+/g, id => '"' + id + '"') + end))
+  let json
+  try {
+    json = JSON.parse(raw.replace(/("publicaly_available_post_id"\s*:\s*\[)([\d,\s]+)(\])/g,
+      (_, start: string, ids: string, end: string) => start + ids.replace(/\d+/g, id => '"' + id + '"') + end))
+  } catch {
+    throw new ChannelError('TikTok did not return a readable response.', '', mutation && (response.ok || response.status >= 500))
+  }
   const code = json?.error?.code
   if (!response.ok || code !== 'ok') {
     if (response.status === 401 || code === 'access_token_invalid' || code === 'scope_not_authorized') {
@@ -57,10 +62,16 @@ export async function tiktokCreator(token: string, transport: typeof fetch = fet
 export async function submitTikTok(content: ChannelContent, token: string, transport: typeof fetch = fetch,
   prefix = process.env.TIKTOK_VERIFIED_MEDIA_PREFIX, privateOnly = !!visibilityNotice('tiktok')): Promise<ChannelSubmission> {
   const creator = await tiktokCreator(token, transport, privateOnly)
+  if (!creator.username || creator.username !== content.target) {
+    throw new ChannelError('The connected TikTok creator changed. Reconnect the account and approve the post again.')
+  }
   const { settings, video, images, text } = content
   const privacy = settings.privacy
   if (!privacy || !creator.privacy.includes(privacy)) {
     throw new ChannelError(privateOnly ? TIKTOK_PRIVATE + ' Select Only me before publishing.' : messages.privacy_level_option_mismatch)
+  }
+  if (video?.onScreenText.some(line => /https?:\/\/|www\./i.test(line))) {
+    throw new ChannelError('Render this TikTok reel without on-screen links or a promotional end card.')
   }
   if (video && (!creator.maxSeconds || video.duration > creator.maxSeconds)) {
     throw new ChannelError('The checked reel exceeds this TikTok account’s current video length limit.')

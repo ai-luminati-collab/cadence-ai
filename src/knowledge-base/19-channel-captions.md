@@ -1,0 +1,8 @@
+# Channel copy and formats
+
+- **TikTok** · Lead with one concrete line grounded in the clip. Write a conversational caption, usually under 220 characters, with up to three closely related hashtags. Plan a vertical reel. Use the creator's available visibility and interaction settings.
+- **YouTube Shorts** · Use a vertical reel at most three minutes long. Write a separate descriptive title from checked wording, and a searchable description with one or two short paragraphs. Use up to three relevant hashtags and place an exact confirmed URL on its own line if supplied. A link in a Shorts description may render as plain text.
+- **Google Business Profile** · Plan one local photo post per week per brand with a confirmed physical location or service area. Use a short paragraph that immediately says what is relevant to the location. Skip hashtags. Use the confirmed Offer or booking link as the button destination. For the Offer format the body may only contain the confirmed Offer name and exact Allowed claims, one per line.
+- **Pinterest** · Plan vertical Pins for fashion, home, food, beauty, crafts and weddings. Lead with a specific search phrase in a checked headline. Use a descriptive caption of up to 500 characters, with natural keywords and no hashtags. Use a 2:3 vertical image or a checked vertical video and the exact confirmed Offer page.
+
+Write separate copy for each platform that has a draft. The confirmed facts can repeat where relevant. The caption should read like it was written specifically for the channel. Length and hashtag guidance can never justify adding, rounding or rewriting an unsupported claim. If there is no verified fact for a detail, leave it out.

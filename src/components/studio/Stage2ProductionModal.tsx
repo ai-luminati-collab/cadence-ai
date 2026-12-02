@@ -51,6 +51,9 @@ import { getVisibleCaption } from '@/lib/post-copy'
 import type { PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
 import { ReelEditor } from '@/components/studio/ReelEditor'
+import { ChannelPostOptions } from './PublishingChannels'
+import { normalizePublishPlatformKey } from '@/lib/publish-contract'
+import { isChannel } from '@/lib/channels/catalog'
 import { PublishSchedule } from '@/components/studio/PublishSchedule'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
@@ -87,6 +90,7 @@ interface Stage2ProductionModalProps {
   onPublishPost: (platform: string, visuals: PublishVisual[]) => Promise<void>
   onConfirmUnknownPublish: (platform: string, isLive: boolean, visuals: PublishVisual[]) => Promise<void>
   schedules?: ScheduledPost[]
+  onSyncChannelDraft?: () => Promise<unknown>
   onSchedule?: (platform: string, runAt: string, visuals: PublishVisual[]) => Promise<string | null>
   onCancelSchedule?: (id: string) => Promise<string | null>
   onChatWithBlanc: (post: CalendarPost) => void
@@ -125,6 +129,7 @@ export function Stage2ProductionModal({
   onPublishPost,
   onConfirmUnknownPublish,
   schedules = [],
+  onSyncChannelDraft,
   onSchedule,
   onCancelSchedule,
   onChatWithBlanc,
@@ -161,7 +166,9 @@ export function Stage2ProductionModal({
   const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
 
   const verifStatus = getVerificationStatus(post)
-  const supportsRenderedReel = ['instagram', 'facebook', 'linkedin'].includes(post.platform.toLowerCase())
+  const activePlatformKey = normalizePublishPlatformKey(activePlatformTab)
+  const newChannel = isChannel(activePlatformKey)
+  const supportsRenderedReel = ['instagram', 'facebook', 'linkedin', 'tiktok', 'youtube', 'pinterest'].includes(normalizePublishPlatformKey(post.platform))
   const canApproveOrPublish = verifStatus === 'passed' && (!isReel || !supportsRenderedReel || Boolean(post.reel &&
     (post.reel.mode === 'template' && !post.reel.aiMade || post.reel.approvedAt)))
   const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
@@ -404,12 +411,12 @@ export function Stage2ProductionModal({
         logoDataUrl: visualKit?.logoDataUrl,
         logoName: visualKit?.logoName,
         layout: isCarousel && idx > 0 ? 'editorial_proof' : layout,
-        aspect: activePlatformTab.toLowerCase().includes('instagram') ? '4:5' : '1:1',
+        aspect: activePlatformKey === 'pinterest' ? '9:16' : activePlatformKey === 'instagram' ? '4:5' : '1:1',
         theme: prefersLightTheme ? 'white' : 'black',
       })
     },
     [
-      isCarousel, slides, brandName, activePlatformTab, post.format, post.pillar, post.bucketName, post.innerCopyHeadline,
+      isCarousel, slides, brandName, activePlatformTab, activePlatformKey, post.format, post.pillar, post.bucketName, post.innerCopyHeadline,
       post.topic, post.innerCopySubcopy, post.conceptSummary, visualKit?.logoDataUrl, visualKit?.logoName, layout, prefersLightTheme,
     ]
   )
@@ -1551,7 +1558,7 @@ export function Stage2ProductionModal({
               )}
 
               {post.holdReason && <p>I held the original request. {post.holdReason} {verifStatus === 'passed' ? 'This draft is a replacement.' : 'This draft is still on hold.'}</p>}
-              {(!post.offerSelection && (post.pendingQuestions?.includes(pickOfferQuestion) || post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(postOfferText(post)) || isReel && readOffers(info).length > 0)) && (
+              {(!post.offerSelection && (activePlatformKey === 'pinterest' || activePlatformKey === 'google_business_profile' || post.pendingQuestions?.includes(pickOfferQuestion) || post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(postOfferText(post)) || isReel && readOffers(info).length > 0)) && (
                 <label className="block text-sm">
                   {pickOfferQuestion}
                   <select className="ml-2 rounded border p-1" value="" onChange={event => {
@@ -1607,7 +1614,9 @@ export function Stage2ProductionModal({
 
             {/* Bottom Action Bar: Approve + Per-Platform Publish */}
             <div className="space-y-2.5">
-              {publishNotice && !(activePublishEntry?.status === 'unknown' && publishNotice.tone === 'warn') && (
+              {newChannel && brandId && onSyncChannelDraft && <ChannelPostOptions key={post.id + ':' + activePlatformKey}
+                brandId={brandId} postId={post.id} channel={activePlatformKey} sync={onSyncChannelDraft} />}
+              {publishNotice && (newChannel || !(activePublishEntry?.status === 'unknown' && publishNotice.tone === 'warn')) && (
                 <div
                   data-testid="publish-notice"
                   data-notice-tone={publishNotice.tone}
@@ -1636,7 +1645,7 @@ export function Stage2ProductionModal({
                 </div>
               )}
 
-              {activePublishEntry?.status === 'unknown' && (
+              {!newChannel && activePublishEntry?.status === 'unknown' && (
                 <div
                   data-testid="publish-unknown-box"
                   className="rounded-xl border px-3.5 py-3 text-xs space-y-2.5"

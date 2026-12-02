@@ -5,6 +5,8 @@
  * Today & Approvals, Calendar Squares, MCP `approve_post`, and `node --test`.
  */
 
+import { isChannel } from './channels/catalog'
+import { normalizePublishPlatformKey } from './publish-contract'
 import { extractArtboardText } from './image-text'
 
 export type VerificationStatus = 'passed' | 'blocked' | 'unavailable' | 'stale'
@@ -36,6 +38,8 @@ export interface VerificationReportLike {
 }
 
 export interface VerifiablePostLike {
+  platform?: string
+  platforms?: string[]
   stage2Ready?: boolean
   automaticMissingFacts?: string[]
   innerCopyHeadline?: string
@@ -99,6 +103,8 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
     // Words inside graphics. Added only when present so earlier fingerprints stay valid.
     ...(post.codeArtboardHtml ? [`art:${extractArtboardText(post.codeArtboardHtml)}`] : []),
     ...(post.offerSelection ? [`offer:${post.offerSelection.offerId}:${post.offerSelection.variantId || ''}:${post.offerSelection.photoId || ''}:${post.uploadedPhotoUrl || ''}`] : []),
+    ...(!post.offerSelection && post.uploadedPhotoUrl && [post.platform, ...(post.platforms || [])].some(platform =>
+      isChannel(normalizePublishPlatformKey(platform))) ? [`photo:${post.uploadedPhotoUrl}`] : []),
     ...(post.reel ? [`video:${JSON.stringify([post.reel.id, post.reel.url, post.reel.coverUrl, post.reel.onScreenText])}`] : []),
     ...(post.generatedImageUrl ? [`img:${post.generatedImageUrl}`] : []),
   ].join('\u001f')
