@@ -62,6 +62,11 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
     return () => controller.abort()
   }, [brandId])
 
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get('offerId')
+    if (id && catalog.offers.some(offer => offer.id === id)) document.getElementById('offer-' + id)?.scrollIntoView({ block: 'center' })
+  }, [catalog.offers])
+
   const send = async <T,>(body: Record<string, unknown> | FormData) => responseData<T>(await fetch('/api/offers', body instanceof FormData
     ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, brandId }) }))
 
@@ -175,7 +180,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
     </section>}
     {!cards.length && !!catalog.offers.length && <section className={panel}><h2 className="text-xl font-semibold">Your catalog</h2>
       {catalog.focusGuess && <p className="text-sm">Suggested Heroes are a guess based on the number of photos. You can change them.</p>}
-      {catalog.offers.filter(offer => !offer.removedAt).map(offer => <div key={offer.id} className="flex items-center justify-between gap-3 border-t border-[var(--studio-border)] py-2">
+      {catalog.offers.filter(offer => !offer.removedAt).map(offer => <div key={offer.id} id={'offer-' + offer.id} className="flex items-center justify-between gap-3 border-t border-[var(--studio-border)] py-2">
         <div><p>{offer.name}</p><p className="text-sm text-[var(--studio-ink-muted)]">{offer.confirmedAt ? offer.focus : 'Needs confirmation'} · {offer.priceOnRequest ? 'Price on request' : offer.price || 'Price missing'}</p></div>
         <button className={button} onClick={() => { setWebsiteSource(undefined); setCards([offer]); setInitial(false); setRequestId(crypto.randomUUID()); setError('') }}>Edit</button>
       </div>)}
