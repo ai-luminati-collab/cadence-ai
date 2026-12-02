@@ -26,6 +26,7 @@ export async function graphInbox<T>(token: string, path: string, options?: { bod
 export const whatsappContext = (brand: string, phone: string) => JSON.stringify(['inbox-whatsapp', brand, phone])
 
 export async function inboxAccount(admin: SupabaseClient, brandId: string, platform: InboxPlatform): Promise<InboxAccount | null> {
+  if (platform === 'google_business_profile') return null
   if (platform === 'whatsapp') {
     const result = await admin.from('inbox_whatsapp_accounts').select('phone_id,waba_id,token_enc,templates').eq('brand_id', brandId).maybeSingle()
     const row = result.data

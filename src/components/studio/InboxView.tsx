@@ -18,7 +18,7 @@ type InboxPage = {
   templates: WhatsAppTemplate[]
 }
 
-const labels = { instagram: 'Instagram', facebook: 'Facebook', whatsapp: 'WhatsApp' }
+const labels = { instagram: 'Instagram', facebook: 'Facebook', whatsapp: 'WhatsApp', google_business_profile: 'Google Business Profile' }
 const button = 'rounded-lg border border-[var(--studio-border-strong)] px-3 py-2 text-sm disabled:opacity-50'
 const primary = 'rounded-lg bg-[var(--studio-ink)] px-3 py-2 text-sm text-[var(--studio-bg)] disabled:opacity-50'
 const field = 'rounded-lg border border-[var(--studio-border-strong)] bg-[var(--studio-bg)] px-3 py-2 text-sm'
@@ -43,6 +43,7 @@ function windowFor(item: Item, now: number) {
   const free = since + inboxDay
   const extended = since + 7 * inboxDay
   if (!Number.isFinite(since)) return { label: 'Reply time could not be confirmed.', reply: false, template: false, private: false }
+  if (item.platform === 'google_business_profile') return { label: 'Public Google review', reply: true, template: false, private: false }
   if (item.surface === 'comment') {
     const privateReply = item.platform === 'instagram' && now < extended
     return { label: item.platform !== 'instagram' ? 'Public comment' : privateReply
@@ -118,8 +119,8 @@ export function InboxView({ brandId }: { brandId: string }) {
     {page?.canManage && <details className={panel}>
       <summary className="cursor-pointer font-medium">Reply settings</summary>
       <div className="mt-4 space-y-3">
-        {page.trust.map(setting => <div key={setting.type} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--studio-border)] pb-2">
-          <div><p className="text-sm capitalize">{setting.type}</p><p className={muted}>{Math.min(10, setting.approvals)} of 10 unedited approvals</p></div>
+        {page.trust.map(setting => <div key={setting.type === 'google review' ? 'Google review thank-you replies (4–5 stars)' : setting.type} className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--studio-border)] pb-2">
+          <div><p className="text-sm capitalize">{setting.type === 'google review' ? 'Google review thank-you replies (4–5 stars)' : setting.type}</p><p className={muted}>{Math.min(10, setting.approvals)} of 10 unedited approvals</p></div>
           <select className={field} aria-label={setting.type + ' reply mode'} value={setting.enabled ? 'auto' : 'suggest'} disabled={!!busy}
             onChange={event => void action('settings', { action: 'trust', type: setting.type, enabled: event.target.value === 'auto' }, 'Reply settings saved.')}>
             <option value="suggest">Suggest</option><option value="auto" disabled={setting.approvals < 10}>Auto-send</option>
@@ -179,14 +180,15 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
   return <article className={panel + ' space-y-3'}>
     <header className="flex flex-wrap justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <h2 className="font-semibold">{labels[item.platform]} {item.surface}</h2>
+        <h2 className="font-semibold">{labels[item.platform]} {item.platform === 'google_business_profile' ? 'review' : item.surface}</h2>
         <span className="capitalize text-[var(--studio-ink-muted)]">{item.type}</span>
         {item.language !== 'und' && <span lang={item.language} className={muted}>{item.language}</span>}
         {item.urgency === 'high' && <span className="font-medium">High urgency</span>}
       </div>
       <time className={muted} dateTime={item.receivedAt}>{new Date(item.receivedAt).toLocaleString()}</time>
     </header>
-    <p className="whitespace-pre-wrap break-words" dir="auto">{item.message || (item.attachment ? 'Attachment in original inbox' : 'Message unavailable')}</p>
+    {item.platform === 'google_business_profile' && <p className="text-sm">{item.stars} out of 5 stars{item.attribution ? ' · ' + item.attribution : ''}</p>}
+    <p className="whitespace-pre-wrap break-words" dir="auto">{item.message || (item.attachment ? 'Attachment in original inbox' : item.platform === 'google_business_profile' ? 'Rating only' : 'Message unavailable')}</p>
     <p className={muted}>{available.label}{item.human ? ' · Customer requested a person' : ''}</p>
     {offerLink && <Link href={offerLink} className="text-sm underline">Open Offer card</Link>}
     {item.note && <p className="text-sm font-medium">{item.note}</p>}
@@ -235,7 +237,7 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
         {!item.draft && (available.reply || available.private) && <button type="button" className={button} disabled={busy}
           onClick={() => void run(item.id, { id: item.id, action: 'retry' }, 'Draft queued.')}>Try drafting again</button>}
         <button type="button" className={button} disabled={busy} onClick={() => void run(item.id, { id: item.id, action: 'skip' }, 'Item skipped.')}>Skip</button>
-        {item.surface === 'comment' && <>
+        {item.surface === 'comment' && item.platform !== 'google_business_profile' && <>
           <button type="button" className={button} disabled={busy} onClick={() => moderate('hide')}>Hide comment</button>
           <button type="button" className={button} disabled={busy} onClick={() => moderate('delete')}>Delete comment</button>
         </>}

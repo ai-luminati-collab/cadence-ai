@@ -1,3 +1,4 @@
+import { channelEnabled } from '@/lib/channels/catalog'
 import { after } from 'next/server'
 import { z } from 'zod'
 import { checkBrandAccess, type BrandNeed } from '@/lib/server/brand-access'
@@ -63,6 +64,8 @@ export async function GET(req: Request) {
     let rows = admin.from('inbox_messages').select(inboxSelect).eq('brand_id', brandId)
       .gte('received_at', new Date(Date.now() - inboxRetention).toISOString())
       .order('received_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
+    const google = channelEnabled('google_business_profile')
+    if (!google) rows = rows.neq('thread.platform', 'google_business_profile')
     if (platform) rows = rows.eq('thread.platform', platform)
     if (type) rows = type === 'other' ? rows.or('type.eq.other,type.is.null') : rows.eq('type', type)
     if (needsMe === 'true') rows = rows.in('status', ['review', 'uncertain'])
@@ -76,7 +79,7 @@ export async function GET(req: Request) {
       ? await admin.from('offer_shopify_connections').select('orders_authorized').eq('brand_id', brandId).maybeSingle() : null
     return reply({ canEraseOrders: Boolean(orderConnection?.data?.orders_authorized), items: ((items.data || []) as unknown as InboxMessage[]).slice(0, pageSize).map(inboxOwnerView),
       hasMore: (items.data?.length || 0) > pageSize,
-      trust: autoTypes.map(type => {
+      trust: autoTypes.filter(type => google || type !== 'google review').map(type => {
         const row = (trust.data as InboxTrustRow[]).find(setting => setting.type === type)
         return { type, approvals: row?.approvals || 0, enabled: Boolean(row?.enabled_by) }
       }),
@@ -112,6 +115,7 @@ export async function POST(req: Request) {
         return await deleteInboxCustomer(admin, body.brandId, body.threadId) ? reply({ ok: true }) : fail('The customer’s messages are already gone.', 404)
       }
       case 'trust': {
+        if (body.type === 'google review' && !channelEnabled('google_business_profile')) return fail('Google Business Profile is turned off.', 409)
         const result = await admin.rpc('inbox_set_auto', { p_brand: body.brandId, p_type: body.type, p_actor: access.userId, p_enabled: body.enabled })
         if (result.error) return unavailable()
         return result.data === true ? reply({ ok: true }) : fail('Auto-send requires 10 unedited approvals for this reply type.', 409)

@@ -9,6 +9,8 @@ import { isInboxLead, understandInbox } from './understanding'
 import { verifyInboxReach, updateInboxComplaintAlert } from './signals'
 import { inboxContext, readInboxBrand, readInboxMessage, storedInboxDraft, submitInboxReply } from './service'
 import { inboxEditPattern, recordInboxEdit } from './feedback'
+import { GOOGLE_REVIEW_THANKS, GOOGLE_REVIEW_TYPE, pollGoogleReviews, safeGoogleReview } from './google-reviews'
+import { channelEnabled } from '@/lib/channels/catalog'
 import { pollInboxComments } from './poll'
 import { inboxEnabled, inboxRetention, type InboxMessage } from './types'
 
@@ -45,7 +47,16 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
     }
     await agentBudget.run(budget, async () => {
       const now = new Date()
+      const google = row.thread.platform === 'google_business_profile'
+      if (google && !channelEnabled('google_business_profile')) {
+        await finish('Google Business Profile is turned off.')
+        return
+      }
       const label = await understandInbox(content.text, evidence.brand)
+      if (google) {
+        label.personal ||= !safeGoogleReview(content.stars, content.text, GOOGLE_REVIEW_THANKS)
+        label.type = GOOGLE_REVIEW_TYPE
+      }
       const postId = await replyPostId(admin, brandId, row.thread.platform, content.parentId, content.adId).catch(() => null)
       const post = postId && evidence.brand.calendar?.find(item => item.id === postId)
       const referralOffer = post && readOffers(evidence.brand.brandInfo).find(offer =>
@@ -66,7 +77,8 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
         await update({ sales_post_id: postId })
       }
       if (label.complaint) await updateInboxComplaintAlert(admin, evidence.brand, now)
-      const draft = await draftInboxReply(evidence.brand, label, row.thread.platform, content.text, +now, evidence)
+      const draft = await draftInboxReply(evidence.brand, label, row.thread.platform,
+        google ? (content.text || 'Rating only.') + ' (' + content.stars + ' stars)' : content.text, +now, evidence)
       const saved = await update({ status: 'review', processing_at: null,
         draft_enc: draft.draft ? sealInboxText(row, JSON.stringify(draft.draft), 'draft') : null,
         personal: label.personal || Boolean(content.nonText || draft.draft?.personal),
@@ -132,7 +144,7 @@ export async function runInboxMaintenance(admin: SupabaseClient, now: Date, dead
       await Promise.allSettled(queued.data.map(row => processInboxMessage(admin, row.id, deadline)))
     }
   }
-  await Promise.allSettled([poll(), learning(), processPending()])
+  await Promise.allSettled([poll(), pollGoogleReviews(admin, now, deadline - 20_000), learning(), processPending()])
   if (Date.now() < deadline - 15_000) await processPending()
   if (Date.now() >= deadline - 10_000) return
   const recent = await admin.from('inbox_messages').select('brand_id').eq('complaint', true)
@@ -151,5 +163,5 @@ export function inboxOwnerView(row: InboxMessage) {
     receivedAt: row.received_at, lastInboundAt: row.thread.last_inbound_at, status: row.status, ...inboxContext(row),
     urgency: row.urgency, human: Boolean(row.thread.human_requested_at), note: row.owner_note,
     message: inbound?.text || '', attachment: Boolean(inbound?.nonText), draft: draft?.text, sources: draft?.sources || [],
-    sent: openInboxText(row, 'sent'), deliveryMode: row.delivery_mode }
+    stars: inbound?.stars, attribution: inbound?.attribution, sent: openInboxText(row, 'sent'), deliveryMode: row.delivery_mode }
 }

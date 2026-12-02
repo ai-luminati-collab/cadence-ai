@@ -6,7 +6,7 @@ const contentContext = (brand: string, key: string, part: 'received' | 'draft' |
 
 export function decodeInboxContent(row: InboxMessage) {
   const body = open(row.content_enc, contentContext(row.brand_id, row.event_key, 'received'))
-  return body ? JSON.parse(body) as { text: string; eventId: string; customerId: string; parentId?: string; adId?: string; nonText?: boolean } : null
+  return body ? JSON.parse(body) as { text: string; eventId: string; customerId: string; parentId?: string; adId?: string; nonText?: boolean; stars?: number; attribution?: string } : null
 }
 
 export function sealInboxText(row: InboxMessage, text: string, part: 'draft' | 'sent') {
@@ -19,6 +19,7 @@ export function openInboxText(row: InboxMessage, part: 'draft' | 'sent') {
 }
 
 export async function resolveInboxBrand(admin: SupabaseClient, item: IncomingItem) {
+  if (item.platform === 'google_business_profile') return
   if (item.platform === 'whatsapp') {
     const result = await admin.from('inbox_whatsapp_accounts').select('brand_id,brands!inner(archived_at)')
       .eq('phone_id', item.accountId).eq('waba_id', item.businessId || '').is('brands.archived_at', null).maybeSingle()
@@ -43,7 +44,7 @@ export async function storeInboxItem(admin: SupabaseClient, brand: string, item:
   const namespace = JSON.stringify([brand, item.platform, item.accountId])
   const eventKey = secretLookup(item.eventId, namespace + ':event')
   const customerKey = secretLookup(item.customerId, namespace + ':customer')
-  const content = { text: item.text, customerId: item.customerId, eventId: item.eventId, parentId: item.parentId, adId: item.adId, nonText: item.nonText }
+  const content = { text: item.text, customerId: item.customerId, eventId: item.eventId, parentId: item.parentId, adId: item.adId, nonText: item.nonText, stars: item.stars, attribution: item.attribution }
   const result = await admin.rpc('inbox_ingest', {
     p_brand: brand, p_platform: item.platform, p_account: item.accountId, p_customer: customerKey,
     p_surface: item.surface, p_event: eventKey, p_received: item.receivedAt,

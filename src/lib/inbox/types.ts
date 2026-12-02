@@ -1,11 +1,11 @@
 export const inboxEnabled = () => process.env.BLANC_INBOX_ENABLED === 'true'
-export const inboxPlatforms = ['instagram', 'facebook', 'whatsapp'] as const
+export const inboxPlatforms = ['instagram', 'facebook', 'whatsapp', 'google_business_profile'] as const
 export type InboxPlatform = typeof inboxPlatforms[number]
 export type InboxSurface = 'comment' | 'message'
 export const inboxTypes = ['price', 'availability', 'hours or location', 'booking', 'delivery', 'sizing', 'ingredients',
-  'lead', 'compliment', 'complaint', 'refund or return', 'order problem', 'health or safety', 'abuse or harassment', 'spam', 'other'] as const
+  'lead', 'compliment', 'complaint', 'refund or return', 'order problem', 'health or safety', 'abuse or harassment', 'spam', 'other', 'google review'] as const
 export type InboxType = typeof inboxTypes[number]
-export const autoTypes = ['price', 'availability', 'hours or location', 'booking', 'sizing', 'compliment'] as const
+export const autoTypes = ['price', 'availability', 'hours or location', 'booking', 'sizing', 'compliment', 'google review'] as const
 export type AutoType = typeof autoTypes[number]
 export const inboxHour = 3_600_000
 export const inboxDay = 24 * inboxHour
@@ -23,6 +23,8 @@ export type IncomingItem = {
   adId?: string
   receivedAt: string
   text: string
+  stars?: number
+  attribution?: string
   nonText?: boolean
 }
 

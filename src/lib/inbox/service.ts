@@ -9,6 +9,7 @@ import { checkInboxReply, type InboxDraft, type InboxGuardrail } from './replies
 import { canAutoReply, canAutoReplyType } from './trust'
 import { approvedTemplateText } from './whatsapp'
 import { inboxEnabled, inboxRetention, inboxSelect, type InboxMessage } from './types'
+import { deliverGoogleReview, googleReviewRetention, safeGoogleReview } from './google-reviews'
 import { graphId } from './webhook'
 
 export type InboxTrustRow = { type: string; approvals: number; enabled_by: string | null }
@@ -53,6 +54,10 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   const { thread } = row
   const inbound = decodeInboxContent(row)
   const draft = storedInboxDraft(row)
+  const google = thread.platform === 'google_business_profile'
+  if (google && (input.action !== 'reply' || Date.now() - Date.parse(row.received_at) >= googleReviewRetention)) {
+    return inboxProblem('Google reviews support public replies within the Inbox retention window.')
+  }
   if (!inbound) return inboxProblem('This message is no longer available.')
   const automatic = !input.actor
   const chooseMode = (templates?: WhatsAppTemplate[], receivedAt = row.received_at) => inboxDeliveryMode({
@@ -61,7 +66,8 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   })
   let text = (input.text ?? draft?.text ?? '').trim()
   if (automatic) {
-    if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type)) return inboxProblem('This reply needs approval.')
+    if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type) ||
+        (google && !safeGoogleReview(inbound.stars, inbound.text, text))) return inboxProblem('This reply needs approval.')
     const trust = await admin.from('inbox_reply_trust').select('approvals,enabled_by').eq('brand_id', row.brand_id).eq('type', row.type).maybeSingle()
     if (!canAutoReply({ type: row.type, approvals: trust.data?.approvals || 0, enabled: Boolean(trust.data?.enabled_by),
       consecutive: thread.consecutive_auto, elapsed: Date.now() - Date.parse(thread.surface === 'comment' ? row.received_at : thread.last_inbound_at),
@@ -72,18 +78,18 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
     const early = chooseMode()
     if ('error' in early) return inboxProblem(early.error)
   }
-  const account = await inboxAccount(admin, row.brand_id, thread.platform)
-  if (!account || account.id !== thread.account_id) return inboxProblem('Connect the inbox account that received this message.')
+  const account = google ? null : await inboxAccount(admin, row.brand_id, thread.platform)
+  if (!google && (!account || account.id !== thread.account_id)) return inboxProblem('Connect the inbox account that received this message.')
   let receivedAt = row.received_at
   if (input.action === 'private') {
     if (!graphId(inbound.eventId)) return inboxProblem('This comment could not be verified.')
-    const result = await graphInbox<{ timestamp?: string }>(account.token, inbound.eventId + '?fields=timestamp')
+    const result = await graphInbox<{ timestamp?: string }>(account!.token, inbound.eventId + '?fields=timestamp')
     if (!result.ok || !result.data.timestamp) return inboxProblem('The comment’s original timestamp could not be verified.')
     receivedAt = result.data.timestamp
   }
   if (input.action === 'template') {
     if (!input.template || !input.consent || !input.templateText) return inboxProblem('Review the approved template and confirm permission to contact this customer.')
-    const approved = await approvedTemplateText(account, input.template)
+    const approved = await approvedTemplateText(account!, input.template)
     if (!approved || approved !== input.templateText) return inboxProblem('This template changed or is no longer approved. Review it again.')
     text = approved
   }
@@ -93,12 +99,12 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   if (!isModeration) {
     if (!text) return inboxProblem('Enter a reply before approving.')
     const evidence = await readInboxBrand(admin, row.brand_id)
-    if (!evidence || !await checkInboxReply(evidence.brand, inboxContext(row), thread.platform, text, Date.now(), evidence))
+    if (!evidence || !await checkInboxReply(evidence.brand, inboxContext(row), thread.platform, text, Date.now(), { ...evidence, ownerWroteIt: !automatic && input.text !== undefined && input.text.trim() !== draft?.text }))
       return inboxProblem('This reply did not pass the saved fact and safety checks.')
     checkedVersion = evidence.version
     offer = readOffers(evidence.brand.brandInfo).find(item => item.id === row.offer_id)
   }
-  const selected = chooseMode(account.templates, receivedAt)
+  const selected = chooseMode(account?.templates, receivedAt)
   if ('error' in selected) return inboxProblem(selected.error)
   const { mode } = selected
   const claimed = await admin.rpc('inbox_claim_send', { p_brand: row.brand_id, p_id: row.id, p_mode: mode, p_auto: automatic,
@@ -108,7 +114,7 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
     p_brand: row.brand_id, p_id: row.id, p_status: status,
     p_content: status === 'sent' ? sealInboxText(row, text, 'sent') : null, p_note: note, p_auto: automatic,
     p_approval: !automatic && Boolean(draft && text === draft.text && mode !== 'template'),
-    p_learn: !automatic && Boolean(draft && text !== draft.text && mode !== 'template'),
+    p_learn: !google && !automatic && Boolean(draft && text !== draft.text && mode !== 'template'),
   })
   if (automatic) {
     const fresh = await readInboxMessage(admin, row.brand_id, row.id)
@@ -120,10 +126,11 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   }
   const outgoing = offer && mode !== 'template'
     ? await outgoingCaption(admin, row.brand_id, offer, row.sales_post_id || null, thread.platform, text, true).catch(() => text) : text
-  const result = await sendInboxDelivery(account, thread.platform, mode, inbound, outgoing, input.template)
+  const result = google ? await deliverGoogleReview(admin, row.brand_id, thread.account_id, inbound.parentId || '', row.received_at, outgoing)
+    : await sendInboxDelivery(account!, thread.platform, mode, inbound, outgoing, input.template)
   const status = result.ok ? isModeration ? 'moderated' : 'sent' : result.ambiguous ? 'uncertain' : 'review'
   const note = status === 'uncertain' ? 'The platform did not confirm this action. Check the original inbox before taking another action.'
-    : status === 'review' ? 'The platform refused this action. Check the channel connection and permissions.' : null
+    : status === 'review' ? ('note' in result && typeof result.note === 'string' ? result.note : 'The platform refused this action. Check the channel connection and permissions.') : null
   const saved = await finish(status, note)
   if (saved.error || saved.data !== true || status === 'uncertain') return inboxProblem('The action could not be confirmed. Check the original inbox before retrying.')
   return result.ok ? { ok: true as const } : inboxProblem(note!)
