@@ -1,0 +1,27 @@
+{
+  "instagram": {
+    "create": {"id": "ig-reel-container"},
+    "processing": {"status_code": "IN_PROGRESS"},
+    "ready": {"status_code": "FINISHED"},
+    "rejected": {"status_code": "ERROR"},
+    "publish": {"id": "ig-reel"},
+    "live": {"caption": "A look at the workshop.", "media_type": "VIDEO", "permalink": "https://www.instagram.com/reel/example/"}
+  },
+  "facebook": {
+    "connection": {"access_token": "fixture-page-token"},
+    "start": {"video_id": "123456789", "upload_url": "https://rupload.facebook.com/video-upload/v22.0/123456789"},
+    "upload": {"success": true},
+    "finish": {"success": true},
+    "processing": {"status": {"video_status": "processing", "uploading_phase": {"status": "complete"}, "publishing_phase": {"status": "not_started"}}},
+    "live": {"description": "A look at the workshop.", "status": {"video_status": "ready", "publishing_phase": {"status": "complete", "publish_status": "published"}}}
+  },
+  "linkedin": {
+    "initialize": {"value": {"video": "urn:li:video:fixture", "uploadToken": "", "thumbnailUploadUrl": "https://www.linkedin.com/dms-uploads/cover", "uploadInstructions": [
+      {"firstByte": 0, "lastByte": 3, "uploadUrl": "https://www.linkedin.com/dms-uploads/part1"},
+      {"firstByte": 4, "lastByte": 7, "uploadUrl": "https://www.linkedin.com/dms-uploads/part2"}
+    ]}},
+    "processing": {"status": "PROCESSING"},
+    "ready": {"status": "AVAILABLE"},
+    "live": {"commentary": "A look at the workshop.", "lifecycleState": "PUBLISHED", "content": {"media": {"id": "urn:li:video:fixture"}}}
+  }
+}
