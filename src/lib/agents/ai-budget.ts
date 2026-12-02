@@ -27,13 +27,18 @@ export async function reserveAgentCost(amount: number) {
   if (!await context.reserve(amount)) throw new Error('The daily AI budget has been reached.')
 }
 
+export function modelReservation(model: string, textBytes: number, maxTokens: number) {
+  const rate = Object.hasOwn(ceilings, model) ? ceilings[model] : 8
+  return Math.ceil((textBytes + 512 + maxTokens) * rate) / 1_000_000
+}
+
 export async function reserveAutomaticModelCall(provider: string, model: string, textBytes: number, maxTokens: number) {
   const context = agentBudget.getStore()
   if (!context) return
   if (context.deadline && context.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
   const rate = Object.hasOwn(ceilings, model) ? ceilings[model] : undefined
   if (provider !== 'scaleway' || !rate) throw new Error('This model has no automatic budget rate.')
-  const reserve = Math.ceil((textBytes + 512 + maxTokens) * rate) / 1_000_000
+  const reserve = modelReservation(model, textBytes, maxTokens)
   if (context.exhausted || !await context.reserve(reserve)) {
     context.exhausted = true
     throw new Error('The daily AI budget has been reached.')

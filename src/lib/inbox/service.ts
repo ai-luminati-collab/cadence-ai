@@ -1,5 +1,6 @@
 import { readOffers } from '@/lib/offers/catalog'
 import { outgoingCaption } from '@/lib/sales/redirects'
+import { brandPlanGate } from '@/lib/billing/limits'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
@@ -69,6 +70,8 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   const billing = await brandMayRun(admin, row.brand_id)
   if (!billing.ok) return inboxProblem(billing.reason)
   if (automatic) {
+    const limit = await brandPlanGate(admin, row.brand_id, 'inboxAutoSend')
+    if (limit) return inboxProblem(limit)
     if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type) ||
         (google && !safeGoogleReview(inbound.stars, inbound.text, text))) return inboxProblem('This reply needs approval.')
     const trust = await admin.from('inbox_reply_trust').select('approvals,enabled_by').eq('brand_id', row.brand_id).eq('type', row.type).maybeSingle()

@@ -1,3 +1,4 @@
+import { brandPlanGate } from '@/lib/billing/limits'
 import { randomBytes } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -54,6 +55,8 @@ export async function GET(req: NextRequest) {
       const tokens = await requestTokens(state.channel, { code: params.get('code')!, callback, verifier: state.verifier })
       const targets = await targetsFor(state.channel, tokens.access)
       if (!targets.length) return redirect(state.brandId, 'no_destination')
+      const limit = await brandPlanGate(admin, state.brandId, 'channels', [state.channel])
+      if (limit) return redirect(state.brandId, limit)
       await saveChannelConnection(admin, state.brandId, state.channel, tokens, targets)
       return redirect(state.brandId, 'connected')
     } catch {

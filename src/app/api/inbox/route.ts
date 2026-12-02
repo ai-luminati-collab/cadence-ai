@@ -1,3 +1,4 @@
+import { brandPlanGate } from '@/lib/billing/limits'
 import { channelEnabled } from '@/lib/channels/catalog'
 import { after } from 'next/server'
 import { z } from 'zod'
@@ -115,14 +116,19 @@ export async function POST(req: Request) {
         return await deleteInboxCustomer(admin, body.brandId, body.threadId) ? reply({ ok: true }) : fail('The customer’s messages are already gone.', 404)
       }
       case 'trust': {
+        const limit = body.enabled && await brandPlanGate(admin, body.brandId, 'inboxAutoSend')
+        if (limit) return fail(limit, 409)
         if (body.type === 'google review' && !channelEnabled('google_business_profile')) return fail('Google Business Profile is turned off.', 409)
         const result = await admin.rpc('inbox_set_auto', { p_brand: body.brandId, p_type: body.type, p_actor: access.userId, p_enabled: body.enabled })
         if (result.error) return unavailable()
         return result.data === true ? reply({ ok: true }) : fail('Auto-send requires 10 unedited approvals for this reply type.', 409)
       }
-      case 'connect-whatsapp':
+      case 'connect-whatsapp': {
+        const limit = await brandPlanGate(admin, body.brandId, 'channels', ['whatsapp'])
+        if (limit) return fail(limit, 409)
         return await connectInboxWhatsApp(admin, body.brandId, body.phoneId, body.wabaId, body.token) ? reply({ ok: true })
           : fail('Could not verify this WhatsApp phone, business account, or token.', 422)
+      }
       case 'skip':
       case 'retry': {
         const row = await readInboxMessage(admin, body.brandId, body.id)

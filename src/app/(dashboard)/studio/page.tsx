@@ -128,9 +128,10 @@ import { isChannel } from '@/lib/channels/catalog'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
+import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type LiveWorkspaceTab = 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type LiveWorkspaceTab = 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
 type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
@@ -375,7 +376,7 @@ function StudioInner() {
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
-    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox', 'boosts'].includes(t)) {
+    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox', 'boosts', 'billing'].includes(t)) {
       return t as LiveWorkspaceTab
     }
     return 'calendar'
@@ -664,6 +665,7 @@ function StudioInner() {
     appendNiksMessage,
   ])
 
+  const billing = useBillingStatus(activeBrandId)
   const [inboxBrand, setInboxBrand] = useState<string | null>(null)
   useEffect(() => {
     if (!activeBrandId) return
@@ -2496,6 +2498,7 @@ function StudioInner() {
     { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
     { id: 'brain', label: 'Brand Brain', icon: Brain },
     { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
+    ...(billing.status?.canManage ? [{ id: 'billing' as const, label: 'Billing', icon: CheckSquare }] : []),
     { id: 'onboarding', label: 'Onboarding', icon: FolderArchive },
   ]
 
@@ -2793,6 +2796,13 @@ function StudioInner() {
           </div>
         </header>
 
+        {(billing.status?.access === 'grace' || billing.status?.access === 'read_only') && (
+          <div role="status" className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+            {billing.status.reason}{' '}
+            <a className="font-semibold underline" href={'/studio?' + new URLSearchParams({ tab: 'billing', brandId: brand.id })}
+              onClick={event => { event.preventDefault(); setActiveTab('billing') }}>Fix billing</a>
+          </div>
+        )}
         <main className="flex-1 overflow-y-auto">
           {/* LIVE WAR-ROOM BRIEFING OVERLAY */}
           {briefingPhase ? (
@@ -2803,6 +2813,8 @@ function StudioInner() {
               error={briefingError}
               onRetry={() => (briefingPhase === 'strategy' ? void runStrategyBriefing() : void runCalendarBriefing())}
             />
+          ) : activeTab === 'billing' ? (
+            <BillingView key={brand.id} brandId={brand.id} status={billing.status} refresh={billing.refresh} />
           ) : activeTab === 'post' && activePostTask ? (
             <StudioPostWorkbench
               brandId={brand.id}

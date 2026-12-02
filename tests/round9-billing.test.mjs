@@ -92,14 +92,16 @@ test('limits and AI budget: 80% warns, 100% stops automatic work', () => {
 })
 
 function fakeAdmin(state) {
-  return { from(table) {
+  return { async rpc(_name, { p_provider, p_event, p_next }) {
+    const key = p_provider + ':' + p_event
+    if (state.events.has(key)) return { data: 'duplicate' }
+    state.events.add(key)
+    if (!p_next) return { data: 'stale' }
+    state.upserts++
+    state.sub = p_next
+    return { data: 'applied' }
+  }, from(table) {
     const api = { _filters: {},
-      insert: async row => {
-        if (table !== 'billing_events') return { error: null }
-        const key = row.provider + ':' + row.event_id
-        if (state.events.has(key)) return { error: { code: '23505' } }
-        state.events.add(key); return { error: null }
-      },
       select() { return api }, eq(col, val) { api._filters[col] = val; return api },
       maybeSingle: async () => {
         if (table === 'workspace_subscriptions') return { data: state.sub || null }
@@ -107,7 +109,6 @@ function fakeAdmin(state) {
         if (table === 'workspaces') return { data: { created_at: state.createdAt } }
         return { data: null }
       },
-      upsert: async row => { state.upserts++; state.sub = row; return { error: null } },
     }
     return api
   } }

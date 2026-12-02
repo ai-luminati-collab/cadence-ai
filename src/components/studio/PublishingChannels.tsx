@@ -51,10 +51,11 @@ export function ChannelConnections({ brandId }: { brandId: string }) {
     } finally { setBusy(false) }
   }
   const callback = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('channelConnection') || ''
-  if (!data?.channels.length) return callbackNotes[callback] ? <p role="status">{callbackNotes[callback]}</p> : null
+  const callbackNote = callbackNotes[callback] || (callback.endsWith('/studio?tab=billing') ? callback : '')
+  if (!data?.channels.length) return callbackNote ? <p role="status">{callbackNote}</p> : null
   return <section className="space-y-3 text-sm">
     <h2 className="text-base font-semibold">Publishing channels</h2>
-    {(message || callbackNotes[callback]) && <p role="status">{message || callbackNotes[callback]}</p>}
+    {(message || callbackNote) && <p role="status">{message || callbackNote}</p>}
     <div className="grid gap-3 md:grid-cols-2">
       {data.channels.map(account => <div className={box} key={account.channel}>
         <h3 className="font-semibold">{CHANNEL_NAMES[account.channel]}</h3>

@@ -1,5 +1,7 @@
 'use server'
 
+import { withOwnerAi } from '@/lib/billing/ai-usage'
+
 /**
  * Unified BLANC Agency Suite Server Actions
  *
@@ -202,7 +204,11 @@ export interface LearnedInsightProposal {
  * Strategy slides, Calendar posts, Hooks, Captions, Art Direction).
  * Returns a preview + explanation + optional learnedInsight for Brand Brain confirmation.
  */
-export async function editSectionWithAIAction(params: {
+export async function editSectionWithAIAction(...args: Parameters<typeof editSectionWithAIActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => editSectionWithAIActionImpl(...args))
+}
+
+async function editSectionWithAIActionImpl(params: {
   brandId: string
   brandName: string
   industry: string
@@ -316,7 +322,11 @@ Return ONLY raw JSON:
  * in lockstep on Slide 03). Never invents unverified features and never emits
  * pedantic self-questioning prompts.
  */
-export async function editStrategySlideWithAIAction(params: {
+export async function editStrategySlideWithAIAction(...args: Parameters<typeof editStrategySlideWithAIActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => editStrategySlideWithAIActionImpl(...args))
+}
+
+async function editStrategySlideWithAIActionImpl(params: {
   brandId: string
   brandName: string
   industry: string
@@ -479,7 +489,11 @@ Return ONLY raw JSON containing the complete updated slide fields inside "slideP
  * Generate a designed, structured 6-Slide Social Content Strategy Presentation
  * in ONE reliable pass.
  */
-export async function generatePresentationStrategyAction(
+export async function generatePresentationStrategyAction(...args: Parameters<typeof generatePresentationStrategyActionImpl>) {
+  return withOwnerAi(args[0], () => generatePresentationStrategyActionImpl(...args))
+}
+
+async function generatePresentationStrategyActionImpl(
   brandId: string,
   brandInfo: BrandInfo,
   research?: BrandResearch | null
@@ -684,7 +698,11 @@ function coerceFormatToDeckPlatform(
 /**
  * Generate a crisp, reliable 2-Week Social Calendar (8 posts) in ONE fast pass.
  */
-export async function generateTwoWeekSprintCalendarAction(
+export async function generateTwoWeekSprintCalendarAction(...args: Parameters<typeof generateTwoWeekSprintCalendarActionImpl>) {
+  return withOwnerAi(args[0], () => generateTwoWeekSprintCalendarActionImpl(...args))
+}
+
+async function generateTwoWeekSprintCalendarActionImpl(
   brandId: string,
   brandInfo: BrandInfo,
   strategy: Strategy,
@@ -827,7 +845,11 @@ Return ONLY raw JSON:
  * Fast, reliable post copy + art direction generator with automatic QC Gate
  * (max 1 retry) for the Post Studio.
  */
-export async function generateStudioPostDraftAction(params: {
+export async function generateStudioPostDraftAction(...args: Parameters<typeof generateStudioPostDraftActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => generateStudioPostDraftActionImpl(...args))
+}
+
+async function generateStudioPostDraftActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -941,7 +963,11 @@ Return ONLY raw JSON (zero long dashes, zero AI slop, max 6 hashtags):
 /**
  * Single point of contact BLANC Creative Director chat action.
  */
-export async function chatWithNiks(
+export async function chatWithNiks(...args: Parameters<typeof chatWithNiksImpl>) {
+  return withOwnerAi(args[0].brandId, () => chatWithNiksImpl(...args))
+}
+
+async function chatWithNiksImpl(
   rawInput: z.input<typeof BlancChatInputSchema>,
   brandInfo: BrandInfo,
   strategy?: Strategy | null
@@ -1163,7 +1189,11 @@ export async function runTaskQCGate(
  * Expand a 2-week calibration calendar into a full 30-day month (14 posts across
  * all Content Pillars & Content Buckets).
  */
-export async function generateFullMonthCalendarAction(
+export async function generateFullMonthCalendarAction(...args: Parameters<typeof generateFullMonthCalendarActionImpl>) {
+  return withOwnerAi(args[0], () => generateFullMonthCalendarActionImpl(...args))
+}
+
+async function generateFullMonthCalendarActionImpl(
   brandId: string,
   brandInfo: BrandInfo,
   strategy: Strategy,
@@ -1267,7 +1297,11 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
 /**
  * Run 3-Day Automated Industry, Trend & Competitor Study on demand.
  */
-export async function runTrendAndCompetitorRadarAction(
+export async function runTrendAndCompetitorRadarAction(...args: Parameters<typeof runTrendAndCompetitorRadarActionImpl>) {
+  return withOwnerAi(args[0], () => runTrendAndCompetitorRadarActionImpl(...args))
+}
+
+async function runTrendAndCompetitorRadarActionImpl(
   brandId: string,
   brandInfo: BrandInfo,
   strategy?: Strategy | null
@@ -1323,7 +1357,11 @@ Return ONLY raw JSON with 3 sharp, timely, non-generic angles (zero long dashes)
  * Either locks verbatim without altering their direction OR produces structured
  * feedback for a conversation with BLANC.
  */
-export async function ingestExistingStrategyAction(params: {
+export async function ingestExistingStrategyAction(...args: Parameters<typeof ingestExistingStrategyActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => ingestExistingStrategyActionImpl(...args))
+}
+
+async function ingestExistingStrategyActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   rawStrategyText: string
@@ -1426,7 +1464,11 @@ Return ONLY raw JSON:
 /**
  * Real Multi-Step Tool-Calling BLANC Creative Director Agent Server Action.
  */
-export async function runBlancAgentAction(params: {
+export async function runBlancAgentAction(...args: Parameters<typeof runBlancAgentActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => runBlancAgentActionImpl(...args))
+}
+
+async function runBlancAgentActionImpl(params: {
   brandId: string
   postId?: string
   brandAlerts?: string[]
@@ -1532,7 +1574,11 @@ export async function runBlancAgentAction(params: {
 /**
  * 5-Post Net-Diff Batch Curator Action (Zero per-save noise, suppresses last 10 rejected rules).
  */
-export async function curateNetDiffBatchAction(params: {
+export async function curateNetDiffBatchAction(...args: Parameters<typeof curateNetDiffBatchActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => curateNetDiffBatchActionImpl(...args))
+}
+
+async function curateNetDiffBatchActionImpl(params: {
   brandId: string
   brandName: string
   diffs: NetDiffRecord[]
@@ -1606,7 +1652,11 @@ Return ONLY raw JSON:
  * SPECIALIST #1 ACTION: Run Growth & Social Intelligence Agent (Open-Source Scaleway).
  * Combines live web/competitor/Reel search + previous-month retrospective + immediate alerts.
  */
-export async function runGrowthIntelligenceAction(params: {
+export async function runGrowthIntelligenceAction(...args: Parameters<typeof runGrowthIntelligenceActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => runGrowthIntelligenceActionImpl(...args))
+}
+
+async function runGrowthIntelligenceActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -1644,7 +1694,11 @@ export async function runGrowthIntelligenceAction(params: {
  * Generates clean Static inner copy, Carousel Slides 1-5, or 1-Page Reel Shoot Sheet
  * plus ONE clean Outer Caption in a single fast open-source call.
  */
-export async function produceStage2PostAction(params: {
+export async function produceStage2PostAction(...args: Parameters<typeof produceStage2PostActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => produceStage2PostActionImpl(...args))
+}
+
+async function produceStage2PostActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -1703,7 +1757,11 @@ export async function produceStage2PostAction(params: {
  * EXACT current post text (inner copy, all slides, reel lines, all platform captions,
  * and hashtags). NEVER calls the copywriter and NEVER mutates a single byte of copy.
  */
-export async function verifyPostAction(params: {
+export async function verifyPostAction(...args: Parameters<typeof verifyPostActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => verifyPostActionImpl(...args))
+}
+
+async function verifyPostActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   post: CalendarPost
@@ -1848,7 +1906,11 @@ export async function propagateGlobalStrategyCorrectionAction(params: {
 /**
  * SPECIALIST #5 ACTION: Community & Engagement Specialist reply + objection miner.
  */
-export async function draftCommunityReplyAction(params: {
+export async function draftCommunityReplyAction(...args: Parameters<typeof draftCommunityReplyActionImpl>) {
+  return withOwnerAi(args[0].brandId, () => draftCommunityReplyActionImpl(...args))
+}
+
+async function draftCommunityReplyActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
   strategy?: Strategy | null

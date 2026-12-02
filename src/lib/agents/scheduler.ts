@@ -9,7 +9,8 @@ import type { BrandData } from '@/stores/brand'
 import { isMissingTable } from '@/lib/server/admin'
 import { shopifyEnabled, syncShopCatalog } from '@/lib/offers/shopify'
 import { updateBrandDocument } from '@/lib/server/brand-document'
-import { agentBudget, dailyAgentBudget } from './ai-budget'
+import { monthlyBudgetMessage, reserveJobAi, workspaceAiFor } from '@/lib/billing/ai-usage'
+import { agentBudget } from './ai-budget'
 import { runSafety } from './safety'
 import { runAutopilot } from './autopilot'
 import { runCompetitors } from '@/lib/competitors/agent'
@@ -79,7 +80,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
       // Read-only billing state: no automatic work, nothing deleted.
-      if (!(await brandMayRun(admin, brand.id)).ok) continue
+      if (!(await brandMayRun(admin, brand.id)).ok || (await workspaceAiFor(admin, brand.id))?.blocked) continue
       let current = brand
       if (shopifyEnabled() && Date.now() - started < timeoutMs - 20_000) {
         const shop = await admin.from('offer_shopify_connections').select('synced_at').eq('brand_id', brand.id).maybeSingle()
@@ -109,11 +110,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
         const context = {
           exhausted: false,
           deadline: started + timeoutMs,
-          reserve: async (amount: number) => {
-            const result = await admin.rpc('reserve_agent_cost', { run_id: runId, expected_cost: amount, daily_cap: dailyAgentBudget() })
-            if (result.error) throw new Error('The daily AI budget could not be checked.')
-            return result.data === true
-          },
+          reserve: (amount: number) => reserveJobAi(admin, brand.id, runId, amount),
         }
         let status = 'completed'
         let summary = ''
@@ -129,9 +126,10 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
             if (!saved) throw new Error('The agent changes could not be saved.')
             await outcome.afterSave?.()
           }
-        } catch {
-          status = 'failed'
-          summary = 'BLANC could not finish this run.'
+        } catch (error) {
+          const monthly = error instanceof Error && error.message === monthlyBudgetMessage
+          status = monthly ? 'blocked' : 'failed'
+          summary = monthly ? monthlyBudgetMessage : 'BLANC could not finish this run.'
         }
         if (context.exhausted) {
           status = 'blocked'

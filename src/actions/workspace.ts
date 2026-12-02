@@ -9,6 +9,9 @@
  */
 
 import { requireUser, AuthError } from '@/lib/auth/session'
+import { billingEnabled } from '@/lib/billing/plans'
+import { workspacePlanGate } from '@/lib/billing/limits'
+import { getAdmin } from '@/lib/server/admin'
 import type { BrandData } from '@/stores/brand'
 
 export type Role = 'admin' | 'marketer' | 'client' | 'read_only'
@@ -146,6 +149,12 @@ export async function inviteMember(
     const { supabase, user } = await requireUser()
     const clean = email.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return { ok: false, error: 'That email address looks wrong.' }
+    if (billingEnabled()) {
+      const permission = await supabase.rpc('ws_can', { ws: workspaceId, need: 'admin' })
+      if (permission.data !== true) return fail(new Error('Only workspace admins can invite teammates.'))
+      const problem = await workspacePlanGate(getAdmin(), workspaceId, 'seats', { existingSeat: clean })
+      if (problem) return fail(new Error(problem))
+    }
     const { data, error } = await supabase
       .from('workspace_invites')
       .upsert({
@@ -290,6 +299,14 @@ export async function createBrandRecord(
     }
     const ws: string = workspaceId
 
+    if (billingEnabled()) {
+      const permission = await supabase.rpc('ws_can', { ws, need: 'edit' })
+      if (permission.data !== true) return fail(new Error('You need edit access to create a brand.'))
+      const existing = await supabase.from('brands').select('id').eq('id', brandId).maybeSingle()
+      if (existing.data) return { ok: false, error: 'This brand already exists.', conflict: true }
+      const problem = await workspacePlanGate(getAdmin(), ws, 'brands')
+      if (problem) return fail(new Error(problem))
+    }
     const { error: brandError } = await supabase.from('brands')
       .insert({ id: brandId, workspace_id: ws, name: brandName(data), created_by: user.id })
     if (brandError) {

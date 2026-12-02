@@ -16,7 +16,8 @@
  *      - PREM_API_KEY + PREM_ZDR_BASE_URL
  */
 
-import { agentBudget, reserveAutomaticModelCall } from './agents/ai-budget'
+import { ownerAi } from './billing/ai-usage'
+import { agentBudget, modelReservation, reserveAutomaticModelCall } from './agents/ai-budget'
 import OpenAI from 'openai'
 
 const NO_DASH_SYSTEM_RULE =
@@ -247,10 +248,12 @@ export async function callZdrChat(params: {
 
   for (const model of modelChain.slice(0, 3)) {
     const maxTokens = Math.max(routed?.length === 2 || (cfg.provider === 'scaleway' && momentJudgement) ? 8000 : 0, params.maxTokens ?? 8192)
-    if (automatic) {
-      if (automatic.deadline && automatic.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
+    const owner = ownerAi.getStore()
+    if (automatic || owner) {
+      if (automatic?.deadline && automatic.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
       const bytes = Buffer.byteLength(params.system + params.user + (params.evidence || '') + JSON.stringify(params.jsonSchema || {}))
-      await reserveAutomaticModelCall(cfg.provider, model, bytes, maxTokens)
+      if (automatic) await reserveAutomaticModelCall(cfg.provider, model, bytes, maxTokens)
+      else await owner?.reserve(modelReservation(model, bytes, maxTokens))
     }
     try {
       const response = await client.chat.completions.create({

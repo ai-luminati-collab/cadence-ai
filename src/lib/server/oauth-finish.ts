@@ -1,3 +1,6 @@
+import { brandPlanGate } from '@/lib/billing/limits'
+import { billingEnabled } from '@/lib/billing/plans'
+import { getAdmin } from './admin'
 import { NextResponse, type NextRequest } from 'next/server'
 import { deleteBrandOAuthCookie, setBrandOAuthCookie } from '@/lib/oauth-brand-store'
 import { checkBrandAccess } from './brand-access'
@@ -24,6 +27,13 @@ export async function finishOAuth(p: {
   const access = await checkBrandAccess(p.brandId, 'publish')
   if (!access.ok) return done(p.errorUrl(access.error))
 
+  if (billingEnabled()) {
+    const admin = getAdmin()
+    if (!admin) return done(p.errorUrl('Billing is unavailable.'))
+    const channels = p.provider === 'linkedin' ? ['linkedin'] : p.account.igUserId ? ['facebook', 'instagram'] : ['facebook']
+    const limit = await brandPlanGate(admin, p.brandId, 'channels', channels, p.provider === 'meta' ? ['facebook', 'instagram'] : channels)
+    if (limit) return done(p.errorUrl(limit))
+  }
   const saved = await saveConnection({
     brandId: p.brandId,
     provider: p.provider,
@@ -83,6 +93,16 @@ export async function chooseAccount(req: NextRequest): Promise<NextResponse> {
   const { pageId } = (await req.json().catch(() => ({}))) as { pageId?: string }
   const access = await checkBrandAccess(brandId, 'publish')
   if (!access.ok) return NextResponse.json({ ok: false, error: access.error }, { status: access.status })
+  if (billingEnabled()) {
+    const admin = getAdmin()
+    if (!admin) return NextResponse.json({ error: 'Billing is unavailable.' }, { status: 503 })
+    const connection = await getConnection(brandId, 'meta')
+    const picked = connection?.options?.find(option => option.pageId === pageId)
+    if (picked) {
+      const limit = await brandPlanGate(admin, brandId, 'channels', picked.igUserId ? ['facebook', 'instagram'] : ['facebook'], ['facebook', 'instagram'])
+      if (limit) return NextResponse.json({ error: limit }, { status: 409 })
+    }
+  }
   const ok = Boolean(pageId) && (await chooseMetaAccount(brandId, String(pageId)))
   return NextResponse.json({ ok }, { status: ok ? 200 : 400 })
 }

@@ -49,7 +49,7 @@ export function entitlementFor(row: SubscriptionRow | null, workspaceCreatedAt: 
 
 /** Applies one provider event to the stored row. Older events never overwrite newer state. */
 export function nextSubscription(row: SubscriptionRow | null, event: BillingEvent, now = Date.now()): SubscriptionRow | null {
-  if (row && time(event.occurredAt) < time(row.last_event_at)) return null
+  if (row?.subscription_id && time(event.occurredAt) < time(row.last_event_at)) return null
   const base: SubscriptionRow = row && row.subscription_id === event.subscriptionId ? row : {
     workspace_id: event.workspaceId, provider: event.provider, subscription_id: event.subscriptionId, plan_id: null,
     status: 'trialing', current_period_end: null, cancel_at_period_end: false, grace_until: null, last_event_at: event.occurredAt,
@@ -83,8 +83,9 @@ export async function workspaceEntitlement(admin: SupabaseClient, workspaceId: s
     admin.from('workspaces').select('created_at').eq('id', workspaceId).maybeSingle(),
     admin.from('workspace_subscriptions').select('*').eq('workspace_id', workspaceId).maybeSingle(),
   ])
-  if (!workspace.data) return null
-  return entitlementFor((subscription.data as SubscriptionRow | null) || null, workspace.data.created_at as string, now)
+  if (!workspace.data || workspace.error || subscription.error) return null
+  const row = subscription.data as SubscriptionRow | null
+  return entitlementFor(row?.subscription_id ? row : null, workspace.data.created_at as string, now)
 }
 
 /** The single gate for publishing and automatic jobs. Always allows when billing is switched off. */
@@ -98,12 +99,16 @@ export async function brandMayRun(admin: SupabaseClient, brandId: string, now = 
 }
 
 export async function applyBillingEvent(admin: SupabaseClient, event: BillingEvent, now = Date.now()) {
-  const recorded = await admin.from('billing_events').insert({ provider: event.provider, event_id: event.eventId, workspace_id: event.workspaceId })
-  if (recorded.error) return recorded.error.code === '23505' ? 'duplicate' as const : Promise.reject(new Error('Billing event could not be recorded.'))
-  const current = await admin.from('workspace_subscriptions').select('*').eq('workspace_id', event.workspaceId).maybeSingle()
-  const next = nextSubscription((current.data as SubscriptionRow | null) || null, event, now)
-  if (!next) return 'stale' as const
-  const saved = await admin.from('workspace_subscriptions').upsert(next, { onConflict: 'workspace_id' })
-  if (saved.error) throw new Error('Billing state could not be saved.')
-  return 'applied' as const
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await admin.from('workspace_subscriptions').select('*').eq('workspace_id', event.workspaceId).maybeSingle()
+    if (current.error) break
+    const row = current.data as SubscriptionRow | null
+    const outcome = await admin.rpc('commit_billing_event', {
+      p_provider: event.provider, p_event: event.eventId, p_workspace: event.workspaceId,
+      p_previous: row?.subscription_id ? row.last_event_at : null, p_next: nextSubscription(row, event, now),
+    })
+    if (outcome.error) break
+    if (outcome.data === 'applied' || outcome.data === 'duplicate' || outcome.data === 'stale') return outcome.data
+  }
+  throw new Error('Billing state could not be saved.')
 }

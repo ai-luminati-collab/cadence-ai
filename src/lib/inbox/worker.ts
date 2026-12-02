@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { agentBudget, dailyAgentBudget } from '@/lib/agents/ai-budget'
+import { monthlyBudgetMessage, reserveJobAi, workspaceAiFor } from '@/lib/billing/ai-usage'
+import { agentBudget } from '@/lib/agents/ai-budget'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { decodeInboxContent, openInboxText, sealInboxText } from './intake'
 import { replyPostId } from '@/lib/sales/redirects'
@@ -26,6 +27,11 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
   const finish = (owner_note: string) => update({ status: 'review', processing_at: null, draft_enc: null, owner_note })
   let runId: string | undefined
   try {
+    const monthly = await workspaceAiFor(admin, brandId)
+    if (monthly?.blocked) {
+      await finish(monthly.blocked)
+      return
+    }
     const row = await readInboxMessage(admin, brandId, id)
     const content = row && decodeInboxContent(row)
     const evidence = await readInboxBrand(admin, brandId)
@@ -41,9 +47,7 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
     }
     runId = run.data.id as string
     const budget = { exhausted: false, deadline,
-      reserve: async (cost: number) => (await admin.rpc('reserve_agent_cost', {
-        run_id: runId, expected_cost: cost, daily_cap: dailyAgentBudget(),
-      })).data === true,
+      reserve: (cost: number) => reserveJobAi(admin, brandId, run.data.id, cost),
     }
     await agentBudget.run(budget, async () => {
       const now = new Date()
@@ -92,8 +96,8 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
     })
     await admin.from('agent_runs').update({ status: budget.exhausted ? 'blocked' : 'completed', finished_at: new Date().toISOString(),
       summary: budget.exhausted ? 'The daily inbox drafting budget has been reached.' : 'Inbox review prepared.' }).eq('id', runId)
-  } catch {
-    await finish('The draft could not be prepared. Review or try drafting again.')
+  } catch (error) {
+    await finish(error instanceof Error && error.message === monthlyBudgetMessage ? monthlyBudgetMessage : 'The draft could not be prepared. Review or try drafting again.')
     if (runId) await admin.from('agent_runs').update({ status: 'failed', finished_at: new Date().toISOString(),
       summary: 'Inbox review could not be prepared.' }).eq('id', runId)
   }

@@ -23,6 +23,9 @@ const same = (a: string, b: string) => {
   const right = Buffer.from(b)
   return left.length === right.length && timingSafeEqual(left, right)
 }
+export const paddleCheckoutProof = (workspaceId: string, secret: string) =>
+  createHmac('sha256', secret).update('blanc-paddle-checkout:' + workspaceId).digest('hex')
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function verifyRazorpay(raw: string, signature: string | null, secret: string | undefined) {
@@ -57,13 +60,15 @@ export function razorpayEvent(body: { event?: string; created_at?: number; paylo
     currentPeriodEnd: iso(sub.current_end), occurredAt: iso(body.created_at) || new Date().toISOString() }
 }
 
-type PaddleData = { id?: string; status?: string; custom_data?: { workspace_id?: string } | null; items?: Array<{ price?: { id?: string } }>;
+type PaddleData = { id?: string; status?: string; custom_data?: { workspace_id?: string; checkout_proof?: string } | null; items?: Array<{ price?: { id?: string } }>;
   current_billing_period?: { ends_at?: string } | null; scheduled_change?: { action?: string } | null; subscription_id?: string }
 export function paddleEvent(body: { event_id?: string; event_type?: string; occurred_at?: string; data?: PaddleData }): BillingEvent | null {
   const data = body.data
   const workspaceId = data?.custom_data?.workspace_id
   const subscriptionId = body.event_type?.startsWith('transaction.') ? data?.subscription_id : data?.id
   if (!body.event_id || !subscriptionId || !workspaceId || !uuid.test(workspaceId)) return null
+  const key = process.env.PADDLE_API_KEY
+  if (key && !same(data?.custom_data?.checkout_proof || '', paddleCheckoutProof(workspaceId, key))) return null
   if (body.event_type === 'transaction.payment_failed') {
     return { provider: 'paddle', eventId: body.event_id, workspaceId, subscriptionId, status: 'past_due', paymentFailed: true,
       occurredAt: body.occurred_at || new Date().toISOString() }

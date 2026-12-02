@@ -1,3 +1,4 @@
+import { brandPlanGate } from '@/lib/billing/limits'
 import { z } from 'zod'
 import { getAdmin } from '@/lib/server/admin'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -76,6 +77,8 @@ export async function POST(req: Request) {
         .eq('quoted_by', actor).eq('status', 'quote').select('id').maybeSingle()
       return result.data ? reply({ ok: true }) : fail('This approval card is no longer open.')
     }
+    const limit = await brandPlanGate(admin, args.brandId, 'boosts')
+    if (limit) return fail(limit)
     if (!connection?.pageId) return fail('Connect the brand’s Meta Page first.')
     const api = metaBoostApi(connection.accessToken)
     if (args.action === 'settings') {

@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrandData, CalendarPost } from '@/stores/brand'
-import { agentBudget, dailyAgentBudget, reserveAgentCost } from '@/lib/agents/ai-budget'
+import { monthlyBudgetMessage, reserveJobAi } from '@/lib/billing/ai-usage'
+import { agentBudget, reserveAgentCost } from '@/lib/agents/ai-budget'
 import { activeAlertTexts } from '@/lib/agents/autonomy-rules'
 import { approvedOfferScenes, offerFacts, referenceKey, sceneRefs, selectedPrice } from '@/lib/offers/catalog'
 import { readOfferPhoto } from '@/lib/offers/website'
@@ -196,16 +197,12 @@ export async function runReelJob(admin: SupabaseClient, jobId: string) {
   let result: { status: string; note?: string | null } = { status: 'failed', note: 'The daily AI budget could not be checked.' }
   if (reservation.data) {
     const deadline = Date.now() + 270_000
-    const reserve = async (amount: number) => {
-      const { data, error } = await admin.rpc('reserve_agent_cost', { run_id: reservation.data.id, expected_cost: amount, daily_cap: dailyAgentBudget() })
-      if (error) throw new Error('The daily AI budget could not be checked.')
-      return data === true
-    }
+    const reserve = (amount: number) => reserveJobAi(admin, job.brand_id, reservation.data.id, amount)
     try {
       result = await agentBudget.run({ reserve, deadline, exhausted: false }, () => renderJob(admin, job, deadline))
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
-      const safe = /^(?:The (?:draft changed|daily AI budget|media file|reel (?:cover|did not)|clip audio|finished reel)|BLANC could not process|Brand rules could not|Confirm the|Add a real|Words in|Upload |Choose )/.test(reason)
+      const safe = reason === monthlyBudgetMessage || /^(?:The (?:draft changed|daily AI budget|media file|reel (?:cover|did not)|clip audio|finished reel)|BLANC could not process|Brand rules could not|Confirm the|Add a real|Words in|Upload |Choose )/.test(reason)
       result = { status: 'failed', note: safe ? reason : 'The reel could not be rendered. Check your clips and photos and try again.' }
     }
     await admin.from('agent_runs').update({ status: result.status === 'ready' ? 'completed' : result.status === 'held' ? 'blocked' : 'failed',
