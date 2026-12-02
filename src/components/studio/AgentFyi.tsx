@@ -69,11 +69,10 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
     }
   }
 
-  const suggestion = (item: AgentItem | undefined) => item?.moment ? (
+  const suggestion = (item: AgentItem | undefined) => item && (item.moment || item.competitor) ? (
     <div>
-      <p>{item.moment.angle}</p>
-      <p>Posting window · {item.moment.from} to {item.moment.until}</p>
-      <p>{item.moment.risk}</p>
+      {item.moment && <><p>{item.moment.angle}</p><p>Posting window · {item.moment.from} to {item.moment.until}</p><p>{item.moment.risk}</p></>}
+      {item.competitor && <><p>{item.competitor.idea}</p><p>{item.competitor.angle}</p></>}
       {!item.acceptedAt && <button type="button" className="mr-3 underline" disabled={busy !== null} onClick={() => void makePost(item.id)}>Make this post</button>}
       {item.acceptedAt && item.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(item.postId!)}>Open post thread</button>}
     </div>
@@ -111,7 +110,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
             <p>{item.summary}</p>
             {suggestion(item)}
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
-            {item.postId && !item.moment && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
+            {item.postId && !item.moment && !item.competitor && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
             {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
             <button type="button" onClick={() => void undo(item.id)} disabled={busy !== null} className="underline">Undo</button>
           </li>

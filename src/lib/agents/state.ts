@@ -32,6 +32,7 @@ export interface AgentItem {
   acceptedAt?: string
   reportLines?: ReportLine[]
   moment?: MomentSuggestion
+  competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }
   edit?: { before: string; after: string }

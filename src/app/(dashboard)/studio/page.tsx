@@ -1,6 +1,7 @@
 'use client'
 
 import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
+import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
 import { AgentFyi } from '@/components/studio/AgentFyi'
 import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -72,8 +73,6 @@ import {
   produceStage2PostAction,
   recordInlineTaskEdit,
   runBlancAgentAction,
-  runGrowthIntelligenceAction,
-  runTrendAndCompetitorRadarAction,
   verifyPostAction,
   type LearnedInsightProposal,
   type StrategySlideDeck,
@@ -403,7 +402,6 @@ function StudioInner() {
   const [calendarError, setCalendarError] = useState<string | null>(null)
   const [expandingMonth, setExpandingMonth] = useState(false)
   const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null)
-  const [scanningTrends, setScanningTrends] = useState(false)
 
   // Chat state
   const [chatInput, setChatInput] = useState('')
@@ -635,7 +633,7 @@ function StudioInner() {
       mode: 'normal',
       role: 'niks',
       deskLabel: 'BLANC',
-      content: 'Onboarding is complete and archived under Onboarding in the left rail. Your 3D Volumetric Brand Brain, Calendar Squares, 3-Day Trend & Competitor Radar, Slack @blanc listener, and Native MCP Server are live. Click any calendar square to drop a Minor/Major comment or approve, or click Complete Full-Month Calendar below.',
+      content: 'Onboarding is complete and archived under Onboarding in the left rail. Your 3D Volumetric Brand Brain, Calendar Squares, Slack @blanc listener, and Native MCP Server are live. Click any calendar square to drop a Minor/Major comment or approve, or click Complete Full-Month Calendar below.',
       createdAt: new Date().toISOString(),
     })
   }, [
@@ -1261,116 +1259,7 @@ function StudioInner() {
     }
   }
 
-  const handleRunTrendScan = async () => {
-    const targetBrandId = brand.id
-    const targetBrandInfo = brandInfo
-    const targetBrand = useBrandStore.getState().brands[targetBrandId] || brand
-    const targetDeck = buildDeckFromLegacyStrategy(targetBrand) || resolvedDeck
-    setScanningTrends(true)
-    try {
-      const lightBrandInfo: BrandInfo = { ...targetBrandInfo, uploadedDocs: undefined }
-      const intelRes = await withClientTimeout(
-        runGrowthIntelligenceAction({
-          brandId: targetBrandId,
-          brandInfo: lightBrandInfo,
-          strategy: targetBrand.strategy,
-          deck: targetDeck,
-          pastPosts: targetBrand.calendar || [],
-          savedReelReferences: targetBrand.savedReelReferences || [],
-          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-        }),
-        60000,
-        'Growth Intelligence scan timed out after 60s. Please retry.'
-      )
-
-      const latestBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
-      if (intelRes.success && intelRes.data) {
-        const digest = intelRes.data
-        setGrowthIntelDigestForBrand(targetBrandId, digest)
-
-        if (digest.signals.length > 0) {
-          setTrendRadarForBrand(
-            targetBrandId,
-            digest.signals.slice(0, 4).map((s) => ({
-              id: s.id,
-              source: s.verifiedUrl ? `${s.category.replace('_', ' ')} (Verified URL)` : s.category.replace('_', ' '),
-              tag: s.urgency === 'immediate' ? 'Urgent Moment' : s.relevanceScore >= 8 ? 'High Priority' : 'Market Signal',
-              headline: s.headline,
-              brandAngle: `${s.howRelevantToBrand} Next move: ${s.suggestedAction}`,
-            }))
-          )
-        }
-
-        if (digest.immediateEscalations.length > 0) {
-          const urgentApprovals: PendingApproval[] = digest.immediateEscalations.map((esc) => ({
-            id: `apr_urgent_${esc.id}`,
-            kind: 'Urgent Moment',
-            title: `Urgent Signal: ${esc.headline.slice(0, 72)}`,
-            detail: `${esc.whyUseful} ${esc.howRelevantToBrand} Recommended move: ${esc.suggestedAction}`,
-            actionType: 'trend_slot',
-            resolved: false,
-          }))
-          setApprovalsForBrand(targetBrandId, [...urgentApprovals, ...(latestBrand.approvals || [])])
-        }
-
-        const retroSummary = digest.retrospective.whatWorked.length > 0
-          ? ` Last-month retro: worked (${digest.retrospective.whatWorked[0]}), adjust (${digest.retrospective.nextMonthAdjustments[0] || 'double down on proof'}).`
-          : ''
-        const urgentSummary = digest.immediateEscalations.length > 0
-          ? ` Escalated ${digest.immediateEscalations.length} urgent moment(s) into Today & Approvals so you do not miss the window.`
-          : ''
-
-        appendNiksMessageForBrand(targetBrandId, {
-          id: `blanc_radar_${Date.now()}`,
-          mode: 'normal',
-          role: 'niks',
-          deskLabel: 'BLANC · Growth & Social Intelligence Agent',
-          content:
-            digest.signals.length > 0
-              ? `Completed a live Growth & Social Intelligence run (${digest.signals.length} high-relevance signals, ${digest.verifiedReelLinks.length} verified Reel references, running on ${digest.modelUsed}).${retroSummary}${urgentSummary} Click + Add Angle To Calendar on any card below to slot it in.`
-              : `Completed a live Growth & Social Intelligence run on ${digest.modelUsed}. Zero verified high-relevance signals cleared the evidence bar right now (BLANC will not show fabricated placeholder trends).${retroSummary}`,
-          createdAt: new Date().toISOString(),
-        })
-      } else {
-        const res = await withClientTimeout(
-          runTrendAndCompetitorRadarAction(targetBrandId, lightBrandInfo, targetBrand.strategy),
-          45000,
-          'Trend radar scan timed out after 45s. Please retry.'
-        )
-        if (res.success && res.data && res.data.length > 0) {
-          setTrendRadarForBrand(targetBrandId, res.data)
-          appendNiksMessageForBrand(targetBrandId, {
-            id: `blanc_radar_${Date.now()}`,
-            mode: 'normal',
-            role: 'niks',
-            deskLabel: 'BLANC · Growth Intelligence',
-            content: `Completed a fresh Industry, Trend & Competitor scan for ${targetBrandInfo.name} (${res.data.length} signals). Review the cards below and click + Add Angle To Calendar on any angle you want to ship.`,
-            createdAt: new Date().toISOString(),
-          })
-        } else {
-          appendNiksMessageForBrand(targetBrandId, {
-            id: `blanc_radar_${Date.now()}`,
-            mode: 'normal',
-            role: 'niks',
-            deskLabel: 'BLANC · Growth Intelligence',
-            content: `Live market scan returned no verified signals right now for ${targetBrandInfo.name}. No placeholder trend cards were added.`,
-            createdAt: new Date().toISOString(),
-          })
-        }
-      }
-      void flushBrandSync(useBrandStore.getState().brands)
-    } catch (err) {
-      appendNiksMessageForBrand(targetBrandId, {
-        id: `blanc_radar_err_${Date.now()}`,
-        mode: 'normal',
-        role: 'system',
-        content: err instanceof Error ? err.message : 'Growth Intelligence scan failed right now. Please retry.',
-        createdAt: new Date().toISOString(),
-      })
-    } finally {
-      setScanningTrends(false)
-    }
-  }
+  const handleRunTrendScan = () => setActiveTab('today')
 
   const handleUpdatePostSlot = (postId: string, patch: Partial<CalendarPost>, editSummary?: string) => {
     const cleanPatch = sanitizeObjectNoDashes(patch)
@@ -3064,12 +2953,11 @@ function StudioInner() {
                       <button
                         type="button"
                         onClick={() => void handleRunTrendScan()}
-                        disabled={scanningTrends}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium disabled:opacity-50"
                         style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
                       >
-                        {scanningTrends ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
-                        {scanningTrends ? 'Scanning...' : 'Growth Intelligence'}
+                        <Radar className="w-3.5 h-3.5" />
+                        Moments and competitors
                       </button>
 
                       <button
@@ -3333,7 +3221,10 @@ function StudioInner() {
               )}
 
               {activeTab === 'connectors' && (
-                <ConnectorsMcpView key={brand.id} brandId={brand.id} brandName={brandInfo.name} connectors={connectors} />
+                <>
+                  <ConnectorsMcpView key={brand.id} brandId={brand.id} brandName={brandInfo.name} connectors={connectors} />
+                  <CompetitorIntel key={'competitors:' + brand.id} brandId={brand.id} />
+                </>
               )}
 
               {activeTab === 'onboarding' && (
