@@ -67,6 +67,7 @@ export interface AgentProposedRule {
 
 export interface BlancAgentInput {
   brandId: string
+  postId?: string
   userMessage: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -81,6 +82,7 @@ export interface BlancAgentInput {
 
 export interface BlancAgentResult {
   reply: string
+  threadPostId?: string
   deskLabel: string
   modelUsed: string
   toolTrace: AgentToolStep[]
@@ -526,7 +528,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
       revisionInstruction: input.userMessage,
     })
     const response = {
-      deskLabel: 'BLANC', modelUsed: model, toolTrace, updatedCalendar: workingCalendar,
+      deskLabel: 'BLANC', threadPostId: post.id, modelUsed: model, toolTrace, updatedCalendar: workingCalendar,
       updatedDeck: deckChanged ? workingDeck : null, proposedRules, maintenanceItems,
       generatedPresentation, growthIntelDigest,
     }
@@ -534,7 +536,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
       if (!result.questions) return { ...response, reply: 'I could not finish this draft. Please try again.' }
       post.pendingQuestions = result.questions
       post.needsDetails = true
-      return { ...response, reply: result.questions.join('\n') }
+      return { ...response, deskLabel: 'Questions', reply: result.questions.join('\n') }
     }
     post.pendingQuestions = []
     post.needsDetails = result.data.needsDetails
@@ -547,12 +549,15 @@ ${inhibitedList.join('\n') || '- (none)'}`
       ...report.issues.filter(i => i.severity === 'blocker').map(explainIssue),
       report.status === 'unavailable' && 'I could not finish the check. Please check it again.',
     ].filter(Boolean).join('\n\n')
-    return { ...response, reply, draftedPost: {
+    return { ...response, deskLabel: 'Checker', reply, draftedPost: {
       asset: result.data,
       postId: post.id, hook, caption, hashtags: '',
       visualDirective: result.data.assetBrief || result.data.innerCopySubcopy, qcReport,
     } }
   }
+
+  const selectedPost = input.postId && workingCalendar.find(post => post.id === input.postId)
+  if (selectedPost) return draftForOwner(selectedPost)
 
   const previous = input.recentHistory.filter(m => m.role === 'niks').at(-1)?.content
   const pending = workingCalendar.filter(p => p.pendingQuestions?.length && previous?.startsWith(p.pendingQuestions.join('\n')))

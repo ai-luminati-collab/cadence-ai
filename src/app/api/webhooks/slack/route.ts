@@ -47,7 +47,12 @@ export async function POST(req: NextRequest) {
       .gt('expires_at', new Date().toISOString())
       .select('brand_id')
       .maybeSingle()
-    if (data) await admin.from('slack_links').upsert({ team_id: teamId, brand_id: data.brand_id, linked_at: new Date().toISOString() })
+    if (data) {
+      const record = { team_id: teamId, brand_id: data.brand_id, linked_at: new Date().toISOString() }
+      const channel = typeof event.channel === 'string' && /^[CGD][A-Z0-9]+$/.test(event.channel) ? event.channel : null
+      const saved = await admin.from('slack_links').upsert({ ...record, channel_id: channel })
+      if (saved.error?.code === 'PGRST204' || saved.error?.code === '42703') await admin.from('slack_links').upsert(record)
+    }
     return NextResponse.json({ ok: true, linked: Boolean(data) })
   }
 

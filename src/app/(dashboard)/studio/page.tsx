@@ -1,5 +1,6 @@
 'use client'
 
+import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
 import { AgentFyi } from '@/components/studio/AgentFyi'
 import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -721,6 +722,20 @@ function StudioInner() {
     ? (brands[urlBrandParam] ? urlBrandParam : null)
     : activeBrandId
   const brand = effectiveBrandId ? brands[effectiveBrandId] : null
+  const linkedPostId = searchParams.get('postId')
+  const openedLink = useRef<string | null>(null)
+  useEffect(() => {
+    if (!brand || !linkedPostId || searchParams.get('brandId') !== brand.id) return
+    const post = brand.calendar?.find(p => p.id === linkedPostId)
+    if (!post || openedLink.current === brand.id + ':' + linkedPostId) return
+    openedLink.current = brand.id + ':' + linkedPostId
+    const thread = postThreadId(post.id)
+    if (brand.chatThreads?.some(t => t.id === thread)) setActiveChatThreadForBrand(brand.id, thread)
+    else createChatThreadForBrand(brand.id, {
+      id: thread, title: post.topic,
+      initialMessages: postThreadMessages(post, !!brand.agencyTasks?.some(t => t.status === 'approved' && getTaskPostId(t) === post.id)),
+    })
+  }, [brand, linkedPostId, searchParams, createChatThreadForBrand, setActiveChatThreadForBrand])
   const brandInfo = brand?.brandInfo || null
 
   const cartridge = useMemo(
@@ -1659,11 +1674,33 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
+  const openPostThread = (post: CalendarPost) => {
+    const thread = postThreadId(post.id)
+    const live = useBrandStore.getState().brands[brand.id] || brand
+    const approved = !!live.agencyTasks?.some(t => t.status === 'approved' && getTaskPostId(t) === post.id)
+    const existing = live.chatThreads?.find(t => t.id === thread)
+    const seed = postThreadMessages(post, approved)
+    if (!existing) createChatThreadForBrand(brand.id, { id: thread, title: post.topic, scopeLabel: post.topic, initialMessages: seed })
+    else {
+      const known = new Set(existing.messages.map(m => m.id))
+      for (const message of seed.filter(m => !known.has(m.id))) appendMessageToChatThread(brand.id, thread, message)
+    }
+    return thread
+  }
+
   const handleChatWithBlancOnPost = (post: CalendarPost) => {
     setActiveStage2PostId(null)
-    const label = `${post.date} · ${post.platform} ${post.format}: ${post.topic}`
-    const starter = `Let's adjust the ${post.date} ${post.platform} ${post.format} post ("${post.topic}"): `
-    handleStartNewChat({ title: post.topic.slice(0, 44), scopeLabel: label, starter })
+    setActiveChatThreadForBrand(brand.id, openPostThread(post))
+    setChatScopeLabel(post.topic)
+    setChatInput('')
+    if (effectiveStage === 'live') setActiveTab('chat')
+    else setChatDrawerOpen(true)
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
+  const openPostById = (postId: string) => {
+    const post = useBrandStore.getState().brands[brand.id]?.calendar?.find(p => p.id === postId)
+    if (post) handleChatWithBlancOnPost(post)
   }
 
   const handleVerifyPost = async (postId: string) => {
@@ -2374,6 +2411,7 @@ function StudioInner() {
         runBlancAgentAction({
           brandId: targetBrandId,
           userMessage: text,
+          postId: threadId.startsWith('post:') ? threadId.slice(5) : undefined,
           brandInfo: freshBrand.brandInfo || targetBrandInfo,
           strategy: freshBrand.strategy,
           deck: freshDeck,
@@ -2482,8 +2520,19 @@ function StudioInner() {
           generatedPresentation: data.generatedPresentation || null,
           createdAt: new Date().toISOString(),
         }
-        appendMessageToChatThread(targetBrandId, threadId, replyMsg)
-        appendNiksMessageForBrand(targetBrandId, replyMsg)
+        const post = data.threadPostId ? useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === data.threadPostId) : undefined
+        if (post && threadId !== postThreadId(post.id) && useBrandStore.getState().activeBrandId === targetBrandId) {
+          const postChatId = openPostThread(post)
+          setActiveChatThreadForBrand(targetBrandId, threadId)
+          appendMessageToChatThread(targetBrandId, postChatId, replyMsg)
+          const link = { ...replyMsg, deskLabel: 'BLANC', linkedTaskId: post.id,
+            content: 'I added the update to the post thread.', toolTrace: undefined }
+          appendMessageToChatThread(targetBrandId, threadId, link)
+          appendNiksMessageForBrand(targetBrandId, link)
+        } else {
+          appendMessageToChatThread(targetBrandId, threadId, replyMsg)
+          appendNiksMessageForBrand(targetBrandId, replyMsg)
+        }
         void flushBrandSync(useBrandStore.getState().brands)
       } else {
         const errMsg = {
@@ -3124,6 +3173,7 @@ function StudioInner() {
 
               {activeTab === 'chat' && (
                 <div className="flex flex-col min-h-screen">
+                  {!activeChatThread?.id.startsWith('post:') && <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} />}
                   {/* Dedicated Chat Thread Top Bar */}
                   <div
                     className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10"
@@ -3195,6 +3245,7 @@ function StudioInner() {
                         <ChatMessageBubble
                           key={m.id}
                           message={m}
+                  onOpenPost={openPostById}
                           onOpenCalendar={() => setActiveTab('calendar')}
                         />
                       ))
@@ -3209,7 +3260,7 @@ function StudioInner() {
 
               {activeTab === 'today' && (
                 <>
-                <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={handleOpenStage2Post} />
+                <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} />
                 <TodayApprovalsView
                   brandName={brandInfo.name}
                   approvals={unifiedApprovals}
@@ -3517,6 +3568,7 @@ function StudioInner() {
                 <ChatMessageBubble
                   key={m.id}
                   message={m}
+                  onOpenPost={openPostById}
                   compact
                   onOpenCalendar={() => {
                     setChatDrawerOpen(false)

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { syncBrandsFromServer } from '@/stores/brand'
 import type { AgentItem, AgentName } from '@/lib/agents/state'
 
 const labels: Record<AgentName, string> = {
@@ -10,16 +11,24 @@ const labels: Record<AgentName, string> = {
 
 export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost: (id: string) => void }) {
   const [items, setItems] = useState<AgentItem[]>([])
+  const [dismissed, setDismissed] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     const abort = new AbortController()
-    fetch('/api/agent-fyi?' + new URLSearchParams({ brandId }), { signal: abort.signal })
+    const id = new URLSearchParams(window.location.search).get('fyiItem')
+    const query = new URLSearchParams({ brandId })
+    if (id) query.set('fyiItem', id)
+    fetch('/api/agent-fyi?' + query, { signal: abort.signal })
       .then(res => res.ok ? res.json() : { items: [] })
       .then(data => { if (!abort.signal.aborted) setItems(data.items || []) })
       .catch(() => {})
     return () => abort.abort()
   }, [brandId])
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('fyiItem')
+    if (id) document.getElementById('fyi-' + id)?.scrollIntoView({ block: 'nearest' })
+  }, [items])
 
   async function undo(id: string) {
     setBusy(id)
@@ -30,7 +39,9 @@ export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost:
         body: JSON.stringify({ brandId, id }),
       })
       if (!response.ok) throw new Error()
+      setDismissed(dismissed => [...dismissed, id])
       setItems(items => items.filter(item => item.id !== id))
+      await syncBrandsFromServer()
     } catch {
       setError('This change could not be undone.')
     } finally {
@@ -38,17 +49,38 @@ export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost:
     }
   }
 
-  if (!items.length) return null
+  const report = items.find(item => item.agent === 'report' && item.reportLines)
+  const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
+  const covered = new Set(lines?.map(line => line.undoId))
+  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id))
+  if (!separate.length && !lines?.length) return null
   return (
     <section aria-label="BLANC FYI" className="mb-4 rounded-xl border p-4">
       <h2 className="font-semibold">BLANC FYI</h2>
+      {lines?.length ? (
+        <div className="space-y-2">
+          {(['What I did', 'What I found', 'Ready to approve', 'Needs you'] as const).map(group => {
+            const groupLines = lines.filter(line => line.group === group)
+            return groupLines.length ? <div key={group}>
+              <h3 className="text-sm font-medium">{group}</h3>
+              <ul>{groupLines.map(line => <li key={line.id} id={line.undoId ? 'fyi-' + line.undoId : undefined}>
+                <p>{line.text}</p>
+                {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
+                {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
+                {line.undoId && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!)}>Undo</button>}
+              </li>)}</ul>
+            </div> : null
+          })}
+        </div>
+      ) : null}
       <ul className="space-y-2">
-        {items.map(item => (
-          <li key={item.id}>
+        {separate.map(item => (
+          <li key={item.id} id={'fyi-' + item.id}>
             <small>{labels[item.agent]}</small>
             <p>{item.summary}</p>
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
-            {item.postId && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post</button>}
+            {item.postId && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
+            {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
             <button type="button" onClick={() => void undo(item.id)} disabled={busy !== null} className="underline">Undo</button>
           </li>
         ))}

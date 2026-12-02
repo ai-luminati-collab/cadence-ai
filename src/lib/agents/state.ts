@@ -10,6 +10,15 @@ export interface MetricBaseline {
   metrics: Partial<Record<MetricName, { median: number; count: number }>>
 }
 export type AgentName = 'learning' | 'plan' | 'report' | 'moments' | 'competitors' | 'safety'
+export interface ReportLine {
+  id: string
+  group: 'What I did' | 'What I found' | 'Ready to approve' | 'Needs you'
+  text: string
+  postId?: string
+  source?: string
+  undoId?: string
+}
+
 export interface AgentItem {
   id: string
   agent: AgentName
@@ -18,6 +27,7 @@ export interface AgentItem {
   postId?: string
   source?: string
   acceptedAt?: string
+  reportLines?: ReportLine[]
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }
   edit?: { before: string; after: string }

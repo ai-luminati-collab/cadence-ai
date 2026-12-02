@@ -9,9 +9,10 @@ interface ChatMessageBubbleProps {
   message: NiksChatMessage
   compact?: boolean
   onOpenCalendar?: () => void
+  onOpenPost?: (id: string) => void
 }
 
-export function ChatMessageBubble({ message, compact = false, onOpenCalendar }: ChatMessageBubbleProps) {
+export function ChatMessageBubble({ message, compact = false, onOpenCalendar, onOpenPost }: ChatMessageBubbleProps) {
   const updatedCalendarTrace = message.toolTrace?.some(
     (t) => t.tool === 'manage_calendar_posts' && t.status === 'ok'
   )
@@ -64,6 +65,8 @@ export function ChatMessageBubble({ message, compact = false, onOpenCalendar }: 
       )}
 
       <div className="whitespace-pre-wrap">{message.content}</div>
+
+      {message.linkedTaskId && onOpenPost && <button type="button" className="mt-2 underline" onClick={() => onOpenPost(message.linkedTaskId!)}>Open post thread</button>}
 
       {updatedCalendarTrace && onOpenCalendar && (
         <div className="pt-2.5">

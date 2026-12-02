@@ -1439,6 +1439,7 @@ Return ONLY raw JSON:
  */
 export async function runBlancAgentAction(params: {
   brandId: string
+  postId?: string
   userMessage: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -1453,6 +1454,7 @@ export async function runBlancAgentAction(params: {
   success: boolean
   data?: {
     reply: string
+    threadPostId?: string
     deskLabel: string
     modelUsed: string
     toolTrace: AgentToolStep[]
@@ -1505,6 +1507,7 @@ export async function runBlancAgentAction(params: {
 
     const result = await runBlancAgent({
       brandId: params.brandId,
+      postId: params.postId,
       userMessage: params.userMessage,
       brandInfo: params.brandInfo,
       strategy: params.strategy,

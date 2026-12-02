@@ -3,6 +3,7 @@ import type { BrandData } from '@/stores/brand'
 import { isMissingTable } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { agentBudget, dailyAgentBudget } from './ai-budget'
+import { runReport } from './report'
 import { runPlan } from './plan'
 import { learningReview } from './learning'
 import { addAgentItems, type AgentItem, type AgentName } from './state'
@@ -11,6 +12,7 @@ interface JobResult {
   summary: string
   items?: AgentItem[]
   change?: (live: BrandData) => BrandData
+  afterSave?: () => Promise<unknown>
 }
 
 export type AgentJob = {
@@ -21,6 +23,7 @@ export type AgentJob = {
 }
 
 const jobs: AgentJob[] = [
+  { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
 ]
@@ -75,6 +78,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
               return current === live ? null : current
             })
             if (!saved) throw new Error('The agent changes could not be saved.')
+            await outcome.afterSave?.()
           }
         } catch {
           status = 'failed'

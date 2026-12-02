@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { getTaskPostId } from '@/lib/task-lifecycle'
 import type { BrandData } from '@/stores/brand'
 
@@ -28,4 +29,28 @@ export async function sendPing(waiting: Array<{ name: string; count: number }>, 
     from: process.env.RESEND_FROM_EMAIL || 'BLANC <onboarding@resend.dev>', to: [to], subject: 'BLANC: posts waiting for your review', text: previewMessage,
   }))) sent.push('Email')
   return { sent, previewMessage }
+}
+
+
+// Verify the token's workspace before sending content to a channel from a signed link.
+export async function sendBrandSlackFyi(admin: SupabaseClient, brandId: string, text: string, fetchFn = fetch) {
+  const token = process.env.SLACK_BOT_TOKEN?.trim()
+  if (!token) return false
+  const links = await admin.from('slack_links').select('team_id, channel_id').eq('brand_id', brandId)
+  if (links.error || !links.data?.length) return false
+  const slack = async (method: string, body: Record<string, unknown> = {}) => {
+    const result = await fetchFn('https://slack.com/api/' + method, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+    }).catch(() => null)
+    return result?.ok ? result.json().catch(() => null) : null
+  }
+  const identity = await slack('auth.test')
+  const link = links.data.find(row => row.team_id === identity?.team_id &&
+    typeof row.channel_id === 'string' && /^[CGD][A-Z0-9]+$/.test(row.channel_id))
+  if (!identity?.ok || !link) return false
+  const result = await slack('chat.postMessage', {
+    channel: link.channel_id, text, mrkdwn: false, unfurl_links: false, unfurl_media: false,
+  })
+  return result?.ok === true
 }
