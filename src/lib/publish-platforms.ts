@@ -26,6 +26,7 @@ export interface PlatformCredentials {
 export interface PlatformVideo { url: string; coverUrl: string }
 
 export interface PlatformPublishInput {
+  link?: string
   platform: string
   text: string
   imageUrls: string[]
@@ -318,7 +319,7 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
       return unknown()
     }
     let path = 'feed'
-    let body: Json = { message: input.text, access_token: pageToken }
+    let body: Json = { message: input.text, access_token: pageToken, ...(!images.length && input.link ? { link: input.link } : {}) }
     if (images.length === 1) {
       path = 'photos'
       body = { url: images[0], caption: input.text, access_token: pageToken }

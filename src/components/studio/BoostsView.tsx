@@ -15,7 +15,7 @@ const button = 'rounded border px-3 py-1.5 disabled:opacity-50'
 const field = 'block rounded border bg-transparent px-2 py-1'
 const money = (minor: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency })
   .format(minor / currencyFactor(currency))
-const objectiveLabels = { engagement: 'Post engagement', traffic: 'Traffic to the offer', messages: 'Messages' }
+const objectiveLabels = { engagement: 'Post engagement', profile: 'Instagram profile visits', traffic: 'Traffic to the offer', messages: 'Messages' }
 const campaignLabels: Record<string, string> = { active: 'Submitted to Meta', provisioning: 'Setting up', attention: 'Check in Ads Manager',
   pausing: 'Pausing', paused: 'Paused', resuming: 'Resuming', ended: 'Ended' }
 
@@ -112,11 +112,15 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
     </details>}
     {paying && !card && <form onSubmit={getCard} className="space-y-3 rounded border p-4">
       <h2 className="font-medium">Review a boost</h2>
-      <label className="block">Published post<select className={field + ' max-w-full'} value={postIndex} onChange={e => setPostIndex(e.target.value)} required>
+      <label className="block">Published post<select className={field + ' max-w-full'} value={postIndex} onChange={e => {
+        const next = e.target.value
+        setPostIndex(next)
+        if (objective === 'profile' && data?.posts[Number(next)]?.platform !== 'instagram') setObjective('engagement')
+      }} required>
         <option value="">Choose a post</option>{data?.posts.map((item, i) => <option key={item.id + item.platform} value={i}>{item.title} · {item.platform}</option>)}</select></label>
       <div className="flex flex-wrap gap-3">
         <label>Objective<select className={field} value={objective} onChange={e => setObjective(e.target.value as typeof objective)}>
-          {boostObjectives.map(item => <option key={item} value={item}>{objectiveLabels[item]}</option>)}</select></label>
+          {boostObjectives.filter(item => item !== 'profile' || post?.platform === 'instagram').map(item => <option key={item} value={item}>{objectiveLabels[item]}</option>)}</select></label>
         <label>Daily budget ({paying.currency})<input className={field + ' w-28'} type="number" step="any" min="0.01" value={daily} onChange={e => setDaily(e.target.value)} required /></label>
         <label>Days<input className={field + ' w-20'} type="number" min="1" max="14" value={days} onChange={e => setDays(e.target.value)} required /></label>
         <label>Minimum age<input className={field + ' w-24'} type="number" min="18" max="65" value={age} onChange={e => setAge(e.target.value)} required /></label>
@@ -130,9 +134,9 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt>Objective</dt><dd>{objectiveLabels[q.objective]}{q.destination && <p className="break-all">{q.destination}</p>}</dd>
         <dt>Daily budget</dt><dd>{money(q.dailyBudget, q.currency)} per day on average for {q.days} {q.days === 1 ? 'day' : 'days'}</dd>
-        <dt>Maximum total spend</dt><dd>{money(q.dailyBudget * q.days, q.currency)}</dd>
+        <dt>Maximum ad spend</dt><dd>{money(q.dailyBudget * q.days, q.currency)}</dd>
         <dt>Audience</dt><dd>People aged {q.audience.ageMin} and up in {audienceName}, on {q.platform}. No interest filters.</dd>
-        <dt>Potential reach</dt><dd>{q.reach ? q.reach.map(value => value.toLocaleString()).join('–') + ' people (estimated by Meta)' : 'Meta did not return an estimate.'}</dd>
+        <dt>Potential reach</dt><dd>{q.reach ? q.reach.map(value => value.toLocaleString()).join(' to ') + ' people (estimated by Meta)' : 'Meta did not return an estimate.'}</dd>
         <dt>Paying account</dt><dd>{q.accountName} · {q.accountId} · {q.currency}</dd>
         <dt>Schedule</dt><dd>{new Date(q.startsAt).toLocaleString()} to {new Date(q.endsAt).toLocaleString()}</dd>
       </dl>

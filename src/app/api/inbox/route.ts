@@ -4,6 +4,7 @@ import { checkBrandAccess, type BrandNeed } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { approvedTemplateText, connectInboxWhatsApp } from '@/lib/inbox/whatsapp'
 import { inboxAccount } from '@/lib/inbox/graph'
+import { orderHashes } from '@/lib/sales/orders'
 import { deleteInboxCustomer } from '@/lib/inbox/intake'
 import { readInboxMessage, submitInboxReply, type InboxTrustRow } from '@/lib/inbox/service'
 import { inboxOwnerView, learnInboxReply, processInboxMessage } from '@/lib/inbox/worker'
@@ -28,7 +29,8 @@ const input = z.discriminatedUnion('action', [
   message.extend({ action: z.literal('template'), template, templateText: z.string().min(1).max(1000), consent: z.literal(true) }),
   message.extend({ action: z.literal('skip') }),
   message.extend({ action: z.literal('retry') }),
-  common.extend({ action: z.literal('erase'), threadId: z.uuid() }),
+  common.extend({ action: z.literal('erase'), threadId: z.uuid(),
+    shopifyOrders: z.array(z.string().regex(/^(?:gid:\/\/shopify\/Order\/)?[1-9]\d{0,29}$/)).max(30).optional() }),
   common.extend({ action: z.literal('trust'), type: z.enum(autoTypes), enabled: z.boolean() }),
   common.extend({ action: z.literal('connect-whatsapp'), phoneId: z.string().regex(/^\d{1,40}$/), wabaId: z.string().regex(/^\d{1,40}$/),
     token: z.string().trim().min(10).max(4096) }),
@@ -70,7 +72,9 @@ export async function GET(req: Request) {
       checkBrandAccess(brandId, 'publish'), checkBrandAccess(brandId, 'admin'),
     ])
     if (items.error || trust.error || whatsApp.error) return unavailable()
-    return reply({ items: ((items.data || []) as unknown as InboxMessage[]).slice(0, pageSize).map(inboxOwnerView),
+    const orderConnection = manager.ok && manager.userId
+      ? await admin.from('offer_shopify_connections').select('orders_authorized').eq('brand_id', brandId).maybeSingle() : null
+    return reply({ canEraseOrders: Boolean(orderConnection?.data?.orders_authorized), items: ((items.data || []) as unknown as InboxMessage[]).slice(0, pageSize).map(inboxOwnerView),
       hasMore: (items.data?.length || 0) > pageSize,
       trust: autoTypes.map(type => {
         const row = (trust.data as InboxTrustRow[]).find(setting => setting.type === type)
@@ -96,8 +100,17 @@ export async function POST(req: Request) {
     const admin = getAdmin()
     if (!admin) return unavailable()
     switch (body.action) {
-      case 'erase':
+      case 'erase': {
+        if (body.shopifyOrders?.length) {
+          const shop = await admin.from('offer_shopify_connections').select('shop,orders_authorized').eq('brand_id', body.brandId).maybeSingle()
+          if (shop.error || !shop.data?.orders_authorized) return fail('Connect the Shopify store before erasing its orders.', 409)
+          const result = await admin.rpc('erase_inbox_customer_and_orders', { p_brand: body.brandId, p_thread: body.threadId,
+            p_hashes: orderHashes(body.brandId, shop.data.shop, body.shopifyOrders) })
+          if (result.error) return unavailable()
+          return result.data ? reply({ ok: true }) : fail('The customer’s messages are already gone.', 404)
+        }
         return await deleteInboxCustomer(admin, body.brandId, body.threadId) ? reply({ ok: true }) : fail('The customer’s messages are already gone.', 404)
+      }
       case 'trust': {
         const result = await admin.rpc('inbox_set_auto', { p_brand: body.brandId, p_type: body.type, p_actor: access.userId, p_enabled: body.enabled })
         if (result.error) return unavailable()

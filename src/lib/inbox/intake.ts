@@ -6,7 +6,7 @@ const contentContext = (brand: string, key: string, part: 'received' | 'draft' |
 
 export function decodeInboxContent(row: InboxMessage) {
   const body = open(row.content_enc, contentContext(row.brand_id, row.event_key, 'received'))
-  return body ? JSON.parse(body) as { text: string; eventId: string; customerId: string; parentId?: string; nonText?: boolean } : null
+  return body ? JSON.parse(body) as { text: string; eventId: string; customerId: string; parentId?: string; adId?: string; nonText?: boolean } : null
 }
 
 export function sealInboxText(row: InboxMessage, text: string, part: 'draft' | 'sent') {
@@ -43,7 +43,7 @@ export async function storeInboxItem(admin: SupabaseClient, brand: string, item:
   const namespace = JSON.stringify([brand, item.platform, item.accountId])
   const eventKey = secretLookup(item.eventId, namespace + ':event')
   const customerKey = secretLookup(item.customerId, namespace + ':customer')
-  const content = { text: item.text, customerId: item.customerId, eventId: item.eventId, parentId: item.parentId, nonText: item.nonText }
+  const content = { text: item.text, customerId: item.customerId, eventId: item.eventId, parentId: item.parentId, adId: item.adId, nonText: item.nonText }
   const result = await admin.rpc('inbox_ingest', {
     p_brand: brand, p_platform: item.platform, p_account: item.accountId, p_customer: customerKey,
     p_surface: item.surface, p_event: eventKey, p_received: item.receivedAt,

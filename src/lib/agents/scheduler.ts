@@ -1,4 +1,5 @@
 import { runBoostLearning } from '@/lib/boosts/learning'
+import { readSalesActivity, weeklySalesItems } from '@/lib/sales/results'
 import { boostsEnabled } from '@/lib/boosts/rules'
 import { runWebsiteOfferReview } from '@/lib/offers/website'
 import { runOwnerEditLearning } from '@/lib/learning/review'
@@ -42,7 +43,11 @@ const jobs: AgentJob[] = [
   { name: 'safety', frequency: 'weekly', hour: 1, run: runWebsiteOfferReview },
   { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'daily', hour: 3, run: runBoostLearning },
-  { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
+  { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now, admin) => {
+    const learning = learningReview(brand, now)
+    const sales = weeklySalesItems(brand, await readSalesActivity(admin, brand.id, now), now)
+    return { ...learning, items: [...learning.items, ...sales] }
+  } },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
   { name: 'autopilot', frequency: 'daily', hour: 7, run: runAutopilot },
 ]

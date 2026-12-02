@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { offerSalesSignals, readSalesActivity } from '@/lib/sales/results'
 import type { BrandChatThread, BrandData } from '@/stores/brand'
 import type { AgentItem } from '@/lib/agents/state'
 import { agentBudget } from '@/lib/agents/ai-budget'
@@ -145,7 +147,7 @@ export async function runMomentSweep(brand: BrandData, now: Date) {
   } }
 }
 
-export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null {
+export function buildMonthlyMenu(brand: BrandData, now: Date, results?: ReturnType<typeof offerSalesSignals>): AgentItem | null {
   const next = isoDay(monthStart(now, 1)).slice(0, 7)
   const year = Number(next.slice(0, 4))
   const today = isoDay(now)
@@ -171,14 +173,15 @@ export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null 
       proof: { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse).slice(0, 220), source: evidenceSource },
     } satisfies MomentCard]
   }).slice(0, 5)
-  const review = focusReview(brand)
+  const review = focusReview(brand, results)
   if (!cards.length && !review?.length) return null
   return { id: 'moments-menu:' + next, agent: 'moments', createdAt: now.toISOString(),
     summary: cards.length ? 'Next month: ' + cards.map(card => stripLongDashes(card.moment.name)).join(', ') : 'Still your focus?', momentMenu: { month: next, cards, focusReview: review } }
 }
 
-export async function runMomentMenu(brand: BrandData, now: Date) {
-  const menu = buildMonthlyMenu(brand, now)
+export async function runMomentMenu(brand: BrandData, now: Date, admin?: SupabaseClient) {
+  const results = admin ? offerSalesSignals(await readSalesActivity(admin, brand.id, now, 30)) : undefined
+  const menu = buildMonthlyMenu(brand, now, results)
   if (!menu) return { summary: 'No suitable moments with sources next month.' }
   return { summary: 'Prepared the monthly Moments menu.', items: [menu], change: (live: BrandData) => {
     const threads = live.chatThreads || []

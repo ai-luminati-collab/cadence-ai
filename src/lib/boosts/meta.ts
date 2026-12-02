@@ -1,17 +1,19 @@
+import { linkTags } from '@/lib/sales/links'
 import { currencyFactor, type BoostInsights, type BoostQuote } from './rules'
 
 export const metaMarketingVersion = 'v27.0'
 type GraphValue = string | number | boolean | object
 type AdAccount = { id: string; name: string; currency: string; account_status: number; min_daily_budget?: number }
 type Action = { action_type: string; value: string }
-type MetaInsights = { spend?: string; reach?: string; actions?: Action[] }
-type PublishedSource = { id?: string; caption?: string; message?: string; attachments?: { data?: Array<{ target?: { url?: string }; unshimmed_url?: string }> } }
+type MetaInsights = { instagram_profile_visits?: string; spend?: string; reach?: string; actions?: Action[] }
+type PublishedSource = { id?: string; caption?: string; message?: string; attachments?: { data?: Array<{ target?: { id?: string; url?: string }; unshimmed_url?: string }> } }
 
 const targeting = (quote: Pick<BoostQuote, 'audience' | 'platform'>) => ({
   geo_locations: { countries: [quote.audience.country] }, age_min: quote.audience.ageMin, age_max: 65,
   publisher_platforms: [quote.platform], targeting_automation: { advantage_audience: 0 },
 })
 const delivery = (quote: Pick<BoostQuote, 'objective' | 'platform'>) => {
+  if (quote.objective === 'profile') return { objective: 'OUTCOME_TRAFFIC', goal: 'VISIT_INSTAGRAM_PROFILE', destination: 'INSTAGRAM_PROFILE' }
   if (quote.objective === 'traffic') return { objective: 'OUTCOME_TRAFFIC', goal: 'LINK_CLICKS', destination: 'WEBSITE' }
   if (quote.objective === 'messages') return { objective: 'OUTCOME_ENGAGEMENT', goal: 'CONVERSATIONS',
     destination: quote.platform === 'instagram' ? 'INSTAGRAM_DIRECT' : 'MESSENGER' }
@@ -53,6 +55,16 @@ export function metaBoostApi(token: string, fetcher = fetch) {
         fields: quote.platform === 'instagram' ? 'id,caption' : 'id,message,attachments{target,unshimmed_url}',
       })
     },
+    async facebookVideoPost(pageId: string, videoId: string, publishedAt: string) {
+      const time = Date.parse(publishedAt)
+      if (!Number.isFinite(time)) return null
+      const result = await request<{ data?: PublishedSource[] }>(pageId + '/published_posts', {
+        fields: 'id,attachments{target{id}}', since: Math.floor((time - 5 * 60_000) / 1000), until: Math.ceil((time + 5 * 60_000) / 1000),
+      })
+      const posts = result.data?.filter(row => row.id?.startsWith(pageId + '_') &&
+        row.attachments?.data?.some(attachment => attachment.target?.id === videoId))
+      return posts?.length === 1 ? posts[0].id || null : null
+    },
     async estimate(quote: Pick<BoostQuote, 'accountId' | 'audience' | 'platform' | 'objective'>) {
       const payload = await request<{ data?: Array<{ estimate_ready?: boolean; users_lower_bound?: number; users_upper_bound?: number }> }>(
         quote.accountId + '/reachestimate', { targeting_spec: targeting(quote) })
@@ -74,7 +86,7 @@ export function metaBoostApi(token: string, fetcher = fetch) {
         ...(quote.objective === 'messages' ? { promoted_object: { page_id: quote.pageId } } : {}),
       })
     },
-    createAd(quote: BoostQuote, adSetId: string, urlTags?: string) {
+    createAd(quote: BoostQuote, adSetId: string, postId: string) {
       const creative: Record<string, GraphValue> = quote.platform === 'instagram'
         ? { source_instagram_media_id: quote.externalId, instagram_user_id: quote.instagramId!, object_id: quote.pageId }
         : { object_story_id: quote.externalId }
@@ -84,7 +96,9 @@ export function metaBoostApi(token: string, fetcher = fetch) {
       if (quote.objective === 'messages') {
         creative.call_to_action = { type: 'MESSAGE_PAGE', value: { app_destination: delivery(quote).destination } }
       }
-      if (urlTags) creative.url_tags = urlTags
+      if (quote.tracking && !(quote.platform === 'instagram' && quote.objective === 'traffic')) {
+        creative.url_tags = linkTags(quote.platform, 'paid', postId).toString()
+      }
       return create(quote.accountId + '/ads', { name: 'BLANC boost ad', adset_id: adSetId, creative, status: 'ACTIVE' })
     },
     async setCampaignStatus(id: string, status: 'ACTIVE' | 'PAUSED') {
@@ -92,7 +106,7 @@ export function metaBoostApi(token: string, fetcher = fetch) {
       if (result.success !== true) throw new Error('Meta did not confirm the campaign status.')
     },
     async insights(quote: BoostQuote, adId: string): Promise<BoostInsights | null> {
-      const payload = await request<{ data?: MetaInsights[] }>(adId + '/insights', { date_preset: 'maximum', fields: 'spend,reach,actions' })
+      const payload = await request<{ data?: MetaInsights[] }>(adId + '/insights', { date_preset: 'maximum', fields: 'spend,reach,actions' + (quote.objective === 'profile' ? ',instagram_profile_visits' : '') })
       const data = payload.data?.[0]
       if (!data || !data.spend || !/^\d+(?:\.\d+)?$/.test(data.spend)) return null
       const count = (name: string) => {
@@ -102,7 +116,9 @@ export function metaBoostApi(token: string, fetcher = fetch) {
       const resultKey = { traffic: 'link_click', engagement: 'post_engagement', messages: 'onsite_conversion.messaging_conversation_started_7d' }
       const negative = ['post_hide', 'post_hide_all', 'post_report_spam', 'page_unlike'].map(count)
       return { spend: Math.round(Number(data.spend) * currencyFactor(quote.currency)), reach: data.reach && /^\d+$/.test(data.reach) ? Number(data.reach) : null,
-        results: count(resultKey[quote.objective]) ?? (Array.isArray(data.actions) ? 0 : null),
+        results: quote.objective === 'profile'
+          ? data.instagram_profile_visits && /^\d+$/.test(data.instagram_profile_visits) ? Number(data.instagram_profile_visits) : null
+          : count(resultKey[quote.objective]) ?? (Array.isArray(data.actions) ? 0 : null),
         negative: negative.every(value => value === null) ? null : negative.reduce<number>((sum, value) => sum + (value ?? 0), 0) }
     },
   }

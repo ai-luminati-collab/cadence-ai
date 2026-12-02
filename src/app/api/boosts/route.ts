@@ -61,6 +61,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!boostsEnabled()) return fail('Boosts are disabled.', 404)
+  if (req.headers.get('origin') && req.headers.get('origin') !== new URL(req.url).origin) return fail('Open Studio to make this change.', 403)
   const parsed = input.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return fail('Choose a valid budget and a broad audience age 18 or older.', 400)
   const args = parsed.data

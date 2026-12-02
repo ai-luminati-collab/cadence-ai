@@ -187,13 +187,23 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
   }
 
   const report = items.find(item => item.agent === 'report' && item.reportLines)
-  const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
+  const weekly = items.filter(item => item.weeklyResult)
+  const latestWeek = weekly.map(item => item.createdAt).sort().at(-1)
+  const results = weekly.filter(item => item.createdAt === latestWeek)
+  const lines = report?.reportLines?.filter(line => !line.undoId ||
+    (!dismissed.includes(line.undoId) && !weekly.some(item => item.id === line.undoId)))
   const covered = new Set(lines?.map(line => line.undoId))
-  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || (!hideMenus && (item.momentMenu.cards.length || item.momentMenu.focusReview?.length))))
-  if (!separate.length && !lines?.length) return null
+  const separate = items.filter(item => item.agent !== 'report' && !item.weeklyResult && !covered.has(item.id) && (!item.momentMenu || (!hideMenus && (item.momentMenu.cards.length || item.momentMenu.focusReview?.length))))
+  if (!separate.length && !lines?.length && !results.length) return null
   return (
     <section aria-label="BLANC FYI" className="mb-4 rounded-xl border p-4">
       <h2 className="font-semibold">BLANC FYI</h2>
+      {!!results.length && <details className="my-2 rounded border p-2">
+        <summary className="cursor-pointer font-medium">Weekly post results · {new Date(latestWeek!).toLocaleDateString()}</summary>
+        <ul className="space-y-2 py-2">{results.map(item => <li key={item.id}><p>{item.summary}</p>
+          {item.postId && <button type="button" className="underline" onClick={() => onOpenPost(item.postId!)}>Open post</button>}
+        </li>)}</ul>
+      </details>}
       {lines?.length ? (
         <div className="space-y-2">
           {(['What I did', 'What I found', 'Ready to approve', 'Needs you'] as const).map(group => {

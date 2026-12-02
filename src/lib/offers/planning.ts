@@ -52,11 +52,19 @@ export function draftOfferPosts(brand: BrandData, offers: Offer[], requestId: st
   return posts
 }
 
-export function focusReview(brand: BrandData) {
+export function focusReview(brand: BrandData, results?: ReadonlyMap<string, { clicks: number; leads: number; orders: number }>) {
   const offers = readOffers(brand.brandInfo).filter(offer => !offer.removedAt && offer.confirmedAt)
   if (!offers.length) return undefined
   const candidates = offers.flatMap(offer => {
     if (['low', 'out'].includes(offer.stock)) return [{ id: offer.id, text: `${offer.name} has ${offer.stock === 'low' ? 'low' : 'no'} stock. Consider Rest.`, rank: 3 }]
+    const result = !offer.noTracking && results?.get(offer.id)
+    if (result && (result.orders || result.leads || result.clicks)) {
+      const details = [result.clicks ? result.clicks + ' link clicks' : '', result.leads ? result.leads + ' inbox leads' : '',
+        result.orders ? result.orders + ' Shopify orders' : ''].filter(Boolean)
+      const suggestion = result.orders || result.leads ? 'Consider Hero.' : 'Review whether to keep its focus.'
+      return [{ id: offer.id, text: `${offer.name} had ${details.join(', ')} (tracked in the last 30 days). ${suggestion}`,
+        rank: result.orders ? 2.9 : result.leads ? 2.7 : 2.2 }]
+    }
     const evidence = brand.agentItems?.findLast(item => item.evidence?.result === 'winner' && !item.undoneAt &&
       brand.calendar?.some(post => post.id === item.postId && post.offerSelection?.offerId === offer.id))
     if (evidence) {

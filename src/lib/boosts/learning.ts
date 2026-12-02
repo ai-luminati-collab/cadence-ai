@@ -1,8 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, MetricSnapshot } from '@/stores/brand'
 import { addAgentItems } from '@/lib/agents/state'
+import { postsWithSalesSignals, readSalesActivity } from '@/lib/sales/results'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { fetchPostMetrics } from '@/lib/server/metrics'
+import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { inboxAccount } from '@/lib/inbox/graph'
 import { boostPlatforms, boostSuggestions, dayMs, type BoostPlatform } from './rules'
 
@@ -22,7 +24,7 @@ export async function captureBoostMetrics(admin: SupabaseClient, now: Date) {
       const brand = stored.data?.data as BrandData | undefined
       const post = brand?.calendar?.find(item => item.id === row.post_id)
       const published = Date.parse(post?.publishResults?.[row.platform]?.at || row.finished_at)
-      if (!post || post.performanceMetrics?.snapshots?.some(entry => entry.type === '24h') ||
+      if (!post || normalizePublishPlatformKey(post.platform) !== row.platform || post.performanceMetrics?.snapshots?.some(entry => entry.type === '24h') ||
         now.getTime() - published > dayMs || !brand) continue
       const account = await inboxAccount(admin, row.brand_id, row.platform)
       if (!account) continue
@@ -40,7 +42,8 @@ export async function captureBoostMetrics(admin: SupabaseClient, now: Date) {
   }
 }
 
-export async function runBoostLearning(brand: BrandData, now: Date) {
+export async function runBoostLearning(brand: BrandData, now: Date, admin: SupabaseClient) {
+  const posts = postsWithSalesSignals(await readSalesActivity(admin, brand.id, now))
   return { summary: 'Reviewed first-day engagement for boost suggestions.',
-    change: (live: BrandData) => addAgentItems(live, boostSuggestions({ ...brand, ...live }, now)) }
+    change: (live: BrandData) => addAgentItems(live, boostSuggestions({ ...brand, ...live }, now, posts)) }
 }

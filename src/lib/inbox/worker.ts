@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { agentBudget, dailyAgentBudget } from '@/lib/agents/ai-budget'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { decodeInboxContent, openInboxText, sealInboxText } from './intake'
+import { replyPostId } from '@/lib/sales/redirects'
+import { readOffers } from '@/lib/offers/catalog'
 import { draftInboxReply } from './replies'
 import { isInboxLead, understandInbox } from './understanding'
 import { verifyInboxReach, updateInboxComplaintAlert } from './signals'
@@ -44,6 +46,14 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
     await agentBudget.run(budget, async () => {
       const now = new Date()
       const label = await understandInbox(content.text, evidence.brand)
+      const postId = await replyPostId(admin, brandId, row.thread.platform, content.parentId, content.adId).catch(() => null)
+      const post = postId && evidence.brand.calendar?.find(item => item.id === postId)
+      const referralOffer = post && readOffers(evidence.brand.brandInfo).find(offer =>
+        offer.id === post.offerSelection?.offerId && offer.confirmedAt && !offer.removedAt)
+      if (!label.offerId && referralOffer) {
+        label.offerId = referralOffer.id
+        label.variantId = post ? post.offerSelection?.variantId || null : null
+      }
       if (label.human) await admin.from('inbox_threads').update({ human_requested_at: started })
         .eq('id', row.thread_id).eq('brand_id', brandId).is('human_requested_at', null)
       const recorded = await update({
@@ -52,6 +62,9 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
         high_reach: label.complaint && row.thread.surface === 'comment' && await verifyInboxReach(admin, evidence.brand, row.thread.platform, row.thread.account_id, content.parentId),
       })
       if (!recorded.data) return
+      if (postId && referralOffer && referralOffer.id === label.offerId && !referralOffer.noTracking) {
+        await update({ sales_post_id: postId })
+      }
       if (label.complaint) await updateInboxComplaintAlert(admin, evidence.brand, now)
       const draft = await draftInboxReply(evidence.brand, label, row.thread.platform, content.text, +now, evidence)
       const saved = await update({ status: 'review', processing_at: null,

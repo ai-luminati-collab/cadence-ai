@@ -17,6 +17,6 @@ export const config = {
     /*
      * Cron and provider webhooks are authenticated by their route handlers.
      */
-    '/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|docs|privacy|terms|data-deletion|api/cron|api/apify/webhook|api/mcp|api/webhooks/slack|api/webhooks/meta|api/webhooks/whatsapp|api/auth/meta/data-deletion|api/auth/meta/deauthorize|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|docs|privacy|terms|data-deletion|api/cron|api/apify/webhook|api/mcp|api/webhooks/slack|r/|api/webhooks/shopify|api/webhooks/meta|api/webhooks/whatsapp|api/auth/meta/data-deletion|api/auth/meta/deauthorize|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 }

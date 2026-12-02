@@ -1,3 +1,4 @@
+import { canonicalOfferLink, linkPattern, trimLink } from '@/lib/sales/links'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { reelAutopilotAllowed } from '../reels/catalog'
 import { extractArtboardText } from '../image-text'
@@ -57,11 +58,7 @@ function priceMatches(cardPrice: string, mention: { value: number; currency?: st
   const values = card.length ? card : [...cardPrice.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(match => ({ value: Number(match[0].replace(/,/g, '')), currency: undefined }))
   return values.some(item => item.value === mention.value && sameCurrency(item.currency, mention.currency))
 }
-const urlPattern = /(?:https?:\/\/|www\.)[^\s<>]+/giu
 const fold = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ')
-const canonical = (value: string) => {
-  try { return new URL(value.replace(/^www\./i, 'https://www.')).href.replace(/\/$/, '') } catch { return '' }
-}
 
 export function offerOnPost(offers: Offer[], post: Pick<CalendarPost, 'topic' | 'offerSelection'>): Offer | undefined {
   if (post.offerSelection) return offers.find(offer => offer.id === post.offerSelection?.offerId)
@@ -104,8 +101,8 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
   }
   const statedVariant = [...copy.matchAll(/\b(?:variant|colou?r|size|flavou?r)\s*:\s*([^.!?;\n]+)/giu)].map(match => fold(match[1]))
   if (statedVariant.some(value => !offer.variants.some(item => fold(item.name) === value))) issues.push('Use a variant listed on the Offer card.')
-  const destinations = new Set([offer.link, offer.bookingLink].flatMap(link => link ? [canonical(link)] : []))
-  if ([...copy.matchAll(urlPattern)].some(match => !destinations.has(canonical(match[0].replace(/[).,!]+$/, ''))))) {
+  const destinations = new Set([offer.link, offer.bookingLink].flatMap(link => link ? [canonicalOfferLink(link)] : []))
+  if ([...copy.matchAll(linkPattern)].some(match => !destinations.has(canonicalOfferLink(trimLink(match[0]))))) {
     issues.push('Every link must point to this offer’s confirmed listing or booking page.')
   }
   const photos = offer.photos.filter(photo => usablePhoto(photo) && (!variant || variant.photoIds.includes(photo.id)))

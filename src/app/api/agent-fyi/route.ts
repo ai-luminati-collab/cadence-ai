@@ -30,7 +30,9 @@ export async function GET(req: Request) {
       return available ? [available.card] : []
     }) } } : item).filter(item => !item.momentMenu || item.momentMenu.cards.length || item.momentMenu.focusReview?.length)
   const hidden = new Set((doc?.agentItems || []).filter(item => item.undoneAt || item.moment).map(item => item.id))
-  const items = all.filter(item => !item.undoneAt && (item.agent !== 'report' || !!item.reportLines?.length)).slice(-30).reverse()
+  const latest = all.findLast(item => item.weeklyResult && !item.undoneAt)?.createdAt
+  const results = all.filter(item => item.weeklyResult && item.createdAt === latest && !item.undoneAt)
+  const items = all.filter(item => !item.weeklyResult && !item.undoneAt && (item.agent !== 'report' || !!item.reportLines?.length)).slice(-30).reverse()
   for (const item of all) {
     if ((item.learnedPattern || item.learnedFactEditId || item.alertId || (item.momentPause && !item.momentPause.clearedAt)) && !item.undoneAt && !items.some(current => current.id === item.id)) items.push(item)
   }
@@ -39,7 +41,7 @@ export async function GET(req: Request) {
   for (const item of items) {
     if (item.reportLines) item.reportLines = item.reportLines.filter(line => !line.undoId || !hidden.has(line.undoId))
   }
-  return Response.json({ items }, { headers: { 'Cache-Control': 'private, no-store' } })
+  return Response.json({ items: [...items, ...results] }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 export async function POST(req: Request) {

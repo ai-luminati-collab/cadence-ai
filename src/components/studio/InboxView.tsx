@@ -13,6 +13,7 @@ type InboxPage = {
   trust: Array<{ type: string; approvals: number; enabled: boolean }>
   canPublish: boolean
   canManage: boolean
+  canEraseOrders: boolean
   whatsappConnected: boolean
   templates: WhatsAppTemplate[]
 }
@@ -160,6 +161,10 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
   const [preview, setPreview] = useState('')
   const [consent, setConsent] = useState(false)
   const [templateError, setTemplateError] = useState('')
+  const [erasing, setErasing] = useState(false)
+  const [shopifyOrders, setShopifyOrders] = useState('')
+  const orders = shopifyOrders.split(/[\s,]+/).filter(Boolean)
+  const validOrders = orders.length <= 30 && orders.every(order => /^(?:gid:\/\/shopify\/Order\/)?[1-9]\d{0,29}$/.test(order))
   const available = windowFor(item, now)
   const reviewed = item.status === 'review' && page.canPublish
   const offerLink = item.offerId ? '/offers?' + new URLSearchParams({ brandId, offerId: item.offerId }) : ''
@@ -235,12 +240,26 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
           <button type="button" className={button} disabled={busy} onClick={() => moderate('delete')}>Delete comment</button>
         </>}
       </>}
-      {page.canManage && <button type="button" className={button} disabled={busy} onClick={() => {
-        if (window.confirm('Erase all Inbox messages for this customer on this connected account?')) {
-          void run(item.id, { threadId: item.threadId, action: 'erase' }, 'Customer messages erased.')
-        }
-      }}>Erase customer from BLANC</button>}
+      {page.canManage && !erasing && <button type="button" className={button} disabled={busy} onClick={() => setErasing(true)}>
+        Erase customer from BLANC
+      </button>}
     </div>
+    {erasing && page.canManage && <form className="space-y-2 rounded border p-3" onSubmit={event => {
+      event.preventDefault()
+      if (!validOrders) return
+      void run(item.id, { threadId: item.threadId, action: 'erase', ...(orders.length ? { shopifyOrders: orders } : {}) },
+        orders.length ? 'Customer messages and specified Shopify order data erased from BLANC.' : 'Customer messages erased.')
+    }}>
+      <p>Erase all Inbox messages for this customer on this connected account.</p>
+      {page.canEraseOrders && <label className="block">Shopify internal order IDs to erase from BLANC (optional)
+        <input className={field + ' mt-1 block w-full'} value={shopifyOrders}
+          onChange={event => setShopifyOrders(event.target.value)} autoComplete="off" maxLength={1800} />
+        <small>Use the IDs from the Shopify admin order URLs.</small>
+      </label>}
+      {!validOrders && <p role="alert">Enter up to 30 internal order IDs separated by spaces or commas.</p>}
+      <div className="flex gap-2"><button className={button} disabled={busy || !validOrders}>Confirm erasure</button>
+        <button type="button" className={button} disabled={busy} onClick={() => { setErasing(false); setShopifyOrders('') }}>Cancel</button></div>
+    </form>}
     {item.status !== 'review' && <p className={muted}>{({ queued: 'Draft queued', processing: 'Preparing draft', sending: 'Sending',
       uncertain: 'Needs review in original inbox', sent: 'Sent', skipped: 'Skipped', moderated: 'Comment moderated' })[item.status]}</p>}
   </article>

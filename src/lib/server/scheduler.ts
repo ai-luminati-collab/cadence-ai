@@ -38,7 +38,8 @@ export interface SchedulerDeps {
   prepareOfferMedia?: (brandId: string, urls: string[]) => Promise<string[]>
   readOffer?: (brandId: string, offer: Offer) => Promise<Offer | null>
   now?: () => number
-  afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>) => Promise<string | null>
+  prepareText?: (brandId: string, offer: Offer | undefined, postId: string, platform: string, text: string, catalog: Offer[]) => Promise<{ text: string; link?: string }>
+  afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>, sentText?: string) => Promise<string | null>
 }
 
 export const scheduleHash = (post: CalendarPost, platform: string) => sha256(post.format === 'Reel' ? JSON.stringify([getPublishText(post, platform), post.reel?.id, computePostTextFingerprint(post)]) : getPublishText(post, platform))
@@ -83,11 +84,16 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     return stop(hold)
   }
 
+  const catalog = readOffers(brand.brandInfo)
+  const offer = offerOnPost(catalog, post)
+  let sentText: string | undefined
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
     { ...deps.publish, aiMade: () => reel?.aiMade || hasAiOfferMedia(brand, post, row.image_urls),
       video: () => reel || undefined,
-      prepareMedia: !reel && deps.prepareOfferMedia && offerOnPost(readOffers(brand.brandInfo), post) ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
+      prepareText: deps.prepareText ? (text, platform) => deps.prepareText!(row.brand_id, offer, row.post_id, platform, text, catalog) : undefined,
+      onSentText: text => { sentText = text },
+      prepareMedia: !reel && deps.prepareOfferMedia && offer ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
       authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)
@@ -103,7 +109,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     calendar: (doc.calendar || []).map((p) => (p.id === row.post_id ? { ...p, ...mergeCalendarPublishResult(p, row.platform, entry) } : p)),
     agencyTasks: (doc.agencyTasks || []).map((t) => (result.status === 'published' && getTaskPostId(t) === row.post_id ? approveTask(t) : t)),
   }))
-  const notice = result.status === 'published' ? await deps.afterPublished?.(row, checked, result).catch(() =>
+  const notice = result.status === 'published' ? await deps.afterPublished?.(row, checked, result, sentText).catch(() =>
     'The post was sent but its live version could not be checked.') : null
   await deps.finishRow(row.id, { status: result.status, note: notice || result.message, url: result.status === 'published' ? result.url : null })
   return result.status

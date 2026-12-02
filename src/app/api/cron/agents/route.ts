@@ -1,3 +1,4 @@
+import { backfillShopOrders } from '@/lib/sales/orders'
 import type { NextRequest } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   if (!admin) return Response.json({ enabled: false, ran: 0 })
   try {
     const now = new Date()
-    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now),
+    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now), backfillShopOrders(admin, now), admin.rpc('expire_sales_data'),
       ...(boostsEnabled() ? [runBoostMaintenance(admin, now), captureBoostMetrics(admin, now)] : [])])
     if (agents.status === 'rejected') throw new Error('Agent jobs could not finish.')
     return Response.json(agents.value)

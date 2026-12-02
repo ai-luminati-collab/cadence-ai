@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { BrandData } from '@/stores/brand'
+import { publishCaption } from '@/lib/sales/redirects'
 import { prepareOfferMedia } from '@/lib/offers/publish'
 import { readLiveOffer } from '@/lib/offers/shopify'
 import { getAdmin } from '@/lib/server/admin'
@@ -52,8 +53,9 @@ export async function GET(req: NextRequest) {
             .eq('post_type', row.autopilot_type!).maybeSingle()
           return !result.error && result.data?.authorized_by === row.created_by
         },
-        afterPublished: (scheduled, post, result) => notePublishedCheck(admin, scheduled.brand_id, post,
-          scheduled.platform, result.externalId, post.reel ? 1 : scheduled.image_urls.length, result.url),
+        prepareText: (brandId, offer, postId, platform, text, catalog) => publishCaption(admin, brandId, offer, postId, platform, text, catalog),
+        afterPublished: (scheduled, post, result, sentText) => notePublishedCheck(admin, scheduled.brand_id, post,
+          scheduled.platform, result.externalId, post.reel ? 1 : scheduled.image_urls.length, result.url, sentText),
         finishRow: async (id, patch) => {
           await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
         },

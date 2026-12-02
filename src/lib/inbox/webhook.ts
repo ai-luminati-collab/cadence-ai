@@ -38,13 +38,13 @@ export function normalizeInboxWebhook(provider: Webhook, payload: unknown, now: 
   if (!platform) return []
   const output: IncomingItem[] = []
   function add(accountId: string, surface: IncomingItem['surface'], customerId: string, eventId: string, at: unknown, text: string,
-    parentId?: string, nonText = false, businessId?: string, senderHandle?: string) {
+    parentId?: string, nonText = false, businessId?: string, senderHandle?: string, adId?: string) {
     const time = timestamp(at)
     if (!accountId || !customerId || customerId === accountId || !eventId || (!text && !nonText) ||
         !Number.isFinite(time) || time > +now + 60_000 || time < +now - inboxRetention) return
     output.push({ platform: platform!, accountId, surface, customerId, eventId, receivedAt: new Date(Math.min(+now, time)).toISOString(),
       text, ...(parentId ? { parentId } : {}), ...(nonText ? { nonText } : {}), ...(businessId ? { businessId } : {}),
-      ...(senderHandle ? { senderHandle } : {}) })
+      ...(senderHandle ? { senderHandle } : {}), ...(adId ? { adId } : {}) })
   }
   for (const entry of list(envelope.entry)) {
     const accountId = graphId(entry.id)
@@ -52,8 +52,9 @@ export function normalizeInboxWebhook(provider: Webhook, payload: unknown, now: 
       for (const event of list(entry.messaging)) {
         const message = object(event.message)
         if (message.is_echo || message.is_deleted || graphId(object(event.recipient).id) !== accountId) continue
+        const referral = object(message.referral ?? event.referral)
         add(accountId, 'message', graphId(object(event.sender).id), providerId(message.mid), event.timestamp,
-          bodyText(message.text), undefined, list(message.attachments).length > 0)
+          bodyText(message.text), undefined, list(message.attachments).length > 0, undefined, undefined, graphId(referral.ad_id))
       }
     }
     for (const change of list(entry.changes)) {

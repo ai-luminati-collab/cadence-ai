@@ -38,6 +38,8 @@ export interface PublishServiceDeps {
   allowedMediaHosts?: string[]
   aiMade?: () => boolean
   video?: () => PlatformVideo | undefined
+  prepareText?: (text: string, platform: string) => Promise<{ text: string; link?: string }>
+  onSentText?: (text: string) => void
   prepareMedia?: (urls: string[]) => Promise<string[]>
   wait?: (ms: number) => Promise<void>
 }
@@ -94,8 +96,10 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
 
   let result: PublishResult
   try {
+    const prepared = deps.prepareText ? await deps.prepareText(text, key) : { text }
+    deps.onSentText?.(prepared.text)
     result = await publishToPlatform({
-      platform, text, imageUrls: preparedMedia, video, credentials, aiMade: deps.aiMade?.(),
+      platform, text: prepared.text, link: prepared.link, imageUrls: preparedMedia, video, credentials, aiMade: deps.aiMade?.(),
       fetchImpl: deps.fetchImpl, linkedinApiVersion: deps.linkedinApiVersion, allowedMediaHosts: deps.allowedMediaHosts, wait: deps.wait,
     })
   } catch {

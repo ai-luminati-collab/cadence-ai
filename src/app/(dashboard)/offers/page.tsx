@@ -217,6 +217,11 @@ function OfferEditor({ brandId, offer, onChange, onRemove }: { brandId: string; 
       <label className={label}>Margin band (optional)<select className={field} value={offer.marginBand || ''} onChange={event => onChange({ marginBand: (event.target.value || undefined) as Offer['marginBand'] })}>
         <option value="">Unset</option><option>high</option><option>normal</option><option>low</option></select></label>
       {textField('Listing link', 'link')}{textField('Description', 'description')}
+      <label className={label}><input type="checkbox" checked={offer.noTracking === true} onChange={event => onChange({
+        noTracking: event.target.checked, ...(event.target.checked ? { allowClickTracking: false } : {}),
+      })} /> No tracking on this offer’s links</label>
+      <label className={label}><input type="checkbox" checked={offer.allowClickTracking === true} disabled={offer.noTracking}
+        onChange={event => onChange({ allowClickTracking: event.target.checked })} /> Allow first-party click counting</label>
       {offer.stock === 'made_to_order' && textField('Lead time', 'leadTime')}
       {['service', 'event'].includes(offer.type) && <>{textField('Timing', 'timing')}{textField('Duration', 'duration')}{textField('Booking link', 'bookingLink')}
         <label className={label}>What’s included<input className={field} value={offer.included.join(', ')} onChange={event => onChange({ included: event.target.value.split(',') })} /></label></>}

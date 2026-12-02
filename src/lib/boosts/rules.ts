@@ -9,7 +9,7 @@ import type { AgentItem } from '@/lib/agents/state'
 export const boostsEnabled = () => process.env.BLANC_BOOSTS_ENABLED?.trim() === 'true'
 export const dayMs = 86_400_000
 export const boostPlatforms = ['instagram', 'facebook'] as const
-export const boostObjectives = ['engagement', 'traffic', 'messages'] as const
+export const boostObjectives = ['engagement', 'profile', 'traffic', 'messages'] as const
 export const boostAudience = z.object({
   country: z.string().regex(/^[A-Z]{2}$/),
   ageMin: z.number().int().min(18).max(65),
@@ -25,7 +25,7 @@ export type BoostQuote = BoostInput & {
   instagramId?: string; currency: string; market: string; targetCost: number; monthlyCap: number;
   sourceDigest: string; title: string; url?: string; startsAt: string; endsAt: string;
   reach: [number, number] | null; warnings: string[]; offerId: string; price: string; destination?: string;
-  copy: string; tracking: boolean; paidUrl?: string;
+  copy: string; tracking: boolean; firstParty: boolean; paidUrl?: string;
 }
 export type BoostInsights = { spend: number; reach: number | null; results: number | null; negative: number | null }
 
@@ -51,7 +51,7 @@ const specialPatterns = [
 ]
 const restrictedPatterns = [
   /\b(?:health claim|clinically (?:tested|proven)|clinical results?|heal(?:s|ing)?|treats?|cures?|supplements?)\b/iu,
-  /\bbefore\s*(?:and|&|\/|[-–])\s*after\b/iu,
+  /\bbefore\s*(?:and|&|\/|[-\u2013])\s*after\b/iu,
   /\b(?:weight loss|lose weight|slimming|fat burn\w*|diet pills?)\b/iu,
   /\b(?:alcohol|wine|beer|vodka|whisk[ey]+|cocktails?|gin|spirits)\b/iu,
   /\b(?:investments?|crypto\w*|stocks and shares|financial products|insurance|forex)\b/iu,
@@ -81,7 +81,7 @@ export function boostPauseReason(quote: Pick<BoostQuote, 'dailyBudget' | 'days' 
 }
 
 function firstDayLikes(post: CalendarPost) {
-  const published = Date.parse(post.publishedAt || post.publishResults?.[normalizePublishPlatformKey(post.platform)]?.at || '')
+  const published = Date.parse(post.publishResults?.[normalizePublishPlatformKey(post.platform)]?.at || post.publishedAt || '')
   const snapshot = post.performanceMetrics?.snapshots?.find(sample => sample.type === '24h' &&
     Date.parse(sample.capturedAt) >= published && Date.parse(sample.capturedAt) <= published + dayMs)
   return snapshot && Number.isFinite(snapshot.likes) && snapshot.likes >= 0 ? snapshot.likes : null
@@ -98,7 +98,7 @@ export function boostSuggestions(brand: BrandData, now: Date, tracked: ReadonlyS
     const id = 'boost-suggest:' + post.id
     const platform = normalizePublishPlatformKey(post.platform)
     const offer = offers.find(card => card.id === post.offerSelection?.offerId)
-    const at = Date.parse(post.publishedAt || post.publishResults?.[platform]?.at || '')
+    const at = Date.parse(post.publishResults?.[platform]?.at || post.publishedAt || '')
     const age = now.getTime() - at
     const day = now.toISOString().slice(0, 10)
     const likes = firstDayLikes(post)
@@ -108,8 +108,8 @@ export function boostSuggestions(brand: BrandData, now: Date, tracked: ReadonlyS
       !offer || !['hero', 'push'].includes(offer.focus) || !available(offer, day) ||
       !checkedStock(offer, post.offerSelection?.variantId, now.getTime()) || !selectedPrice(offer, post.offerSelection?.variantId)) return []
     const history = posts.filter(other => other.format === post.format && normalizePublishPlatformKey(other.platform) === platform &&
-      Date.parse(other.publishedAt || other.publishResults?.[platform]?.at || '') < at)
-      .sort((a, b) => (b.publishedAt || b.publishResults?.[platform]?.at || '').localeCompare(a.publishedAt || a.publishResults?.[platform]?.at || ''))
+      Date.parse(other.publishResults?.[platform]?.at || other.publishedAt || '') < at)
+      .sort((a, b) => (b.publishResults?.[platform]?.at || b.publishedAt || '').localeCompare(a.publishResults?.[platform]?.at || a.publishedAt || ''))
       .flatMap(other => firstDayLikes(other) ?? []).slice(0, 10)
     const typical = median(history)
     if (history.length < 3 || !typical || likes < typical * 2.5) return []

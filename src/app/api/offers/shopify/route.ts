@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { open, seal } from '@/lib/server/secret-box'
-import { installShopConnection, oauthMessage, sameSignature, shopDomain, shopHmac, shopifyEnabled, shopifyScope } from '@/lib/offers/shopify'
+import { installShopConnection, oauthMessage, sameSignature, shopDomain, shopHmac, shopifyEnabled, requestedShopifyScope } from '@/lib/offers/shopify'
 
 export const maxDuration = 300
 const cookie = 'blanc-shopify-state'
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     if (!access.ok || !access.userId) return Response.json({ error: 'A workspace admin must connect Shopify.' }, { status: 403 })
     const nonce = randomUUID()
     const redirect = new URL(`https://${shop}/admin/oauth/authorize`)
-    redirect.search = new URLSearchParams({ client_id: client, scope: shopifyScope, redirect_uri: callback.href, state: nonce }).toString()
+    redirect.search = new URLSearchParams({ client_id: client, scope: requestedShopifyScope(), redirect_uri: callback.href, state: nonce }).toString()
     const response = NextResponse.redirect(redirect)
     response.cookies.set(cookie, seal(JSON.stringify({ nonce, shop, brandId, user: access.userId, until: Date.now() + 600_000 }), cookie),
       { httpOnly: true, sameSite: 'lax', secure: true, maxAge: 600, path: callback.pathname })

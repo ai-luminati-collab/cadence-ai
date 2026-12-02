@@ -46,10 +46,10 @@ export async function checkLivePost(
 
 export async function notePublishedCheck(
   admin: SupabaseClient, brandId: string, post: CalendarPost, platform: string,
-  externalId: string | null, mediaCount: number, url?: string | null,
+  externalId: string | null, mediaCount: number, url?: string | null, sentText?: string,
 ) {
   const provider = normalizePublishPlatformKey(platform) === 'linkedin' ? 'linkedin' : 'meta'
-  const result = await checkLivePost(platform, externalId, getPublishText(post, platform), mediaCount, await getConnection(brandId, provider), fetch, !!post.reel)
+  const result = await checkLivePost(platform, externalId, sentText ?? getPublishText(post, platform), mediaCount, await getConnection(brandId, provider), fetch, !!post.reel)
   if (result === 'confirmed') return null
   const summary = result === 'different'
     ? 'The live caption or number of media items differs from the checked draft. Please open the post to review it.'

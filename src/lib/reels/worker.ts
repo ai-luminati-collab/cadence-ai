@@ -1,3 +1,4 @@
+import { tagLink } from '@/lib/sales/links'
 import sharp from 'sharp'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
@@ -50,7 +51,7 @@ async function renderJob(admin: SupabaseClient, job: ReelJob, deadline: number) 
   const music = reelMusic(job.request.musicId)
   const price = offer && selectedPrice(offer, variantId)
   const destination = offer?.bookingLink || offer?.link
-  const endCard = job.request.endCard && price && destination ? `${price}\n${destination}` : ''
+  const endCard = job.request.endCard && price && destination ? `${price}\n${tagLink(destination, post.platform, post.id, 'social', offer?.noTracking)}` : ''
   const media = admin.storage.from('reel-renders')
   const outputPath = `${job.brand_id}/${job.id}`
   const motionAttempts: ReelMotionAttempt[] = []

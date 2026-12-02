@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { executePublishRequest } from '@/lib/publish-service'
 import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
-import { readOffers } from '@/lib/offers/catalog'
+import { publishCaption } from '@/lib/sales/redirects'
+import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { readLiveOffer } from '@/lib/offers/shopify'
 import { noteOfferHold, prepareOfferMedia } from '@/lib/offers/publish'
 import { updateBrandDocument } from '@/lib/server/brand-document'
@@ -27,7 +28,9 @@ export async function POST(req: NextRequest) {
   let checkedPost: CalendarPost | undefined
   let reel: ReelAsset | undefined
   let aiMade = false
-  let usesOffer = false
+  let catalog: Offer[] = []
+  let linkedOffer: Offer | undefined
+  let sentText: string | undefined
   const result = await executePublishRequest(rawBody, {
     authenticate: async (brandId) => {
       const access = await checkBrandAccess(brandId, 'publish')
@@ -56,20 +59,23 @@ export async function POST(req: NextRequest) {
       }
       checkedPost = checked
       aiMade = reel?.aiMade || hasAiOfferMedia(doc, post, imageUrls)
-      usesOffer = Boolean(offerOnPost(readOffers(doc.brandInfo), post))
+      catalog = readOffers(doc.brandInfo)
+      linkedOffer = offerOnPost(catalog, post)
       return null
     },
     readBrandCookie: (provider, brandId) => getConnection(brandId, provider, req),
     aiMade: () => aiMade,
     video: () => reel,
-    prepareMedia: urls => usesOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    prepareText: (text, platform) => publishCaption(admin, String(rawBody.brandId).trim(), linkedOffer, checkedPost!.id, platform, text, catalog),
+    onSentText: text => { sentText = text },
+    prepareMedia: urls => linkedOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
     claim: claimPublish,
     finish: finishPublish,
   })
   if (admin && checkedPost && 'status' in result.body && result.body.status === 'published') {
     const mediaCount = reel ? 1 : Array.isArray(rawBody?.imageUrls) ? rawBody.imageUrls.length : rawBody?.imageUrl ? 1 : 0
     const notice = await notePublishedCheck(admin, String(rawBody.brandId).trim(), checkedPost, result.body.platform,
-      result.body.externalId, mediaCount, result.body.url).catch(() => 'The post was sent but its live version could not be checked.')
+      result.body.externalId, mediaCount, result.body.url, sentText).catch(() => 'The post was sent but its live version could not be checked.')
     if (notice) return NextResponse.json({ ...result.body, message: notice }, { status: result.httpStatus })
   }
   return NextResponse.json(result.body, { status: result.httpStatus })

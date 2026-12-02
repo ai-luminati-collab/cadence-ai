@@ -1,3 +1,5 @@
+import { readOffers } from '@/lib/offers/catalog'
+import { outgoingCaption } from '@/lib/sales/redirects'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
 import { inboxAccount, graphInbox, type WhatsAppTemplate } from './graph'
@@ -87,12 +89,14 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   }
   const isModeration = input.action === 'hide' || input.action === 'delete'
   let checkedVersion: number | null = null
+  let offer: ReturnType<typeof readOffers>[number] | undefined
   if (!isModeration) {
     if (!text) return inboxProblem('Enter a reply before approving.')
     const evidence = await readInboxBrand(admin, row.brand_id)
     if (!evidence || !await checkInboxReply(evidence.brand, inboxContext(row), thread.platform, text, Date.now(), evidence))
       return inboxProblem('This reply did not pass the saved fact and safety checks.')
     checkedVersion = evidence.version
+    offer = readOffers(evidence.brand.brandInfo).find(item => item.id === row.offer_id)
   }
   const selected = chooseMode(account.templates, receivedAt)
   if ('error' in selected) return inboxProblem(selected.error)
@@ -114,7 +118,9 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
       return inboxProblem('This reply needs approval.')
     }
   }
-  const result = await sendInboxDelivery(account, thread.platform, mode, inbound, text, input.template)
+  const outgoing = offer && mode !== 'template'
+    ? await outgoingCaption(admin, row.brand_id, offer, row.sales_post_id || null, thread.platform, text, true).catch(() => text) : text
+  const result = await sendInboxDelivery(account, thread.platform, mode, inbound, outgoing, input.template)
   const status = result.ok ? isModeration ? 'moderated' : 'sent' : result.ambiguous ? 'uncertain' : 'review'
   const note = status === 'uncertain' ? 'The platform did not confirm this action. Check the original inbox before taking another action.'
     : status === 'review' ? 'The platform refused this action. Check the channel connection and permissions.' : null

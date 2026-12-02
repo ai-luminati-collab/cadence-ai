@@ -20,6 +20,7 @@ export type IncomingItem = {
   customerId: string
   senderHandle?: string
   parentId?: string
+  adId?: string
   receivedAt: string
   text: string
   nonText?: boolean
@@ -52,6 +53,7 @@ export type InboxMessage = {
   urgency: 'low' | 'normal' | 'high' | null
   offer_id: string | null
   variant_id: string | null
+  sales_post_id?: string | null
   owner_note: string | null
   delivery_mode: string | null
   learning_pending: boolean

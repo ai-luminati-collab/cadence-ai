@@ -29,7 +29,7 @@ export async function fetchPostMetrics(
       const row = ((insights?.data as Json[]) || []).find((d) => d.name === name)
       return ((row?.values as Json[]) || [])[0]?.value
     }
-    m = { likes: num(base.like_count), comments: num(base.comments_count), shares: num(value('shares')), saves: num(value('saved')), views: num(value('views')), reach: num(value('reach')), snapshots: [],
+    m = { likes: num(base.like_count), comments: num(base.comments_count), shares: num(value('shares')), saves: num(value('saved')), views: num(value('views')), reach: typeof value('reach') === 'number' ? num(value('reach')) : undefined, snapshots: [],
       availableMetrics: ([
         ['likes', base.like_count], ['comments', base.comments_count],
         ['shares', value('shares')], ['saves', value('saved')], ['views', value('views')],

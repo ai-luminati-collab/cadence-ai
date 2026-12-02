@@ -77,12 +77,19 @@ begin
   -- Every writer of the brand limit shares this lock with all approvals.
   perform 1 from public.brands where id = p_brand and archived_at is null for update;
   if not found then return 'stale'; end if;
+  if not exists (
+    select 1 from public.brands br join public.workspace_members m on m.workspace_id = br.workspace_id
+      where br.id = p_brand and m.user_id = p_actor and m.role = 'admin'
+  ) then return 'stale'; end if;
   perform 1 from public.brand_documents where brand_id = p_brand and version = p_version for share;
   if not found then return 'stale'; end if;
   select * into b from public.boosts where id = p_id and brand_id = p_brand for update;
   if not found or b.status <> 'quote' or b.quoted_by <> p_actor or b.expires_at <= now() or b.starts_at <= now() then
     return 'stale';
   end if;
+  if (b.quote->>'dailyBudget')::bigint * (b.quote->>'days')::bigint is distinct from b.lifetime_budget::bigint
+    or (b.quote->>'startsAt')::timestamptz is distinct from b.starts_at
+    or (b.quote->>'endsAt')::timestamptz is distinct from b.ends_at then return 'stale'; end if;
   select * into s from public.boost_settings where brand_id = p_brand;
   if not found or (b.quote->>'accountId', b.quote->>'currency', b.quote->>'market', (b.quote->>'targetCost')::integer, (b.quote->>'monthlyCap')::integer)
         is distinct from (s.account_id, s.currency, s.market, s.target_cost, s.monthly_cap) then return 'stale'; end if;

@@ -1,3 +1,4 @@
+import { shopifyOrdersEnabled } from '@/lib/sales/links'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { BrandData } from '@/stores/brand'
 import { getAdmin } from '@/lib/server/admin'
@@ -8,9 +9,10 @@ import { newOffer, readOffers, type Offer, type OfferStock } from './catalog'
 
 export const shopifyEnabled = () => process.env.SHOPIFY_ENABLED?.trim() === 'true'
 export const shopifyScope = 'read_products,read_inventory'
+export const requestedShopifyScope = () => shopifyOrdersEnabled() ? shopifyScope + ',read_orders' : shopifyScope
 export const shopifyTopics = ['PRODUCTS_UPDATE', 'PRODUCTS_DELETE', 'INVENTORY_LEVELS_UPDATE'] as const
 export const shopDomain = (value: string) => /^[a-z\d][a-z\d-]{0,62}\.myshopify\.com$/.test(value) ? value : null
-export const shopHmac = (text: string, key: string, encoding: 'base64' | 'hex') => createHmac('sha256', key).update(text).digest(encoding)
+export const shopHmac = (text: string | Buffer, key: string, encoding: 'base64' | 'hex') => createHmac('sha256', key).update(text).digest(encoding)
 export function sameSignature(actual: string | null, expected: string) {
   return Boolean(actual && Buffer.byteLength(actual) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(actual), Buffer.from(expected)))
 }
@@ -29,9 +31,9 @@ const productFields = `id title status description handle onlineStoreUrl images(
 type Image = { id: string; url: string }
 type ShopifyProduct = { id: string; title: string; description?: string; status: string; onlineStoreUrl?: string | null;
   images?: { nodes?: Image[] }; variants?: { nodes?: Array<{ id: string; title: string; price: string; inventoryQuantity?: number; inventoryPolicy?: string; inventoryItem?: { id: string; tracked: boolean }; image?: Image }> } }
-type Connection = { shop: string; token: string }
+export type ShopConnection = { shop: string; token: string }
 
-async function shopGraph<T>({ shop, token }: Connection, query: string, variables: Record<string, unknown> = {}, fetcher = fetch): Promise<T> {
+export async function shopGraph<T>({ shop, token }: ShopConnection, query: string, variables: Record<string, unknown> = {}, fetcher = fetch): Promise<T> {
   if (!shopDomain(shop)) throw new Error('Invalid shop.')
   const reply = await fetcher(`https://${shop}/admin/api/${apiVersion}/graphql.json`, { method: 'POST', redirect: 'error',
     headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
@@ -65,7 +67,7 @@ export function productOffer(product: ShopifyProduct, currency: string, now: Dat
   }
 }
 
-export async function shopProducts(connection: Connection, now = new Date(), fetcher = fetch) {
+export async function shopProducts(connection: ShopConnection, now = new Date(), fetcher = fetch) {
   type Page = { shop: { currencyCode: string }; products: { nodes: ShopifyProduct[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }
   const items: Offer[] = []
   let after: string | null = null
@@ -79,7 +81,7 @@ export async function shopProducts(connection: Connection, now = new Date(), fet
   return items
 }
 
-export async function getShopConnection(brandId: string): Promise<Connection | null> {
+export async function getShopConnection(brandId: string): Promise<ShopConnection | null> {
   if (!shopifyEnabled()) return null
   const result = await getAdmin()?.from('offer_shopify_connections').select('shop, token_ciphertext').eq('brand_id', brandId).maybeSingle()
   const row = result?.data
@@ -151,15 +153,23 @@ export async function installShopConnection(brandId: string, shop: string, code:
     body: JSON.stringify({ client_id: process.env.SHOPIFY_CLIENT_ID, client_secret: process.env.SHOPIFY_CLIENT_SECRET, code }), signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error('Shopify could not connect.')
   const result = await response.json() as { access_token?: string; scope?: string }
-  if (!result.access_token || !shopifyScope.split(',').every(scope => result.scope?.split(',').includes(scope))) throw new Error('Shopify did not grant product and inventory access.')
+  if (!result.access_token || !requestedShopifyScope().split(',').every(scope => result.scope?.split(',').includes(scope))) throw new Error('Shopify did not grant product and inventory access.')
   const connection = { shop, token: result.access_token }
   const admin = getAdmin()
   if (!admin) throw new Error('Shopify storage is unavailable.')
-  const save = await admin.from('offer_shopify_connections').upsert({ brand_id: brandId, shop, token_ciphertext: seal(connection.token, `shopify:${brandId}:${shop}`) }, { onConflict: 'brand_id' })
+  const save = await admin.from('offer_shopify_connections').upsert({ brand_id: brandId, shop, token_ciphertext: seal(connection.token, `shopify:${brandId}:${shop}`),
+    ...(shopifyOrdersEnabled() ? { orders_authorized: true, orders_next_at: new Date().toISOString(), orders_cursor: null, orders_anchor: null, orders_claim: null } : {}),
+  }, { onConflict: 'brand_id' })
   if (save.error) throw new Error('Shopify connection could not be saved.')
-  for (const topic of shopifyTopics) {
+  const topics = [...shopifyTopics.map(topic => ({ topic, uri: webhook })),
+    ...(shopifyOrdersEnabled() ? [{ topic: 'ORDERS_CREATE', uri: new URL('/api/webhooks/shopify', webhook).href }] : [])]
+  for (const { topic, uri } of topics) {
+    const subscription = { uri, format: 'JSON', ...(topic === 'ORDERS_CREATE' ? {
+      includeFields: ['id','admin_graphql_api_id','created_at','total_price','currency','line_items.product_id',
+        'line_items.variant_id','landing_site','referring_site'],
+    } : {}) }
     const registered = await shopGraph<{ webhookSubscriptionCreate: { userErrors: Array<{ message: string }> } }>(connection,
-      'mutation Subscribe($topic: WebhookSubscriptionTopic!, $uri: URL!) { webhookSubscriptionCreate(topic: $topic, webhookSubscription: {uri: $uri, format: JSON}) { userErrors {message} } }', { topic, uri: webhook })
+      'mutation Subscribe($topic: WebhookSubscriptionTopic!, $subscription: WebhookSubscriptionInput!) { webhookSubscriptionCreate(topic: $topic, webhookSubscription: $subscription) { userErrors {message} } }', { topic, subscription })
     if (registered.webhookSubscriptionCreate.userErrors.some(error => !/already|taken/i.test(error.message))) throw new Error('Shopify webhooks could not be registered.')
   }
 }
