@@ -39,6 +39,8 @@ export async function runPostVerificationAudit(params: {
   inhibitedClaims?: string[]
   /** Known problems the owner told BLANC about (late orders, no stock). */
   operationalAlerts?: string[]
+  /** The owner's own words for this post (brief, answers to questions). */
+  ownerFacts?: string[]
   content: AuditablePostContent
   retryCount?: number
   runJsonOverride?: RunVerificationJsonFn
@@ -140,6 +142,8 @@ export async function runPostVerificationAudit(params: {
       statement: r.statement,
     })),
     inhibitedClaims,
+    ownerFacts: params.ownerFacts,
+    operationalAlerts: params.operationalAlerts,
     draftPayload: {
       innerCopyHeadline: content.innerCopyHeadline,
       innerCopySubcopy: content.innerCopySubcopy,

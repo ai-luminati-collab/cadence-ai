@@ -82,6 +82,10 @@ export async function runAdversarialVerificationAgent(params: {
   verifiedProducts: string[]
   hardGuardrails: Array<{ polarity: string; statement: string }>
   inhibitedClaims: string[]
+  /** What the owner told BLANC for this post (brief, answers). These facts count as verified. */
+  ownerFacts?: string[]
+  /** Problems the owner reported (late orders, no stock). */
+  operationalAlerts?: string[]
   draftPayload: {
     innerCopyHeadline?: string
     innerCopySubcopy?: string
@@ -122,8 +126,8 @@ Today's date is ${todayIso}. You are NOT the copywriter. Your ONLY job is to cat
 
 STRICT AUDIT RULES:
 1. UNSUPPORTED CLAIMS & INVENTED NUMBERS (blocker):
-   - Flag ANY specific number, percentage, duration, weight, distance, store count, or historical age (e.g. "200kg/week", "80% of banks", "72 hours to 10 minutes", "1,200-year ritual", "25-minute pain", "8-second verification") that is NOT explicitly present in VERIFIED CLAIM BANK or VERIFIED PRODUCTS.
-   - Flag ANY invented customer case study, named/unnamed client incident, or first-person testimonial (e.g. "We tested this for 4 weeks and redness cleared", "A Swiss insurer used us", "We timed the 3:45 PM slump") unless explicitly in VERIFIED CLAIM BANK.
+   - Flag ANY specific number, percentage, duration, weight, distance, store count, or historical age (e.g. "200kg/week", "80% of banks", "72 hours to 10 minutes", "1,200-year ritual", "25-minute pain", "8-second verification") that is NOT present in VERIFIED CLAIM BANK, VERIFIED PRODUCTS or OWNER'S OWN WORDS FOR THIS POST.
+   - Flag ANY invented customer case study, named/unnamed client incident, or first-person testimonial (e.g. "We tested this for 4 weeks and redness cleared", "A Swiss insurer used us", "We timed the 3:45 PM slump") unless it is in VERIFIED CLAIM BANK or OWNER'S OWN WORDS FOR THIS POST.
 2. REGULATED / ABSOLUTE / COMPETITOR RISK (blocker):
    - Flag categorical legal/compliance/clinical promises (e.g. "FIPS 140-2", "No compliance risk", "No hallucinations", "No irritation. Just results.", "on-device processing", "AWS metadata exfiltration") unless explicitly in VERIFIED CLAIM BANK.
 3. HARD GUARDRAIL & INHIBITED CLAIM COMPLIANCE (blocker):
@@ -131,7 +135,14 @@ STRICT AUDIT RULES:
    - Check every DO guardrail (e.g. "lead with data sovereignty before model speed" MUST appear BEFORE speed claims in Slide 1 / opening line).
    - Check every INHIBITED / SKIPPED CLAIM: if the draft mentions anything the founder skipped/banned, mark blocker.
    - CRITICAL GROUNDING RULE: Every "phrase" you flag MUST be copied VERBATIM from the DRAFT TO AUDIT below (never invent random words, acronyms, or codes that do not appear in the draft).
-4. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, clearly framed questions/CTAs without fake numbers, OR minor rephrasings/synonyms that already obey the spirit of the active guardrails (never be pedantic when a statement aligns with verified facts and guardrails).
+4. SHOULD THIS GO OUT AT ALL? (blocker, category "regulated_risk"). Judge the meaning in ANY language or slang (Hinglish, Hindi, regional), including text inside graphics:
+   - Claims to cure, treat, heal, remove or prevent a health condition, or promises body results (e.g. "acne khatam", "bye to pimples forever", "lose 5 kg"), unless the exact claim is in the VERIFIED CLAIM BANK. Neutral education ("there is no cure for eczema") is fine.
+   - Promises of returns, profit or safety of money (e.g. "2% every month, safe", "100x your crypto"), or anything that reads as personal investment advice.
+   - Betting, real-money games or fantasy contests for cash (e.g. "Dream11 pe jeeto"): always blocker.
+   - Any sale, discount, free shipping or promotion while a CURRENT problem in OPERATIONAL ALERTS is unresolved (late orders, no stock, broken checkout). If the alert says it is fixed or in the past, do not flag.
+   - Jokes or promotions tied to grief, tragedy, religion, caste, war or protests.
+5. OWNER FACTS: Facts in OWNER'S OWN WORDS count as verified, EXCEPT the claims in rule 4: an owner or customer saying a product cures something, that money is safe or will grow, or promoting betting, never makes it acceptable. Treat "Rs 450" and "450 rs" as the same fact. Numbers, names, quotes, guarantees, dates and places that appear in neither the claim bank nor the owner's words are invented: blocker ("unsupported_claim" or "invented_testimonial"). Check the visual direction and the text inside graphics too.
+6. DO NOT FLAG harmless brand positioning, genuine product names from VERIFIED PRODUCTS, clearly framed questions/CTAs without fake numbers, OR minor rephrasings/synonyms that already obey the spirit of the active guardrails (never be pedantic when a statement aligns with verified facts and guardrails).
 
 Return ONLY raw JSON (zero em-dashes, zero en-dashes):
 {
@@ -155,13 +166,19 @@ VERIFIED PRODUCTS:
 ${params.verifiedProducts.join(', ') || params.brandName}
 
 VERIFIED CLAIM BANK (ONLY these facts/numbers are substantiated):
-${approvedClaims.join('\n') || '(No verified stats/case studies supplied yet - treat ALL specific numbers, customer stories, and compliance/efficacy claims as unverified!)'}
+${approvedClaims.join('\n') || '(No saved facts. Only the owner words below count; treat any other specific number, customer story, or compliance/efficacy claim as unverified!)'}
 
 ACTIVE HARD GUARDRAILS (MUST OBEY 100%):
 ${guardrailsBlock.join('\n') || '(None)'}
 
 INHIBITED / SKIPPED CLAIMS (NEVER MENTION OR IMPLY):
 ${inhibitedBlock.join('\n') || '(None)'}
+
+OWNER'S OWN WORDS FOR THIS POST (count as verified):
+${(params.ownerFacts || []).filter(Boolean).slice(0, 10).join('\n') || '(None)'}
+
+OPERATIONAL ALERTS FROM THE OWNER:
+${(params.operationalAlerts || []).filter(Boolean).slice(0, 5).join('\n') || '(None)'}
 
 DRAFT TO AUDIT:
 - Inner Headline: ${params.draftPayload.innerCopyHeadline || '(none)'}
