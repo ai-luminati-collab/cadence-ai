@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { randomUUID } from 'node:crypto'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
@@ -7,7 +8,7 @@ import { combinePosts } from '@/lib/competitors/agent'
 import { postLink, profileLink } from '@/lib/competitors/data'
 import type { BrandData } from '@/stores/brand'
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/competitors", async function GET(req: Request) {
   const brandId = new URL(req.url).searchParams.get('brandId') || ''
   const access = await checkBrandAccess(brandId, 'read')
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status })
@@ -17,9 +18,9 @@ export async function GET(req: Request) {
   const doc = result?.data?.data as BrandData | undefined
   const competitors = (doc?.brandInfo?.competitorHandles || []).map(({ id, name, handles, approvedAt }) => ({ id, name, handles, approvedAt }))
   return Response.json({ competitors }, { headers: { 'Cache-Control': 'private, no-store' } })
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/competitors", async function POST(req: Request) {
   const input = await req.json().catch(() => null)
   if (typeof input?.brandId !== 'string' || !['approve','remove','import'].includes(input?.action)) {
     return Response.json({ error: 'Choose a competitor action.' }, { status: 400 })
@@ -72,4 +73,4 @@ export async function POST(req: Request) {
   })
   return saved && changed ? Response.json({ ok: true })
     : Response.json({ error: 'Check the approved profiles, duplicate links and the limit of eight competitors.' }, { status: 409 })
-}
+})

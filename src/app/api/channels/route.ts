@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { z } from 'zod'
 import type { BrandData } from '@/stores/brand'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -24,7 +25,7 @@ const mutation = z.discriminatedUnion('action', [
   input.extend({ action: z.literal('approve'), postId: z.string().min(1).max(160), settings: z.unknown(), consent: z.literal(true), preview: z.string().regex(/^[a-f0-9]{64}$/) }),
 ])
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/channels", async function GET(req: Request) {
   const params = new URL(req.url).searchParams
   const brandId = params.get('brandId') || ''
   const channel = params.get('channel')
@@ -89,9 +90,9 @@ export async function GET(req: Request) {
       targets: (saved?.vault ? saved.targets : []), chosen: saved?.chosen || [], notice: visibilityNotice(channel),
       lastError: saved?.last_error, quota: channel === 'youtube' && !quota?.error ? { used: quota?.data?.attempts || 0, limit: youtubeLimit() } : null }
   }) })
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/channels", async function POST(req: Request) {
   if (req.headers.get('origin') && req.headers.get('origin') !== new URL(req.url).origin) return failure('Open Studio to make this change.', 403)
   const result = mutation.safeParse(await req.json().catch(() => null))
   if (!result.success) return failure('Choose a valid channel action.', 400)
@@ -127,4 +128,4 @@ export async function POST(req: Request) {
   } catch (error) {
     return failure(error instanceof ChannelError ? error.message : 'Channel settings could not be saved.')
   }
-}
+})

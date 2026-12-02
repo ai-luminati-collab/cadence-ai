@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { z } from 'zod'
 import { getAdmin } from '@/lib/server/admin'
@@ -30,7 +31,7 @@ async function context(brandId: string) {
   return { admin, connection, actor: access.userId }
 }
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/boosts", async function GET(req: Request) {
   if (!boostsEnabled()) return reply({ enabled: false })
   const brandId = new URL(req.url).searchParams.get('brandId')
   if (!brandId || !base.safeParse({ brandId }).success) return fail('Choose a brand.', 400)
@@ -58,9 +59,9 @@ export async function GET(req: Request) {
   } catch (error) {
     return fail(error instanceof BoostError ? error.message : 'Boosts could not be loaded.', error instanceof BoostError ? 409 : 503)
   }
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/boosts", async function POST(req: Request) {
   if (!boostsEnabled()) return fail('Boosts are disabled.', 404)
   if (req.headers.get('origin') && req.headers.get('origin') !== new URL(req.url).origin) return fail('Open Studio to make this change.', 403)
   const parsed = input.safeParse(await req.json().catch(() => null))
@@ -138,4 +139,4 @@ export async function POST(req: Request) {
   } catch (error) {
     return fail(error instanceof BoostError ? error.message : 'BLANC could not complete this boost request.', error instanceof BoostError ? 409 : 503)
   }
-}
+})

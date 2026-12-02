@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { requireAuth } from '@/lib/api-auth'
@@ -15,7 +16,7 @@ const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/we
  * and returns a lightweight public HTTPS URL so `brands.data` JSONB stays compact
  * and Instagram Graph API + fal.ai /edit receive fast public image URLs.
  */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/media/upload", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -89,4 +90,4 @@ export async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : 'Media upload failed.'
     return NextResponse.json({ ok: false, error: msg }, { status: 500 })
   }
-}
+})

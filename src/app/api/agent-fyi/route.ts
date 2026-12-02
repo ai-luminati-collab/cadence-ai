@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
@@ -13,7 +14,7 @@ import type { BrandData } from '@/stores/brand'
 
 export const maxDuration = 300
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/agent-fyi", async function GET(req: Request) {
   const query = new URL(req.url).searchParams
   const brandId = query.get('brandId') || ''
   if (!brandId) return Response.json({ error: 'Choose a brand.' }, { status: 400 })
@@ -42,9 +43,9 @@ export async function GET(req: Request) {
     if (item.reportLines) item.reportLines = item.reportLines.filter(line => !line.undoId || !hidden.has(line.undoId))
   }
   return Response.json({ items: [...items, ...results] }, { headers: { 'Cache-Control': 'private, no-store' } })
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/agent-fyi", async function POST(req: Request) {
   const input = await req.json().catch(() => null)
   if (typeof input?.brandId !== 'string' || typeof input?.id !== 'string') {
     return Response.json({ error: 'Choose an item to undo.' }, { status: 400 })
@@ -129,4 +130,4 @@ export async function POST(req: Request) {
   })
   if (!saved || !undone) return Response.json({ error: 'This change could not be undone.' }, { status: 409 })
   return Response.json({ ok: true })
-}
+})

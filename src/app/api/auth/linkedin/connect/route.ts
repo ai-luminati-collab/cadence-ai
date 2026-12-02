@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -6,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
  * using OpenID Connect (`openid profile email`) + Share on LinkedIn (`w_member_social`).
  * Requires LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel env vars.
  */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/auth/linkedin/connect", async function GET(req: NextRequest) {
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const origin = req.nextUrl.origin
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
@@ -51,4 +52,4 @@ export async function GET(req: NextRequest) {
     })
   }
   return res
-}
+})

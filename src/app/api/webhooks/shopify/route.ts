@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import type { BrandData } from '@/stores/brand'
 import { getAdmin } from '@/lib/server/admin'
 import { shopifyOrdersEnabled } from '@/lib/sales/links'
@@ -6,7 +7,7 @@ import { receiveShopifyOrderWebhook } from '@/lib/sales/shopify-webhook'
 
 export const runtime = 'nodejs'
 
-export async function POST(request: Request) {
+export const POST = withApiTelemetry("api/webhooks/shopify", async function POST(request: Request) {
   const topic = request.headers.get('x-shopify-topic')
   if (!shopifyOrdersEnabled() && !['customers/redact', 'shop/redact'].includes(topic || '')) return new Response(null, { status: 404 })
   return receiveShopifyOrderWebhook(request, process.env.SHOPIFY_CLIENT_SECRET, async (shop, topic, payload) => {
@@ -35,4 +36,4 @@ export async function POST(request: Request) {
     if (doc.error) throw new Error('Brand lookup failed.')
     if (doc.data) await recordOrder(admin, shop, { ...doc.data.data as BrandData, id: brand_id }, payload, 'webhook', new Date())
   })
-}
+})

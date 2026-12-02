@@ -30,6 +30,10 @@ export interface Connection extends ConnectionAccount {
 
 const context = (brandId: string, provider: Provider) => `${brandId}:${provider}`
 
+export function openSavedConnection(brandId: string, provider: Provider, encoded: string) {
+  return open(encoded, context(brandId, provider))
+}
+
 export async function saveConnection(params: {
   brandId: string
   provider: Provider
@@ -69,7 +73,7 @@ export async function getConnection(brandId: string, provider: Provider, req?: N
       .eq('provider', provider)
       .maybeSingle()
     if (data) {
-      const accessToken = open(data.token_enc, context(brandId, provider))
+      const accessToken = openSavedConnection(brandId, provider, data.token_enc)
       if (!accessToken) return null
       if (data.expires_at && Date.parse(data.expires_at) <= Date.now()) return null
       return { ...(data.account as ConnectionAccount), accessToken, expiresAt: data.expires_at }

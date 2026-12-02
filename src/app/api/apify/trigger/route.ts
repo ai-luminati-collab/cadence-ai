@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 /**
  * POST /api/apify/trigger
  *
@@ -15,7 +16,7 @@ import { randomUUID } from 'crypto'
 
 export const maxDuration = 30
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/apify/trigger", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
       message: `Scrape triggered for ${platform}/@${handle}. Results will arrive via webhook.`,
     })
   } catch (err: any) {
-    console.error('Apify trigger error:', err)
+    safeLog('failed')
     return NextResponse.json({ error: err.message || 'Failed to trigger scrape' }, { status: 500 })
   }
-}
+})

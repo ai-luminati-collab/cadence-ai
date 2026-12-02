@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { transcribeAudio } from '@/lib/transcription'
@@ -5,7 +6,7 @@ import { transcribeAudio } from '@/lib/transcription'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/transcribe", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -31,4 +32,4 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     )
   }
-}
+})

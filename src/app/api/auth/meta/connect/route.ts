@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -5,7 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
  * Initiates Meta Unified Login (Instagram API SUAT) OAuth flow.
  * Matches the exact Meta-generated Unified Login URL shape.
  */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/auth/meta/connect", async function GET(req: NextRequest) {
   const appId = process.env.META_APP_ID?.trim() || '4780941765525594'
   const configId = process.env.META_CONFIG_ID?.trim() || '29316594238006051'
   const origin = req.nextUrl.origin
@@ -41,4 +42,4 @@ export async function GET(req: NextRequest) {
     })
   }
   return res
-}
+})

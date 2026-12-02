@@ -1,3 +1,5 @@
+import { automationPaused } from '@/lib/monitoring/automation'
+import { monitorEvent } from '@/lib/monitoring/telemetry'
 import { runBoostLearning } from '@/lib/boosts/learning'
 import { readSalesActivity, weeklySalesItems } from '@/lib/sales/results'
 import { brandMayRun } from '@/lib/billing/entitlements'
@@ -80,7 +82,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
       // Read-only billing state: no automatic work, nothing deleted.
-      if (!(await brandMayRun(admin, brand.id)).ok || (await workspaceAiFor(admin, brand.id))?.blocked) continue
+      if (await automationPaused(admin, brand.id) || !(await brandMayRun(admin, brand.id)).ok || (await workspaceAiFor(admin, brand.id))?.blocked) continue
       let current = brand
       if (shopifyEnabled() && Date.now() - started < timeoutMs - 20_000) {
         const shop = await admin.from('offer_shopify_connections').select('synced_at').eq('brand_id', brand.id).maybeSingle()
@@ -130,6 +132,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
           const monthly = error instanceof Error && error.message === monthlyBudgetMessage
           status = monthly ? 'blocked' : 'failed'
           summary = monthly ? monthlyBudgetMessage : 'BLANC could not finish this run.'
+          if (!monthly) await monitorEvent('worker_error', 'agent-' + job.name, brand.id, admin)
         }
         if (context.exhausted) {
           status = 'blocked'

@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { randomUUID } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -9,7 +10,7 @@ export const maxDuration = 300
 const cookie = 'blanc-shopify-state'
 const disabled = () => Response.json({ error: 'Shopify is off. Import from your website, photos, or a spreadsheet.' }, { status: 404 })
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/offers/shopify", async function GET(req: NextRequest) {
   if (!shopifyEnabled()) return disabled()
   const secret = process.env.SHOPIFY_CLIENT_SECRET
   const client = process.env.SHOPIFY_CLIENT_ID
@@ -51,9 +52,9 @@ export async function GET(req: NextRequest) {
   const response = NextResponse.redirect(next)
   response.cookies.set(cookie, '', { maxAge: 0, path: callback.pathname })
   return response
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/offers/shopify", async function POST(req: Request) {
   if (!shopifyEnabled()) return disabled()
   const secret = process.env.SHOPIFY_CLIENT_SECRET
   const raw = await req.text()
@@ -67,4 +68,4 @@ export async function POST(req: Request) {
   if (!row.data) return new Response(null, { status: 204 })
   const result = await admin?.from('offer_shopify_connections').update({ synced_at: null }).eq('brand_id', row.data.brand_id)
   return new Response(null, { status: result?.error ? 503 : 204 })
-}
+})

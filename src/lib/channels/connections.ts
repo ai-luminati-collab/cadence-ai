@@ -49,13 +49,13 @@ export async function channelProblem(admin: SupabaseClient, row: ChannelConnecti
 }
 
 /** Claim a short refresh lease before sending a refresh token that a provider may rotate. */
-export async function channelAccess(admin: SupabaseClient, brandId: string, channel: Channel) {
+export async function channelAccess(admin: SupabaseClient, brandId: string, channel: Channel, validate = false, transport = fetch) {
   if (!channelEnabled(channel)) throw new ChannelError(CHANNEL_NAMES[channel] + ' is turned off.')
   const row = await readChannelConnection(admin, brandId, channel)
   const tokens = row && openChannelTokens(brandId, channel, row.vault)
   if (!row || !row.vault || !tokens) throw new ChannelError(reconnectMessage(channel), 'revoked')
   const now = Date.now()
-  if (Date.parse(tokens.expiresAt) > now + 120_000) return { row, tokens }
+  if (!validate && Date.parse(tokens.expiresAt) > now + 120_000) return { row, tokens }
   if (tokens.refreshExpiresAt && Date.parse(tokens.refreshExpiresAt) <= now) {
     await channelProblem(admin, row, reconnectMessage(channel), true)
     throw new ChannelError(reconnectMessage(channel), 'revoked')
@@ -66,7 +66,7 @@ export async function channelAccess(admin: SupabaseClient, brandId: string, chan
     .or('refresh_until.is.null,refresh_until.lt.' + new Date(now).toISOString()).select('grant_id').maybeSingle()
   if (!data) throw new ChannelError('The channel connection is being renewed. Try again shortly.')
   try {
-    const renewed = await requestTokens(channel, { previous: tokens })
+    const renewed = await requestTokens(channel, { previous: tokens }, transport)
     const patch = { vault: sealChannelTokens(brandId, channel, renewed), expires_at: renewed.expiresAt, refresh_until: null, last_error: null }
     const { data } = await admin.from('channel_connections').update(patch).eq('brand_id', brandId).eq('channel', channel)
       .eq('grant_id', row.grant_id).eq('refresh_until', until).select('*').maybeSingle()

@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { toMetaAccount, type MetaAccountOption } from '@/lib/server/connections'
@@ -9,7 +10,7 @@ import { finishOAuth } from '@/lib/server/oauth-finish'
  * discovers linked Instagram Business Account & Facebook Page, and stores
  * the session securely in an httpOnly cookie.
  */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/auth/meta/callback", async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin
   const code = req.nextUrl.searchParams.get('code')
   const state = req.nextUrl.searchParams.get('state')
@@ -120,4 +121,4 @@ export async function GET(req: NextRequest) {
     res.cookies.delete('blanc_oauth_brand_id')
     return res
   }
-}
+})

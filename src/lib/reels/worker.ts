@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrandData, CalendarPost } from '@/stores/brand'
+import { automationPaused } from '@/lib/monitoring/automation'
+import { monitorEvent, withWorkerTelemetry } from '@/lib/monitoring/telemetry'
 import { monthlyBudgetMessage, reserveJobAi } from '@/lib/billing/ai-usage'
 import { agentBudget, reserveAgentCost } from '@/lib/agents/ai-budget'
 import { activeAlertTexts } from '@/lib/agents/autonomy-rules'
@@ -185,12 +187,16 @@ async function renderJob(admin: SupabaseClient, job: ReelJob, deadline: number) 
   }, deadline)
 }
 
-export async function runReelJob(admin: SupabaseClient, jobId: string) {
+export const runReelJob = withWorkerTelemetry('reels', async (admin: SupabaseClient, jobId: string) => {
   const now = new Date()
   const claimed = await admin.from('reel_jobs').update({ status: 'running', started_at: now.toISOString() })
     .eq('id', jobId).eq('status', 'queued').select(reelJobColumns).maybeSingle()
   if (claimed.error || !claimed.data) return
   const job = claimed.data as ReelJob
+  if (await automationPaused(admin, job.brand_id)) {
+    await admin.from('reel_jobs').update({ status: 'failed', note: 'Automation is paused for this brand.' }).eq('id', jobId)
+    return
+  }
   const reservation = await admin.from('agent_runs').insert({
     brand_id: job.brand_id, agent: 'reel', window_key: job.id, status: 'running',
   }).select('id').single()
@@ -208,5 +214,6 @@ export async function runReelJob(admin: SupabaseClient, jobId: string) {
     await admin.from('agent_runs').update({ status: result.status === 'ready' ? 'completed' : result.status === 'held' ? 'blocked' : 'failed',
       summary: result.note || 'Rendered reel.', finished_at: new Date().toISOString() }).eq('id', reservation.data.id)
   }
+  if (result.status === 'failed' && result.note !== monthlyBudgetMessage) await monitorEvent('worker_error', 'reels', job.brand_id, admin)
   await admin.from('reel_jobs').update(result).eq('id', jobId).eq('status', 'running')
-}
+})

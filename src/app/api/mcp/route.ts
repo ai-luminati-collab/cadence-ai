@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { approveTask, getTaskPostId, type AgencyTask } from '@/lib/task-lifecycle'
 import { getAdmin } from '@/lib/server/admin'
@@ -36,11 +37,11 @@ const rpcError = (id: unknown, code: number, message: string, status = 200) =>
 const text = (id: unknown, value: unknown, isError = false) =>
   ok(id, { ...(isError ? { isError: true } : {}), content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
 
-export async function GET() {
+export const GET = withApiTelemetry("api/mcp", async function GET() {
   return NextResponse.json({ name: 'blanc-mcp', version: '2.0.0', protocol: PROTOCOL, tools: TOOLS.map((t) => t.name) })
-}
+})
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/mcp", async function POST(req: NextRequest) {
   const admin = getAdmin()
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()
   if (!admin || !token) return rpcError(null, -32001, 'A workspace token is required.', 401)
@@ -138,7 +139,7 @@ export async function POST(req: NextRequest) {
 
     return rpcError(id, -32602, `Unknown tool: ${name}`)
   } catch (err) {
-    console.error('MCP tool failed:', err)
+    safeLog('failed')
     return text(id, 'The tool call failed. Please retry.', true)
   }
-}
+})

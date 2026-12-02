@@ -1,3 +1,7 @@
+import { automationPaused } from '@/lib/monitoring/automation'
+import { monitorEvent } from '@/lib/monitoring/telemetry'
+import { brandMayRun } from '@/lib/billing/entitlements'
+import { workspaceAiFor } from '@/lib/billing/ai-usage'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { curateNetDiffBatchAction, generateFullMonthCalendarAction } from '@/actions/agencySuite'
 import { runAsSystem } from '@/lib/auth/system-context'
@@ -84,6 +88,7 @@ export async function runDueRoutines(admin: SupabaseClient, now: Date, budgetMs:
     const owner = (row.brands as unknown as { created_by: string | null }).created_by
     const due = (brand.schedules || []).filter((s) => RUNNABLE_ROUTINES.has(s.id) && isRoutineDue(s, now))
     if (!due.length || !brand.brandInfo || !owner) continue
+    if (await automationPaused(admin, row.brand_id) || !(await brandMayRun(admin, row.brand_id)).ok || (await workspaceAiFor(admin, row.brand_id))?.blocked) continue
     const { data: beliefs } = await admin.from('beliefs').select('statement').eq('brand_id', row.brand_id).eq('status', 'active').limit(40)
     for (const routine of due) {
       if (Date.now() - started > budgetMs) return out
@@ -94,8 +99,8 @@ export async function runDueRoutines(admin: SupabaseClient, now: Date, budgetMs:
           runRoutine(routine.id, row.brand_id, brand, (beliefs || []).map((b) => b.statement as string), now.toISOString().slice(0, 10))
         )
         summary = result.summary
-      } catch (err) {
-        console.error(`Routine ${routine.id} failed:`, err)
+      } catch {
+        await monitorEvent('worker_error', 'routine', row.brand_id, admin)
         summary = 'Could not finish this time. BLANC will try again at the next run.'
       }
       await updateBrandDocument(row.brand_id, (doc) => ({

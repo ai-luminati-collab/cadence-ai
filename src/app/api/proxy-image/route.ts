@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 
@@ -31,7 +32,7 @@ function isAllowedImageHost(hostname: string): boolean {
   )
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/proxy-image", async function GET(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -70,4 +71,4 @@ export async function GET(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: 'Image proxy request failed' }, { status: 502 })
   }
-}
+})

@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
 import { ChannelError } from '@/lib/channels/http'
@@ -17,16 +18,16 @@ import { getVerificationStatus } from '@/lib/verification-status'
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status })
 const COLUMNS = 'id, post_id, platform, run_at, status, note'
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/schedule", async function GET(req: NextRequest) {
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
   const access = await checkBrandAccess(brandId, 'read')
   if (!access.ok) return fail(access.status, access.error)
   const { data, error } = (await getAdmin()?.from('scheduled_posts').select(COLUMNS).eq('brand_id', brandId).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(200)) || { data: null, error: { code: '42P01' } }
   return NextResponse.json({ ok: true, ready: !isMissingTable(error) && Boolean(process.env.CRON_SECRET), items: data || [] })
-}
+})
 
 /** Schedule a post. The server checks the SAVED post itself: verified, not live, account connected. */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/schedule", async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { brandId?: string; postId?: string; platform?: string; runAt?: string; imageUrls?: unknown }
   const brandId = String(body.brandId || '')
   const access = await checkBrandAccess(brandId, 'publish')
@@ -74,9 +75,9 @@ export async function POST(req: NextRequest) {
     .single()
   if (error) return isMissingTable(error) ? fail(503, SETUP_NEEDED) : fail(error.code === '23505' ? 409 : 500, error.code === '23505' ? 'This post is already scheduled there.' : 'Could not schedule. Please retry.')
   return NextResponse.json({ ok: true, item: data })
-}
+})
 
-export async function DELETE(req: NextRequest) {
+export const DELETE = withApiTelemetry("api/schedule", async function DELETE(req: NextRequest) {
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
   const access = await checkBrandAccess(brandId, 'publish')
   if (!access.ok) return fail(access.status, access.error)
@@ -88,4 +89,4 @@ export async function DELETE(req: NextRequest) {
     .in('status', ['scheduled', 'needs_attention', 'failed'])
     .select('id')) || { data: null }
   return data?.length ? NextResponse.json({ ok: true }) : fail(409, 'It is already being published, so it cannot be cancelled.')
-}
+})

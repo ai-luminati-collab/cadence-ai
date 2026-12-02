@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 /**
  * POST /api/apify/webhook
  *
@@ -20,7 +21,7 @@ import { randomUUID } from 'crypto'
 
 export const maxDuration = 60
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/apify/webhook", async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
 
@@ -92,7 +93,7 @@ export async function POST(req: NextRequest) {
         created_at: now,
       }).catch(err => {
         // Profile might already exist — that's fine, BQ doesn't have upsert
-        console.warn('Profile insert warning (may already exist):', err.message)
+        safeLog('failed')
       })
     }
 
@@ -132,7 +133,7 @@ export async function POST(req: NextRequest) {
       completed_at: now,
     }).catch(() => {})
 
-    console.log(`✅ Webhook processed: ${platform}/@${handle} — ${bqPosts.length} posts stored`)
+    safeLog('progress')
 
     return NextResponse.json({
       success: true,
@@ -140,10 +141,10 @@ export async function POST(req: NextRequest) {
       profile: profileData ? { handle: profileData.displayName, followers: profileData.followers } : null,
     })
   } catch (err: any) {
-    console.error('Webhook processing error:', err)
+    safeLog('failed')
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
-}
+})
 
 // ── Helper: Extract profile from raw Apify items ──
 

@@ -66,7 +66,7 @@ export async function requestTokens(channel: Channel, grant: { code: string; cal
   }
   if (typeof result.scope !== 'string' && !refreshing ||
       typeof result.scope === 'string' && !config.scopes.every(scope => result.scope.split(/[ ,]+/).includes(scope))) {
-    throw new ChannelError('Grant all required ' + CHANNEL_NAMES[channel] + ' permissions and reconnect.')
+    throw new ChannelError('Grant all required ' + CHANNEL_NAMES[channel] + ' permissions and reconnect.', 'permission')
   }
   const refresh = result.refresh_token || (refreshing ? grant.previous.refresh : '')
   if (typeof refresh !== 'string' || !refresh || !Number.isFinite(result.expires_in) || result.expires_in <= 0) {

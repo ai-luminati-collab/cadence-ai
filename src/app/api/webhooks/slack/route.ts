@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
@@ -8,7 +9,7 @@ import { stripLongDashes } from '@/lib/text-hygiene'
  * Slack: "@blanc link CODE" links a Slack workspace to one brand, and any other mention becomes a
  * PROPOSED Brand Brain note that a person must approve. Every request must be signed by Slack.
  */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/webhooks/slack", async function POST(req: NextRequest) {
   const raw = await req.text()
   const valid = verifySlackSignature(
     raw,
@@ -65,4 +66,4 @@ export async function POST(req: NextRequest) {
     .maybeSingle()
   if (belief) await admin.from('belief_evidence').insert({ belief_id: belief.id, source_type: 'conversation', source_ref: String(event.channel || ''), note: 'Slack mention' })
   return NextResponse.json({ ok: true, captured: Boolean(belief) })
-}
+})

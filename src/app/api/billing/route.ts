@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { paddleCheckoutProof } from '@/lib/billing/providers'
 import { z } from 'zod'
 import { getAdmin } from '@/lib/server/admin'
@@ -25,7 +26,7 @@ async function workspaceFor(brandId: string, need: 'read' | 'admin') {
   return { admin, workspaceId: brand.data.workspace_id as string, userId: access.userId }
 }
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/billing", async function GET(req: Request) {
   if (!billingEnabled()) return reply({ enabled: false })
   const brandId = new URL(req.url).searchParams.get('brandId') || ''
   const found = await workspaceFor(brandId, 'read')
@@ -47,7 +48,7 @@ export async function GET(req: Request) {
         provider === 'razorpay' ? entry.razorpayPlanId : entry.paddlePriceId)
         .map(provider => ({ currency: entry.currency, interval: entry.interval, amount: entry.amount, provider }))) })) : [],
   })
-}
+})
 
 async function razorpay(path: string, body?: Record<string, unknown>, method = body ? 'POST' : 'GET') {
   const id = process.env.RAZORPAY_KEY_ID
@@ -69,7 +70,7 @@ async function paddle(path: string, body?: Record<string, unknown>, method = bod
   return res.json()
 }
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/billing", async function POST(req: Request) {
   if (!billingEnabled()) return fail('Billing is turned off.', 404)
   const parsed = input.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return fail('Check the billing request.', 400)
@@ -133,4 +134,4 @@ export async function POST(req: Request) {
   } catch {
     return fail('The billing provider could not complete the request. Try again or contact support.', 502)
   }
-}
+})

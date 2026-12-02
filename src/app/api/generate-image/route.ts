@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { generateStaticVisual, generateCarouselVisuals, generateStoryVisual } from '@/actions/imageGen'
@@ -22,7 +23,7 @@ function sanitizeRouteError(msg: any): string {
 
 export const maxDuration = 120
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/generate-image", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -49,10 +50,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(result)
   } catch (error: any) {
-    console.error('Image gen API error:', error)
+    safeLog('failed')
     return NextResponse.json(
       { success: false, error: sanitizeRouteError(error.message) || 'Image generation failed' },
       { status: 500 }
     )
   }
-}
+})

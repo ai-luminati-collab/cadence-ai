@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
@@ -9,14 +10,14 @@ export const maxDuration = 120
 export const dynamic = 'force-dynamic'
 
 /** The old cron URL remains callable while the shared scheduler owns delivery. */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/cron/morning-ping", async function GET(req: NextRequest) {
   const refused = refuseUnlessCron(req)
   if (refused) return refused
   return NextResponse.json({ ok: true, sent: [] })
-}
+})
 
 /** "Test" button: shows the message for one brand. Sends nothing. */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/cron/morning-ping", async function POST(req: NextRequest) {
   const { brandId } = (await req.json().catch(() => ({}))) as { brandId?: string }
   const access = await checkBrandAccess(String(brandId || ''), 'read')
   if (!access.ok) return NextResponse.json({ ok: false, error: access.error }, { status: access.status })
@@ -25,4 +26,4 @@ export async function POST(req: NextRequest) {
   const report = doc ? buildMorningReport(doc, new Date()) : null
   const previewMessage = report?.reportLines?.map(line => line.text).join('\n') || 'Nothing new for the morning FYI.'
   return NextResponse.json({ ok: true, previewMessage })
-}
+})

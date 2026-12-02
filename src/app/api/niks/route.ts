@@ -1,10 +1,11 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { chatWithNiks } from '@/actions/agencySuite'
 
 export const maxDuration = 120
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/niks", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
     const result = await chatWithNiks(input, brandInfo, strategy)
     return NextResponse.json(result, { status: result.success ? 200 : 400 })
   } catch (err) {
-    console.error('NIKS API error:', err instanceof Error ? err.message : err)
+    safeLog('failed')
     return NextResponse.json({ success: false, error: 'NIKS request failed.' }, { status: 500 })
   }
-}
+})

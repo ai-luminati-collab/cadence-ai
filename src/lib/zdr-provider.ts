@@ -18,6 +18,7 @@
 
 import { ownerAi } from './billing/ai-usage'
 import { agentBudget, modelReservation, reserveAutomaticModelCall } from './agents/ai-budget'
+import { monitorEvent, safeLog } from './monitoring/telemetry'
 import OpenAI from 'openai'
 
 const NO_DASH_SYSTEM_RULE =
@@ -284,17 +285,20 @@ export async function callZdrChat(params: {
           const draft = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))
           if (!draft.outerCaption?.trim()) throw new Error('Incomplete post.')
         }
+        await monitorEvent('model_ok', cfg.provider)
         return { text: cleaned, model, provider: cfg.provider }
       }
+      await monitorEvent('model_error', cfg.provider)
       lastError = new Error(`Open model (${cfg.provider}/${model}) returned empty content.`)
     } catch (err) {
+      await monitorEvent('model_error', cfg.provider)
       lastError = err
       const msg = err instanceof Error ? err.message : String(err)
       // Do not waste retries across models if the API key itself lacks IAM permission
       if (/403|401|insufficient permissions|unauthorized/i.test(msg)) {
         throw new Error(formatOpenProviderError(cfg.provider, err))
       }
-      console.warn(`Open model ${model} failed on ${cfg.provider}, trying next open model.`)
+      safeLog('failed')
     }
   }
 

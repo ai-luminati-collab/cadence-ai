@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { workspaceAiFor } from '@/lib/billing/ai-usage'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { after, type NextRequest } from 'next/server'
@@ -49,7 +50,7 @@ function present(row: ReelJob) {
     motionAttempts: row.motion_attempts }
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/reels", async function GET(req: NextRequest) {
   const input = ids.safeParse(Object.fromEntries(req.nextUrl.searchParams))
   if (!input.success) return fail('Choose a draft first.', 400)
   const { brandId, postId } = input.data
@@ -76,9 +77,9 @@ export async function GET(req: NextRequest) {
   })
   const tracks = availableReelMusic().map(({ id, title, creator, source, licenseUrl }) => ({ id, title, creator, source, licenseUrl }))
   return Response.json({ job: job && present(job), library, tracks, motion: motionEnabled() && !!offer?.detailListConfirmed })
-}
+})
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/reels", async function POST(req: NextRequest) {
   const input = request.safeParse(await req.json().catch(() => null))
   if (!input.success) return fail('Choose a draft and valid reel settings.', 400)
   const { brandId, postId, action } = input.data
@@ -129,4 +130,4 @@ export async function POST(req: NextRequest) {
   const job = create.data as ReelJob
   after(() => runReelJob(admin, job.id))
   return Response.json({ job: present(job) }, { status: 202 })
-}
+})

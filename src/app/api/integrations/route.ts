@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdmin, isMissingTable, SETUP_NEEDED } from '@/lib/server/admin'
@@ -7,7 +8,7 @@ import { sha256 } from '@/lib/server/secret-box'
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status })
 
 /** Slack link and MCP tokens for the Connectors screen. */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/integrations", async function GET(req: NextRequest) {
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
   const access = await checkBrandAccess(brandId, 'read')
   if (!access.ok) return fail(access.status, access.error)
@@ -20,9 +21,9 @@ export async function GET(req: NextRequest) {
   ])
   if (isMissingTable(slack.error) || isMissingTable(tokens.error)) return NextResponse.json(empty)
   return NextResponse.json({ ...empty, ready: true, slackLinked: Boolean(slack.data?.length), tokens: tokens.data || [] })
-}
+})
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/integrations", async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { brandId?: string; action?: string; tokenId?: string; name?: string }
   const brandId = String(body.brandId || '')
   const isToken = body.action === 'create_token' || body.action === 'revoke_token'
@@ -61,4 +62,4 @@ export async function POST(req: NextRequest) {
     return wrap(error, {})
   }
   return fail(400, 'Unknown action.')
-}
+})

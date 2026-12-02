@@ -168,6 +168,10 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
   const resume = (item: AgentItem | undefined) => item?.momentPause && !item.momentPause.clearedAt
     ? <button type="button" className="underline" disabled={busy !== null} onClick={() => void actOnMoment(item.id, { action: 'moment-resume' })}>Resume scheduled posts</button>
     : null
+  const reconnect = (item?: AgentItem) => item?.integrationReconnect
+    ? <a className="mr-3 underline" href={'/studio?' + new URLSearchParams({ brandId,
+      tab: item.integrationReconnect === 'whatsapp' ? 'inbox' : 'connectors' })}>Reconnect</a>
+    : null
   const boostLink = (item?: AgentItem) => item?.boostPlatform && item.postId
     ? <a className="mr-3 underline" href={'/studio?' + new URLSearchParams({ brandId, tab: 'boosts', boostPost: item.postId, boostPlatform: item.boostPlatform })}>Review boost</a>
     : null
@@ -214,6 +218,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
                 <p>{line.text}</p>
                 {suggestion(items.find(item => item.id === line.undoId))}
                 {boostLink(items.find(item => item.id === line.undoId))}
+                {reconnect(items.find(item => item.id === line.undoId))}
                 {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
                 {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
                 {resume(items.find(item => item.id === line.undoId))}
@@ -231,6 +236,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
             <p>{item.summary}</p>
             {suggestion(item)}
             {boostLink(item)}
+            {reconnect(item)}
             {momentMenu(item)}
             {resume(item)}
             {feedbackButtons(item)}

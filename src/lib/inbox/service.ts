@@ -1,5 +1,6 @@
 import { readOffers } from '@/lib/offers/catalog'
 import { outgoingCaption } from '@/lib/sales/redirects'
+import { automationPaused } from '@/lib/monitoring/automation'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -70,6 +71,7 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   const billing = await brandMayRun(admin, row.brand_id)
   if (!billing.ok) return inboxProblem(billing.reason)
   if (automatic) {
+    if (await automationPaused(admin, row.brand_id)) return inboxProblem('Automation is paused for this brand.')
     const limit = await brandPlanGate(admin, row.brand_id, 'inboxAutoSend')
     if (limit) return inboxProblem(limit)
     if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type) ||

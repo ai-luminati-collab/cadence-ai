@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { randomBytes } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
@@ -29,7 +30,7 @@ async function targetsFor(channel: Channel, token: string): Promise<ChannelTarge
   }
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/auth/channels", async function GET(req: NextRequest) {
   const app = process.env.NEXT_PUBLIC_APP_URL
   if (!app?.startsWith('https://')) return Response.json({ error: 'Set the public HTTPS app URL before connecting a channel.' }, { status: 503 })
   const callback = new URL(path, app).href
@@ -78,4 +79,4 @@ export async function GET(req: NextRequest) {
   } catch {
     return redirect(brandId, 'unavailable')
   }
-}
+})

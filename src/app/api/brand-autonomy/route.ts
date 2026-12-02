@@ -1,10 +1,11 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin, isMissingTable } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { canUseAutopilot, postTypes, uninterruptedApprovals, type AutonomyMode, type PostType } from '@/lib/agents/autonomy-rules'
 import type { BrandData } from '@/stores/brand'
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/brand-autonomy", async function GET(req: Request) {
   const brandId = new URL(req.url).searchParams.get('brandId') || ''
   const access = await checkBrandAccess(brandId, 'read')
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status })
@@ -22,9 +23,9 @@ export async function GET(req: Request) {
     counts: Object.fromEntries(postTypes.map(type => [type, uninterruptedApprovals(doc, type)])),
     autopilotReady: !schedule.error && !policy.error && Boolean(process.env.CRON_SECRET),
   })
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/brand-autonomy", async function POST(req: Request) {
   const input = await req.json().catch(() => null)
   if (typeof input?.brandId !== 'string') return Response.json({ error: 'Choose a brand.' }, { status: 400 })
   const toggleExperiment = typeof input.experiment === 'boolean'
@@ -69,4 +70,4 @@ export async function POST(req: Request) {
     if (result.error) return Response.json({ error: 'Autopilot could not be enabled.' }, { status: 503 })
   }
   return Response.json({ ok: true })
-}
+})

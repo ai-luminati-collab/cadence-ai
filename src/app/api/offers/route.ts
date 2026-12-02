@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { after } from 'next/server'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -40,7 +41,7 @@ const readImages = async (file: File) => {
 
 const getDoc = async (brandId: string) => (await getAdmin()?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle())?.data?.data as BrandData | undefined
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/offers", async function GET(req: Request) {
   const brandId = new URL(req.url).searchParams.get('brandId') || ''
   const access = await checkBrandAccess(brandId, 'read')
   if (!access.ok || !access.userId) return fail('Sign in and choose a brand.', 403)
@@ -49,12 +50,12 @@ export async function GET(req: Request) {
   const [shop, meta] = await Promise.all([getShopConnection(brandId), getConnection(brandId, 'meta')])
   return Response.json({ offers: readOffers(doc.brandInfo), website: doc.brandInfo.website, shopifyEnabled: shopifyEnabled(),
     shop: shop?.shop, instagram: Boolean(meta?.igUserId), focusGuess: doc.brandInfo.offerFocusGuess, websiteReviews: doc.brandInfo.offerWebsiteReviews })
-}
+})
 
 const confirmPayload = z.object({ offers: z.array(offerSchema).min(1).max(350), requestId: z.uuid(), initial: z.boolean().optional(), guess: z.boolean().optional(), website: webLink.optional() })
 const photoInput = z.array(z.object({ url: webLink, own: z.boolean() })).min(1).max(12)
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/offers", async function POST(req: Request) {
   const multipart = req.headers.get('content-type')?.startsWith('multipart/form-data')
   const form = multipart ? await req.formData().catch(() => null) : null
   const payload = multipart ? null : await req.json().catch(() => null)
@@ -175,4 +176,4 @@ export async function POST(req: Request) {
     return fail(safe ? detail : 'This import could not finish. Try again, or use photos, manual entry or a spreadsheet.', 422)
   }
   return fail('Choose an import method and provide the requested details.')
-}
+})

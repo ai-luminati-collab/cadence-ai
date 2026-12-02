@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 /**
  * POST /api/apify/track-post
  *
@@ -70,7 +71,7 @@ function normalizePlatform(platform: string): SocialPlatform | null {
   return map[platform.toLowerCase()] || null
 }
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/apify/track-post", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -140,7 +141,7 @@ export async function POST(req: NextRequest) {
       },
     })
   } catch (err: any) {
-    console.error('Track post error:', err)
+    safeLog('failed')
     return NextResponse.json({ error: err.message || 'Failed to track post' }, { status: 500 })
   }
-}
+})

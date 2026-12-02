@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { z } from 'zod'
 import type { BrandData } from '@/stores/brand'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -13,7 +14,7 @@ const payload = z.object({ brandId: z.string().min(1), offerId: z.string().optio
   placement: z.enum(['worn', 'held', 'in use', 'in a setting']).default('in a setting'), model: z.enum(['nano-banana-2.1', 'gpt-image-2']).optional() })
 const error = (message: string, status = 422) => Response.json({ error: message }, { status })
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/offers/scenes", async function POST(req: Request) {
   const input = payload.safeParse(await req.json().catch(() => null))
   if (!input.success) return error('Choose an offer or draft first.', 400)
   const { brandId, postId, offerId, action, sceneId, model, prompt, placement } = input.data
@@ -55,4 +56,4 @@ export async function POST(req: Request) {
     const message = err instanceof Error ? err.message : ''
     return error(/^(?:Confirm the product details|Add |Card changed|Image reading is unavailable)/.test(message) ? message : 'The scene or product details could not be checked. Try a real photo.')
   }
-}
+})

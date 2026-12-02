@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
 import { ChannelError } from '@/lib/channels/http'
@@ -29,7 +30,7 @@ import { claimPublish, finishPublish, markLive } from '@/lib/server/ledger'
 export const maxDuration = 100
 
 /** Publish one post now. Needs publish permission for the brand; the database allows it only once. */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/publish", async function POST(req: NextRequest) {
   const rawBody = await req.json().catch(() => null)
   const admin = getAdmin()
   let checkedPost: CalendarPost | undefined
@@ -110,10 +111,10 @@ export async function POST(req: NextRequest) {
     if (notice) return NextResponse.json({ ...result.body, message: notice }, { status: result.httpStatus })
   }
   return NextResponse.json(result.body, { status: result.httpStatus })
-}
+})
 
 /** "It is live": the founder checked the account themselves. */
-export async function PATCH(req: NextRequest) {
+export const PATCH = withApiTelemetry("api/publish", async function PATCH(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { brandId?: string; postId?: string; platform?: string }
   if (!body.brandId || !body.postId || !body.platform) return NextResponse.json({ error: 'Missing details.' }, { status: 400 })
   const access = await checkBrandAccess(body.brandId, 'publish')
@@ -122,4 +123,4 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'BLANC is still checking this delivery with the provider.' }, { status: 409 })
   }
   return NextResponse.json({ ok: true })
-}
+})

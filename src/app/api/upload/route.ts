@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { parseDocument, ParsedDocument } from '@/lib/document-parser'
@@ -34,7 +35,7 @@ const ACCEPTED_EXT = /\.(pdf|docx|pptx|doc|ppt|png|jpe?g|webp|gif|txt|md)$/i
  * Stateless: nothing is stored. Caller (onboarding page) takes the extracted
  * text and feeds it into the product extractor, then drops the files.
  */
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/upload", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -78,7 +79,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ documents, errors })
   } catch (e: any) {
-    console.error('upload route error', e)
+    safeLog('failed')
     return NextResponse.json({ error: e?.message ?? 'Upload failed' }, { status: 500 })
   }
-}
+})

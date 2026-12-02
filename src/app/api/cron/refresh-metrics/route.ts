@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getAdmin } from '@/lib/server/admin'
@@ -11,7 +12,7 @@ export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 /** Daily: real results of posts BLANC published in the last 30 days, so the next plan learns from them. */
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/cron/refresh-metrics", async function GET(req: NextRequest) {
   const refused = refuseUnlessCron(req)
   if (refused) return refused
   const admin = getAdmin()
@@ -56,4 +57,4 @@ export async function GET(req: NextRequest) {
     if (saved) updated += found.size
   }
   return NextResponse.json({ ok: true, updated })
-}
+})

@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { generateBrandStrategy } from '@/actions/strategy'
@@ -23,7 +24,7 @@ function sanitizeRouteError(msg: any): string {
 
 export const maxDuration = 300 // Capped at 60s on Hobby, 300s on Pro
 
-export async function POST(req: NextRequest) {
+export const POST = withApiTelemetry("api/generate-strategy", async function POST(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
         controller.close()
       } catch (error: any) {
         clearInterval(heartbeat)
-        console.error('Strategy API error:', error)
+        safeLog('failed')
         const errorPayload = {
           success: false,
           error: sanitizeRouteError(error.message) || 'Strategy generation failed'
@@ -78,4 +79,4 @@ export async function POST(req: NextRequest) {
       'Cache-Control': 'no-cache, no-store',
     }
   })
-}
+})

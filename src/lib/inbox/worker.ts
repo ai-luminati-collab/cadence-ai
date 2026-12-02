@@ -1,4 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { automationPaused } from '@/lib/monitoring/automation'
+import { monitorEvent, withWorkerTelemetry } from '@/lib/monitoring/telemetry'
 import { monthlyBudgetMessage, reserveJobAi, workspaceAiFor } from '@/lib/billing/ai-usage'
 import { agentBudget } from '@/lib/agents/ai-budget'
 import { updateBrandDocument } from '@/lib/server/brand-document'
@@ -15,7 +17,7 @@ import { channelEnabled } from '@/lib/channels/catalog'
 import { pollInboxComments } from './poll'
 import { inboxEnabled, inboxRetention, type InboxMessage } from './types'
 
-export async function processInboxMessage(admin: SupabaseClient, id: string, deadline = Date.now() + 160_000) {
+export const processInboxMessage = withWorkerTelemetry('inbox', async (admin: SupabaseClient, id: string, deadline: number = Date.now() + 160_000) => {
   if (!inboxEnabled() || Date.now() >= deadline) return
   const started = new Date().toISOString()
   const claim = await admin.from('inbox_messages').update({ status: 'processing', processing_at: started })
@@ -27,6 +29,10 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
   const finish = (owner_note: string) => update({ status: 'review', processing_at: null, draft_enc: null, owner_note })
   let runId: string | undefined
   try {
+    if (await automationPaused(admin, brandId)) {
+      await finish('Automation is paused for this brand. Review this message manually.')
+      return
+    }
     const monthly = await workspaceAiFor(admin, brandId)
     if (monthly?.blocked) {
       await finish(monthly.blocked)
@@ -97,11 +103,12 @@ export async function processInboxMessage(admin: SupabaseClient, id: string, dea
     await admin.from('agent_runs').update({ status: budget.exhausted ? 'blocked' : 'completed', finished_at: new Date().toISOString(),
       summary: budget.exhausted ? 'The daily inbox drafting budget has been reached.' : 'Inbox review prepared.' }).eq('id', runId)
   } catch (error) {
+    if (!(error instanceof Error && error.message === monthlyBudgetMessage)) await monitorEvent('worker_error', 'inbox', brandId, admin)
     await finish(error instanceof Error && error.message === monthlyBudgetMessage ? monthlyBudgetMessage : 'The draft could not be prepared. Review or try drafting again.')
     if (runId) await admin.from('agent_runs').update({ status: 'failed', finished_at: new Date().toISOString(),
       summary: 'Inbox review could not be prepared.' }).eq('id', runId)
   }
-}
+})
 
 export async function learnInboxReply(admin: SupabaseClient, brand: string, id: string) {
   const row = await readInboxMessage(admin, brand, id)
@@ -109,6 +116,7 @@ export async function learnInboxReply(admin: SupabaseClient, brand: string, id: 
   const before = storedInboxDraft(row)?.text
   const after = openInboxText(row, 'sent')
   if (!before || !after || before === after) return
+  if (await automationPaused(admin, brand) || (await workspaceAiFor(admin, brand))?.blocked) return
   const pattern = await inboxEditPattern(before, after)
   const saved = await updateBrandDocument(brand, latest => recordInboxEdit(latest, id, new Date(), pattern))
   if (saved) await admin.from('inbox_messages').update({ learning_pending: false }).eq('brand_id', brand).eq('id', id)

@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import OpenAI from 'openai'
 import { createClient } from '@supabase/supabase-js'
@@ -68,7 +69,7 @@ Return your findings as a detailed raw report. Include specific numbers, dates, 
     // Fallback: try to get any text from the response
     return JSON.stringify(response.output || 'No results found')
   } catch (error: any) {
-    console.error('OpenAI web search failed:', error.message)
+    safeLog('failed')
     // If web search tool is not available, fall back to Tavily
     return await searchWebViaTavily(queries)
   }
@@ -79,7 +80,7 @@ Return your findings as a detailed raw report. Include specific numbers, dates, 
  */
 async function searchWebViaTavily(queries: string[]): Promise<string> {
   if (!process.env.TAVILY_API_KEY) {
-    console.warn('⚠️ No TAVILY_API_KEY found, using knowledge-only mode')
+    safeLog('failed')
     return ''
   }
 
@@ -110,7 +111,7 @@ async function searchWebViaTavily(queries: string[]): Promise<string> {
         }
       }
     } catch (e) {
-      console.warn(`Tavily query failed for: ${query}`)
+      safeLog('failed')
     }
   }
 
@@ -180,7 +181,7 @@ If you have NO data for a platform, return an empty array for that platform. Do 
   return { rules: parsed, sources }
 }
 
-export async function GET(request: NextRequest) {
+export const GET = withApiTelemetry("api/cron/algo-scout", async function GET(request: NextRequest) {
   const startTime = Date.now()
 
   // ─── Security Gate ──────────────────────────────────────
@@ -193,14 +194,14 @@ export async function GET(request: NextRequest) {
   if (!cronSecret) {
     // Fail closed: without a configured secret this endpoint would be
     // publicly triggerable (it burns OpenAI credits and writes to Supabase).
-    console.error('🚫 Algorithm Scout: CRON_SECRET is not set — refusing to run')
+    safeLog('failed')
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 503 })
   }
   const isAuthorized =
     authHeader === `Bearer ${cronSecret}` ||
     querySecret?.trim() === cronSecret
   if (!isAuthorized) {
-    console.warn('🚫 Algorithm Scout: Unauthorized access attempt')
+    safeLog('failed')
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -221,13 +222,13 @@ export async function GET(request: NextRequest) {
 
   try {
     // ─── Step 1: Search ──────────────────────────────────
-    console.log('🔍 Algorithm Scout: Starting web search...')
+    safeLog('progress')
     const queries = buildSearchQueries()
     const rawData = await searchWebViaOpenAI(openai, queries)
-    console.log(`✅ Search complete. Raw data length: ${rawData.length} chars`)
+    safeLog('progress')
 
     if (!rawData || rawData.length < 50) {
-      console.warn('⚠️ Algorithm Scout: Insufficient search data. Preserving existing cache.')
+      safeLog('failed')
       return NextResponse.json({
         success: false,
         message: 'Insufficient search data. Existing cache preserved.',
@@ -236,9 +237,9 @@ export async function GET(request: NextRequest) {
     }
 
     // ─── Step 2: Distill ─────────────────────────────────
-    console.log('🧠 Algorithm Scout: Distilling rules via GPT-5.4-mini...')
+    safeLog('progress')
     const { rules, sources } = await distillRules(openai, rawData)
-    console.log(`✅ Distillation complete.`)
+    safeLog('progress')
 
     // ─── Step 3: Validate before writing ─────────────────
     // Never write garbage to the cache. Validate the shape.
@@ -247,7 +248,7 @@ export async function GET(request: NextRequest) {
     }
 
     // ─── Step 4: Upsert to Supabase ──────────────────────
-    console.log('💾 Algorithm Scout: Upserting to Supabase...')
+    safeLog('progress')
     const { error } = await supabase
       .from('global_algorithm_state')
       .upsert(
@@ -265,7 +266,7 @@ export async function GET(request: NextRequest) {
     }
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(1)
-    console.log(`🎯 Algorithm Scout: Complete in ${duration}s`)
+    safeLog('progress')
 
     return NextResponse.json({
       success: true,
@@ -277,7 +278,7 @@ export async function GET(request: NextRequest) {
       scout_summary: rules.scout_summary || 'No summary generated',
     })
   } catch (error: any) {
-    console.error('❌ Algorithm Scout failed:', error.message)
+    safeLog('failed')
     // CRITICAL: We never touch the existing cache on failure.
     return NextResponse.json(
       {
@@ -288,4 +289,4 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
-}
+})

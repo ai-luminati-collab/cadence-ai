@@ -1,3 +1,4 @@
+import { safeLog, withApiTelemetry } from '@/lib/monitoring/telemetry'
 /**
  * GET /api/apify/status?brandId=xxx
  *
@@ -9,7 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/api-auth'
 import { getProfiles, getCompetitorPosts, getBrandEngagementStats } from '@/lib/bigquery'
 
-export async function GET(req: NextRequest) {
+export const GET = withApiTelemetry("api/apify/status", async function GET(req: NextRequest) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
       brandStats,
     })
   } catch (err: any) {
-    console.error('Apify status error:', err)
+    safeLog('failed')
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
-}
+})

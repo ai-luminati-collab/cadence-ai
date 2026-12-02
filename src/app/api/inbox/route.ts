@@ -1,3 +1,4 @@
+import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { channelEnabled } from '@/lib/channels/catalog'
 import { after } from 'next/server'
@@ -41,7 +42,7 @@ const listQuery = common.extend({ mode: z.enum(['capability', 'template']).optio
   type: z.enum(inboxTypes).optional(), needsMe: z.enum(['true', 'false']).optional(),
   offset: z.coerce.number().int().min(0).max(100_000).default(0) })
 
-export async function GET(req: Request) {
+export const GET = withApiTelemetry("api/inbox", async function GET(req: Request) {
   if (!inboxEnabled()) return fail('Inbox is disabled.', 404)
   const query = Object.fromEntries(new URL(req.url).searchParams)
   const parsed = listQuery.safeParse(query)
@@ -89,9 +90,9 @@ export async function GET(req: Request) {
   } catch {
     return unavailable()
   }
-}
+})
 
-export async function POST(req: Request) {
+export const POST = withApiTelemetry("api/inbox", async function POST(req: Request) {
   if (!inboxEnabled()) return fail('Inbox is disabled.', 404)
   if (req.headers.get('origin') && req.headers.get('origin') !== new URL(req.url).origin) return fail('Open Studio to make this change.', 403)
   const parsed = input.safeParse(await req.json().catch(() => null))
@@ -152,4 +153,4 @@ export async function POST(req: Request) {
   } catch {
     return unavailable()
   }
-}
+})
