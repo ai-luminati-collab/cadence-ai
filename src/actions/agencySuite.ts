@@ -1752,11 +1752,12 @@ export async function verifyPostAction(params: {
 
     const audit = await runPostVerificationAudit({
       ownerFacts: params.post.ownerFacts?.map(f => f.text),
+      extraSavedFacts: params.post.momentContext ? [params.post.momentContext.name, params.post.momentContext.date] : [],
       operationalAlerts: params.post.operationalAlerts,
       brandInfo: params.brandInfo,
       activeRules,
       claimBank: params.claimBank || [],
-      inhibitedClaims: params.inhibitedClaims || [],
+      inhibitedClaims: [...(params.inhibitedClaims || []), ...(params.post.momentContext?.restrictedNames || [])],
       content: {
         platform: params.post.platform,
         format: params.post.format,

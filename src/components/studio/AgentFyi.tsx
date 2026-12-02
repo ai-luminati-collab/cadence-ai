@@ -9,7 +9,7 @@ const labels: Record<AgentName, string> = {
   competitors: 'Competitors', safety: 'Checker',
 }
 
-export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost: (id: string) => void }) {
+export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string; onOpenPost: (id: string) => void; onMakePost: (id: string) => void }) {
   const [items, setItems] = useState<AgentItem[]>([])
   const [dismissed, setDismissed] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -49,6 +49,36 @@ export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost:
     }
   }
 
+  async function makePost(id: string) {
+    setBusy(id)
+    setError('')
+    try {
+      const response = await fetch('/api/agent-fyi', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId, id, action: 'make' }),
+      })
+      if (!response.ok) throw new Error()
+      const { postId } = await response.json()
+      setItems(items => items.map(item => item.id === id ? { ...item, postId, acceptedAt: new Date().toISOString() } : item))
+      await syncBrandsFromServer()
+      onMakePost(postId)
+    } catch {
+      setError('This suggestion could not be turned into a post.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const suggestion = (item: AgentItem | undefined) => item?.moment ? (
+    <div>
+      <p>{item.moment.angle}</p>
+      <p>Posting window · {item.moment.from} to {item.moment.until}</p>
+      <p>{item.moment.risk}</p>
+      {!item.acceptedAt && <button type="button" className="mr-3 underline" disabled={busy !== null} onClick={() => void makePost(item.id)}>Make this post</button>}
+      {item.acceptedAt && item.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(item.postId!)}>Open post thread</button>}
+    </div>
+  ) : null
+
   const report = items.find(item => item.agent === 'report' && item.reportLines)
   const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
   const covered = new Set(lines?.map(line => line.undoId))
@@ -65,6 +95,7 @@ export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost:
               <h3 className="text-sm font-medium">{group}</h3>
               <ul>{groupLines.map(line => <li key={line.id} id={line.undoId ? 'fyi-' + line.undoId : undefined}>
                 <p>{line.text}</p>
+                {suggestion(items.find(item => item.id === line.undoId))}
                 {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
                 {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
                 {line.undoId && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!)}>Undo</button>}
@@ -78,8 +109,9 @@ export function AgentFyi({ brandId, onOpenPost }: { brandId: string; onOpenPost:
           <li key={item.id} id={'fyi-' + item.id}>
             <small>{labels[item.agent]}</small>
             <p>{item.summary}</p>
+            {suggestion(item)}
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
-            {item.postId && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
+            {item.postId && !item.moment && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
             {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
             <button type="button" onClick={() => void undo(item.id)} disabled={busy !== null} className="underline">Undo</button>
           </li>

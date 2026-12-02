@@ -1651,7 +1651,7 @@ function StudioInner() {
   const handleOpenStage2Post = (postId: string) => {
     setStage2PublishNotice(null)
     setActiveStage2PostId(postId)
-    const target = (brand.calendar || []).find((p) => p.id === postId)
+    const target = (useBrandStore.getState().brands[brand.id]?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (target && !target.pendingQuestions?.length && !target.stage2Ready && !producingPostIds.includes(postId)) {
       void handleProduceSinglePost(postId)
     }
@@ -3173,7 +3173,7 @@ function StudioInner() {
 
               {activeTab === 'chat' && (
                 <div className="flex flex-col min-h-screen">
-                  {!activeChatThread?.id.startsWith('post:') && <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} />}
+                  {!activeChatThread?.id.startsWith('post:') && <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} onMakePost={handleOpenStage2Post} />}
                   {/* Dedicated Chat Thread Top Bar */}
                   <div
                     className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10"
@@ -3260,7 +3260,7 @@ function StudioInner() {
 
               {activeTab === 'today' && (
                 <>
-                <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} />
+                <AgentFyi key={brand.id} brandId={brand.id} onOpenPost={openPostById} onMakePost={handleOpenStage2Post} />
                 <TodayApprovalsView
                   brandName={brandInfo.name}
                   approvals={unifiedApprovals}

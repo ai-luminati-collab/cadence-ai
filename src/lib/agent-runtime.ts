@@ -35,6 +35,7 @@ export type SpecialistId =
   | 'growth_intelligence'
   | 'calendar_strategist'
   | 'autonomous_plan'
+  | 'moments_scorer'
   | 'required_facts'
   | 'required_facts_review'
   | 'copy_narrative'

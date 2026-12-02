@@ -3,6 +3,9 @@ import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 
+import type { MomentSuggestion } from '@/lib/moments/agent'
+import type { Market } from '@/lib/moments/sources'
+
 export type MetricName = 'likes' | 'comments' | 'saves' | 'shares' | 'views'
 export interface MetricBaseline {
   format: string
@@ -28,6 +31,7 @@ export interface AgentItem {
   source?: string
   acceptedAt?: string
   reportLines?: ReportLine[]
+  moment?: MomentSuggestion
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }
   edit?: { before: string; after: string }
@@ -38,6 +42,9 @@ declare module '@/stores/brand' {
   interface BrandData {
     agentItems?: AgentItem[]
     metricBaselines?: MetricBaseline[]
+  }
+  interface BrandInfo {
+    market?: Market
   }
   interface PostPerformanceMetrics {
     availableMetrics?: MetricName[]

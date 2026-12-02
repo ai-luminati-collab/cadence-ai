@@ -1,6 +1,7 @@
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
+import { acceptAgentItem } from '@/lib/agents/accept'
 import { scheduledIds } from '@/lib/agents/plan'
 import { undoAgentItem } from '@/lib/agents/state'
 import type { BrandData } from '@/stores/brand'
@@ -36,6 +37,16 @@ export async function POST(req: Request) {
   if (!access.userId) return Response.json({ error: 'Sign in to undo this change.' }, { status: 401 })
   const admin = getAdmin()
   if (!admin) return Response.json({ error: 'This change could not be undone.' }, { status: 503 })
+  if (input.action === 'make') {
+    let postId: string | undefined
+    const saved = await updateBrandDocument(input.brandId, doc => {
+      const result = acceptAgentItem(doc, input.id, new Date())
+      postId = result?.postId
+      return result?.doc && result.doc !== doc ? result.doc : null
+    })
+    return saved && postId ? Response.json({ ok: true, postId })
+      : Response.json({ error: 'This suggestion is no longer available.' }, { status: 409 })
+  }
   const scheduled = await scheduledIds(admin, input.brandId).catch(() => null)
   if (!scheduled) return Response.json({ error: 'The schedule could not be checked.' }, { status: 503 })
   let undone = false

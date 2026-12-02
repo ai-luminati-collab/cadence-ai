@@ -43,6 +43,7 @@ export async function runPostVerificationAudit(params: {
   operationalAlerts?: string[]
   /** The owner's own words for this post (brief, answers to questions). */
   ownerFacts?: string[]
+  extraSavedFacts?: string[]
   content: AuditablePostContent
   retryCount?: number
   runJsonOverride?: RunVerificationJsonFn
@@ -140,7 +141,7 @@ export async function runPostVerificationAudit(params: {
     format: content.format,
     claimBank,
     verifiedProducts: brandInfo.coreProducts || [brandInfo.name],
-    savedFacts: savedFacts(params),
+    savedFacts: [...savedFacts(params), ...(params.extraSavedFacts || [])],
     hardGuardrails: activeRules.map((r) => ({
       polarity: r.polarity || 'do',
       statement: r.statement,
@@ -182,7 +183,7 @@ export async function runPostVerificationAudit(params: {
       : []
   const copy = [content.innerCopyHeadline, content.innerCopySubcopy, slidesText, ...reelLines,
     content.outerCaption, extraPlatformText, graphicText].join('\n')
-  const sources = [...savedFacts(params), ...(params.ownerFacts || []), ...(params.operationalAlerts || [])]
+  const sources = [...savedFacts(params), ...(params.extraSavedFacts || []), ...(params.ownerFacts || []), ...(params.operationalAlerts || [])]
   const months = /\b(?:last|next|this) (?:January|February|March|April|May|June|July|August|September|October|November|December)\b/gi
   const dateIssues: VerificationIssue[] = [...new Set(copy.match(months) || [])]
     .filter(date => !sources.some(s => s.toLowerCase().includes(date.toLowerCase())))

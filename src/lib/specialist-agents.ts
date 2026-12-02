@@ -474,7 +474,9 @@ export async function produceStage2PostSpecialist(params: {
   interactive?: boolean
 }): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string; questions?: string[] }> {
   const { post, brandInfo } = params
-  const details = await assessPost(post, savedFacts(params), params.interactive)
+  const moment = post.momentContext
+  const momentFacts = moment ? [moment.name, moment.date] : []
+  const details = await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
   if (details.questions.length) return { ok: false, error: '', questions: details.questions }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
   const format = normalized.format
@@ -505,7 +507,7 @@ export async function produceStage2PostSpecialist(params: {
     .filter((r) => r.polarity === 'do')
     .map((r) => r.statement)
   const claimBank = params.claimBank || []
-  const inhibitedClaims = params.inhibitedClaims || []
+  const inhibitedClaims = [...(params.inhibitedClaims || []), ...(moment?.restrictedNames || [])]
 
   const copyBrain = buildScopedBrainContext(
     {
@@ -672,7 +674,7 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
   const buildUserPrompt = (extraCorrection?: string) => `OWNER WORDS (verbatim, latest corrections win):
 ${ownerFacts.join('\n')}
 SAVED FACTS:
-${savedFacts(params).join('\n')}
+${[...savedFacts(params), ...momentFacts].join('\n')}
 CURRENT OPERATIONAL PROBLEMS:
 ${(post.operationalAlerts || []).join('\n')}
 ${holdReason ? `Hold the original request: ${holdReason} Write only the replacement. For a service problem, acknowledge the delay without any offer or invented remedy.` : ''}
@@ -791,7 +793,7 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   const runTwoLayerAudit = async (draft: ReturnType<typeof parseDraft>, retryCount: number) => {
     return runPostVerificationAudit({
-      ownerFacts, operationalAlerts: post.operationalAlerts,
+      ownerFacts, extraSavedFacts: momentFacts, operationalAlerts: post.operationalAlerts,
       brandInfo,
       activeRules: params.activeRules,
       claimBank,

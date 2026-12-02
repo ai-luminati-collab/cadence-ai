@@ -3,6 +3,7 @@ import type { BrandData } from '@/stores/brand'
 import { isMissingTable } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { agentBudget, dailyAgentBudget } from './ai-budget'
+import { runMoments } from '@/lib/moments/agent'
 import { runReport } from './report'
 import { runPlan } from './plan'
 import { learningReview } from './learning'
@@ -23,6 +24,7 @@ export type AgentJob = {
 }
 
 const jobs: AgentJob[] = [
+  { name: 'moments', frequency: 'daily', hour: 2, run: (brand, now) => runMoments(brand, now) },
   { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
