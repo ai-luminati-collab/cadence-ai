@@ -6,7 +6,7 @@ import { occupiedDays } from './plan'
 
 export function acceptAgentItem(doc: BrandData, id: string, now: Date): { doc: BrandData; postId: string } | null {
   const item = doc.agentItems?.find(entry => entry.id === id && !entry.undoneAt)
-  if (!item?.source || (!item.moment && !item.competitor)) return null
+  if (!item || (!item.moment && !item.competitor && !item.planSuggestion)) return null
   if (item.acceptedAt && item.postId) return { doc, postId: item.postId }
   const calendar = doc.calendar || []
   const platform = doc.brandInfo?.platforms?.[0]
@@ -21,8 +21,8 @@ export function acceptAgentItem(doc: BrandData, id: string, now: Date): { doc: B
     if (day > end) return null
     const post: CalendarPost = {
       id: item.id + ':post', date: day, platform: normalized.platform, format: normalized.format,
-      topic: item.moment?.angle || item.competitor!.angle, pillar: item.moment ? 'Moments' : 'Competitors', productionStatus: 'queued',
-      ...(item.moment ? { momentContext: { name: item.moment.name, date: item.moment.date, source: item.source, restrictedNames: item.moment.restrictedNames } } : {}),
+      topic: item.moment?.angle || item.competitor?.angle || item.planSuggestion!.topic, pillar: item.moment ? 'Moments' : item.competitor ? 'Competitors' : 'Plan', productionStatus: 'queued',
+      ...(item.moment && item.source ? { momentContext: { name: item.moment.name, date: item.moment.date, source: item.source, restrictedNames: item.moment.restrictedNames } } : {}),
     }
     if (occupiedDays(post).some(key => taken.has(key))) continue
     const merged = mergeAgentCalendar({ base: calendar, agent: [...calendar, post], live: calendar })

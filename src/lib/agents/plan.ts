@@ -9,6 +9,7 @@ import { produceStage2PostSpecialist } from '@/lib/specialist-agents'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { isMissingTable } from '@/lib/server/admin'
+import { activeAlertTexts, postType } from './autonomy-rules'
 import { addAgentItems, type AgentItem } from './state'
 
 export interface PlanChange {
@@ -102,6 +103,7 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   })
   if (!result.ok || !Array.isArray(result.data?.changes)) throw new Error('Planning could not finish.')
   const changes: PlanChange[] = []
+  const suggestions: AgentItem[] = []
   const platforms = brand.brandInfo.platforms || []
   for (const proposal of result.data.changes.slice(0, 4)) {
     if (!proposal || typeof proposal !== 'object') continue
@@ -109,6 +111,7 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
     const date = proposal.date
     const evidence = observations.find(item => item.id === proposal.evidenceId)
     const context = evidence ? ' ' + evidence.summary : ''
+    if (prior && brand.autonomy?.modes[postType(prior, brand)] === 'suggest') continue
     if (proposal.action === 'remove' && prior && !prior.ownerFacts?.length && !prior.stage2Ready && !prior.outerCaption && !isProtected(brand, prior, locked)) {
       changes.push({ before: prior, after: null, reason: 'Removed an unapproved calendar idea to make room in the next two weeks.' + context })
     }
@@ -120,10 +123,24 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
     const slot = pickAgentPostUpdates(proposal)
     if (!slot.topic || !slot.format || !slot.platform || !platforms.includes(slot.platform)) continue
     const post: CalendarPost = { id: randomUUID(), date, topic: stripLongDashes(slot.topic).slice(0, 140),
-      platform: slot.platform, format: slot.format, pillar: 'Plan', productionStatus: 'queued' }
+      platform: slot.platform, format: slot.format, pillar: 'Plan', productionStatus: 'queued', agentDraft: true, operationalAlerts: activeAlertTexts(brand) }
+    if (brand.autonomy?.modes[postType(post, brand)] === 'suggest') {
+      suggestions.push({ id: 'plan-idea:' + post.id, agent: 'plan', createdAt: now.toISOString(),
+        summary: 'Suggested an idea for the next 14 days.' + context, planSuggestion: { topic: post.topic } })
+      continue
+    }
+    const metric = brand.metricBaselines?.find(baseline => baseline.format === post.format && baseline.platform === post.platform)?.metrics.likes
+    const week = new Date(now)
+    week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7)
+    const weekId = week.toISOString().slice(0, 10)
+    if (brand.autonomy?.experiment && metric && metric.count >= 3 && metric.median > 0 &&
+      ![...(brand.calendar || []), ...changes.flatMap(change => change.after || [])].some(item => item.experiment?.week === weekId)) {
+      post.experiment = { week: weekId, variant: 'question first', metric: 'likes', median: metric.median, sample: metric.count }
+    }
     const draft = await produceStage2PostSpecialist({
       brandInfo: brand.brandInfo, strategy: brand.strategy, deck: brand.strategyDeck, claimBank: brand.claimBank,
       inhibitedClaims: brand.inhibitedClaims, activeRules, post, interactive: false,
+      revisionInstruction: post.experiment ? 'Open with a single real question about the verified subject. Keep the format, timing and facts as planned.' : undefined,
     })
     if (!draft.ok) continue
     const { holdReason, needsDetails, deliverableMode, visualLayout, assetBrief, innerCopyHeadline, innerCopySubcopy,
@@ -135,6 +152,6 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   }
   const currentLocks = await scheduledIds(admin, brand.id)
   for (const id of locked) currentLocks.add(id)
-  return { summary: changes.length ? 'Prepared a plan for the next 14 days.' : 'No calendar changes this week.',
+  return { items: suggestions, summary: changes.length || suggestions.length ? 'Prepared a plan for the next 14 days.' : 'No calendar changes this week.',
     change: (live: BrandData) => applyPlan(live, changes, currentLocks, now) }
 }

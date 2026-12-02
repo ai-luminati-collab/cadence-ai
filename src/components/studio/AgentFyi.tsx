@@ -6,7 +6,7 @@ import type { AgentItem, AgentName } from '@/lib/agents/state'
 
 const labels: Record<AgentName, string> = {
   learning: 'Weekly review', plan: 'Plan', report: 'FYI', moments: 'Moments',
-  competitors: 'Competitors', safety: 'Checker',
+  competitors: 'Competitors', safety: 'Checker', autopilot: 'Autopilot',
 }
 
 export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string; onOpenPost: (id: string) => void; onMakePost: (id: string) => void }) {
@@ -30,13 +30,13 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
     if (id) document.getElementById('fyi-' + id)?.scrollIntoView({ block: 'nearest' })
   }, [items])
 
-  async function undo(id: string) {
+  async function undo(id: string, clear = false) {
     setBusy(id)
     setError('')
     try {
       const response = await fetch('/api/agent-fyi', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brandId, id }),
+        body: JSON.stringify({ brandId, id, ...(clear ? { action: 'clear' } : {}) }),
       })
       if (!response.ok) throw new Error()
       setDismissed(dismissed => [...dismissed, id])
@@ -69,9 +69,10 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
     }
   }
 
-  const suggestion = (item: AgentItem | undefined) => item && (item.moment || item.competitor) ? (
+  const suggestion = (item: AgentItem | undefined) => item && (item.moment || item.competitor || item.planSuggestion) ? (
     <div>
       {item.moment && <><p>{item.moment.angle}</p><p>Posting window · {item.moment.from} to {item.moment.until}</p><p>{item.moment.risk}</p></>}
+      {item.planSuggestion && <p>{item.planSuggestion.topic}</p>}
       {item.competitor && <><p>{item.competitor.idea}</p><p>{item.competitor.angle}</p></>}
       {!item.acceptedAt && <button type="button" className="mr-3 underline" disabled={busy !== null} onClick={() => void makePost(item.id)}>Make this post</button>}
       {item.acceptedAt && item.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(item.postId!)}>Open post thread</button>}
@@ -97,7 +98,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
                 {suggestion(items.find(item => item.id === line.undoId))}
                 {line.postId && <button type="button" className="mr-3 underline" onClick={() => onOpenPost(line.postId!)}>Open post thread</button>}
                 {line.source && line.source.startsWith('https://') && <a href={line.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
-                {line.undoId && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!)}>Undo</button>}
+                {line.undoId && <button type="button" className="underline" disabled={busy !== null} onClick={() => void undo(line.undoId!, !!items.find(item => item.id === line.undoId)?.alertId)}>{items.find(item => item.id === line.undoId)?.alertId ? 'Clear alert' : 'Undo'}</button>}
               </li>)}</ul>
             </div> : null
           })}
@@ -112,7 +113,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
             {item.edit && <details><summary>See edit</summary><p>Before · {item.edit.before}</p><p>After · {item.edit.after}</p></details>}
             {item.postId && !item.moment && !item.competitor && <button type="button" onClick={() => onOpenPost(item.postId!)} className="mr-3 underline">Open post thread</button>}
             {item.source && item.source.startsWith('https://') && <a href={item.source} className="mr-3 underline" target="_blank" rel="noreferrer">Source</a>}
-            <button type="button" onClick={() => void undo(item.id)} disabled={busy !== null} className="underline">Undo</button>
+            <button type="button" onClick={() => void undo(item.id, !!item.alertId)} disabled={busy !== null} className="underline">{item.alertId ? 'Clear alert' : 'Undo'}</button>
           </li>
         ))}
       </ul>

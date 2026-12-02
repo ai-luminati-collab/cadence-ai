@@ -1,6 +1,8 @@
 'use client'
 
 import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
+import { AutonomySettings } from '@/components/studio/AutonomySettings'
+import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
 import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
 import { AgentFyi } from '@/components/studio/AgentFyi'
 import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
@@ -1301,9 +1303,10 @@ function StudioInner() {
     const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
+    const brandAlerts = latestBrand ? activeAlertTexts(latestBrand) : []
     const operationalAlerts = findOperationalAlerts([
       ...(targetPost.operationalAlerts || []), ...(ownerInput && revisionInstruction ? [revisionInstruction] : []),
-    ])
+    ]).concat(brandAlerts)
     const ownerFacts = ownerInput && revisionInstruction
       ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, targetPost.pendingQuestions?.length ? 'answer' : 'brief')
       : targetPost.ownerFacts
@@ -1599,6 +1602,7 @@ function StudioInner() {
     const targetPost = (liveBrandStart.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
+    const verifyAlerts = activeAlertTexts(liveBrandStart, targetPost)
     const preCheckHash = computePostTextFingerprint(targetPost)
     setVerifyingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]))
     try {
@@ -1607,7 +1611,7 @@ function StudioInner() {
         verifyPostAction({
           brandId: targetBrandId,
           brandInfo: lightBrandInfo,
-          post: targetPost,
+          post: { ...targetPost, operationalAlerts: verifyAlerts },
           claimBank: liveBrandStart.claimBank || [],
           inhibitedClaims: liveBrandStart.inhibitedClaims || [],
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
@@ -1618,7 +1622,8 @@ function StudioInner() {
 
       const liveBrandAfter = useBrandStore.getState().brands[targetBrandId]
       const livePostAfter = (liveBrandAfter?.calendar || []).find((p) => p.id === postId)
-      if (!livePostAfter || evidenceKey(livePostAfter) !== evidenceKey(targetPost)) return
+      if (!liveBrandAfter || !livePostAfter || evidenceKey(livePostAfter) !== evidenceKey(targetPost) ||
+        JSON.stringify(activeAlertTexts(liveBrandAfter, livePostAfter)) !== JSON.stringify(verifyAlerts)) return
 
       const unavailableReport = {
         status: 'unavailable' as const,
@@ -1655,6 +1660,7 @@ function StudioInner() {
       updateCalendarPostForBrand(targetBrandId, postId, {
         qcScore: qcReport.score,
         qcPassed: verificationReport.status === 'passed',
+        operationalAlerts: verifyAlerts,
         verificationReport,
       })
 
@@ -1693,7 +1699,7 @@ function StudioInner() {
     }
   }
 
-  const recordPostApprovalForBrand = (targetBrandId: string, postId: string) => {
+  const recordPostApprovalForBrand = (targetBrandId: string, postId: string, explicit = false) => {
     const liveBrand = useBrandStore.getState().brands[targetBrandId]
     const calPost = (liveBrand?.calendar || []).find((p) => p.id === postId)
     if (!calPost || getVerificationStatus(calPost) !== 'passed') return false
@@ -1715,12 +1721,16 @@ function StudioInner() {
         )
       )
     }
+    if (explicit) useBrandStore.setState(state => {
+      const live = state.brands[targetBrandId]
+      return live ? { brands: { ...state.brands, [targetBrandId]: captureUneditedApproval(live, postId) } } : state
+    })
     return true
   }
 
   const handleApproveStage2Post = (postId: string) => {
     const targetBrandId = brand.id
-    if (!recordPostApprovalForBrand(targetBrandId, postId)) {
+    if (!recordPostApprovalForBrand(targetBrandId, postId, true)) {
       setStage2PublishNotice({
         tone: 'warn',
         message: 'Run verification check and confirm it passes before approving this post.',
@@ -2122,7 +2132,7 @@ function StudioInner() {
   const handleApprovePost = (task: AgencyTask) => {
     const targetBrandId = brand.id
     const linkedPostId = String(task.payload?.postId || task.linkedPostId || task.id)
-    if (!recordPostApprovalForBrand(targetBrandId, linkedPostId)) {
+    if (!recordPostApprovalForBrand(targetBrandId, linkedPostId, true)) {
       setStage2PublishNotice({
         tone: 'warn',
         message: 'Run verification check and confirm it passes before approving this post.',
@@ -2179,7 +2189,7 @@ function StudioInner() {
       const targetBrandId = brand.id
       const task = postTasks.find((t) => t.id === target.refId || t.payload?.postId === target.refId)
       const postId = String(task?.payload?.postId || task?.linkedPostId || target.refId)
-      if (!recordPostApprovalForBrand(targetBrandId, postId)) return
+      if (!recordPostApprovalForBrand(targetBrandId, postId, true)) return
       setApprovalsForBrand(
         targetBrandId,
         approvals.map((a) => (a.id === id ? { ...a, resolved: true } : a))
@@ -2310,6 +2320,7 @@ function StudioInner() {
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
           rejectedRules: freshBrand.rejectedBrainRules || [],
           recentHistory: threadHistory,
+          brandAlerts: activeAlertTexts(freshBrand),
         }),
         300000,
         'I could not finish in time. Please try again.'
@@ -3223,6 +3234,7 @@ function StudioInner() {
               {activeTab === 'connectors' && (
                 <>
                   <ConnectorsMcpView key={brand.id} brandId={brand.id} brandName={brandInfo.name} connectors={connectors} />
+                  <AutonomySettings key={'autonomy:' + brand.id} brandId={brand.id} />
                   <CompetitorIntel key={'competitors:' + brand.id} brandId={brand.id} />
                 </>
               )}

@@ -3,6 +3,8 @@ import type { BrandData } from '@/stores/brand'
 import { isMissingTable } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { agentBudget, dailyAgentBudget } from './ai-budget'
+import { runSafety } from './safety'
+import { runAutopilot } from './autopilot'
 import { runCompetitors } from '@/lib/competitors/agent'
 import { runMoments } from '@/lib/moments/agent'
 import { runReport } from './report'
@@ -25,11 +27,13 @@ export type AgentJob = {
 }
 
 const jobs: AgentJob[] = [
+  { name: 'safety', frequency: 'daily', hour: 3, run: runSafety },
   { name: 'competitors', frequency: 'weekly', hour: 3, run: runCompetitors },
   { name: 'moments', frequency: 'daily', hour: 2, run: (brand, now) => runMoments(brand, now) },
   { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
+  { name: 'autopilot', frequency: 'daily', hour: 7, run: runAutopilot },
 ]
 
 export function agentWindow(job: Pick<AgentJob, 'frequency' | 'hour'>, now: Date) {
@@ -50,7 +54,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       .is('brands.archived_at', null).order('brand_id').range(offset, offset + 49)
     if (rows.error) throw new Error('Brand documents could not be read.')
     for (const row of rows.data || []) {
-      const brand = row.data as BrandData
+      const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
       let current = brand
       for (const job of jobs) {
@@ -65,6 +69,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
         const runId = claim.data.id as string
         const context = {
           exhausted: false,
+          deadline: started + timeoutMs,
           reserve: async (amount: number) => {
             const result = await admin.rpc('reserve_agent_cost', { run_id: runId, expected_cost: amount, daily_cap: dailyAgentBudget() })
             if (result.error) throw new Error('The daily AI budget could not be checked.')
@@ -78,7 +83,8 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
           summary = outcome.summary
           if (outcome.items?.length || outcome.change) {
             const saved = await updateBrandDocument(row.brand_id, live => {
-              current = addAgentItems(outcome.change?.(live) ?? live, outcome.items || [])
+              const canonical = live.id === row.brand_id ? live : { ...live, id: row.brand_id as string }
+              current = addAgentItems(outcome.change?.(canonical) ?? canonical, outcome.items || [])
               return current === live ? null : current
             })
             if (!saved) throw new Error('The agent changes could not be saved.')

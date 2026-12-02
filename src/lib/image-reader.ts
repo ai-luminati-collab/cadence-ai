@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { reserveAutomaticModelCall } from './agents/ai-budget'
 import { getZdrConfig, stripReasoningTags } from './zdr-provider'
 
 const DEFAULT_VISION_MODEL = 'mistral-small-3.2-24b-instruct-2506'
@@ -8,9 +9,11 @@ export async function readImageText(url: string): Promise<{ ok: true; text: stri
   const cfg = getZdrConfig()
   if (!cfg || !/^https:\/\//i.test(url)) return { ok: false }
   try {
+    const model = process.env.SCALEWAY_VISION_MODEL?.trim() || DEFAULT_VISION_MODEL
+    await reserveAutomaticModelCall(cfg.provider, model, 16_384, 400)
     const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL, timeout: 20_000, maxRetries: 0 })
     const res = await client.chat.completions.create({
-      model: process.env.SCALEWAY_VISION_MODEL?.trim() || DEFAULT_VISION_MODEL,
+      model,
       max_tokens: 400,
       temperature: 0,
       messages: [

@@ -67,6 +67,7 @@ export interface AgentProposedRule {
 export interface BlancAgentInput {
   brandId: string
   postId?: string
+  brandAlerts?: string[]
   userMessage: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -429,7 +430,7 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   let workingCalendar: CalendarPost[] = JSON.parse(JSON.stringify(input.calendarPosts || []))
   let calendarChanged = false
   const recent = [...input.recentHistory.filter(m => m.role === 'user').map(m => m.content), input.userMessage]
-  const alerts = findOperationalAlerts([...workingCalendar.flatMap(p => p.operationalAlerts || []), ...recent])
+  const alerts = [...new Set([...findOperationalAlerts([...workingCalendar.flatMap(p => p.operationalAlerts || []), ...recent]), ...(input.brandAlerts || [])])]
   for (const post of workingCalendar) {
     if (JSON.stringify(post.operationalAlerts || []) !== JSON.stringify(alerts)) {
       post.operationalAlerts = alerts

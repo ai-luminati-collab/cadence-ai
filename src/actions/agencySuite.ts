@@ -1440,6 +1440,7 @@ Return ONLY raw JSON:
 export async function runBlancAgentAction(params: {
   brandId: string
   postId?: string
+  brandAlerts?: string[]
   userMessage: string
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -1508,6 +1509,7 @@ export async function runBlancAgentAction(params: {
     const result = await runBlancAgent({
       brandId: params.brandId,
       postId: params.postId,
+      brandAlerts: params.brandAlerts,
       userMessage: params.userMessage,
       brandInfo: params.brandInfo,
       strategy: params.strategy,
@@ -1752,7 +1754,7 @@ export async function verifyPostAction(params: {
 
     const audit = await runPostVerificationAudit({
       ownerFacts: params.post.ownerFacts?.map(f => f.text),
-      extraSavedFacts: params.post.momentContext ? [params.post.momentContext.name, params.post.momentContext.date] : [],
+      extraSavedFacts: [...(params.post.momentContext ? [params.post.momentContext.name, params.post.momentContext.date] : []), ...(params.post.serviceFacts || [])],
       operationalAlerts: params.post.operationalAlerts,
       brandInfo: params.brandInfo,
       activeRules,

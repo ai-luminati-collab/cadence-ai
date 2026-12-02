@@ -5,6 +5,7 @@ import { updateBrandDocument } from '@/lib/server/brand-document'
 import { getConnection } from '@/lib/server/connections'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { claimPublish, finishPublish } from '@/lib/server/ledger'
+import { notePublishedCheck } from '@/lib/agents/published-check'
 import { runScheduledPost, takeDueRow } from '@/lib/server/scheduler'
 
 export const maxDuration = 300
@@ -40,6 +41,13 @@ export async function GET(req: NextRequest) {
           return Boolean(m && (m.role === 'admin' || (m.role === 'marketer' && m.can_publish)))
         },
         publish: { readBrandCookie: (provider, id) => getConnection(id, provider), claim: claimPublish, finish: finishPublish },
+        autopilotAuthorized: async row => {
+          const result = await admin.from('agent_autopilot_settings').select('authorized_by').eq('brand_id', row.brand_id)
+            .eq('post_type', row.autopilot_type!).maybeSingle()
+          return !result.error && result.data?.authorized_by === row.created_by
+        },
+        afterPublished: (scheduled, post, result) => notePublishedCheck(admin, scheduled.brand_id, post,
+          scheduled.platform, result.externalId, scheduled.image_urls.length, result.url),
         finishRow: async (id, patch) => {
           await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
         },

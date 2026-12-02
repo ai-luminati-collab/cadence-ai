@@ -2,7 +2,7 @@
  * Browser checks for publish + verification truth. Real app, headless Chrome, no new packages.
  * Publishing is intercepted in the browser and AI is a local fake, so no real account is touched.
  *
- *   1. SCALEWAY_API_KEY=local-test SCALEWAY_BASE_URL=http://127.0.0.1:3199/v1 SCALEWAY_MODEL=qwen3-235b npx next dev --port 3106
+ *   1. NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:3198 NEXT_PUBLIC_SUPABASE_ANON_KEY=local-test SCALEWAY_API_KEY=local-test SCALEWAY_BASE_URL=http://127.0.0.1:3199/v1 SCALEWAY_MODEL=qwen3-235b npx next dev --port 3106
  *   2. node tests/browser/truth-pass.browser.mjs [outputDir]
  */
 import '../helpers/ts-hooks.mjs'
@@ -37,7 +37,20 @@ function fakeReply(body) {
     if (lastUser.includes('DRAFT')) return toolCall('draft_and_qc_post', { postId: 'post_3', hook: 'Read the source, not the summary.', caption: 'Gist shows where every line came from.', hashtags: '#Gist' })
     return { role: 'assistant', content: 'Hello.' }
   }
-  if (/adversarial Fact-Checker/i.test(system)) return { role: 'assistant', content: '{"factualPassed":true,"guardrailPassed":true,"formatPassed":true,"issues":[]}' }
+  if (system.startsWith('Review only whether')) return { role: 'assistant', content: '{"passed":true}' }
+  if (system.startsWith('Check factual support')) return { role: 'assistant', content: '{"factualPassed":true,"guardrailPassed":true,"formatPassed":true,"issues":[]}' }
+  if (system.startsWith('Choose one post type')) return { role: 'assistant', content: '{"type":"education","evidence":{},"questions":{}}' }
+  if (String(body.model).startsWith('deepseek')) {
+    const workbench = lastUser.includes('Seed Topic 5 end')
+    return { role: 'assistant', content: JSON.stringify({
+      innerCopyHeadline: workbench ? 'Check the summary in one click.' : 'Check the source sentence',
+      innerCopySubcopy: 'Gist links each line to its source.',
+      carouselSlides: [{ slideNum: 1, headline: 'Check the source', body: 'Gist links each line to its source.' }],
+      outerCaption: workbench
+        ? 'Check the summary in one click.\n\nGist links each line to the sentence it came from.\n\n#Gist #Reading'
+        : 'Read the source, not the summary.\n\nGist shows where every line came from.\n\n#Gist',
+    }) }
+  }
   if (/Global Strategy Propagation/i.test(system)) return { role: 'assistant', content: '{"changeList":["Slide 01"],"deckPatch":{"northStar":"Desktop only"}}' }
   if (/Copywriter and Art Director/i.test(lastUser)) return { role: 'assistant', content: JSON.stringify({ hook: 'Check the summary in one click.', caption: 'Gist links each line to the sentence it came from.', hashtags: '#Gist #Reading', visualDirective: 'Clean card' }) }
   return { role: 'assistant', content: '{}' }
@@ -92,10 +105,20 @@ class Cdp {
     this.ready = new Promise((r, j) => { this.ws.onopen = r; this.ws.onerror = j })
     this.ws.onmessage = (e) => {
       const m = JSON.parse(e.data)
-      if (m.id) { const p = this.pending.get(m.id); this.pending.delete(m.id); if (p) m.error ? p.j(new Error(m.error.message)) : p.r(m.result) } else this.on.get(m.method)?.(m.params)
+      if (m.id) { const p = this.pending.get(m.id); this.pending.delete(m.id); if (p) { if (m.error) p.j(new Error(m.error.message)); else p.r(m.result) } } else this.on.get(m.method)?.(m.params)
     }
   }
-  send(method, params = {}) { const id = ++this.id; return new Promise((r, j) => { this.pending.set(id, { r, j }); this.ws.send(JSON.stringify({ id, method, params })) }) }
+  send(method, params = {}) {
+    const id = ++this.id
+    return new Promise((r, j) => {
+      const timer = setTimeout(() => { this.pending.delete(id); j(new Error('Chrome did not answer ' + method)) }, 12000)
+      this.pending.set(id, {
+        r: value => { clearTimeout(timer); r(value) },
+        j: error => { clearTimeout(timer); j(error) },
+      })
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
   async eval(code) {
     const r = await this.send('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true })
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || 'eval failed')
@@ -194,7 +217,7 @@ try {
   }
   const MODAL = `document.querySelector('.fixed.inset-0.z-50')`
   const el = (id) => `document.querySelector('[data-testid="${id}"]')`
-  const openPost = async (i) => { await click(typeof i === 'string' ? i : `Seed Topic ${i} end`); await cdp.until(el('verification-status-badge'), `post ${i} open`) }
+  const openPost = async (i) => { await click(typeof i === 'string' ? i : `Seed Topic ${i} end`, `document.querySelector('main')`); await cdp.until(el('verification-status-badge'), `post ${i} open`) }
   const closePost = () => cdp.eval(`document.querySelector('button[aria-label="Close production view"]')?.click()`).then(() => sleep(250))
   const state = () => cdp.eval(`
     const g = (id) => document.querySelector('[data-testid="' + id + '"]')
@@ -355,14 +378,15 @@ try {
       await cdp.until(`${el('workbench-publish-btn')} && !${el('workbench-publish-btn')}.disabled`, 'verified, publish enabled')
       assert.ok(!(await cdp.eval('return document.body.innerText')).includes('HASHTAGS'), 'no separate hashtags field')
       await cdp.eval(`${el('workbench-draft-btn')}.click()`)
-      await cdp.until(`document.body.innerText.includes('Edited, needs re-check')`, 'stale after redraft', 30000)
-      assert.equal(await cdp.eval(`return ${el('workbench-publish-btn')}.disabled`), true)
-      await shot('F_redraft')
       const expected = 'Check the summary in one click.\n\nGist links each line to the sentence it came from.\n\n#Gist #Reading'
-      assert.equal((await readBrand()).calendar.find((p) => p.id === 'post_5').outerCaption, expected)
-      await click('Run check')
-      await cdp.until(`!${el('workbench-publish-btn')}.disabled`, 'check passes', 30000)
-      await cdp.eval(`${el('workbench-publish-btn')}.click()`)
+      const until = Date.now() + 30000
+      while (Date.now() < until && (await readBrand()).calendar.find(p => p.id === 'post_5').outerCaption !== expected) await sleep(200)
+      const produced = (await readBrand()).calendar.find(p => p.id === 'post_5')
+      assert.equal(produced.outerCaption, expected)
+      assert.equal(produced.verificationReport.status, 'passed')
+      assert.equal(produced.verificationReport.checkedTextHash, computePostTextFingerprint(produced))
+      await shot('F_redraft')
+      await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await sleep(300)
       if (!net.bodies.length) await cdp.eval(`[...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Publish now').pop().click()`)
       for (let i = 0; i < 50 && !net.bodies.length; i++) await sleep(100)
@@ -371,13 +395,17 @@ try {
     },
     'F2 chat draft': async () => {
       await sendChat('DRAFT post three')
-      await chatDone(); await sleep(500)
+      await cdp.until(`document.body.innerText.includes('I added the update to the post thread.')`, 'post thread handoff', 45000)
       const b = await readBrand()
       assert.equal(b.calendar.find((p) => p.id === 'post_3').outerCaption, 'Read the source, not the summary.\n\nGist shows where every line came from.\n\n#Gist')
       for (const id of ['post_1', 'post_2']) assert.equal(b.calendar.find((p) => p.id === id).verificationReport.status, 'passed')
+      const draft = b.calendar.find(p => p.id === 'post_3')
+      assert.equal(draft.verificationReport.checkedTextHash, computePostTextFingerprint(draft))
+      await click('Open post thread')
+      await cdp.until(`document.body.innerText.includes('Gist shows where every line came from.')`, 'post-scoped draft')
       await goCalendar(); await openPost(3)
       const s = await state()
-      assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true)
+      assert.equal(s.badge, 'passed')
     },
     'I save fails, nothing sent': async () => {
       net.failActions = true

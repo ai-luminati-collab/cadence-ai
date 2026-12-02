@@ -225,6 +225,7 @@ export async function callZdrChat(params: {
   for (const model of modelChain.slice(0, 3)) {
     const maxTokens = Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192)
     if (automatic) {
+      if (automatic.deadline && automatic.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
       const bytes = Buffer.byteLength(params.system + params.user + (params.evidence || '') + JSON.stringify(params.jsonSchema || {}))
       await reserveAutomaticModelCall(cfg.provider, model, bytes, maxTokens)
     }
@@ -247,7 +248,7 @@ export async function callZdrChat(params: {
           ] : []),
           { role: 'user', content: params.user },
         ],
-      })
+      }, automatic?.deadline ? { timeout: Math.max(1000, Math.min(45_000, automatic.deadline - Date.now())) } : undefined)
 
       const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job?.startsWith('required_facts') ? '$&' : '$1-')
       const cleaned = params.job?.startsWith('required_facts') ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))

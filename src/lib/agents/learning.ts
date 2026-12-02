@@ -61,6 +61,16 @@ export function learningReview(brand: Pick<BrandData, 'calendar' | 'editEvents'>
     const baseline = published.filter(other => other.id !== post.id && other.format === post.format &&
       normalizePublishPlatformKey(other.platform) === normalizePublishPlatformKey(post.platform) &&
       getDate(other) < getDate(post)).slice(0, 10)
+    if (post.experiment && typeof metricValue(post, 'likes') === 'number') {
+      const likes = metricValue(post, 'likes')!
+      const { median: prior, sample, variant } = post.experiment
+      items.push({
+        id: 'experiment:' + post.id, agent: 'learning', createdAt, postId: post.id,
+        summary: 'The ' + variant + ' experiment earned ' + likes + ' likes. The earlier median was ' + prior +
+          ' across ' + sample + ' posts in this format. Treat it as one observation.',
+        source: post.publishedUrl,
+      })
+    }
     for (const metric of metrics) {
       const value = metricValue(post, metric)
       const values = baseline.flatMap(p => {

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 type Reservation = (amount: number) => Promise<boolean>
-export const agentBudget = new AsyncLocalStorage<{ reserve: Reservation; exhausted: boolean }>()
+export const agentBudget = new AsyncLocalStorage<{ reserve: Reservation; exhausted: boolean; deadline?: number }>()
 
 export function dailyAgentBudget() {
   const raw = process.env.BLANC_DAILY_AI_BUDGET_EUR
@@ -16,11 +16,13 @@ const ceilings: Readonly<Record<string, number>> = {
   'qwen3-235b-a22b-instruct-2507': 6,
   'deepseek-v4.1-flash-1017': 6,
   'qwen3.5-397b-a17b': 6,
+  'mistral-small-3.2-24b-instruct-2506': 3,
 }
 
 export async function reserveAutomaticModelCall(provider: string, model: string, textBytes: number, maxTokens: number) {
   const context = agentBudget.getStore()
   if (!context) return
+  if (context.deadline && context.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
   const rate = Object.hasOwn(ceilings, model) ? ceilings[model] : undefined
   if (provider !== 'scaleway' || !rate) throw new Error('This model has no automatic budget rate.')
   const reserve = Math.ceil((textBytes + 512 + maxTokens) * rate) / 1_000_000

@@ -7,6 +7,7 @@ import { getAdmin, isMissingTable, SETUP_NEEDED } from '@/lib/server/admin'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
 import { scheduleHash } from '@/lib/server/scheduler'
+import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules'
 import { getVerificationStatus } from '@/lib/verification-status'
 
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status })
@@ -36,9 +37,12 @@ export async function POST(req: NextRequest) {
   const provider = platform === 'linkedin' ? 'linkedin' : platform === 'instagram' || platform === 'facebook' ? 'meta' : null
   if (!provider) return fail(400, 'This platform cannot be scheduled yet.')
   const { data: row } = await admin.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
-  const post = (row?.data as BrandData | undefined)?.calendar?.find((p) => p.id === body.postId)
-  if (!post) return fail(404, 'This post is not saved yet. Wait a moment and try again.')
+  const brand = row?.data as BrandData | undefined
+  const post = brand?.calendar?.find((p) => p.id === body.postId)
+  if (!brand || !post) return fail(404, 'This post is not saved yet. Wait a moment and try again.')
   if (getVerificationStatus(post) !== 'passed') return fail(409, 'Run the check and make sure it passes before scheduling.')
+  if (pausePromotion(brand, post)) return fail(409, 'Sales and offers are paused while a service problem is open.')
+  if (needsServiceRecheck(brand, post)) return fail(409, 'There is a new service alert. Check this draft again before scheduling.')
   if (!getPublishText(post, body.platform)) return fail(400, 'This post has no caption.')
   if (!canStartPublish(getEffectivePublishEntry(post, platform))) return fail(409, 'This post is already published, or may be.')
   // Browser-only connections cannot be used while you are away

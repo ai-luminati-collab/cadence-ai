@@ -12,7 +12,7 @@ export interface MetricBaseline {
   platform: string
   metrics: Partial<Record<MetricName, { median: number; count: number }>>
 }
-export type AgentName = 'learning' | 'plan' | 'report' | 'moments' | 'competitors' | 'safety'
+export type AgentName = 'learning' | 'plan' | 'report' | 'moments' | 'competitors' | 'safety' | 'autopilot'
 export interface ReportLine {
   id: string
   group: 'What I did' | 'What I found' | 'Ready to approve' | 'Needs you'
@@ -30,6 +30,9 @@ export interface AgentItem {
   postId?: string
   source?: string
   acceptedAt?: string
+  scheduleId?: string
+  alertId?: string
+  planSuggestion?: { topic: string }
   reportLines?: ReportLine[]
   moment?: MomentSuggestion
   competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }

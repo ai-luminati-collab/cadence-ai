@@ -48,7 +48,8 @@ export function reviewCompetitor(account: CompetitorHandle, now: Date) {
         const value = metric === 'views' ? p.views : p.likes !== undefined && p.comments !== undefined ? count(p) : undefined
         return typeof value === 'number' ? [{ post: p, value }] : []
       })
-      const currentMedian = median(measured.slice(0, 20).map(p => p.value))
+      const lastTwenty = new Set(posts.slice(0, 20))
+      const currentMedian = median(measured.filter(p => lastTwenty.has(p.post)).map(p => p.value))
       if (medians[platform] === undefined && currentMedian !== null) medians[platform] = currentMedian
       const baseline = measured.filter(p => p.post.date < recent).slice(0, 20)
       const typical = median(baseline.map(p => p.value))

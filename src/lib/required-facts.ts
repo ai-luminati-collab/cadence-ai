@@ -41,12 +41,17 @@ function validQuote(key: string, quote: unknown, facts: string[]): quote is stri
 function missingFields(data: Assessment, facts: string[]) {
   return requiredFacts[data.type].filter(key => {
     if (['how to buy', 'how to claim', 'how to join', 'contact or booking'].includes(key)) {
-      if (facts.some(s => /(?:https?:\/\/|www\.)\S+|\b(?:DM|direct message|WhatsApp|call|phone|tel)\b[^\n]{0,28}(?:\d[\d ().+-]{6,}\d|(?:to )?(?:order|book|register|join))\b/iu.test(s))) return false
+      if (facts.some(s => /(?:https?:\/\/|www\.)\S+|\b(?:book|buy|claim|order|register|join|reserve)\b[^.!?\n]{0,32}\b(?:website|online|in person)\b|\b(?:DM|direct message|WhatsApp|call|phone|tel)\b[^\n]{0,28}(?:\d[\d ().+-]{6,}\d|(?:to )?(?:order|book|register|join))\b/iu.test(s))) return false
       if (data.type === 'event' && data.evidence.where && facts.some(s => s.includes(data.evidence.where)) &&
         facts.some(s => /\b(?:walk[- ]ins? welcome|open to (?:all|the public)|free entry)\b/iu.test(s))) return false
     }
     if (['how to buy', 'how to claim'].includes(key) && facts.some(s =>
       /\b(?:our|the|a|at|in)\b[^.!?\n]{0,30}\b(?:shop|stall|cart|store|counter|market)\b|\b(?:use|enter|apply)\s+(?:the\s+)?code\s+\S+/iu.test(s))) return false
+    if (key === 'when' && facts.some(s =>
+      /\b(?:from|starting|beginning|on|as of|during|by)\s+(?:(?:this|next)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b|\b\d{4}-\d{2}-\d{2}\b/iu.test(s))) return false
+    if (key === 'when' && facts.some(s => s.split(/[.!?\n]+/u).some(clause =>
+      /\b(?:now|currently|today|tonight|tomorrow|(?:this|next)\s+(?:week|month|quarter|year))\b/iu.test(clause) &&
+      !/\b(?:post|caption|draft|write|publish|schedule)\b/iu.test(clause)))) return false
     if ((key === 'when' || key === 'start and end') && facts.some(s =>
       /\b(?:this|next)\s+weekend\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,30}\b(?:to|through|until)\b/i.test(s))) return false
     if (key === 'price' && facts.some(s => /(?:\p{Sc}|\b[A-Z]{3}\s+)\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:\p{Sc}|(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|rupees?|rs|dirhams?|pesos?|euros?|dollars?)\b)/u.test(s))) return false
@@ -103,8 +108,8 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
     'For the selected type, return EVERY key in both evidence and questions. Do not return keys for the other types.',
     'For a present fact, put a short verbatim quote in evidence and an empty string in questions. For a missing one, put an empty string in evidence and one short question in questions.',
     'Only use the brief, additional words or saved facts as evidence.',
-    'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A named session at a set date is an event. A new item for purchase is a launch. An update to what customers or members can already access is an announcement. Appointment availability is usually a service.',
-    'Accept an audience identified by eligibility or scope, including anyone who has access. A bare pronoun such as you is not an audience. For where, quote an actual location, never an admission policy. Accept explicit or relative timing, including current availability, dates and weekdays. A single window may give both ends.',
+    'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A named session at a set date is an event. A new item for purchase is a launch. Appointment availability, service hours and ways to book are service posts, even when a brief calls them an announcement. Use announcement for other changes to what customers or members can access.',
+    'Accept an audience identified by eligibility or scope, including anyone who has access. A bare pronoun such as you is not an audience. For where, quote an actual location, never an admission policy. Accept explicit or relative timing, including changes already in effect, dates and weekdays. For an announcement, timing means when the change applies to the audience. Never ask when the social post itself should be published. A stated window can be enough, including the month or day of the week without a specific day or hour. A single window may give both ends.',
     'Accept a price in any currency or an explicitly free price. Accept a usable phone number, messaging order instruction, booking website, or named shop, market stall or cart where customers can buy in person. A city or neighbourhood is enough to answer where. Never assume a contact channel that was not given.',
     'For education accept a supplied specialty or perspective as the brand angle. If a promotion is held, ask about resolving the problem. Never ask for details to support an unsafe claim.',
     'For every question mirror the language and script of the original owner brief, including mixed-language text. Reply in English to an English brief. A brief written in Latin script calls for a question in Latin script, even when its language is usually written in another script. Ask the owner for the fact itself. The location and saved profile do not determine the answer language.',
@@ -112,6 +117,7 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
   ].join('\n')
   const user = [
     'Original owner brief:', words[0] || '',
+    ...(!words.length && post.topic ? ['Planning topic for classification only, not evidence:', post.topic] : []),
     'Additional owner words and alerts:', ...words.slice(1), ...alerts,
     'Saved facts:', ...saved,
   ].join('\n')
@@ -133,20 +139,43 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
   const data = await assess(prompt, 'required_facts')
   const first = selectQuestions(data, sources, ask)
   if (!ask || !first.needsDetails) return first
-  const task = data
-    ? 'Reassess this post as ' + data.type + '. Only fill these fields: ' + JSON.stringify(requiredFacts[data.type]) + '. Look for evidence that the earlier check may have missed.'
-    : 'Classify according to the aim of the post, then fill only the selected required fields.'
-  const checked = await assess(prompt + '\n' + task, 'required_facts_review', data?.type)
+  // A request about booking an existing service can look like a general announcement.
+  const ambiguousAnnouncement = data?.type === 'announcement'
+  const task = ambiguousAnnouncement
+    ? 'Check whether this is a routine change to booking, appointment availability or service hours. If so, select service. For other changes, keep announcement. Look for evidence that the earlier check may have missed.'
+    : data
+      ? 'Reassess this post as ' + data.type + '. Only fill these fields: ' + JSON.stringify(requiredFacts[data.type]) + '. Look for evidence that the earlier check may have missed.'
+      : 'Classify according to the aim of the post, then fill only the selected required fields.'
+  const checked = await assess(prompt + '\n' + task, 'required_facts_review', ambiguousAnnouncement ? undefined : data?.type)
+  if (ambiguousAnnouncement && checked?.type === 'service' && !missingFields(checked, sources).length) {
+    return { needsDetails: false, questions: [] }
+  }
   const finish = async (assessment: Assessment) => {
     const selected = selectQuestions(assessment, sources, ask)
-    if (!selected.needsDetails || selected.questions.length) return selected
+    if (!selected.needsDetails) return selected
     const fields = missingFields(assessment, sources).slice(0, 3)
+    const language = await runSpecialistJson<{ language: string }>({
+      specialist: 'required_facts', temperature: 0, maxTokens: 250,
+      system: 'Identify the language and writing system of this owner message. Identify each language if it code-switches. Roman letters do not make a language English. English names and technical terms can occur inside sentences from another language. Return only a JSON object with a short language string in English, mentioning the script.',
+      user: words[0] || '',
+      jsonSchema: { type: 'object', additionalProperties: false, required: ['language'], properties: { language: { type: 'string' } } },
+    })
+    const languageHint = language.ok && typeof language.data?.language === 'string' ? language.data.language.slice(0, 100) : ''
+    const questionsSchema = {
+      type: 'object', additionalProperties: false, required: fields,
+      properties: Object.fromEntries(fields.map(field => [field, { type: 'string' }])),
+    }
     const result = await runSpecialistJson<{ questions: Record<string, string> }>({
       specialist: 'required_facts_review', temperature: 0, maxTokens: 500,
-      system: 'Ask the owner one concise question for each missing field. Use the same language, script and register as the original brief. Do not ask about supplied facts. Return JSON with a questions object keyed by the missing fields.',
-      user: 'Missing fields: ' + JSON.stringify(fields) + '\n' + user,
+      system: 'Use the owner’s language and script. When a language and script are supplied, write each question in that language and script, including any listed language mix. Otherwise mirror the brief. Ask one short question about each listed field for the selected post type. Do not ask about anything else. Return a JSON object with questions keyed by those fields.' +
+        (heldPromotion ? ' The promotion is held. Ask only about the service problem and the affected customers.' : ''),
+      user: 'Owner language and script: ' + languageHint + '\nOriginal owner brief:\n' + (words[0] || '') +
+        '\nSelected post type: ' + assessment.type + '\nMissing fields: ' + JSON.stringify(fields),
+      jsonSchema: { type: 'object', additionalProperties: false, required: ['questions'], properties: { questions: questionsSchema } },
     })
-    return result.ok ? selectQuestions({ ...assessment, questions: result.data?.questions }, sources, ask) : selected
+    if (!result.ok) return selected
+    const localized = selectQuestions({ ...assessment, questions: result.data?.questions }, sources, ask)
+    return localized.questions.length >= selected.questions.length ? localized : selected
   }
   if (data && checked?.type === data.type) {
     const evidence = { ...checked.evidence }
