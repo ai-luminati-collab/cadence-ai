@@ -7,7 +7,7 @@
 
 1. **Story Copy**: Primary text/message on the story. Short and scannable in 2 seconds. Conversational tone. Written the way the brand would text a friend.
 
-2. **Media Type**: Video or static image. Video stories get 1.4x more forward taps (people actively engage). Static stories get more replies and are easier to produce.
+2. **Media Type**: Video or static image. Static stories get more replies and are easier to produce.
 
 3. **Interactive Feature**: Which Instagram feature to use. Options: Poll, Quiz, Countdown, Question Box, Emoji Slider, Link Sticker, Mention Sticker, Add Yours Sticker.
 
@@ -28,7 +28,7 @@
 - Best uses: behind-the-scenes moments, polls and Q&A, countdown to launches, flash sales, daily engagement, audience research, driving DM conversations
 
 ### Interactive Features Are Mandatory
-- Stories with interactive stickers get 2-3x more engagement than stories without them
+- Interactive stickers (polls, questions, quizzes) give people an easy way to respond; use one when you genuinely want an answer
 - Polls and quizzes drive the highest interaction rates
 - Question boxes generate DM conversations, which are a top algorithm signal for relationship strength
 - Countdown stickers create anticipation for launches, events, and drops

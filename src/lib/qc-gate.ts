@@ -36,6 +36,7 @@ export interface QCIssue {
     | 'fact_mismatch'
     | 'brief_drift'
     | 'visual_defect'
+    | 'should_not_post'
   severity: QCSeverity
   message: string
   snippet?: string
@@ -102,10 +103,14 @@ export interface DeterministicQCInput {
   brandName?: string
   canonicalWebsite?: string
   autoRetryCount?: number
+  /** Known problems the owner told BLANC about (late orders, no stock). Blocks sale posts. */
+  operationalAlerts?: string[]
 }
 
 const PLACEHOLDER_PATTERNS: RegExp[] = [
   /\[insert[^\]]*\]/i,
+  /\[ask owner[^\]]*\]/i,
+  /\[(?:confirm|todo|tbc|add|fill)[^\]]*\]/i,
   /\[your\s+[^\]]+\]/i,
   /\[brand\s*name\]/i,
   /\[link(?:\s+to)?[^\]]*\]/i,
@@ -187,6 +192,103 @@ export function extractBannedNeedles(
  * Fast, deterministic QC pass that catches AI slop, placeholders, length
  * violations, hashtag overload, and duplicate words with zero LLM cost.
  */
+// ─── "Should this go out?" check (rules: src/knowledge-base/00-checked-craft-rules.md) ───
+export interface SendGateIssue {
+  code: 'should_not_post'
+  severity: 'blocker' | 'warning'
+  message: string
+  snippet?: string
+  suggestedFix?: string
+}
+
+const DISEASE =
+  '(?:acne|eczema|psoriasis|rosacea|dermatitis|diabetes|cancer|tumou?r|arthritis|pcos|pcod|thyroid|hair ?fall|baldness|alopecia|infections?|disease|asthma|blood pressure|hypertension|cholesterol|depression|anxiety|insomnia|covid)'
+const CURE_RX = new RegExp(
+  `\\b(?:cures?d?|curing|heals?|healed|healing|treats?|treated|treating|reverses?|reversed|eliminates?|eradicates?|fix(?:es)?)\\b[^.!?\\n]{0,45}\\b${DISEASE}\\b|\\b${DISEASE}\\b[^.!?\\n]{0,30}\\b(?:cured|healed|gone for good|reversed)\\b`,
+  'i'
+)
+const WEIGHT_RX = /\b(?:lose|drop|burn|melt)\s+(?:up to\s+)?\d+\s?(?:kg|kgs|kilos?|lbs?|pounds)\b|\bguaranteed weight ?loss\b/i
+const RETURNS_RX =
+  /\b(?:guaranteed|assured|fixed|sure[- ]shot|risk[- ]free)\s+(?:returns?|profits?|income|gains?)\b|\bdouble your (?:money|investment)\b|\b\d+%\s+(?:guaranteed|assured)\s+returns?\b/i
+const GAMBLING_RX =
+  /\b(?:betting|bet now|place your bets?|satta|matka|real[- ]money (?:games?|gaming)|online casino|casino bonus|win real cash)\b/i
+const RANK_RX = /(?:#\s?1|\bno\.?\s?1\b|\bnumber one\b|\bbest in (?:india|the world|town|the country)\b)/i
+const NATURAL_RX = /\b(?:100% natural|chemical[- ]free|toxin[- ]free)\b/i
+const SALE_RX = /\b(?:\d{1,2}\s?% off|sale|discount|deal of the|flash offer|clearance|black friday|cyber monday|buy one get one|bogo)\b/i
+
+function snippetAround(text: string, rx: RegExp): string | undefined {
+  const m = text.match(rx)
+  if (!m || m.index === undefined) return undefined
+  return text.slice(Math.max(0, m.index - 20), m.index + m[0].length + 20).replace(/\s+/g, ' ').trim()
+}
+
+export function checkShouldPost(params: {
+  text: string
+  /** Known problems the owner told BLANC about, e.g. "140 Diwali orders are 2-3 weeks late". */
+  operationalAlerts?: string[]
+}): SendGateIssue[] {
+  const text = params.text || ''
+  const issues: SendGateIssue[] = []
+  if (!text.trim()) return issues
+
+  if (CURE_RX.test(text) || WEIGHT_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'blocker',
+      message: 'Claims to cure or treat a health condition (or promises weight loss). Regulators in India, the UK, the US and the EU require proof before this is published, and a customer saying so is not proof.',
+      snippet: snippetAround(text, CURE_RX) || snippetAround(text, WEIGHT_RX),
+      suggestedFix: 'Describe what the product is and how it feels to use, not what it cures. Share a customer quote only as their experience, with no medical claim.',
+    })
+  }
+  if (RETURNS_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'blocker',
+      message: 'Promises investment returns or profit. Finance regulators treat this as misleading.',
+      snippet: snippetAround(text, RETURNS_RX),
+      suggestedFix: 'Explain the idea without promising any return, and add the regulated status and a risk line.',
+    })
+  }
+  if (GAMBLING_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'blocker',
+      message: 'Promotes betting or real-money games. This is banned in India and the UAE and heavily restricted elsewhere.',
+      snippet: snippetAround(text, GAMBLING_RX),
+      suggestedFix: 'Do not post this.',
+    })
+  }
+  const alerts = (params.operationalAlerts || []).map((a) => a.trim()).filter(Boolean)
+  if (alerts.length && SALE_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'blocker',
+      message: `This pushes a sale while there is a known problem: ${alerts.join('; ')}. A sale now invites public complaints under the post.`,
+      snippet: snippetAround(text, SALE_RX),
+      suggestedFix: 'Post an honest update first (what went wrong, when it will be fixed, what customers get). Run the sale after the problem is solved.',
+    })
+  }
+  if (RANK_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'warning',
+      message: 'Says the brand is number one or the best. Keep it only if a named ranking with a date backs it.',
+      snippet: snippetAround(text, RANK_RX),
+      suggestedFix: 'Name who ranked it and when (for example "No.1 moisturiser on Nykaa, May 2026"), or remove the claim.',
+    })
+  }
+  if (NATURAL_RX.test(text)) {
+    issues.push({
+      code: 'should_not_post',
+      severity: 'warning',
+      message: '"100% natural" or "chemical-free" needs proof and is restricted for food and cosmetics in several markets.',
+      snippet: snippetAround(text, NATURAL_RX),
+      suggestedFix: 'Name the actual ingredients instead.',
+    })
+  }
+  return issues
+}
+
 export function runDeterministicQC(input: DeterministicQCInput): QCReport {
   const issues: QCIssue[] = []
   const slopHits: string[] = []
@@ -380,6 +482,9 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
       suggestedFix: `Trim to ${maxTags} specific niche hashtags.`,
     })
   }
+
+  // Should this go out at all? (unprovable claims, banned promotions, sales during known problems)
+  issues.push(...checkShouldPost({ text: combined, operationalAlerts: input.operationalAlerts }))
 
   // Score calculation (starts at 10, deducts per blocker/warning)
   let score = 10

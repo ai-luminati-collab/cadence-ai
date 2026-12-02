@@ -49,7 +49,7 @@
 
 ### Key Stats
 - Saves have become the most important engagement signal on LinkedIn in 2026
-- Personal profiles generate 8x more engagement than company pages for the same content
-- Posts with external links receive 40% less initial reach; the algorithm wants users to stay on-platform
+- Personal profiles usually get more engagement than company pages for the same content (direction only, no reliable number)
+- Posts with external links are widely reported to get less initial reach; keep the value in the post itself (no official number)
 - LinkedIn posts have a 24-hour half-life (compared to X's 18 minutes), meaning content works longer
-- 80% of posts should be native content with no links; when links are needed, place them in the first comment
+- Most posts should be native content with no links; when a link is needed, give the full point in the post and put the link in the first comment

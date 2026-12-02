@@ -37,6 +37,8 @@ export async function runPostVerificationAudit(params: {
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
+  /** Known problems the owner told BLANC about (late orders, no stock). */
+  operationalAlerts?: string[]
   content: AuditablePostContent
   retryCount?: number
   runJsonOverride?: RunVerificationJsonFn
@@ -96,6 +98,7 @@ export async function runPostVerificationAudit(params: {
     brandName: brandInfo.name,
     canonicalWebsite: brandInfo.website,
     autoRetryCount: retryCount,
+    operationalAlerts: params.operationalAlerts,
   })
 
   // Also run platform-specific deterministic checks (e.g. X 280-char cap) on any distinct per-platform caption

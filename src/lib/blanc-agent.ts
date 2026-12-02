@@ -453,6 +453,18 @@ export { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall }
 /**
  * Run the real multi-step tool-calling BLANC Creative Director Agent.
  */
+/** Sentences where the founder mentions an operational problem (late orders, no stock, broken checkout). */
+export function findOperationalAlerts(messages: string[]): string[] {
+  const rx = /\b(?:late (?:orders?|deliver(?:y|ies)|shipments?|dispatch)|(?:orders?|deliver(?:y|ies)|shipments?|parcels?) (?:are |is |were |was |running )?(?:[\d-]+ (?:days?|weeks?) )?(?:late|delayed|stuck)|delayed|delays? in (?:shipping|delivery|dispatch)|backlog|not (?:yet )?(?:shipped|delivered)|out of stock|stock ?out|sold out|no stock|refunds? pending|angry (?:customers|dms|messages)|complaints|checkout (?:is )?(?:down|broken)|site (?:is )?down)\b/i
+  const out: string[] = []
+  for (const msg of messages) {
+    for (const sentence of String(msg || '').split(/(?<=[.!?\n])\s+/)) {
+      if (rx.test(sentence) && sentence.trim().length < 300) out.push(sentence.trim())
+    }
+  }
+  return out.slice(-3)
+}
+
 export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentResult> {
   const toolTrace: AgentToolStep[] = []
   let workingDeck: StrategySlideDeck | null = input.deck ? JSON.parse(JSON.stringify(input.deck)) : null
@@ -504,6 +516,7 @@ ${PRESENTATION_DIRECTOR_SKILL_PROMPT}
   2. Verify ZERO items under INHIBITED / SKIPPED CLAIMS appear anywhere in your draft or hashtags.
   3. NEVER invent unverified stats, timings, customer case studies, or product features. Stick strictly to Verified Products (${(input.brandInfo.coreProducts || []).join(', ') || input.brandInfo.name}) and Verified Claims below.
 - Only call "propose_brain_rule" if the founder gives a genuine reusable brand rule (NEVER for one-off tweaks, and NEVER propose anything similar to these previously rejected rules: ${rejectedList.join(' | ') || 'none'}).
+- SHOULD THIS GO OUT? Before drafting, check: are orders late, is stock out, is checkout broken, is a claim unprovable (cures, guaranteed results, "No.1" without a named ranking), is it finance advice or a return promise, is it betting, does it touch grief, religion, caste or war? If yes, say plainly that you would hold it and why in one line, then offer the post you would publish instead (for example an honest delivery update before any sale). Never draft a sale or discount post while the founder has told you about late orders or missing stock.
 - Keep your reply concise and honest. Zero em-dashes, zero en-dashes.
 
 VERIFIED CLAIM BANK & FACTS:
@@ -896,6 +909,10 @@ ${inhibitedList.join('\n') || '- (none)'}`
             caption,
             hashtags,
             coreProducts: input.brandInfo.coreProducts,
+            operationalAlerts: findOperationalAlerts([
+              ...input.recentHistory.filter((m) => m.role === 'user').map((m) => m.content),
+              input.userMessage,
+            ]),
           })
           draftedPost = {
             postId: draftTarget.id,

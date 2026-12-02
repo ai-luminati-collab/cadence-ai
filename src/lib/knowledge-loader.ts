@@ -35,6 +35,7 @@ const KB_MAP: Record<string, string> = {
 
 // Universal files that get appended to every prompt
 const UNIVERSAL_FILES = [
+  '00-checked-craft-rules.md', // checked 2 Dec 2026; wins over the other playbooks
   '11-cross-platform-intelligence.md',
   '12-universal-quality-standards.md',
   '13-content-examples-annotated.md',

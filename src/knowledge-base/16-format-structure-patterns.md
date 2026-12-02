@@ -154,7 +154,7 @@ Weak endings:
 - Hook window: 1.5 seconds maximum before the scroll-stopper hits.
 - Visual variety: a new shot, angle, or text overlay every 3-5 seconds minimum.
 - Text overlays: 3-8 words per overlay. Visible for 2-3 seconds minimum.
-- Watch-through target: 60%+ average watch time for strong performance.
+- Watch-through target: beat the account's own median of its last 10 Reels.
 
 ---
 
@@ -413,7 +413,7 @@ Long-form closes should feel conclusive. The viewer invested 15+ minutes. They d
 - Optimal length: 10-20 minutes for most educational/analysis content. 5-10 for quick explorations. 20-30 for deep dives.
 - Hook window: 30 seconds maximum before the viewer must understand what the video delivers and why they should stay.
 - Visual variety: a new visual element (cut, graphic, B-roll) every 10-15 seconds in the body.
-- Audience retention target: 50%+ average at the midpoint. If retention drops below 40% at the midpoint, the structure needs work.
+- Audience retention: compare the midpoint with the account's own recent videos. A clear drop below its usual level means the structure needs work.
 - Sections: 3-5 clearly defined sections in the body. Each with its own mini-arc.
 
 ---

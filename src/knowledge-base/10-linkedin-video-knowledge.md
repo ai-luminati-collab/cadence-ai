@@ -11,7 +11,7 @@
 
 3. **Closing CTA**: Final moment of the video. Specific action: comment prompt, follow CTA, "DM me for [specific resource]," or "Save this for when you need it."
 
-4. **Caption Overlays**: On-screen text and supers. Mandatory because 80% of LinkedIn users watch video on mute. Must be burned-in captions (not relying on platform auto-captions). Maximum 6 words per overlay, synchronized with key moments in the script.
+4. **Caption Overlays**: On-screen text and supers. Mandatory because many people watch video on mute. Must be burned-in captions (not relying on platform auto-captions). Maximum 6 words per overlay, synchronized with key moments in the script.
 
 5. **Post Caption**: Written caption below the video. 100-200 words. Hook in the first 2 lines (before the "see more" truncation). Expand on the video's theme with additional context. End with a discussion question that invites comments.
 
@@ -24,9 +24,9 @@
 ## RESEARCH-BACKED RULES
 
 ### LinkedIn Video Algorithm (2026)
-- Native video receives 5x more engagement than static posts on average
+- Native video can work well on LinkedIn; documents (carousels) usually lead on engagement rate
 - LinkedIn prioritizes: native uploads (never YouTube/Vimeo links), dwell time (how long someone watches), and educational content over promotional content
-- Posts with external links (including YouTube links) receive 30-40% less initial reach because the algorithm deprioritizes content that pulls users off-platform
+- Posts with external links (including YouTube links) are widely reported to get less initial reach; upload video natively
 - The "Golden Hour": LinkedIn tests your content with a small slice of your network in the first 60 minutes. Strong early engagement (especially thoughtful comments) determines whether it expands to broader distribution. Weak early engagement kills the post.
 - Responding to comments within 15 minutes of posting triggers a significant algorithmic boost by signaling active, genuine engagement
 - LinkedIn's algorithm analyzes engagement patterns to detect artificial engagement pods; genuine conversations receive priority distribution
@@ -53,12 +53,12 @@
 - Overly produced, corporate-style video. Raw authenticity consistently beats polish on LinkedIn in 2026.
 - Starting with a logo animation or company intro. Lead with the insight or problem immediately.
 - Promotional product pitches without an educational or story-driven wrapper. LinkedIn actively penalizes promotional content.
-- Videos without captions. 80% of LinkedIn users watch on mute. This is non-negotiable.
+- Videos without captions. Many people watch on mute. This is non-negotiable.
 - Horizontal/landscape format for new content. Vertical gets the distribution boost.
 - External video links (YouTube, Vimeo). Always upload natively.
 
 ### Critical Context
-- Video views on LinkedIn dropped 36% year-over-year across business pages (SocialInsider 2026 benchmark report based on 1.3 million posts). BUT this is because most brands are still posting horizontal, uncaptioned, promotional video that the algorithm deprioritizes.
+- Horizontal, uncaptioned, promotional video tends to do poorly on LinkedIn; vertical or square video with captions and a person talking is the safer default.
 - The opportunity: the bar is low. Brands that execute LinkedIn video correctly (native, vertical, captioned, educational, authentic) immediately stand out.
-- 78% of B2B buyers prefer messages delivered via video over text (only 9% prefer text)
-- Native documents (PDF carousels) are technically the #1 format for engagement rate at 7%, but video dominates for building trust, personal brand authority, and driving profile visits
+- Many B2B buyers say they like short video from people they trust; use it for faces, demos and explanations
+- Native documents (PDF carousels) usually lead on engagement rate, while video is strong for trust, personal authority and profile visits

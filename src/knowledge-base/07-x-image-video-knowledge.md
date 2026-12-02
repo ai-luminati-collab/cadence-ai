@@ -20,7 +20,7 @@
 ## RESEARCH-BACKED RULES FOR IMAGE POSTS
 
 ### Why Images Matter on X
-- Tweets with images receive approximately 150% more engagement than text-only tweets
+- Tweets with an image or video usually get more engagement than text-only tweets (direction only)
 - Images that perform best on X: real product photos (over staged stock photography), bold text overlays with a single clear message, data visualizations and charts, and before/after comparisons
 - X's algorithm favors visual and rich media content over posts containing external links
 

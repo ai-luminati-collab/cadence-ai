@@ -20,9 +20,9 @@
 ## RESEARCH-BACKED RULES FOR LINKEDIN CAROUSELS
 
 ### Why Document Posts Win on LinkedIn
-- Native documents (PDF carousels) are the #1 performing format on LinkedIn in 2026 with a 7% average engagement rate, up 14% year-over-year
+- Native documents (PDF carousels) had the highest median engagement of any LinkedIn format in Buffer's 2026 dataset (52M+ posts)
 - Each swipe through a page signals interest to the algorithm and increases dwell time, which is a primary ranking factor
-- Multi-slide PDFs generate 3x more engagement than single images
+- Multi-slide documents usually earn more engagement than single images
 - The format is excellent for frameworks, processes, checklists, and step-by-step guides that professionals save for reference
 - Pages should be designed at 1080x1350px or 1080x1080px for optimal display in the LinkedIn feed
 

@@ -141,7 +141,10 @@ function getKnowledgeBaseContext() {
          return `--- File: ${file} ---\n${content}\n`
       })
 
-      cachedKnowledgeBase = fileContents.join('\n')
+      // The checked rules come first and win where playbooks disagree.
+      const checkedPath = path.join(process.cwd(), 'src/knowledge-base/00-checked-craft-rules.md')
+      const checked = fs.existsSync(checkedPath) ? `--- File: 00-checked-craft-rules.md ---\n${fs.readFileSync(checkedPath, 'utf-8')}\n` : ''
+      cachedKnowledgeBase = [checked, ...fileContents].join('\n')
       return cachedKnowledgeBase
    } catch (e) {
       console.error("Failed to read knowledge base files:", e)
@@ -258,7 +261,7 @@ export async function askExpertAgent(prompt: string, skipReview = false, knowled
   const systemInstructions = knowledgeContext
     ? `You are Cadence, an elite top-tier marketing strategist.
 You will be prompted to generate highly technical, data-driven content strategies and content calendars for brands.
-CRITICAL INSTRUCTION: You MUST use the following Digital Marketing Playbooks as your only ground truth to formulate your strategies. Do not guess algorithms—look them up in these playbooks strictly.
+CRITICAL INSTRUCTION: Use the following Digital Marketing Playbooks to formulate your strategies. The file 00-checked-craft-rules.md comes first and wins wherever the playbooks disagree. Numbers in the other playbooks are rough guides: never present them to the user as facts or statistics unless 00-checked-craft-rules.md gives the same number with a source.
 
 ${liveAlgoState}
 
@@ -405,7 +408,7 @@ export async function askExpertAgentPremium(prompt: string, knowledgeOverride?: 
   const systemInstructions = knowledgeContext
     ? `You are Cadence, an elite top-tier marketing strategist. You are also a ruthless creative director — you do NOT produce generic, safe, or AI-sounding output.
 You will be prompted to generate highly technical, data-driven content strategies and content calendars for brands.
-CRITICAL INSTRUCTION: You MUST use the following Digital Marketing Playbooks as your only ground truth to formulate your strategies. Do not guess algorithms—look them up in these playbooks strictly.
+CRITICAL INSTRUCTION: Use the following Digital Marketing Playbooks to formulate your strategies. The file 00-checked-craft-rules.md comes first and wins wherever the playbooks disagree. Numbers in the other playbooks are rough guides: never present them to the user as facts or statistics unless 00-checked-craft-rules.md gives the same number with a source.
 
 QUALITY STANDARDS YOU ENFORCE ON YOURSELF:
 - ZERO AI SMOG: Never use "Elevate," "Unlock," "Empower," "Seamless," "Journey," "Delve," "Leverage," "Curate." Write like a human who's actually good at their job.

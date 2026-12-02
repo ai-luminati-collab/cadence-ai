@@ -9,11 +9,11 @@
 
 ### ANTI-PATTERN: Starting with "Did you know...?"
 **Why it fails**: "Did you know" is the most overused hook format on social media. It signals lazy content and users have been conditioned to scroll past it. It also assumes ignorance, which can feel condescending.
-**Instead do**: State the surprising fact as a declaration. "Most people add turmeric at the wrong stage" is 5x more engaging than "Did you know you might be adding turmeric at the wrong stage?"
+**Instead do**: State the surprising fact as a declaration. "Most people add turmeric at the wrong stage" works better than "Did you know you might be adding turmeric at the wrong stage?"
 
 ### ANTI-PATTERN: Starting a LinkedIn post with "I'm excited to announce"
-**Why it fails**: This opening signals corporate press release energy. LinkedIn's algorithm deprioritizes content that reads like PR. Users scroll past it reflexively. Data shows these posts get 40-60% less engagement.
-**Instead do**: Lead with the outcome, the lesson, or the most surprising part. "We almost didn't build this product. Then one customer email changed everything." gets 5x the engagement.
+**Why it fails**: This opening signals corporate press release energy. LinkedIn's algorithm deprioritizes content that reads like PR. Users scroll past it reflexively.
+**Instead do**: Lead with the outcome, the lesson, or the most surprising part. "We almost didn't build this product. Then one customer email changed everything." pulls the reader in.
 
 ### ANTI-PATTERN: Opening with a rhetorical question on Reels
 **Why it fails**: "Are you tired of boring spices?" — nobody answers rhetorical questions. They scroll. Rhetorical questions waste the critical first 0.5 seconds where the hook needs to land.
@@ -39,11 +39,11 @@
 
 ### ANTI-PATTERN: Multiple exclamation marks
 **Example**: "Check out our amazing new collection!! You won't regret it!!!"
-**Why it fails**: Studies show excessive exclamation marks reduce perceived credibility by 30%. It reads as desperate and performative. One is fine. Three is a red flag.
+**Why it fails**: Stacked exclamation marks read as desperate and performative. One is fine. Three is a red flag.
 **Instead do**: Let the content carry the enthusiasm. Strong writing doesn't need punctuation to yell.
 
 ### ANTI-PATTERN: Same CTA on consecutive posts
-**Why it fails**: If every post ends with "Shop now at [link]," the audience learns to ignore the last line. CTA fatigue is real — engagement on CTAs drops 60% when they're repetitive.
+**Why it fails**: If every post ends with "Shop now at [link]," the audience learns to ignore the last line. Vary the ending and only ask for an action when there is a real reason.
 **Instead do**: Vary CTAs. Use "Save this," "Tag someone who," "Drop a 🌶️ if," "Tell me in comments," "Link in bio for the recipe." Alternate between engagement-CTAs and conversion-CTAs.
 
 ---
@@ -55,11 +55,11 @@
 **Rule of thumb**: If the content is better spoken or shown in motion → Reel. If the content benefits from sequential reading or reference-saving → Carousel.
 
 ### ANTI-PATTERN: Making a 60-second Reel when 15 seconds would suffice
-**Why it fails**: Platform data shows completion rate drops 50% after 15 seconds for content that doesn't have a strong narrative arc. Padding a simple idea to fill time is worse than cutting it short.
+**Why it fails**: People leave padded videos early, and Reels are ranked on whether people keep watching. Padding a simple idea to fill time is worse than cutting it short.
 **Instead do**: Match length to content density. One recipe hack = 15s. Full recipe walkthrough = 45-60s. Story with setup-tension-payoff = 30-45s.
 
 ### ANTI-PATTERN: Static image posts on Instagram in 2025-2026
-**Why it fails**: Instagram's algorithm has deprioritized static images to less than 15% of reach compared to Reels. A static image is functionally invisible unless it's a data visualization or infographic worth saving.
+**Why it fails**: A plain static image with nothing to stop the scroll gets ignored. Images still work when they carry one clear idea, a real photo or a strong data point; in 2025 benchmarks single images trailed carousels and Reels on engagement.
 **Exception**: Minimalist typography quotes and data-heavy carousels still perform because they are save-worthy.
 
 ---
@@ -80,7 +80,7 @@
 **Instead do**: Front-load the best insight in tweet 1-2. If the first two tweets aren't individually strong enough to go viral, the thread is too weak.
 
 ### ANTI-PATTERN: YouTube Shorts with no retention hook in first frame
-**Why it fails**: YouTube Shorts algorithm is 90% driven by average-view-duration. If the first frame doesn't create an "I need to see what happens" feeling, the viewer swipes instantly and the algorithm kills the short.
+**Why it fails**: Short-video feeds rank on whether people keep watching. If the first frame doesn't create an "I need to see what happens" feeling, the viewer swipes and the post stops being shown.
 **Instead do**: Open with motion, conflict, or a visual pattern interrupt. Never open with text overlays or a face talking to camera without visual context.
 
 ---
