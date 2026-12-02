@@ -33,3 +33,6 @@ export function open(sealed: string, context: string): string | null {
 }
 
 export const sha256 = (text: string) => crypto.createHash('sha256').update(text).digest('hex')
+
+export const secretLookup = (text: string, context: string) =>
+  crypto.createHmac('sha256', key()).update(JSON.stringify([context, text])).digest('hex')
