@@ -478,3 +478,12 @@ test('an IPv6-only website has a clear fallback and is only resolved for IPv4', 
     assert.equal(calls, 1)
   }
 })
+
+test('a page anchor on the confirmed link is the same page, but a hash route is not', () => {
+  const at = new Date().toISOString()
+  const card = { ...newOffer('a', 'Banarasi silk saree'), price: '₹4,999', priceConfirmedAt: at, confirmedAt: at, link: 'https://kashiweaves.in/p/banarasi' }
+  assert.deepEqual(offerCopyIssues(card, undefined, 'Shop: https://kashiweaves.in/p/banarasi/#reviews'), [])
+  const spa = { ...card, link: 'https://shop.example.in/#/p/banarasi' }
+  assert.match(offerCopyIssues(spa, undefined, 'Shop: https://shop.example.in/#/p/kanjivaram')[0] || '', /confirmed listing/)
+  assert.deepEqual(offerCopyIssues(spa, undefined, 'Shop: https://shop.example.in/#/p/banarasi'), [])
+})

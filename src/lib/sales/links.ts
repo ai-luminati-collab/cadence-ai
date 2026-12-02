@@ -21,6 +21,8 @@ export function canonicalOfferLink(value: string) {
   for (const name of [...url.searchParams.keys()]) if (/^utm_/i.test(name)) url.searchParams.delete(name)
   url.searchParams.sort()
   url.pathname = url.pathname.replace(/\/$/, '') || '/'
+  // A page anchor (#reviews) is the same page; a hash route (#/product/2) is a different page and is kept.
+  if (!url.hash.startsWith('#/')) url.hash = ''
   return url.href
 }
 
