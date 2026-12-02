@@ -6,6 +6,7 @@ import { normalizePlatformFormat } from '@/lib/qc-gate'
 import { produceStage2PostSpecialist } from '@/lib/specialist-agents'
 import { reconcilePostTasks } from '@/lib/task-lifecycle'
 import { occupiedDays } from './plan'
+import { inboxEnabled } from '@/lib/inbox/types'
 import { addAgentItems } from './state'
 import { activeAlertTexts, type OperationalAlert, type OperationalIssue } from './autonomy-rules'
 
@@ -60,6 +61,7 @@ export function clearOperationalSignal(brand: BrandData, id: string, at: string)
 }
 
 export async function runSafety(brand: BrandData, now: Date, admin: SupabaseClient, transport: typeof fetch = fetch) {
+  if (inboxEnabled()) return { summary: 'Complaint signals are handled by Inbox.' }
   if (!brand.brandInfo) return { summary: 'No brand profile.' }
   const connection = await getConnection(brand.id, 'meta')
   if (!connection) return { summary: 'No connected Meta account.' }

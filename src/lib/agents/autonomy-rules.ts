@@ -7,7 +7,7 @@ export const postTypes = ['education','behind the scenes','announcement','produc
 export type PostType = typeof postTypes[number]
 export type AutonomyMode = 'suggest' | 'draft' | 'autopilot'
 export type AutopilotType = 'education' | 'behind the scenes' | 'announcement'
-export type OperationalIssue = 'shipping' | 'inventory' | 'refunds' | 'checkout'
+export type OperationalIssue = 'shipping' | 'inventory' | 'refunds' | 'checkout' | 'inbox-complaints'
 
 export interface OperationalAlert {
   id: string
@@ -96,7 +96,7 @@ export function pausePromotion(doc: BrandData, post: CalendarPost) {
 
 
 export function needsServiceRecheck(doc: BrandData, post: CalendarPost) {
-  return (doc.operationalSignals || []).some(signal => !signal.clearedAt &&
+  return (doc.operationalSignals || []).some(signal => !signal.clearedAt && signal.kind !== 'inbox-complaints' &&
     (!post.operationalAlerts?.includes(signal.title) || !post.verificationReport ||
       Date.parse(signal.recordedAt || signal.observedAt) > Date.parse(post.verificationReport.checkedAt)))
 }

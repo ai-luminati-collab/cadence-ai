@@ -5,13 +5,15 @@ import { getVerificationStatus } from '@/lib/verification-status'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { sendBrandSlackFyi } from '@/lib/server/morning-ping'
 import { isPostLiveOrPossiblyLive } from '@/lib/agent-calendar-merge'
+import { inboxEnabled } from '@/lib/inbox/types'
+import { inboxLeadLines } from '@/lib/inbox/signals'
 import type { AgentItem, ReportLine } from './state'
 
-export function buildMorningReport(doc: BrandData, now: Date): AgentItem | null {
+export function buildMorningReport(doc: BrandData, now: Date, inboxLines: ReportLine[] = []): AgentItem | null {
   const items = doc.agentItems || []
   const previous = items.filter(i => i.agent === 'report' && i.reportLines).at(-1)
   const cutoff = previous ? Date.parse(previous.createdAt) : now.getTime() - 86_400_000
-  const lines: ReportLine[] = []
+  const lines: ReportLine[] = [...inboxLines]
   for (const item of items) {
     if (item.agent === 'report' || item.momentMenu || item.undoneAt || Date.parse(item.createdAt) < cutoff || Date.parse(item.createdAt) >= now.getTime()) continue
     lines.push({
@@ -48,7 +50,7 @@ export function studioPostLink(brandId: string, postId?: string, item?: string) 
 }
 
 export async function runReport(brand: BrandData, now: Date, admin: SupabaseClient) {
-  const report = buildMorningReport(brand, now)
+  const report = buildMorningReport(brand, now, inboxEnabled() ? await inboxLeadLines(admin, brand, now) : [])
   if (!report?.reportLines) return { summary: 'Nothing new for the morning FYI.' }
   const app = (process.env.NEXT_PUBLIC_APP_URL || 'https://cadence-ai-one.vercel.app').replace(/\/+$/, '')
   const text = [brand.brandInfo?.name || 'BLANC', ...report.reportLines.slice(0, 12).map(line =>

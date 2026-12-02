@@ -46,6 +46,8 @@ export type SpecialistId =
   | 'verification_auditor'
   | 'memory_curator'
   | 'owner_edit'
+  | 'inbox_triage'
+  | 'inbox_reply'
   | 'design_to_code'
 
 export type BrainScopeKey =
