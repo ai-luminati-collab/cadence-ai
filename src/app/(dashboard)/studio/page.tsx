@@ -8,6 +8,7 @@ import { readOffers, selectedPrice } from '@/lib/offers/catalog'
 import { offerOnPost } from '@/lib/offers/checks'
 import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
 import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
+import { BoostsView } from '@/components/studio/BoostsView'
 import { InboxView } from '@/components/studio/InboxView'
 import { AgentFyi } from '@/components/studio/AgentFyi'
 import { appendOwnerFact, evidenceKey, findOperationalAlerts } from '@/lib/owner-facts'
@@ -128,7 +129,7 @@ import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type LiveWorkspaceTab = 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type LiveWorkspaceTab = 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
 type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
@@ -373,7 +374,7 @@ function StudioInner() {
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
-    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox'].includes(t)) {
+    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox', 'boosts'].includes(t)) {
       return t as LiveWorkspaceTab
     }
     return 'calendar'
@@ -673,6 +674,18 @@ function StudioInner() {
     return () => controller.abort()
   }, [activeBrandId])
   const inboxAvailable = Boolean(activeBrandId && inboxBrand === activeBrandId)
+  const [boostsBrand, setBoostsBrand] = useState<string | null>(null)
+  useEffect(() => {
+    if (!activeBrandId) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ brandId: activeBrandId, mode: 'capability' })
+    void fetch('/api/boosts?' + query, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!controller.signal.aborted) setBoostsBrand(result?.enabled ? activeBrandId : null)
+      }).catch(() => undefined)
+    return () => controller.abort()
+  }, [activeBrandId])
+  const boostsAvailable = Boolean(activeBrandId && boostsBrand === activeBrandId)
 
   const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
 
@@ -2477,6 +2490,7 @@ function StudioInner() {
   }> = [
     { id: 'calendar', label: 'Calendar', icon: Calendar },
     { id: 'today', label: 'Today & Queue', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
+    ...(boostsAvailable ? [{ id: 'boosts' as const, label: 'Boosts', icon: CheckSquare }] : []),
     ...(inboxAvailable ? [{ id: 'inbox' as const, label: 'Inbox', icon: Inbox }] : []),
     { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
     { id: 'brain', label: 'Brand Brain', icon: Brain },
@@ -3225,6 +3239,8 @@ function StudioInner() {
                 />
               </>)}
 
+              {activeTab === 'boosts' && boostsAvailable && <BoostsView key={brand.id} brandId={brand.id}
+                startingPostId={searchParams.get('boostPost') || undefined} startingPlatform={searchParams.get('boostPlatform') || undefined} />}
               {activeTab === 'inbox' && inboxAvailable && <InboxView key={brand.id} brandId={brand.id} />}
 
               {activeTab === 'connectors' && (

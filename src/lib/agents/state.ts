@@ -33,6 +33,7 @@ export interface AgentItem {
   acceptedAt?: string
   scheduleId?: string
   alertId?: string
+  boostPlatform?: import('@/lib/boosts/rules').BoostPlatform
   planSuggestion?: { topic: string }
   reportLines?: ReportLine[]
   moment?: MomentSuggestion

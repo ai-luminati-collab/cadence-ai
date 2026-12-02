@@ -35,7 +35,7 @@ export const offerSchema = z.object({
   scenes: z.array(sceneSchema).optional(),
   sceneChecks: z.array(z.object({ id: text, model: text, at: timestamp, passed: z.boolean(), issue: text.optional() })).optional(),
   lastSellingConfirmedAt: timestamp.optional(),
-  sourceId: text.optional(), language: text.optional(),
+  sourceId: text.optional(), language: text.optional(), noTracking: z.boolean().optional(),
 })
 export type Offer = z.infer<typeof offerSchema>
 export type OfferPhoto = z.infer<typeof photoSchema>
