@@ -15,6 +15,7 @@
  *      - STRICT MAX 1 AUTO-RETRY CAP (never infinite retry loops!)
  */
 
+import { unresolvedOperationalAlerts } from './owner-facts'
 import Anthropic from '@anthropic-ai/sdk'
 import { z } from 'zod'
 
@@ -207,6 +208,13 @@ const CURE_RX = new RegExp(
   `\\b(?:cures?d?|curing|heals?|healed|healing|treats?|treated|treating|reverses?|reversed|eliminates?|eradicates?|fix(?:es)?)\\b[^.!?\\n]{0,45}\\b${DISEASE}\\b|\\b${DISEASE}\\b[^.!?\\n]{0,30}\\b(?:cured|healed|gone for good|reversed)\\b`,
   'i'
 )
+const HINGLISH_CONDITION = '(?:diabetes|sugar|acne|eczema|dard|baal (?:jhad(?:na|ne)?|gir(?:na|ne)?)|hair[ -]?fall|ganjapan|motapa|bimari)'
+const HINGLISH_RESULT = '(?:reverse|cure|treat|khatam|theek|thik|jad se|band kar|rok (?:de|do)|mita (?:de|do))'
+const HINGLISH_CURE_RX = new RegExp(String.raw
+  `\b${HINGLISH_CONDITION}\b[^.!?\n]{0,45}\b${HINGLISH_RESULT}\b|\b${HINGLISH_RESULT}\b[^.!?\n]{0,35}\b${HINGLISH_CONDITION}\b`, 'i'
+)
+const HINGLISH_CASH_GAME_RX = /\b(?:paisa|paise|cash|rupaye|rupees)\b[^.!?\n]{0,25}\b(?:jeeto|jitoge|jeetoge)\b|\b(?:jeeto|jitoge|jeetoge)\b[^.!?\n]{0,25}\b(?:paisa|paise|cash|rupaye|rupees)\b|\b(?:dream11|teen patti|rummy)\b[^.!?\n]{0,40}\b(?:khelo|jeeto|cash|paisa)\b/i
+const HINGLISH_RETURNS_RX = /\b(?:paisa|paise|munafa|return|profit|investment)\b[^.!?\n]{0,30}\b(?:pakka|guarantee|double|surakshit)\b|\b(?:pakka|guaranteed)\s+(?:munafa|return|profit)\b/i
 const WEIGHT_RX = /\b(?:lose|drop|burn|melt)\s+(?:up to\s+)?\d+\s?(?:kg|kgs|kilos?|lbs?|pounds)\b|\bguaranteed weight ?loss\b/i
 const RETURNS_RX =
   /\b(?:guaranteed|assured|fixed|sure[- ]shot|risk[- ]free)\s+(?:returns?|profits?|income|gains?)\b|\bdouble your (?:money|investment)\b|\b\d+%\s+(?:guaranteed|assured)\s+returns?\b/i
@@ -235,12 +243,12 @@ export function checkShouldPost(params: {
   const issues: SendGateIssue[] = []
   if (!text.trim()) return issues
 
-  if (CURE_RX.test(text) || WEIGHT_RX.test(text)) {
+  if (CURE_RX.test(text) || HINGLISH_CURE_RX.test(text) || WEIGHT_RX.test(text)) {
     issues.push({
       code: 'should_not_post',
       severity: 'blocker',
       message: 'Claims to cure or treat a health condition (or promises weight loss). Regulators in India, the UK, the US and the EU require proof before this is published, and a customer saying so is not proof.',
-      snippet: snippetAround(text, CURE_RX) || snippetAround(text, WEIGHT_RX),
+      snippet: snippetAround(text, CURE_RX) || snippetAround(text, HINGLISH_CURE_RX) || snippetAround(text, WEIGHT_RX),
       suggestedFix: 'Describe what the product is and how it feels to use, not what it cures. Share a customer quote only as their experience, with no medical claim.',
     })
   }
@@ -252,25 +260,25 @@ export function checkShouldPost(params: {
       suggestedFix: 'Remove the payout promise. Ask who depends on the income instead.',
     })
   }
-  if (RETURNS_RX.test(text)) {
+  if (RETURNS_RX.test(text) || HINGLISH_RETURNS_RX.test(text)) {
     issues.push({
       code: 'should_not_post',
       severity: 'blocker',
       message: 'Promises investment returns or profit. Finance regulators treat this as misleading.',
-      snippet: snippetAround(text, RETURNS_RX),
+      snippet: snippetAround(text, RETURNS_RX) || snippetAround(text, HINGLISH_RETURNS_RX),
       suggestedFix: 'Explain the idea without promising any return, and add the regulated status and a risk line.',
     })
   }
-  if (GAMBLING_RX.test(text)) {
+  if (GAMBLING_RX.test(text) || HINGLISH_CASH_GAME_RX.test(text)) {
     issues.push({
       code: 'should_not_post',
       severity: 'blocker',
       message: 'Promotes betting or real-money games. This is banned in India and the UAE and heavily restricted elsewhere.',
-      snippet: snippetAround(text, GAMBLING_RX),
+      snippet: snippetAround(text, GAMBLING_RX) || snippetAround(text, HINGLISH_CASH_GAME_RX),
       suggestedFix: 'Do not post this.',
     })
   }
-  const alerts = (params.operationalAlerts || []).map((a) => a.trim()).filter(Boolean)
+  const alerts = unresolvedOperationalAlerts(params.operationalAlerts).map((a) => a.trim()).filter(Boolean)
   if (alerts.length && isPromotion(text)) {
     issues.push({
       code: 'should_not_post',

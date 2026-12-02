@@ -1,3 +1,4 @@
+import { stopPass } from './helpers/stop-pass.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -398,7 +399,7 @@ test('10. verification: AI call fails twice -> unavailable, passed false, all su
   let attempts = 0
   const report = await runAdversarialVerificationAgent({
     ...sampleBaseDraft,
-    runJsonOverride: async () => {
+    runStopOverride:stopPass, runJsonOverride: async () => {
       attempts++
       return { ok: false, error: 'Scaleway 503 Service Unavailable' }
     },
@@ -425,7 +426,7 @@ test('11. verification: {}, missing flags, and flags as strings all give unavail
     let calls = 0
     const report = await runAdversarialVerificationAgent({
       ...sampleBaseDraft,
-      runJsonOverride: async () => {
+      runStopOverride:stopPass, runJsonOverride: async () => {
         calls++
         return { ok: true, data: bad, model: 'qwen3-235b' }
       },
@@ -448,7 +449,7 @@ test('12. verification: deterministic blocker + AI failure -> blocked (never una
       innerCopyHeadline: 'Check out [link to docs]',
       outerCaption: 'Read more at [link to docs] before Friday.',
     },
-    runJsonOverride: async () => ({ ok: false, error: 'Upstream timeout' }),
+    runStopOverride:stopPass, runJsonOverride: async () => ({ ok: false, error: 'Upstream timeout' }),
   })
   assert.equal(audit.verificationReport.status, 'blocked')
   assert.equal(audit.verificationReport.passed, false)
@@ -584,7 +585,7 @@ test('15. verification: audit / verifyPostAction flow returns the input text byt
     claimBank: [],
     inhibitedClaims: [],
     content: inputContent,
-    runJsonOverride: async () => ({
+    runStopOverride:stopPass, runJsonOverride: async () => ({
       ok: true,
       model: 'qwen3-235b',
       data: { factualPassed: true, guardrailPassed: true, formatPassed: true, issues: [] },

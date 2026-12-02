@@ -31,7 +31,7 @@ import {
   type QCReport,
 } from './qc-gate'
 import { readFile } from 'node:fs/promises'
-import { assessPost, isFeatureUpdate, savedFacts } from './required-facts'
+import { assessPost, savedFacts } from './required-facts'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -636,7 +636,6 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
   const ownerFacts = (post.ownerFacts || []).map(f => f.text)
   const holdReason = checkShouldPost({ text: ownerFacts.join('\n'), operationalAlerts: post.operationalAlerts })
     .find(i => i.severity === 'blocker')?.message
-  const featureUpdate = isFeatureUpdate(ownerFacts[0] || post.topic)
   const financialEducation = /insurance|financial plan|investment advis/i.test([post.topic, brandInfo.industry].join(' '))
   const checkedRules = await readFile('src/knowledge-base/00-checked-craft-rules.md', 'utf8')
   const system = `${checkedRules}
@@ -645,7 +644,7 @@ Planning dates, titles, concepts, example copy and past drafts are not evidence.
 You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
 TODAY'S DATE: ${todayIso}. NEVER cite 2024 as the current year.
 ${canonicalHost ? `CANONICAL BRAND DOMAIN: ${canonicalHost} (If referencing the website or a product URL, use ONLY ${canonicalHost}. NEVER invent or mutate domains like hyphenated .com variants!)` : ''}
-${holdReason || financialEducation || featureUpdate ? '' : getSelectiveSocialSkill({ platform: normalized.platform, format })}
+${holdReason || financialEducation ? '' : getSelectiveSocialSkill({ platform: normalized.platform, format })}
 
 ${copyBrain}
 
@@ -700,8 +699,8 @@ ${extraCorrection ? `\nADVERSARIAL VERIFICATION BLOCKERS TO FIX RIGHT NOW:\n${ex
 Return ONLY valid JSON matching:
 ${formatSchema}
 
-Final review before returning JSON: for each factual clause, identify its exact source above. Delete anything you cannot point to. Never make up a quote, action, process step, promise, date, contact route or result. Keep names, prices, times and qualifications exactly as given. A short post is enough. For education, explain a general principle or ask a reflective question. Never invent a brand practice or tell people what financial decision to make. For insurance, use conditional language only, with a brief question about who depends on the income. Omit payout promises, policy details, commissions and advice unless explicitly supplied. Do not infer a motivation or cause from a number.
-For a factual announcement, launch or service post: keep every caption under 65 words, using the owner's nouns, prices, timing and contact method. No invented scene, label, season, named month, software edition or backstory.${featureUpdate ? ' Feature update: lead with the exact change, then give only scope, availability and setup details from the sources. No speculation about how customers worked before, manual steps, problems solved or time saved. Use at most 40 words.' : ''}
+Final review before returning JSON: for each factual clause, identify its exact source above. Delete anything you cannot point to. Never make up a quote, action, process step, promise, date, contact route or result. Keep names, prices, times and qualifications exactly as given. Do not add a pricing unit or billing interval that the owner did not give. Suggest a contact or purchase channel only if the owner or saved facts supplied it. Omit the call to action if it would require an unstated channel. A short post is enough. For education, explain a general principle or ask a reflective question. Never invent a brand practice or tell people what financial decision to make. For insurance, use conditional language only, with a brief question about who depends on the income. Omit payout promises, policy details, commissions and advice unless explicitly supplied. Do not infer a motivation or cause from a number.
+For a factual announcement, launch or service post: keep every caption under 65 words, using the owner's nouns, prices, timing and contact method. No invented scene, label, season, named month, software edition or backstory. For an update to an existing product, lead with the exact change, then give only supplied scope, availability and setup details.
 ${financialEducation ? 'Financial education: maximum 40 words. Write only a reflective question about the need, the topic and the saved brand angle. No product mechanics, assurances, examples, personal recommendations or advice to wait.' : ''}
 ${holdReason ? `Required replacement, overriding every other content instruction, including conflicting checker suggestions:
 Maximum 45 words per caption, identical across platforms. Copy the safe factual sentences word for word from the owner. Do not add rhetorical numbers, details about packaging, extra process steps, questions, hashtags, or a CTA. No public mention of the rejected request, even to deny it.

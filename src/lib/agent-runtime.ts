@@ -35,6 +35,7 @@ export type SpecialistId =
   | 'growth_intelligence'
   | 'calendar_strategist'
   | 'required_facts'
+  | 'required_facts_review'
   | 'copy_narrative'
   | 'visual_reel_director'
   | 'community_engagement'
@@ -137,6 +138,7 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
 export async function runSpecialistJson<T = Record<string, unknown>>(params: {
   specialist: SpecialistId
   evidence?: string
+  jsonSchema?: Record<string, unknown>
   system: string
   user: string
   maxTokens?: number
@@ -146,6 +148,7 @@ export async function runSpecialistJson<T = Record<string, unknown>>(params: {
     const res = await callZdrChat({
       job: params.specialist,
       evidence: params.evidence,
+      jsonSchema: params.jsonSchema,
       system: params.system,
       user: params.user,
       maxTokens: params.maxTokens ?? 4500,

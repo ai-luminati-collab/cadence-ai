@@ -191,7 +191,7 @@ export function postModels(job?: string): string[] | undefined {
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
   const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
-    : job === 'verification_auditor' ? [checker]
+    : (job === 'verification_auditor' || job === 'required_facts_review') ? [checker]
     : job === 'required_facts' ? [fast] : undefined
   if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
     chain.some(m => /claude|gpt|gemini/i.test(m) || !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {
@@ -203,6 +203,7 @@ export function postModels(job?: string): string[] | undefined {
 export async function callZdrChat(params: {
   job?: string
   evidence?: string
+  jsonSchema?: Record<string, unknown>
   system: string
   user: string
   maxTokens?: number
@@ -227,6 +228,9 @@ export async function callZdrChat(params: {
           ? { reasoning_effort: 'none' as const } : {}),
         max_tokens: Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192),
         temperature: params.temperature ?? 0.65,
+        ...(params.jsonSchema && cfg.provider === 'scaleway' ? {
+          response_format: { type: 'json_schema' as const, json_schema: { name: 'post_requirements', schema: params.jsonSchema } },
+        } : {}),
         messages: [
           { role: 'system', content: `${params.system}\n\n${NO_DASH_SYSTEM_RULE}` },
           ...(params.evidence ? [
@@ -237,8 +241,8 @@ export async function callZdrChat(params: {
         ],
       })
 
-      const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job === 'required_facts' ? '$&' : '$1-')
-      const cleaned = params.job === 'required_facts' ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))
+      const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job?.startsWith('required_facts') ? '$&' : '$1-')
+      const cleaned = params.job?.startsWith('required_facts') ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))
       if (cleaned && (!routed || (response.choices[0]?.finish_reason !== 'length' && !/<think>/i.test(cleaned)))) {
         if (routed?.length === 2) {
           const draft = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))

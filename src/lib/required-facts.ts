@@ -31,27 +31,63 @@ type Assessment = {
   questions: Record<string, string>
 }
 
+function validQuote(key: string, quote: unknown, facts: string[]): quote is string {
+  if (typeof quote !== 'string' || !quote.trim() || !facts.some(source => source.includes(quote))) return false
+  if (key === 'audience' && /^(?:you|they|them|people|customers|users)$/i.test(quote.trim())) return false
+  if (key === 'where' && /^(?:walk[- ]ins?(?: welcome)?|open to all|free entry)$/i.test(quote.trim())) return false
+  return true
+}
+
+function missingFields(data: Assessment, facts: string[]) {
+  return requiredFacts[data.type].filter(key => {
+    if (['how to buy', 'how to claim', 'how to join', 'contact or booking'].includes(key)) {
+      if (facts.some(s => /(?:https?:\/\/|www\.)\S+|\b(?:DM|direct message|WhatsApp|call|phone|tel)\b[^\n]{0,28}(?:\d[\d ().+-]{6,}\d|(?:to )?(?:order|book|register|join))\b/iu.test(s))) return false
+      if (data.type === 'event' && data.evidence.where && facts.some(s => s.includes(data.evidence.where)) &&
+        facts.some(s => /\b(?:walk[- ]ins? welcome|open to (?:all|the public)|free entry)\b/iu.test(s))) return false
+    }
+    if (['how to buy', 'how to claim'].includes(key) && facts.some(s =>
+      /\b(?:our|the|a|at|in)\b[^.!?\n]{0,30}\b(?:shop|stall|cart|store|counter|market)\b|\b(?:use|enter|apply)\s+(?:the\s+)?code\s+\S+/iu.test(s))) return false
+    if ((key === 'when' || key === 'start and end') && facts.some(s =>
+      /\b(?:this|next)\s+weekend\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,30}\b(?:to|through|until)\b/i.test(s))) return false
+    if (key === 'price' && facts.some(s => /(?:\p{Sc}|\b[A-Z]{3}\s+)\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:\p{Sc}|(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|rupees?|rs|dirhams?|pesos?|euros?|dollars?)\b)/u.test(s))) return false
+    // Keep literal evidence even if the model put it in its question field.
+    const quote = data.evidence?.[key]
+    if (key === 'contact or booking' && typeof quote === 'string') {
+      const where = data.evidence?.where
+      const hasChannel = /\d{3}|@|https?:|\b(?:book|message|contact|phone|call|website|whatsapp|shop|store|stall|cart|clinic|email)\b/iu.test(quote)
+      // A neighbourhood or description of the trade does not give people a way to book.
+      if (!hasChannel && (!/\s/u.test(quote.trim()) || quote === data.evidence?.service ||
+        (typeof where === 'string' && where.trim() && (quote.includes(where) || where.includes(quote))))) return true
+    }
+    return ![quote, data.questions?.[key]].some(value => validQuote(key, value, facts))
+  })
+}
+
 export function selectQuestions(data: Assessment | undefined, facts: string[], interactive: boolean) {
   if (!data || !Object.hasOwn(requiredFacts, data.type) || !data.evidence) {
     return { needsDetails: true, questions: [] }
   }
-  const missing = requiredFacts[data.type].filter(key => {
-    if (data.type === 'announcement') {
-      if (key === 'audience' && facts.some(s => /\b(?:every plan|all plans|all customers|all users)\b/i.test(s))) return false
-      if (key === 'when' && facts.some(s => /\b(?:we now|live today|available now)\b/i.test(s))) return false
-    }
-    const quote = data.evidence[key]
-    return typeof quote !== 'string' || !quote.trim() || !facts.some(s => s.includes(quote))
-  })
+  const missing = missingFields(data, facts)
   const questions = interactive ? missing.slice(0, 3).map(key => {
     const q = data.questions?.[key]
-    return typeof q === 'string' && q.trim() ? stripLongDashes(q.split(/(?<=[?？])/)[0]) : `Can you tell me more about ${key}?`
+    return typeof q === 'string' && /[?？؟]/u.test(q) ? stripLongDashes(q.split(/(?<=[?？؟])/)[0]) : ''
   }) : []
-  return { needsDetails: !!missing.length, questions: [...new Set(questions)] }
+  return { needsDetails: !!missing.length, questions: [...new Set(questions.filter(Boolean))] }
 }
 
-export function isFeatureUpdate(text: string) {
-  return /\b(?:now (?:syncs?|supports?|integrates?)|feature update)\b/i.test(text)
+function readAssessment(payload: unknown, types: Partial<typeof requiredFacts>): Assessment | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return
+  const raw = payload as Record<string, unknown>
+  if (typeof raw.type === 'string' && Object.hasOwn(types, raw.type)) return raw as Assessment
+  // Some models put the selected type around the result instead of in the type field.
+  const candidates = Object.entries(raw).flatMap(([type, content]) => {
+    if (!Object.hasOwn(types, type) || !content || typeof content !== 'object' || Array.isArray(content)) return []
+    const fields = content as Record<string, unknown>
+    const evidence = (fields.evidence || fields) as Assessment['evidence']
+    if (!requiredFacts[type as Assessment['type']].some(key => typeof evidence[key] === 'string' && evidence[key].trim())) return []
+    return [{ type: type as Assessment['type'], evidence, questions: (fields.questions || {}) as Assessment['questions'] }]
+  })
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 export async function assessPost(post: CalendarPost, saved: string[], interactive = false) {
@@ -61,18 +97,68 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
   const alerts = post.operationalAlerts || []
   const heldPromotion = alerts.length > 0 && isPromotion(words.join('\n'))
   const { service_update, ...standardTypes } = requiredFacts
-  const featureUpdate = isFeatureUpdate(words[0] || '')
-  const types = heldPromotion ? { service_update }
-    : featureUpdate ? { announcement: requiredFacts.announcement } : standardTypes
-  const hinglish = /\b(?:bhai|mera|hamara|bana do|chahiye|karo|hai)\b/i.test(words[0] || '')
-  const result = await runSpecialistJson<Assessment>({
-    specialist: 'required_facts', temperature: 0, maxTokens: 1800,
-    system: `Classify the requested post using these types and exact keys: ${JSON.stringify(types)}.
-Return JSON {"type":"...", "evidence":{"key":"exact substring or empty string"}, "questions":{"key":"one short question"}}.
-For each required key quote a literal substring from owner words or saved facts only. No inference from the planning topic. Relative times including "now" count as when. For updates, a named customer group, supported plan or named tool users count as audience. Appointment slots are service posts. A city or neighbourhood is enough for where. The trade or clinic specialty is enough for service. Booking via a website counts without a URL. For advice, a saved specialty or point of view counts as the brand angle. A weekend covers start and end. A request to call needs actual contact details. Advice needs no numbers. For each missing key give one question only about that key in the owner's language. Use English for English messages regardless of location. Use Roman Hinglish only for a Hinglish brief. Quote just one short continuous span per key, never concatenate fragments. If a sale is on hold, ask only about resolving the problem, never about the sale. Never request proof of a cure or promotion during delays.`,
-    user: `Planning topic: ${post.topic}\nOwner words:\n${[...words, ...alerts].join('\n')}\nSaved facts:\n${saved.join('\n')}
-Before asking where, copy the city or area from either section if present. Do not ask for a street or a more specific location. Copy "every plan" for audience if present. Never use a claimed time to results as a launch date.
-${hinglish ? 'Write all questions in Roman Hinglish, e.g. Kaunse number par call karein?' : 'Use the language of the original message, independent of the brand location.'}`,
-  })
-  return selectQuestions(result.ok && Object.hasOwn(types, result.data.type) ? result.data : undefined, [...words, ...alerts, ...saved], interactive && !skip)
+  const types = heldPromotion ? { service_update } : standardTypes
+  const prompt = [
+    'Choose one post type. Return only this JSON structure: {"type":"selected type","evidence":{"field":"verbatim quote or empty string"},"questions":{"field":"short question or empty string"}}.',
+    'For the selected type, return EVERY key in both evidence and questions. Do not return keys for the other types.',
+    'For a present fact, put a short verbatim quote in evidence and an empty string in questions. For a missing one, put an empty string in evidence and one short question in questions.',
+    'Only use the brief, additional words or saved facts as evidence.',
+    'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A named session at a set date is an event. A new item for purchase is a launch. An update to what customers or members can already access is an announcement. Appointment availability is usually a service.',
+    'Accept an audience identified by eligibility or scope, including anyone who has access. A bare pronoun such as you is not an audience. For where, quote an actual location, never an admission policy. Accept explicit or relative timing, including current availability, dates and weekdays. A single window may give both ends.',
+    'Accept a price in any currency or an explicitly free price. Accept a usable phone number, messaging order instruction, booking website, or named shop, market stall or cart where customers can buy in person. A city or neighbourhood is enough to answer where. Never assume a contact channel that was not given.',
+    'For education accept a supplied specialty or perspective as the brand angle. If a promotion is held, ask about resolving the problem. Never ask for details to support an unsafe claim.',
+    'For every question mirror the language and script of the original owner brief, including mixed-language text. Reply in English to an English brief. A brief written in Latin script calls for a question in Latin script, even when its language is usually written in another script. Ask the owner for the fact itself. The location and saved profile do not determine the answer language.',
+    JSON.stringify(types),
+  ].join('\n')
+  const user = [
+    'Original owner brief:', words[0] || '',
+    'Additional owner words and alerts:', ...words.slice(1), ...alerts,
+    'Saved facts:', ...saved,
+  ].join('\n')
+  const sources = [...words, ...alerts, ...saved]
+  const ask = interactive && !skip
+  const assess = async (instruction: string, specialist: 'required_facts' | 'required_facts_review', fixedType?: Assessment['type']) => {
+    const possible = fixedType ? [fixedType] : Object.keys(types)
+    const fields = [...new Set(possible.flatMap(type => requiredFacts[type as Assessment['type']]))]
+    const map = { type: 'object', additionalProperties: false, ...(fixedType ? { required: fields } : {}), properties: Object.fromEntries(fields.map(field => [field, { type: 'string' }])) }
+    const result = await runSpecialistJson<Assessment>({
+      specialist, temperature: 0, maxTokens: 1400, system: instruction, user,
+      jsonSchema: {
+        type: 'object', additionalProperties: false, required: ['type', 'evidence', 'questions'],
+        properties: { type: { type: 'string', enum: possible }, evidence: map, questions: map },
+      },
+    })
+    return result.ok ? readAssessment(result.data, types) : undefined
+  }
+  const data = await assess(prompt, 'required_facts')
+  const first = selectQuestions(data, sources, ask)
+  if (!ask || !first.needsDetails) return first
+  const task = data
+    ? 'Reassess this post as ' + data.type + '. Only fill these fields: ' + JSON.stringify(requiredFacts[data.type]) + '. Look for evidence that the earlier check may have missed.'
+    : 'Classify according to the aim of the post, then fill only the selected required fields.'
+  const checked = await assess(prompt + '\n' + task, 'required_facts_review', data?.type)
+  const finish = async (assessment: Assessment) => {
+    const selected = selectQuestions(assessment, sources, ask)
+    if (!selected.needsDetails || selected.questions.length) return selected
+    const fields = missingFields(assessment, sources).slice(0, 3)
+    const result = await runSpecialistJson<{ questions: Record<string, string> }>({
+      specialist: 'required_facts_review', temperature: 0, maxTokens: 500,
+      system: 'Ask the owner one concise question for each missing field. Use the same language, script and register as the original brief. Do not ask about supplied facts. Return JSON with a questions object keyed by the missing fields.',
+      user: 'Missing fields: ' + JSON.stringify(fields) + '\n' + user,
+    })
+    return result.ok ? selectQuestions({ ...assessment, questions: result.data?.questions }, sources, ask) : selected
+  }
+  if (data && checked?.type === data.type) {
+    const evidence = { ...checked.evidence }
+    const questions = { ...data.questions, ...checked.questions }
+    for (const key of requiredFacts[data.type]) {
+      if (!validQuote(key, evidence[key], sources) && validQuote(key, data.evidence?.[key], sources)) {
+        evidence[key] = data.evidence[key]
+      }
+      if (!questions[key]) questions[key] = data.questions?.[key]
+    }
+    return finish({ type: data.type, evidence, questions })
+  }
+  if (data) return finish(data)
+  return checked ? finish(checked) : first
 }

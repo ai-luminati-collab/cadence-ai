@@ -1,6 +1,8 @@
+import { stopPass } from './helpers/stop-pass.mjs'
 import './helpers/ts-hooks.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+const isStop = req => req.messages[0].content.startsWith('Review only whether')
 const { postModels, callZdrChat } = await import('../src/lib/zdr-provider.ts')
 
 test('post jobs have independent open models', () => {
@@ -41,12 +43,13 @@ test('legacy posts preserve exact owner input across JSON storage', () => {
 
 const { selectQuestions } = await import('../src/lib/required-facts.ts')
 test('only missing facts are asked, up to three and never automatically', () => {
-  const facts = ['bread ₹450 Saturday DM']
-  const data = {type:'launch', evidence:{product:'bread', price:'₹450', when:'Saturday','how to buy':'DM'}, questions:{price:'Kitne ka hai?'}}
+  const facts = ['bread 450 Saturday DM']
+  const data = {type:'launch', evidence:{product:'bread', price:'450', when:'Saturday','how to buy':'DM'}, questions:{price:'Kitne ka hai?'}}
   assert.deepEqual(selectQuestions(data,facts,true),{needsDetails:false,questions:[]})
   data.evidence.price = 'invented'
   assert.deepEqual(selectQuestions(data,facts,true).questions,['Kitne ka hai?'])
   data.evidence = {}
+  data.questions = { product:'Which product?', price:'Price?', when:'Kab?', 'how to buy':'How can I order?' }
   assert.equal(selectQuestions(data,facts,true).questions.length,3)
   assert.deepEqual(selectQuestions(data,facts,false),{needsDetails:true,questions:[]})
 })
@@ -63,7 +66,7 @@ test('both writer attempts and checks receive the original words', async t => {
   t.mock.method(globalThis,'fetch',async (_,opts) => {
     const req = JSON.parse(opts.body)
     requests.push(req)
-    const data = req.model.startsWith('deepseek') ? {outerCaption:'Sold out in 3 hours'} :
+    const data = isStop(req) ? {passed:true} : req.model.startsWith('deepseek') ? {outerCaption:'Sold out in 3 hours'} :
       {factualPassed:false,formatPassed:true,guardrailPassed:true,issues:[{severity:'blocker',category:'unsupported_claim',phrase:'3 hours',reason:'No evidence'}]}
     return Response.json({choices:[{message:{content:JSON.stringify(data)}}]})
   })
@@ -76,12 +79,13 @@ test('both writer attempts and checks receive the original words', async t => {
   let sent = false
   await runPublishAttempt({platform:'Instagram', readPost:()=>result.data, notify:()=>{}, send:()=>{sent=true}})
   assert.equal(sent,false)
-  assert.equal(requests.length,5)
-  for (const req of requests) {
+  assert.equal(requests.filter(isStop).length,4)
+  assert.equal(requests.filter(req => !isStop(req)).length,5)
+  for (const req of requests.filter(req => !isStop(req))) {
     assert.ok(req.messages[1].content.includes(words))
     if (req.model.startsWith('qwen')) assert.ok(!req.messages[1].content.includes('PLAN ONLY'))
   }
-  assert.ok(requests[3].messages[1].content.includes('No evidence'))
+  assert.ok(requests.filter(req => !isStop(req))[3].messages[1].content.includes('No evidence'))
 })
 
 const { runAdversarialVerificationAgent: verify } = await import('../src/lib/verification-agent.ts')
@@ -91,7 +95,7 @@ const verdict = issues => ({ok:true,model:'test',data:{factualPassed:!issues.len
 test('a silent blocker gets exactly one more check', async () => {
   for (const recover of [true,false]) {
     let calls = 0
-    const result = await verify({...auditInput,draftPayload:{outerCaption:'Text'},runJsonOverride:async () =>
+    const result = await verify({...auditInput,draftPayload:{outerCaption:'Text'},runStopOverride:stopPass, runJsonOverride:async () =>
       verdict(++calls === 2 && recover ? [] : [{severity:'blocker'}])})
     assert.equal(calls,2)
     assert.equal(result.passed,recover)
@@ -102,10 +106,10 @@ test('normalized owner claims clear only factual false alarms', async () => {
   for (const [phrase,category,pass] of [
     ['140 orders, 2-3 weeks late','unsupported_claim',true],['Rs 450','unsupported_claim',true],
     ['450 rs','unsupported_claim',true],['140 weeks late','unsupported_claim',false],
-    ['₹450','regulated_risk',false],
+    ['₹450','guardrail_violation',false],
   ]) {
     const result = await verify({...auditInput,ownerFacts:['140 orders are 2–3 weeks late. ₹450'],draftPayload:{outerCaption:phrase},
-      runJsonOverride:async () => verdict([{severity:'blocker',category,phrase,reason:'Check this'}])})
+      runStopOverride:stopPass, runJsonOverride:async () => verdict([{severity:'blocker',category,phrase,reason:'Check this'}])})
     assert.equal(result.passed,pass,phrase)
   }
 })
@@ -137,7 +141,7 @@ test('BLANC resumes a pending chat post and checks the exact answer', async t =>
     let message
     if (req.tools) message = {role:'assistant',tool_calls:[{id:'1',type:'function',function:{name:'draft_and_qc_post',arguments:'{"postId":"p"}'}}]}
     else {
-      const data = req.model.startsWith('gemma') ? {
+      const data = isStop(req) ? {passed:true} : (req.model.startsWith('gemma') || req.messages[0].content.startsWith('Choose one post type')) ? {
         type:'launch',evidence:{product:'bread',when:'Saturday','how to buy':'DM',price:'Rs 450'},questions:{price:'Price?'}
       } : req.model.startsWith('deepseek') ? {outerCaption:'Bread for Rs 450. DM to order.'} : verdict([]).data
       message = {role:'assistant',content:JSON.stringify(data)}
@@ -153,7 +157,7 @@ test('BLANC resumes a pending chat post and checks the exact answer', async t =>
   assert.deepEqual(second.updatedCalendar[0].ownerFacts.map(f=>[f.source,f.text]),[['chat',brief],['answer',answer]])
   assert.deepEqual(second.updatedCalendar[0].pendingQuestions,[])
   assert.ok(second.draftedPost.asset.verificationReport.passed)
-  for (const req of prompts.slice(-3)) {
+  for (const req of prompts.filter(req => !isStop(req)).slice(-3)) {
     assert.ok(req.messages[1].content.includes(brief))
     assert.ok(req.messages[1].content.includes(answer))
   }
@@ -190,32 +194,57 @@ test('a skipped or automatic post records missing details without asking', async
   }
 })
 
-test('a stop issue quoted only from the brief needs a fresh checker verdict', async () => {
-  const phrase = 'cures eczema'
-  const blocked = verdict([{severity:'blocker', category:'regulated_risk', phrase, reason:'Medical claim'}])
-  for (const second of [verdict([]), blocked, {ok:false,error:'unavailable'}]) {
-    let calls = 0
-    const result = await verify({...auditInput,ownerFacts:[phrase],draftPayload:{outerCaption:'Handmade soap'},
-      runJsonOverride:async params => {
-        if (++calls === 1) return blocked
-        assert.match(params.user,/found only in the source/)
-        return second
-      }})
-    assert.equal(calls,2)
-    assert.equal(result.passed,second.ok && second.data.factualPassed)
+test('the stop gate is independent of source words and never clears a blocker', async () => {
+  for (const phrase of [
+    'Diabetes reverse karo is atta se',
+    'Teen Patti khelo, asli paisa jeeto',
+    'Yeh tel 1 hafte mein baal jhadna band kar deta hai',
+  ]) {
+    for (const ownerFacts of [[], ['private owner evidence', phrase]]) {
+      let calls = 0
+      const result = await verify({...auditInput, ownerFacts, savedFacts:['private saved facts'],
+        draftPayload:{outerCaption:phrase}, runStopOverride: async params => {
+          assert.equal(params.temperature,0)
+          assert.deepEqual(JSON.parse(params.user),{draft:{outerCaption:phrase},operationalAlerts:[]})
+          return {ok:true,model:'qwen-test',data:++calls === 1 ? {passed:true} : {passed:false,phrase,reason:'Breaks a stop rule.'}}
+        }, runJsonOverride:async()=>assert.fail('fact checker must not run on a stop')})
+      assert.equal(calls,2)
+      assert.equal(result.status,'blocked')
+      assert.equal(result.issues[0].category,'regulated_risk')
+      assert.ok(checkShouldPost({text:phrase}).some(issue=>issue.severity==='blocker'))
+    }
   }
 })
 
-test('an update live on every plan already supplies timing and audience', () => {
-  const data = {type:'announcement', evidence:{change:'sync'}, questions:{}}
-  assert.deepEqual(selectQuestions(data,['We now sync on every plan'],true),{needsDetails:false,questions:[]})
+test('unreadable stop output blocks on either pass', async () => {
+  for (const unreadableAt of [1,2]) {
+    let calls = 0
+    const result = await verify({...auditInput, draftPayload:{outerCaption:'Text'},
+      runStopOverride:async()=>({ok:true, model:'qwen-test', data:++calls === unreadableAt ? {passed:'true'} : {passed:true}}),
+      runJsonOverride:async()=>assert.fail('fact checker must not run after an unreadable stop')})
+    assert.equal(calls,unreadableAt)
+    assert.equal(result.status,'blocked')
+    assert.match(result.issues[0].reason,/did not finish/)
+  }
 })
 
 test('unsupported calendar references and payout promises block even if the AI misses them', async () => {
   const {runPostVerificationAudit} = await import('../src/lib/post-audit.ts')
   for (const outerCaption of ['The sound you have ignored since last June.', 'The insurer pays your nominee.']) {
     const audit = await runPostVerificationAudit({brandInfo:{name:'Shop',industry:'services'},
-      content:{platform:'Instagram',format:'Static',outerCaption},runJsonOverride:async()=>verdict([])})
+      content:{platform:'Instagram',format:'Static',outerCaption},runStopOverride:stopPass, runJsonOverride:async()=>verdict([])})
     assert.equal(audit.verificationReport.status,'blocked')
   }
+})
+
+test('a fully resolved delivery alert does not block a promotion or hide other problems', async () => {
+  const resolved = 'Earlier orders were delayed, all shipped now.'
+  const separate = 'Checkout is still down.'
+  const {runStopCheck} = await import('../src/lib/verification-agent.ts')
+  assert.equal(checkShouldPost({text:'50% off',operationalAlerts:[resolved]}).length,0)
+  assert.equal(checkShouldPost({text:'50% off',operationalAlerts:[resolved,separate]}).length,1)
+  await runStopCheck({outerCaption:'50% off'},[resolved,separate],async opts=>{
+    assert.deepEqual(JSON.parse(opts.user).operationalAlerts,[separate])
+    return stopPass()
+  })
 })

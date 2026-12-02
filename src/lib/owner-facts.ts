@@ -20,6 +20,15 @@ declare module '@/stores/brand' {
   }
 }
 
+export function unresolvedOperationalAlerts(alerts: string[] = []) {
+  return alerts.filter(alert => {
+    const deliveryProblem = /\b(?:orders?|shipping|shipments?|dispatch|delivery)\b/i.test(alert)
+    const allResolved = /\b(?:all (?:orders? |shipments? )?(?:(?:have been|have|were|are) )?(?:shipped|delivered)|orders? (?:are|have been) all (?:shipped|delivered))(?: now)?[.!]?\s*$/i.test(alert)
+    const otherProblem = /\b(?:stock|checkout|refund|site|backlog|still|except|not|unshipped)\b/i.test(alert)
+    return !(deliveryProblem && allResolved && !otherProblem)
+  })
+}
+
 /** Sentences where the founder mentions an operational problem (late orders, no stock, broken checkout). */
 export function findOperationalAlerts(messages: string[]): string[] {
   const rx = /\b(?:late (?:orders?|deliver(?:y|ies)|shipments?|dispatch)|(?:orders?|deliver(?:y|ies)|shipments?|parcels?) (?:are |is |were |was |running )?(?:[\d\u2013-]+ (?:days?|weeks?) )?(?:late|delayed|stuck)|delayed|delays? in (?:shipping|delivery|dispatch)|backlog|not (?:yet )?(?:shipped|delivered)|out of stock|stock ?out|sold out|no stock|refunds? pending|angry (?:customers|dms|messages)|complaints|checkout (?:is )?(?:down|broken)|site (?:is )?down)\b/i

@@ -1,3 +1,4 @@
+import { stopPass } from './helpers/stop-pass.mjs'
 import './helpers/ts-hooks.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -171,6 +172,9 @@ async function withScriptedModel(replies, run) {
       res.setHeader('content-type', 'application/json')
       if (req.url.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'qwen3-235b' }] }))
       const request = JSON.parse(body)
+      if (request.messages?.[0]?.content.startsWith('Review only whether')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: '{"passed":true}' } }] }))
+      }
       if (!request.tools && request.model.startsWith('deepseek')) {
         return res.end(JSON.stringify({ choices: [{ message: { content: '{"innerCopyHeadline":"Hook","outerCaption":"Text"}' } }] }))
       }
@@ -423,7 +427,7 @@ test('J4. server: a real hanging connection is cut off by the time limit', async
 const audit = (runJsonOverride) => runPostVerificationAudit({
   brandInfo: { name: 'Gist', industry: 'SaaS', coreProducts: ['Gist'], website: 'https://gistt.ink' },
   content: { platform: 'LinkedIn', format: 'Text', outerCaption: 'Gist links each summary line to its source so you can check it quickly.' },
-  runJsonOverride,
+  runStopOverride:stopPass, runJsonOverride,
 })
 
 test('K. malformed issues: retried once, then unavailable, never a crash and never passed', async () => {

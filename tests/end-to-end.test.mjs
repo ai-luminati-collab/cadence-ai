@@ -1,3 +1,4 @@
+import { stopPass } from './helpers/stop-pass.mjs'
 import './helpers/ts-hooks.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -225,7 +226,7 @@ test('text inside graphics is checked, and changing a graphic needs a new check'
   const content = { platform: 'LinkedIn', format: 'Static', outerCaption: 'Gist links each summary line to its source so you can check it quickly.', codeArtboardHtml: '<div>Trusted by 500 banks</div>', generatedImageUrl: 'https://fal.media/x.png' }
   const audit = (readImage) => runPostVerificationAudit({
     brandInfo: { name: 'Gist', industry: 'SaaS', coreProducts: ['Gist'], website: 'https://gistt.ink' }, content, readImageOverride: readImage,
-    runJsonOverride: async (o) => { seen = o.user; return { ok: true, model: 'q', data: { factualPassed: true, guardrailPassed: true, formatPassed: true, issues: [] } } },
+    runStopOverride:stopPass, runJsonOverride: async (o) => { seen = o.user; return { ok: true, model: 'q', data: { factualPassed: true, guardrailPassed: true, formatPassed: true, issues: [] } } },
   })
   const r = await audit(async () => ({ ok: true, text: 'FREE FOREVER' }))
   assert.match(seen, /Trusted by 500 banks/); assert.match(seen, /FREE FOREVER/)

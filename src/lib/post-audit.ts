@@ -46,6 +46,7 @@ export async function runPostVerificationAudit(params: {
   content: AuditablePostContent
   retryCount?: number
   runJsonOverride?: RunVerificationJsonFn
+  runStopOverride?: Parameters<typeof runAdversarialVerificationAgent>[0]['runStopOverride']
   readImageOverride?: typeof readImageText
 }): Promise<{ qcReport: QCReport; verificationReport: VerificationReport; checkedTextHash: string }> {
   const { brandInfo, content } = params
@@ -160,6 +161,7 @@ export async function runPostVerificationAudit(params: {
       hashtags: extractedHashtags,
     },
     runJsonOverride: params.runJsonOverride,
+    runStopOverride: params.runStopOverride,
   })
 
   const detBlockers: VerificationIssue[] = allDetIssues.map((i) => ({
