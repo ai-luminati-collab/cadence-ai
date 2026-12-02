@@ -1,11 +1,12 @@
 import type { BrandData, CalendarPost } from '@/stores/brand'
+import { reelAutopilotAllowed } from '../reels/catalog'
 import { extractArtboardText } from '../image-text'
 import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
 
 export const scarcity = /\b(?:only \d+ left|(?:only |just )?(?:a )?few (?:\p{L}+ )?left|(?:only |just )\d+ (?:\p{L}+ )?left|\d+ (?:pieces|pcs|units|items) left|low stock|almost sold out|selling (?:fast|out)|going fast|limited stock|limited (?:pieces|quantit(?:y|ies)|units)|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
 const stockLanguage = /\b(?:in stock|out of stock|sold out|available now|still available|made to order|back in stock|pre[- ]?order)\b/iu
 // Discounts and promotions must come from the Offer card (claimsAllowed), never from the writer.
-const promotion = /\b(?:\d{1,3}\s?%\s?(?:off|discount)|flat \d+|(?:buy|get) (?:one|1|two|2) (?:get )?(?:one|1|two|2)? ?free|bogo|free (?:shipping|delivery)|discounted|on sale|sale (?:ends|price|now|is live)|clearance|coupon|promo code|cashback)\b/iu
+const promotion = /\b(?:limited[- ]time offer|limited offer|early access|flash (?:offer|sale)|black friday|cyber monday|use code|free gift|buy[- ]one[- ]get[- ]one|\d{1,3}\s?%\s?(?:off|discount)|flat \d+|(?:buy|get) (?:one|1|two|2) (?:get )?(?:one|1|two|2)? ?free|bogo|free (?:shipping|delivery)|discounted|on sale|sale (?:ends|price|now|is live)|clearance|coupon|promo code|cashback)\b/iu
 
 // Money is compared by amount and currency, so "Rs. 4,999", "INR 4999" and "₹4,999" are the same price,
 // and cue words ("Price: 3999", "@ 3999", "3999/-", "for just 3,999") are caught even without a currency.
@@ -47,8 +48,8 @@ export function hasOfferClaims(text: string): boolean {
 export function postOfferText(post: Partial<CalendarPost>): string {
   return [post.outerCaption, ...Object.values(post.platformCaptions || {}), post.innerCopyHeadline, post.innerCopySubcopy,
     ...((post.carouselSlides || []).map(slide => [slide.headline, slide.body].join(' '))),
-    ...(post.reelShootSheet?.shots || []).flatMap(shot => [shot.onScreenText, shot.spokenLine]),
-    extractArtboardText(post.codeArtboardHtml)].filter(Boolean).join('\n')
+    ...(post.reel?.onScreenText ?? (post.reelShootSheet?.shots || []).flatMap(shot => [shot.onScreenText, shot.spokenLine])),
+    post.reel ? undefined : extractArtboardText(post.codeArtboardHtml)].filter(Boolean).join('\n')
 }
 
 function priceMatches(cardPrice: string, mention: { value: number; currency?: string }) {
@@ -86,8 +87,8 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
   if (scarcity.test(copy) && (!checkedStock(offer, variant?.id, now) || (variant?.stock || offer.stock) !== 'low')) {
     issues.push('Remove scarcity or urgency wording unless low stock was checked within 24 hours.')
   }
-  const promo = copy.match(promotion)?.[0]
-  if (promo && !offer.claimsAllowed.some(claim => fold(claim).includes(fold(promo)) || fold(promo).includes(fold(claim)))) {
+  const promos = [...copy.matchAll(new RegExp(promotion.source, 'giu'))].map(match => match[0])
+  if (promos.some(promo => !offer.claimsAllowed.some(claim => fold(claim).includes(fold(promo))))) {
     issues.push('Remove the discount or offer unless it is on the Offer card.')
   }
   const quantities = [...copy.matchAll(/\b(?:only )?\d+ (?:units? |items? )?left\b/giu)].map(match => match[0].toLowerCase())
@@ -126,10 +127,11 @@ export function hasAiOfferMedia(brand: BrandData, post: CalendarPost, media: str
 
 export function offerAutopilotAllowed(brand: BrandData, post: CalendarPost, now = Date.now()) {
   const offer = offerOnPost(readOffers(brand.brandInfo), post)
-  if (!post.offerSelection && hasOfferClaims(postOfferText(post))) return false
+  if (!reelAutopilotAllowed(brand, post) || !post.offerSelection &&
+      (post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(postOfferText(post)))) return false
   if (!offer) return !post.offerSelection
   const variantId = post.offerSelection?.variantId
-  if (post.generatedImageUrl && !approvedOfferScenes(offer, variantId).some(scene => scene.url === post.generatedImageUrl)) return false
+  if (!post.reel && post.generatedImageUrl && !approvedOfferScenes(offer, variantId).some(scene => scene.url === post.generatedImageUrl)) return false
   return Boolean(available(offer, post.date) && offer.stock !== 'one_of_a_kind' && selectedPrice(offer, variantId) && checkedStock(offer, variantId, now) &&
     offer.photos.some(photo => photo.ownPhoto && usablePhoto(photo) && photo.id === post.offerSelection?.photoId &&
       (!variantId || offer.variants.find(variant => variant.id === variantId)?.photoIds.includes(photo.id))))
@@ -142,11 +144,11 @@ export async function recheckOffer(brand: BrandData, post: CalendarPost, copy: s
   const offers = readOffers(brand.brandInfo)
   const card = offerOnPost(offers, post)
   copy = [copy, postOfferText({ ...post, outerCaption: undefined, platformCaptions: undefined })].filter(Boolean).join('\n')
-  if (!post.offerSelection && hasOfferClaims(copy)) return unlinkedOfferHold
+  const dependsOnSource = post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(copy)
+  if (!post.offerSelection && dependsOnSource) return unlinkedOfferHold
   if (!card) return post.offerSelection ? 'This offer was removed. Choose another offer before publishing.' : null
   const variantId = post.offerSelection?.variantId
   const source = await Promise.resolve().then(() => options.source ? options.source(card) : card).catch(() => undefined)
-  const dependsOnSource = hasOfferClaims(copy)
   if (source === undefined && (dependsOnSource || options.autopilot)) return `${card.name}: the source could not be reached. Check the price and stock before publishing.`
   if (source === null || card.removedAt || card.stock === 'out' || source?.removedAt || source?.stock === 'out') return `${card.name} is out of stock or removed. The post is on hold.`
   const current = source || card

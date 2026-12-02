@@ -9,6 +9,7 @@ import { produceStage2PostSpecialist } from '@/lib/specialist-agents'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
 import { readOffers } from '@/lib/offers/catalog'
 import { offerOnPost } from '@/lib/offers/checks'
+import { plannedReelAngle, reelsEnabled } from '@/lib/reels/catalog'
 import { offerForSlot } from '@/lib/offers/planning'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { isMissingTable } from '@/lib/server/admin'
@@ -97,7 +98,7 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   const offers = readOffers(brand.brandInfo)
   const result = await runSpecialistJson<{ changes: Proposal[] }>({
     specialist: 'autonomous_plan', maxTokens: 1500, temperature: 0,
-    system: 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, an optional evidenceId, and productSlot true only for an offer showcase. Keep at least half the calendar non-product (story, education, process or customer questions). Move only for a clear reason. Leave the calendar alone if no change helps.',
+    system: (reelsEnabled() ? 'Reel is an available format for a visual process, real customer footage, FAQ or offer close-up. Use only confirmed proof. ' : '') + 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, an optional evidenceId, and productSlot true only for an offer showcase. Keep at least half the calendar non-product (story, education, process or customer questions). Move only for a clear reason. Leave the calendar alone if no change helps.',
     user: JSON.stringify({
       start, end, facts, catalog: offers.filter(offer => offer.confirmedAt && offer.focus !== 'rest' && !offer.removedAt).slice(0, 50).map(offer => offer.name), goals: brand.brandInfo.primaryGoals, strategy: brand.strategy,
       observations: observations.map(({ id, summary }) => ({ id, summary })),
@@ -139,6 +140,17 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
       post.offerSelection = row.selection
       post.uploadedPhotoUrl = row.photo?.url
       post.topic = `${row.offer.name}${row.selection.angle ? ` · ${row.selection.angle}` : ''}`
+      if (reelsEnabled() && normalizePublishPlatformKey(post.platform) === 'instagram' && row.offer.type === 'product') {
+        const angle = plannedReelAngle(brand, row.offer, row.selection.variantId, [...(brand.calendar || []), ...planned], date)
+        if (angle) {
+          post.reelOption = angle
+          if (occupied % 3 !== 2 || post.format === 'Reel') {
+            post.format = 'Reel'
+            post.offerSelection.angle = angle
+            post.topic = `${row.offer.name} · ${angle}`
+          }
+        }
+      }
     }
     if (brand.autonomy?.modes[postType(post, brand)] === 'suggest') {
       suggestions.push({ id: 'plan-idea:' + post.id, agent: 'plan', createdAt: now.toISOString(),
@@ -164,7 +176,7 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
     changes.push({ before: null, after: { ...post, holdReason, needsDetails, automaticMissingFacts, deliverableMode, visualLayout, assetBrief,
       innerCopyHeadline, innerCopySubcopy, reelShootSheet, carouselSlides, outerCaption, platformCaptions,
       verificationReport, qcPassed: qcReport.passed, qcScore: qcReport.score, stage2Ready: true, productionStatus: 'ready',
-    }, reason: 'Added a ' + slot.format.toLowerCase() + ' draft for ' + date + '.' + context })
+    }, reason: 'Added a ' + post.format.toLowerCase() + ' draft for ' + date + '.' + context })
   }
   const currentLocks = await scheduledIds(admin, brand.id)
   for (const id of locked) currentLocks.add(id)

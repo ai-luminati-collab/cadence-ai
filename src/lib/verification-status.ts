@@ -52,6 +52,7 @@ export interface VerifiablePostLike {
   codeArtboardHtml?: string
   generatedImageUrl?: string
   uploadedPhotoUrl?: string
+  reel?: { id: string; url: string; coverUrl: string; onScreenText: string[] }
   offerSelection?: { offerId: string; variantId?: string; photoId?: string }
   verificationReport?: VerificationReportLike | null
 }
@@ -98,6 +99,7 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
     // Words inside graphics. Added only when present so earlier fingerprints stay valid.
     ...(post.codeArtboardHtml ? [`art:${extractArtboardText(post.codeArtboardHtml)}`] : []),
     ...(post.offerSelection ? [`offer:${post.offerSelection.offerId}:${post.offerSelection.variantId || ''}:${post.offerSelection.photoId || ''}:${post.uploadedPhotoUrl || ''}`] : []),
+    ...(post.reel ? [`video:${JSON.stringify([post.reel.id, post.reel.url, post.reel.coverUrl, post.reel.onScreenText])}`] : []),
     ...(post.generatedImageUrl ? [`img:${post.generatedImageUrl}`] : []),
   ].join('\u001f')
 

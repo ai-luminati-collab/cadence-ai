@@ -8,6 +8,7 @@ import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
 import { scheduleHash } from '@/lib/server/scheduler'
 import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules'
+import { checkedReelForPublish } from '@/lib/reels/records'
 import { getVerificationStatus } from '@/lib/verification-status'
 
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status })
@@ -53,7 +54,9 @@ export async function POST(req: NextRequest) {
   if (connection.expiresAt && connection.expiresAt <= runAt) return fail(409, 'The account connection ends before that time. Connect it again first.')
 
   const imageUrls = (Array.isArray(body.imageUrls) ? body.imageUrls : []).filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
-  if (platform === 'instagram' && imageUrls.length === 0) return fail(400, 'Instagram needs at least one image.')
+  if (post.format === 'Reel' && (imageUrls.length || !await checkedReelForPublish(admin, { ...brand, id: brandId }, post)))
+    return fail(409, 'Render, verify and review the reel in Studio before scheduling.')
+  if (post.format !== 'Reel' && platform === 'instagram' && imageUrls.length === 0) return fail(400, 'Instagram needs at least one image.')
   const { data, error } = await admin
     .from('scheduled_posts')
     .insert({ brand_id: brandId, post_id: post.id, platform, run_at: runAt, text_hash: scheduleHash(post, platform), image_urls: imageUrls, created_by: access.userId })

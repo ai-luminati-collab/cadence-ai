@@ -28,6 +28,7 @@ export interface AuditablePostContent {
   innerCopyHeadline?: string
   innerCopySubcopy?: string
   carouselSlides?: Array<{ slideNum: number; headline: string; body: string; visualNote?: string }>
+  reel?: import('./reels/types').ReelAsset
   reelShootSheet?: {
     hookLine?: string
     ctaLine?: string
@@ -72,18 +73,19 @@ export async function runPostVerificationAudit(params: {
     .map((r) => r.statement)
 
   const slidesText = (content.carouselSlides || []).map((s) => `${s.headline} ${s.body}`).join(' ')
-  const reelLines = content.reelShootSheet
+  const reelLines = content.reel?.onScreenText ?? (content.reelShootSheet
     ? [
         content.reelShootSheet.hookLine || '',
         content.reelShootSheet.ctaLine || '',
         ...(content.reelShootSheet.shots || []).map((s) => `${s.onScreenText || ''} ${s.spokenLine || ''}`.trim()),
       ].filter(Boolean)
-    : []
+    : [])
 
   // Words inside graphics are published too, so they are checked too
-  const artboardText = extractArtboardText(content.codeArtboardHtml)
-  const imageRead = content.generatedImageUrl
-    ? await (params.readImageOverride || readImageText)(content.generatedImageUrl)
+  const artboardText = content.reel ? '' : extractArtboardText(content.codeArtboardHtml)
+  const image = !content.reel && (content.generatedImageUrl || (!content.offerSelection && content.uploadedPhotoUrl))
+  const imageRead = image
+    ? await (params.readImageOverride || readImageText)(image)
     : null
   const graphicText = [artboardText, imageRead?.ok ? imageRead.text : ''].filter(Boolean).join('\n')
 
@@ -154,7 +156,7 @@ export async function runPostVerificationAudit(params: {
       statement: r.statement,
     }))],
     inhibitedClaims,
-    ownerFacts: params.ownerFacts,
+    ownerFacts: [...(params.ownerFacts || []), ...(content.reel?.ownerTranscript || [])],
     operationalAlerts: params.operationalAlerts,
     draftPayload: {
       innerCopyHeadline: content.innerCopyHeadline,
@@ -197,7 +199,7 @@ export async function runPostVerificationAudit(params: {
     .map(phrase => ({ severity: 'blocker', category: 'unsupported_claim', phrase,
       reason: 'The owner and saved facts do not give this date.', suggestedFix: 'Remove the date.' }))
   const offerIssues: VerificationIssue[] = (!content.offerSelection && hasOfferClaims(copy) ? [unlinkedOfferHold] : offer ? offerCopyIssues(offer, content.offerSelection, copy,
-    [content.uploadedPhotoUrl, content.generatedImageUrl].filter((url): url is string => Boolean(url)))
+    content.reel?.sourceUrls ?? [content.uploadedPhotoUrl, content.generatedImageUrl].filter((url): url is string => Boolean(url)))
     : content.offerSelection ? ['Select an offer that is still in the catalog.'] : []).map(reason => ({
     severity: 'blocker', category: 'guardrail_violation', phrase: 'Offer card', reason, suggestedFix: 'Use the confirmed Offer card for this post.',
   }))
@@ -224,6 +226,9 @@ export async function runPostVerificationAudit(params: {
     innerCopySubcopy: content.innerCopySubcopy,
     carouselSlides: content.carouselSlides,
     reelShootSheet: content.reelShootSheet,
+    reel: content.reel,
+    offerSelection: content.offerSelection,
+    uploadedPhotoUrl: content.uploadedPhotoUrl,
     outerCaption: content.outerCaption,
     platformCaptions: allPlatformCaptions,
     hashtags: content.hashtags,
@@ -244,6 +249,7 @@ export async function runPostVerificationAudit(params: {
     modelUsed: adv.modelUsed,
     checkedTextHash,
     issues: mergedIssues,
+    ...(hasOfferClaims(graphicText) ? { mediaHasOfferClaims: true } : {}),
   }
 
   let adjustedScore = detQc.score

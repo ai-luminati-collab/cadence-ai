@@ -1758,6 +1758,7 @@ export async function verifyPostAction(params: {
         innerCopySubcopy: params.post.innerCopySubcopy,
         carouselSlides: params.post.carouselSlides,
         reelShootSheet: params.post.reelShootSheet,
+        reel: params.post.reel,
         outerCaption: params.post.outerCaption || '',
         platformCaptions: params.post.platformCaptions,
         hashtags: params.hashtags,

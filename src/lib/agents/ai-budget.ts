@@ -20,6 +20,13 @@ const ceilings: Readonly<Record<string, number>> = {
   'mistral-small-3.2-24b-instruct-2506': 3,
 }
 
+export async function reserveAgentCost(amount: number) {
+  const context = agentBudget.getStore()
+  if (!context) throw new Error('The daily AI budget could not be checked.')
+  if (context.deadline && context.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
+  if (!await context.reserve(amount)) throw new Error('The daily AI budget has been reached.')
+}
+
 export async function reserveAutomaticModelCall(provider: string, model: string, textBytes: number, maxTokens: number) {
   const context = agentBudget.getStore()
   if (!context) return

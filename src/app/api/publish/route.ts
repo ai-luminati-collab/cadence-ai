@@ -8,6 +8,8 @@ import { updateBrandDocument } from '@/lib/server/brand-document'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
 import { getAdmin } from '@/lib/server/admin'
+import { checkedReelForPublish } from '@/lib/reels/records'
+import type { ReelAsset } from '@/lib/reels/types'
 import { getVerificationStatus } from '@/lib/verification-status'
 import { getPublishText } from '@/lib/post-copy'
 import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules'
@@ -23,6 +25,7 @@ export async function POST(req: NextRequest) {
   const rawBody = await req.json().catch(() => null)
   const admin = getAdmin()
   let checkedPost: CalendarPost | undefined
+  let reel: ReelAsset | undefined
   let aiMade = false
   let usesOffer = false
   const result = await executePublishRequest(rawBody, {
@@ -40,25 +43,31 @@ export async function POST(req: NextRequest) {
       }
       if (pausePromotion(doc, post)) return 'Sales and offers are paused while a service problem is open.'
       if (needsServiceRecheck(doc, post)) return 'There is a new service alert. Check this draft again before publishing.'
-      const checked = { ...post, offerAvailableAt: rawBody?.confirmedOfferAvailable === true ? new Date().toISOString() : undefined }
-      const hold = await recheckOffer(doc, checked, text, imageUrls, { source: offer => readLiveOffer(brandId, offer) })
+      if (post.format === 'Reel') {
+        if (!admin || imageUrls.length) return 'Use the checked reel and cover from Studio.'
+        reel = await checkedReelForPublish(admin, { ...doc, id: brandId }, post) || undefined
+        if (!reel) return 'Render, verify and review the reel in Studio before publishing.'
+      }
+      const checked = { ...post, ...(reel ? { reel } : {}), offerAvailableAt: rawBody?.confirmedOfferAvailable === true ? new Date().toISOString() : undefined }
+      const hold = await recheckOffer(doc, checked, text, reel?.sourceUrls || imageUrls, { source: offer => readLiveOffer(brandId, offer) })
       if (hold) {
         await updateBrandDocument(brandId, live => noteOfferHold(live, post, hold))
         return hold
       }
-      checkedPost = post
-      aiMade = hasAiOfferMedia(doc, post, imageUrls)
+      checkedPost = checked
+      aiMade = reel?.aiMade || hasAiOfferMedia(doc, post, imageUrls)
       usesOffer = Boolean(offerOnPost(readOffers(doc.brandInfo), post))
       return null
     },
     readBrandCookie: (provider, brandId) => getConnection(brandId, provider, req),
     aiMade: () => aiMade,
-    prepareMedia: urls => usesOffer ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    video: () => reel,
+    prepareMedia: urls => usesOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
     claim: claimPublish,
     finish: finishPublish,
   })
   if (admin && checkedPost && 'status' in result.body && result.body.status === 'published') {
-    const mediaCount = Array.isArray(rawBody?.imageUrls) ? rawBody.imageUrls.length : rawBody?.imageUrl ? 1 : 0
+    const mediaCount = reel ? 1 : Array.isArray(rawBody?.imageUrls) ? rawBody.imageUrls.length : rawBody?.imageUrl ? 1 : 0
     const notice = await notePublishedCheck(admin, String(rawBody.brandId).trim(), checkedPost, result.body.platform,
       result.body.externalId, mediaCount, result.body.url).catch(() => 'The post was sent but its live version could not be checked.')
     if (notice) return NextResponse.json({ ...result.body, message: notice }, { status: result.httpStatus })

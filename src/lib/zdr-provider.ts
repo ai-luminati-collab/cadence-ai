@@ -211,7 +211,13 @@ export function logPostModels() {
   if (startupModelsLogged) return
   startupModelsLogged = true
   const provider = getZdrConfig()?.provider
-  const models = Object.fromEntries(postJobs.map(job => [job, postModels(job, provider)]))
+  const models = Object.fromEntries(postJobs.flatMap(job => {
+    try {
+      return [[job, postModels(job, provider)]]
+    } catch {
+      return []
+    }
+  }))
   console.info('BLANC job models', models)
 }
 

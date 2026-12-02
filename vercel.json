@@ -1,5 +1,6 @@
 {
   "crons": [
+    { "path": "/api/cron/reels", "schedule": "0 6 * * *" },
     { "path": "/api/cron/run-routines", "schedule": "0 3 * * *" },
     { "path": "/api/cron/morning-ping", "schedule": "0 4 * * *" },
     { "path": "/api/cron/refresh-metrics", "schedule": "0 5 * * *" }

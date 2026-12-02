@@ -481,7 +481,8 @@ export async function produceStage2PostSpecialist(params: {
   const moment = post.momentContext
   const offer = offerOnPost(readOffers(brandInfo), post)
   if (params.interactive === true && !post.offerSelection &&
-      hasOfferClaims([postOfferText(post), params.revisionInstruction, ...(post.ownerFacts || []).map(fact => fact.text)].join('\n'))) {
+      (post.verificationReport?.mediaHasOfferClaims ||
+        hasOfferClaims([postOfferText(post), params.revisionInstruction, ...(post.ownerFacts || []).map(fact => fact.text)].join('\n')))) {
     return { ok: false, error: '', questions: [pickOfferQuestion] }
   }
   const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []

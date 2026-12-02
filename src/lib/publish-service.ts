@@ -1,5 +1,5 @@
 import { httpStatusForPublishResult, normalizePublishPlatformKey, unknownConfirmationMessage, displayPlatformName, type PublishResult } from './publish-contract'
-import { publishToPlatform, type PlatformCredentials } from './publish-platforms'
+import { publishToPlatform, type PlatformCredentials, type PlatformVideo } from './publish-platforms'
 
 export interface PublishRequestPayload {
   brandId?: string
@@ -37,6 +37,7 @@ export interface PublishServiceDeps {
   linkedinApiVersion?: string
   allowedMediaHosts?: string[]
   aiMade?: () => boolean
+  video?: () => PlatformVideo | undefined
   prepareMedia?: (urls: string[]) => Promise<string[]>
   wait?: (ms: number) => Promise<void>
 }
@@ -66,7 +67,8 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   const credentials = await credentialsFor(key, brandId, deps)
 
   // Anything that stops before a platform is contacted needs no claim
-  const dryStop = await stopBeforeSending({ platform, text, imageUrls, credentials })
+  const video = deps.video?.()
+  const dryStop = await stopBeforeSending({ platform, text, imageUrls, credentials, video })
   if (dryStop) return respond(dryStop)
 
   let preparedMedia = imageUrls
@@ -93,7 +95,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   let result: PublishResult
   try {
     result = await publishToPlatform({
-      platform, text, imageUrls: preparedMedia, credentials, aiMade: deps.aiMade?.(),
+      platform, text, imageUrls: preparedMedia, video, credentials, aiMade: deps.aiMade?.(),
       fetchImpl: deps.fetchImpl, linkedinApiVersion: deps.linkedinApiVersion, allowedMediaHosts: deps.allowedMediaHosts, wait: deps.wait,
     })
   } catch {
@@ -116,7 +118,7 @@ async function credentialsFor(key: string, brandId: string, deps: PublishService
 }
 
 /** Runs the same checks with a fetch that must not be reached; any other outcome means "go ahead". */
-async function stopBeforeSending(input: { platform: string; text: string; imageUrls: string[]; credentials: PlatformCredentials | null }): Promise<PublishResult | null> {
+async function stopBeforeSending(input: { platform: string; text: string; imageUrls: string[]; video?: PlatformVideo; credentials: PlatformCredentials | null }): Promise<PublishResult | null> {
   const result = await publishToPlatform({
     ...input,
     fetchImpl: (() => Promise.reject(new Error('not sent'))) as typeof fetch,

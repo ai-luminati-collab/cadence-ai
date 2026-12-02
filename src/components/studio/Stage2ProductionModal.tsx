@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
 import { readOffers, selectPhoto, selectedPrice, type OfferScene } from '@/lib/offers/catalog'
 import { hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
@@ -48,6 +50,7 @@ import {
 import { getVisibleCaption } from '@/lib/post-copy'
 import type { PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
+import { ReelEditor } from '@/components/studio/ReelEditor'
 import { PublishSchedule } from '@/components/studio/PublishSchedule'
 import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
@@ -158,7 +161,9 @@ export function Stage2ProductionModal({
   const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
 
   const verifStatus = getVerificationStatus(post)
-  const canApproveOrPublish = verifStatus === 'passed'
+  const supportsRenderedReel = ['instagram', 'facebook', 'linkedin'].includes(post.platform.toLowerCase())
+  const canApproveOrPublish = verifStatus === 'passed' && (!isReel || !supportsRenderedReel || Boolean(post.reel &&
+    (post.reel.mode === 'template' && !post.reel.aiMade || post.reel.approvedAt)))
   const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
   const activePlatformLabel = displayPlatformName(activePlatformTab)
   const issueCount = post.verificationReport?.issues.length || 0
@@ -558,6 +563,9 @@ export function Stage2ProductionModal({
         <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* LEFT COLUMN: Visual / Carousel Slides / Reel Shoot Sheet */}
           <div className="lg:col-span-6 space-y-4">
+            {brandId && supportsRenderedReel && <ReelEditor key={brandId + post.id} brandId={brandId} post={post}
+              linkedOffer={!!post.offerSelection} blocked={Object.values(post.publishResults || {}).some(entry => entry.status !== 'failed') ||
+                post.publishStatus === 'published' || post.publishStatus === 'tracking'} onChange={onUpdatePost} />}
             {isReel ? (
               <div
                 className="rounded-2xl border p-5 space-y-5"
@@ -1543,7 +1551,7 @@ export function Stage2ProductionModal({
               )}
 
               {post.holdReason && <p>I held the original request. {post.holdReason} {verifStatus === 'passed' ? 'This draft is a replacement.' : 'This draft is still on hold.'}</p>}
-              {(!post.offerSelection && (post.pendingQuestions?.includes(pickOfferQuestion) || hasOfferClaims(postOfferText(post)))) && (
+              {(!post.offerSelection && (post.pendingQuestions?.includes(pickOfferQuestion) || post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(postOfferText(post)) || isReel && readOffers(info).length > 0)) && (
                 <label className="block text-sm">
                   {pickOfferQuestion}
                   <select className="ml-2 rounded border p-1" value="" onChange={event => {
@@ -1556,6 +1564,7 @@ export function Stage2ProductionModal({
                     <option value="">Select an offer</option>
                     {readOffers(info).filter(item => item.confirmedAt && !item.removedAt).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
+                  {!readOffers(info).some(item => item.confirmedAt && !item.removedAt) && <Link href="/offers" className="ml-2 underline">Add an Offer card</Link>}
                 </label>
               )}
               {post.pendingQuestions?.length && !post.pendingQuestions.includes(pickOfferQuestion) ? (
@@ -1728,7 +1737,7 @@ export function Stage2ProductionModal({
               )}
               <p className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
                 {isReel
-                  ? 'Reels are filmed and posted by you. BLANC publishes the caption only where text posts are allowed.'
+                  ? post.reel ? `Publishes to ${activePlatformLabel} with the checked video.` : 'Render and check the reel before publishing.'
                   : imageCount === 0
                     ? `Publishes to ${activePlatformLabel} as text.`
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}

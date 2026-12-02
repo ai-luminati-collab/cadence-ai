@@ -270,6 +270,7 @@ export interface VerificationIssue {
 }
 
 export interface VerificationReport {
+  mediaHasOfferClaims?: boolean
   status?: import('@/lib/verification-status').VerificationStatus
   passed: boolean
   factualPassed: boolean
@@ -292,6 +293,8 @@ export interface CalendarPost {
   offerAvailableAt?: string
   offerSceneId?: string
   aiMadeVisual?: boolean
+  reel?: import('@/lib/reels/types').ReelAsset
+  reelOption?: string
   eventContext?: string // e.g., "Diwali Special", "Product Launch"
 
   // Content Bucket Tracking

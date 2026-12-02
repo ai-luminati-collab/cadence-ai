@@ -10,7 +10,15 @@ const nextConfig: NextConfig = {
   // Knowledge-base markdown is read with fs at runtime; without explicit
   // tracing Vercel won't bundle it into serverless functions and every
   // AI prompt silently loses its knowledge injection.
+  outputFileTracingExcludes: {
+    '/api/{reels,cron/reels}': ['./trial-output/**/*'],
+  },
   outputFileTracingIncludes: {
+    '/api/{reels,cron/reels}': [
+      './src/lib/reels/fonts/NotoSans.ttf',
+      './node_modules/ffmpeg-static/ffmpeg',
+      './node_modules/ffprobe-static/bin/linux/x64/ffprobe',
+    ],
     '/**': [
       './src/knowledge-base/**/*.md',
       './src/core/knowledge/**/*.md',

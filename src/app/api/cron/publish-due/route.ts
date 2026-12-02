@@ -8,6 +8,7 @@ import { getConnection } from '@/lib/server/connections'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { claimPublish, finishPublish } from '@/lib/server/ledger'
 import { notePublishedCheck } from '@/lib/agents/published-check'
+import { checkedReelForPublish } from '@/lib/reels/records'
 import { runScheduledPost, takeDueRow } from '@/lib/server/scheduler'
 
 export const maxDuration = 300
@@ -38,6 +39,7 @@ export async function GET(req: NextRequest) {
         updateBrand: updateBrandDocument,
         readOffer: readLiveOffer,
         prepareOfferMedia,
+        checkedReel: (brand, post) => checkedReelForPublish(admin, brand, post),
         mayPublish: async (r) => {
           const { data: brand } = await admin.from('brands').select('workspace_id, archived_at').eq('id', r.brand_id).maybeSingle()
           if (!brand || brand.archived_at || !r.created_by) return false
@@ -51,7 +53,7 @@ export async function GET(req: NextRequest) {
           return !result.error && result.data?.authorized_by === row.created_by
         },
         afterPublished: (scheduled, post, result) => notePublishedCheck(admin, scheduled.brand_id, post,
-          scheduled.platform, result.externalId, scheduled.image_urls.length, result.url),
+          scheduled.platform, result.externalId, post.reel ? 1 : scheduled.image_urls.length, result.url),
         finishRow: async (id, patch) => {
           await admin.from('scheduled_posts').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
         },

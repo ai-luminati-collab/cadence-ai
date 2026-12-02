@@ -1265,6 +1265,7 @@ function StudioInner() {
 
   const handleUpdatePostSlot = (postId: string, patch: Partial<CalendarPost>, editSummary?: string) => {
     const cleanPatch = sanitizeObjectNoDashes(patch)
+    if (Object.hasOwn(patch, 'reel')) cleanPatch.reel = patch.reel
     const before = (useBrandStore.getState().brands[brand.id]?.calendar || []).find((p) => p.id === postId)
     // Platform and format rules are part of the check, so changing either needs a fresh one
     const rulesChanged =

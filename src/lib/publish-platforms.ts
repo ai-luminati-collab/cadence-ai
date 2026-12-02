@@ -23,10 +23,13 @@ export interface PlatformCredentials {
   pageId?: string | null
 }
 
+export interface PlatformVideo { url: string; coverUrl: string }
+
 export interface PlatformPublishInput {
   platform: string
   text: string
   imageUrls: string[]
+  video?: PlatformVideo
   credentials: PlatformCredentials | null
   fetchImpl?: typeof fetch
   linkedinApiVersion?: string
@@ -91,7 +94,11 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
   if (images.some((u) => !/^https:\/\//i.test(u))) {
     return { status: 'needs_media', platform: name, message: 'The image is not uploaded yet. Reopen the post and publish again.' }
   }
-  if (key === 'instagram' && images.length === 0) {
+  const reel = input.video
+  if (reel && (images.length || ![reel.url, reel.coverUrl].every(url => /^https:\/\//i.test(url)))) {
+    return { status: 'needs_media', platform: name, message: 'Use the checked reel and its cover from Studio.' }
+  }
+  if (key === 'instagram' && images.length === 0 && !reel) {
     return { status: 'needs_media', platform: name, message: 'Instagram needs at least one image. Add a visual to this post first.' }
   }
   if (images.length > MAX_IMAGES[key]) {
@@ -150,6 +157,51 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
         'X-Restli-Protocol-Version': '2.0.0',
       }
       const uploaded: string[] = []
+      if (reel) {
+        const bytes = await downloadMedia(reel.url, fetchFn, left(T.step), input.allowedMediaHosts, 'video/mp4', 24_000_000)
+        const cover = await downloadMedia(reel.coverUrl, fetchFn, left(T.step), input.allowedMediaHosts)
+        const upload = await prepare('https://api.linkedin.com/rest/videos?action=initializeUpload',
+          post({ initializeUploadRequest: { owner: author, fileSizeBytes: bytes.byteLength, uploadCaptions: false, uploadThumbnail: true } }, headers))
+        const session = upload.value as { uploadToken?: string; video?: string; thumbnailUploadUrl?: string;
+          uploadInstructions?: Array<{ firstByte: number; lastByte: number; uploadUrl: string }> } | undefined
+        if (!session?.video?.startsWith('urn:li:video:') || typeof session.uploadToken !== 'string' ||
+            !session.uploadInstructions?.length || !session.thumbnailUploadUrl) throw new PrepareError('LinkedIn did not accept the video.')
+        const put = async (url: string, body: ArrayBuffer, contentType: string) => {
+          let safe = false
+          try {
+            const uri = new URL(url)
+            safe = uri.protocol === 'https:' && !uri.username && !uri.password && !uri.port &&
+              /(?:^|\.)(?:linkedin\.com|licdn\.com)$/i.test(uri.hostname)
+          } catch {}
+          if (!safe) throw new PrepareError('LinkedIn provided an invalid upload link.')
+          const res = await fetchFn(url, { method: 'PUT', redirect: 'error',
+            headers: { Authorization: headers.Authorization, 'Content-Type': contentType }, body, signal: left(T.step) }).catch(() => null)
+          if (!res?.ok) throw new PrepareError('LinkedIn could not upload the reel.')
+          return res
+        }
+        let offset = 0
+        const uploadedPartIds: string[] = []
+        for (const part of session.uploadInstructions) {
+          if (part.firstByte !== offset || !Number.isSafeInteger(part.lastByte) || part.lastByte < offset || part.lastByte >= bytes.byteLength)
+            throw new PrepareError('LinkedIn provided invalid upload ranges.')
+          const response = await put(part.uploadUrl, bytes.slice(offset, part.lastByte + 1), 'application/octet-stream')
+          const etag = response.headers.get('etag')
+          if (!etag) throw new PrepareError('LinkedIn did not confirm the uploaded video part.')
+          uploadedPartIds.push(etag.replace(/^"|"$/g, ''))
+          offset = part.lastByte + 1
+        }
+        if (offset !== bytes.byteLength) throw new PrepareError('LinkedIn did not request the full video.')
+        await put(session.thumbnailUploadUrl, cover, 'image/jpeg')
+        await prepare('https://api.linkedin.com/rest/videos?action=finalizeUpload',
+          post({ finalizeUploadRequest: { video: session.video, uploadToken: session.uploadToken, uploadedPartIds } }, headers))
+        for (let poll = 0; ; poll++) {
+          const state = await prepare('https://api.linkedin.com/rest/videos/' + encodeURIComponent(session.video), { headers })
+          if (state.status === 'AVAILABLE') break
+          if (poll >= 12 || !['PROCESSING', 'WAITING_UPLOAD'].includes(String(state.status))) throw new PrepareError('LinkedIn could not process the video.')
+          await wait(1500)
+        }
+        uploaded.push(session.video)
+      }
       for (const url of images) {
         const init = await prepare(
           'https://api.linkedin.com/rest/images?action=initializeUpload',
@@ -157,7 +209,7 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
         )
         const value = (init.value || {}) as { uploadUrl?: string; image?: string }
         if (!value.uploadUrl || !value.image) throw new PrepareError('LinkedIn did not accept the image.')
-        const bytes = await downloadImage(url, fetchFn, left(T.step), input.allowedMediaHosts)
+        const bytes = await downloadMedia(url, fetchFn, left(T.step), input.allowedMediaHosts)
         let put: Response
         try {
           put = await fetchFn(value.uploadUrl, { method: 'PUT', headers: { Authorization: headers.Authorization }, body: bytes, signal: left(T.step) })
@@ -195,31 +247,36 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
 
     if (key === 'instagram') {
       const ig = creds!.igUserId!
-      const graph = input.aiMade ? 'https://graph.facebook.com/v27.0' : GRAPH
+      const graph = input.aiMade || reel ? 'https://graph.facebook.com/v27.0' : GRAPH
       const disclosure = input.aiMade ? { is_ai_generated: true } : {}
       const container = async (body: Json) => {
         const json = await prepare(`${graph}/${ig}/media`, post({ ...body, access_token: token }))
         const created = id(json)
-        if (!created) throw new PrepareError('Instagram did not accept the image.')
+        if (!created) throw new PrepareError('Instagram did not accept the media.')
         return created
       }
       const ready = async (containerId: string) => {
-        for (;;) {
+        for (let poll = 0; ; poll++) {
           const json = await prepare(`${graph}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`)
           const status = json.status_code
-          if (status === undefined || status === 'FINISHED' || status === 'PUBLISHED') return
-          if (status === 'ERROR' || status === 'EXPIRED') throw new PrepareError('Instagram could not process the image.')
+          if (status === 'FINISHED' || !reel && (status === undefined || status === 'PUBLISHED')) return
+          if (reel && status === 'PUBLISHED') return 'already-published'
+          if (poll >= 20 || status === 'ERROR' || status === 'EXPIRED' || (reel && status !== 'IN_PROGRESS'))
+            throw new PrepareError('Instagram could not process the media.')
           await wait(1500)
         }
       }
       let creationId: string
-      if (images.length === 1) {
+      if (reel) {
+        creationId = await container({ media_type: 'REELS', video_url: reel.url, cover_url: reel.coverUrl,
+          caption: input.text, share_to_feed: true, ...disclosure })
+      } else if (images.length === 1) {
         creationId = await container({ image_url: images[0], caption: input.text, ...disclosure })
       } else {
         const children = await Promise.all(images.map((image_url) => container({ image_url, is_carousel_item: true })))
         creationId = await container({ media_type: 'CAROUSEL', children: children.join(','), caption: input.text, ...disclosure })
       }
-      await ready(creationId)
+      if (await ready(creationId) === 'already-published') return unknown()
       const out = await finalCall(
         `${graph}/${ig}/media_publish`,
         post({ creation_id: creationId, access_token: token }),
@@ -234,6 +291,32 @@ export async function publishToPlatform(input: PlatformPublishInput): Promise<Pu
     const pageToken = await prepare(`${GRAPH}/${page}?fields=access_token&access_token=${encodeURIComponent(token)}`)
       .then((j) => id(j, 'access_token') || token)
       .catch(() => token)
+    if (reel) {
+      const endpoint = `${GRAPH}/me/video_reels`
+      const start = await prepare(endpoint, post({ upload_phase: 'start', access_token: pageToken }))
+      const videoId = id(start, 'video_id')
+      if (!videoId) throw new PrepareError('Facebook did not accept the video.')
+      const uploaded = await prepare(`https://rupload.facebook.com/video-upload/v22.0/${encodeURIComponent(videoId)}`, {
+        method: 'POST', redirect: 'error', headers: { Authorization: `OAuth ${pageToken}`, file_url: reel.url },
+      })
+      if (uploaded.success !== true) throw new PrepareError('Facebook did not upload the reel.')
+      const out = await finalCall(endpoint, post({ upload_phase: 'finish', video_id: videoId,
+        video_state: 'PUBLISHED', description: input.text, access_token: pageToken }),
+      (_res, json) => ({ done: json.success === true, externalId: videoId }))
+      if ('result' in out) return out.result
+      const statusUrl = `${GRAPH}/${encodeURIComponent(videoId)}?fields=status&access_token=${encodeURIComponent(pageToken)}`
+      const until = Date.now() + 12_000
+      for (let poll = 0; poll < 6 && Date.now() < until; poll++) {
+        const res = await fetchFn(statusUrl, { signal: AbortSignal.timeout(Math.max(1, Math.min(2600, until - Date.now()))) }).catch(() => null)
+        const state = res?.ok ? (await res.json().catch(() => null))?.status : null
+        if (state?.publishing_phase?.status === 'complete' && state?.publishing_phase?.publish_status === 'published') {
+          return published(videoId, `https://www.facebook.com/reel/${encodeURIComponent(videoId)}`)
+        }
+        if (state?.video_status === 'error' || state?.publishing_phase?.status === 'error') return unknown()
+        await wait(1500)
+      }
+      return unknown()
+    }
     let path = 'feed'
     let body: Json = { message: input.text, access_token: pageToken }
     if (images.length === 1) {
@@ -276,19 +359,40 @@ async function permalink(mediaId: string, token: string, fetchFn: typeof fetch):
 }
 
 /** Download only from BLANC's own storage and image provider, never from an address a post contains. */
-async function downloadImage(url: string, fetchFn: typeof fetch, signal: AbortSignal, hosts = defaultMediaHosts()): Promise<ArrayBuffer> {
-  const host = new URL(url).hostname
-  if (!hosts.some((h) => host === h || host.endsWith(`.${h}`))) throw new PrepareError('This image is stored outside BLANC. Upload it to the post first.')
-  let res: Response
-  try {
-    res = await fetchFn(url, { signal, redirect: 'error' })
-  } catch {
-    throw new PrepareError('Could not read the image.')
+async function downloadMedia(url: string, fetchFn: typeof fetch, signal: AbortSignal, hosts = defaultMediaHosts(),
+  type = 'image/', limit = MAX_IMAGE_BYTES): Promise<ArrayBuffer> {
+  const target = new URL(url)
+  if (target.protocol !== 'https:' || target.username || target.password || target.port ||
+      !hosts.some(h => target.hostname === h || target.hostname.endsWith(`.${h}`))) {
+    throw new PrepareError('This media is stored outside BLANC. Upload it to the post first.')
   }
-  if (!res.ok || !/^image\//i.test(res.headers.get('content-type') || '')) throw new PrepareError('Could not read the image.')
-  const bytes = await res.arrayBuffer()
-  if (bytes.byteLength > MAX_IMAGE_BYTES) throw new PrepareError('The image is larger than 8 MB.')
-  return bytes
+  const res = await fetchFn(url, { signal, redirect: 'error' }).catch(() => null)
+  if (!res?.ok || !res.body || !res.headers.get('content-type')?.toLowerCase().startsWith(type) ||
+      Number(res.headers.get('content-length')) > limit) throw new PrepareError('Could not read the media file.')
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const item = await reader.read()
+      if (item.done) break
+      length += item.value.length
+      if (length > limit) throw new PrepareError('The media file is too large.')
+      chunks.push(item.value)
+    }
+  } catch (error) {
+    if (error instanceof PrepareError) throw error
+    throw new PrepareError('Could not read the media file.')
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  return bytes.buffer
 }
 
 function defaultMediaHosts(): string[] {

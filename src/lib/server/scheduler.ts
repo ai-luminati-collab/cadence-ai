@@ -10,6 +10,7 @@ import { computePostTextFingerprint, getVerificationStatus } from '@/lib/verific
 import { isMomentSchedulePaused, pauseNote } from '@/lib/moments/safety'
 import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
 import { noteOfferHold } from '@/lib/offers/publish'
+import type { ReelAsset } from '@/lib/reels/types'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { sha256 } from './secret-box'
 
@@ -33,13 +34,14 @@ export interface SchedulerDeps {
   autopilotAuthorized?: (row: DueRow) => Promise<boolean>
   publish: Pick<PublishServiceDeps, 'readBrandCookie' | 'claim' | 'finish' | 'fetchImpl'>
   finishRow: (id: string, patch: { status: string; note: string | null; url: string | null }) => Promise<void>
+  checkedReel?: (brand: BrandData, post: CalendarPost) => Promise<ReelAsset | null>
   prepareOfferMedia?: (brandId: string, urls: string[]) => Promise<string[]>
   readOffer?: (brandId: string, offer: Offer) => Promise<Offer | null>
   now?: () => number
   afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>) => Promise<string | null>
 }
 
-export const scheduleHash = (post: CalendarPost, platform: string) => sha256(getPublishText(post, platform))
+export const scheduleHash = (post: CalendarPost, platform: string) => sha256(post.format === 'Reel' ? JSON.stringify([getPublishText(post, platform), post.reel?.id, computePostTextFingerprint(post)]) : getPublishText(post, platform))
 
 /** Publish one due post, but only if it is still exactly what was checked and scheduled. */
 export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promise<string> {
@@ -68,8 +70,12 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   if (getVerificationStatus(post) !== 'passed') return stop('The post needs a fresh check before it can go out.')
   if (!(await deps.mayPublish(row))) return stop('The person who scheduled this may no longer publish for this brand.')
 
-  const copy = getPublishText(post, row.platform)
-  const hold = await recheckOffer(brand, { ...post, offerAvailableAt: undefined }, copy, row.image_urls, {
+  const reel = post.format === 'Reel' ? await deps.checkedReel?.({ ...brand, id: row.brand_id }, post) : undefined
+  if (post.format === 'Reel' && (!reel || row.image_urls.length || (row.autopilot_type && !reel.approvedAt)))
+    return stop('Render, verify and review the reel in Studio before scheduling.')
+  const checked = reel ? { ...post, reel } : post
+  const copy = getPublishText(checked, row.platform)
+  const hold = await recheckOffer(brand, { ...checked, offerAvailableAt: undefined }, copy, reel?.sourceUrls || row.image_urls, {
     now, autopilot: Boolean(row.autopilot_type), source: deps.readOffer ? offer => deps.readOffer!(row.brand_id, offer) : undefined,
   })
   if (hold) {
@@ -79,8 +85,9 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
 
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
-    { ...deps.publish, aiMade: () => hasAiOfferMedia(brand, post, row.image_urls),
-      prepareMedia: deps.prepareOfferMedia && offerOnPost(readOffers(brand.brandInfo), post) ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
+    { ...deps.publish, aiMade: () => reel?.aiMade || hasAiOfferMedia(brand, post, row.image_urls),
+      video: () => reel || undefined,
+      prepareMedia: !reel && deps.prepareOfferMedia && offerOnPost(readOffers(brand.brandInfo), post) ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
       authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)
@@ -96,7 +103,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     calendar: (doc.calendar || []).map((p) => (p.id === row.post_id ? { ...p, ...mergeCalendarPublishResult(p, row.platform, entry) } : p)),
     agencyTasks: (doc.agencyTasks || []).map((t) => (result.status === 'published' && getTaskPostId(t) === row.post_id ? approveTask(t) : t)),
   }))
-  const notice = result.status === 'published' ? await deps.afterPublished?.(row, post, result).catch(() =>
+  const notice = result.status === 'published' ? await deps.afterPublished?.(row, checked, result).catch(() =>
     'The post was sent but its live version could not be checked.') : null
   await deps.finishRow(row.id, { status: result.status, note: notice || result.message, url: result.status === 'published' ? result.url : null })
   return result.status

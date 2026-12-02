@@ -7,7 +7,7 @@ const DEFAULT_VISION_MODEL = 'mistral-small-3.2-24b-instruct-2506'
 /** Read the words inside an AI-made image with the open-weight vision model. */
 export async function readImageText(url: string): Promise<{ ok: true; text: string } | { ok: false }> {
   const cfg = getZdrConfig()
-  if (!cfg || !/^https:\/\//i.test(url)) return { ok: false }
+  if (!cfg || !/^(?:https:\/\/|data:image\/jpeg;base64,)/i.test(url)) return { ok: false }
   try {
     const model = process.env.SCALEWAY_VISION_MODEL?.trim() || DEFAULT_VISION_MODEL
     await reserveAutomaticModelCall(cfg.provider, model, 16_384, 400)
@@ -27,7 +27,7 @@ export async function readImageText(url: string): Promise<{ ok: true; text: stri
       ],
     })
     const text = stripReasoningTags(res.choices[0]?.message?.content || '').trim()
-    if (!text) return { ok: false }
+    if (!text || res.choices[0]?.finish_reason === 'length') return { ok: false }
     return { ok: true, text: /^none\.?$/i.test(text) ? '' : text.slice(0, 1200) }
   } catch {
     return { ok: false }

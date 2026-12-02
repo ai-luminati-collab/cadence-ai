@@ -43,7 +43,7 @@ export function publicCopy(post: CalendarPost) {
   return [
     post.outerCaption, post.innerCopyHeadline, post.innerCopySubcopy, post.storyCopy, post.assetBrief, post.codeArtboardHtml,
     ...Object.values(post.platformCaptions || {}), ...(post.carouselSlides || []).flatMap(slide => [slide.headline, slide.body]),
-    ...(post.reelShootSheet?.shots || []).flatMap(shot => [shot.spokenLine, shot.onScreenText]),
+    ...(post.reel?.onScreenText ?? (post.reelShootSheet?.shots || []).flatMap(shot => [shot.spokenLine, shot.onScreenText])),
   ].filter(Boolean).join('\n')
 }
 
