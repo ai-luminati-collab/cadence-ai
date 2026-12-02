@@ -218,7 +218,9 @@ export async function callZdrChat(params: {
   }
 
   const automatic = agentBudget.getStore()
-  const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL, ...(automatic ? { maxRetries: 0, timeout: 45_000 } : {}) })
+  const momentJudgement = params.job === 'moments_scorer' || params.job === 'moment_reference'
+  const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL,
+    ...(automatic || momentJudgement ? { maxRetries: 0, timeout: automatic ? 45_000 : 75_000 } : {}) })
   const routed = postModels(params.job)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
@@ -234,8 +236,10 @@ export async function callZdrChat(params: {
       console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
-        ...(params.job === 'required_facts' && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
+        ...((params.job === 'required_facts' || params.job === 'moment_safety') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
           ? { reasoning_effort: 'none' as const } : {}),
+        ...(momentJudgement && cfg.provider === 'scaleway' && /^(?:qwen3\.5|deepseek-v4)/i.test(model)
+          ? { reasoning_effort: 'low' as const } : {}),
         max_tokens: maxTokens,
         temperature: params.temperature ?? 0.65,
         ...(params.jsonSchema && cfg.provider === 'scaleway' ? {

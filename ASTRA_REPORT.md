@@ -83,3 +83,67 @@ The four files are in `/Users/premai/agentic/blanc-knowledge/supabase/migrations
 - `/Users/premai/agentic/blanc-knowledge/tests` · `autonomous-competitors.test.mjs`, `autonomous-learning.test.mjs`, `autonomous-moments.test.mjs`, `autonomous-plan.test.mjs`, `autonomous-report.test.mjs`, `autonomous-safety.test.mjs`, `checked-post.test.mjs`, `checked-questions.test.mjs`, `end-to-end.test.mjs`, `publish-verification-truth.test.mjs`, `truth-pass-followup.test.mjs`
 - `/Users/premai/agentic/blanc-knowledge/tests/browser` · `truth-pass.browser.mjs`
 - `/Users/premai/agentic/blanc-knowledge/tests/helpers` · `question-briefs.mjs`, `stop-pass.mjs`
+
+## Round 3
+
+The Round 2 report was committed first as `6ce1953`. All changes are local to `feat/checked-knowledge`.
+
+### Parts 1 to 3
+
+| Part | Commit | What changed |
+| --- | --- | --- |
+| 1 · Moments | `ae25c0e` | Replaced the daily suggestions with January and July shortlists and one monthly menu of up to five future cards. Dates can be confirmed, and Add, Campaign, Skip and Next time are stored in the brand document. Only Add or Campaign creates posts. |
+| 2 · Questions | `abf3e8d` | New program and batch briefs distinguish a session time from the start date. BLANC checks the price, start date and how to join, uses earlier answers and the operational alert, and asks at most three questions. Automatic drafts with missing facts stay on hold and name those facts in the FYI. |
+| 3 · Fact checks | `1a1d5ee` | Removes unsupported generated contact instructions before checking the remaining copy. A safety finding can put the original request on hold even when the rewrite passes. The draft's verification status stays blocked if the rewrite is still unsafe or has an unresolved blocker. |
+
+The 11 supplied research files, including 129 calendar records, 266 cases and 60 benchmark questions, are byte-identical. Accepted moments use the reference library and approved competitor evidence to prepare a brief and draft. Campaigns create two slots. Pictures use the existing Studio workflow.
+
+The daily news job uses GDELT. It checks still-matching scheduled copy, protects approved informational updates, and requires an explicit owner action to resume. A scheduled time that has passed needs to be set again. The live GDELT request timed out in this environment. The outage test verified that schedules are left untouched. [GDELT DOC API](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/)
+
+### Local and live checks other than Moments scoring
+
+| Check | Result |
+| --- | --- |
+| `npm run -s test:v2` | 161 passed, 0 failed, 0 skipped |
+| `npm run -s test:db` | 65 passed, 0 failed using local PGlite fixtures |
+| `npx tsc --noEmit -p .` | Passed |
+| ESLint | Passed for changed TypeScript, TSX and MJS files |
+| Browser suite | 32/32 passed in two themes with local fixtures |
+| Live question check | Thin HIIT brief asked price, start date and how to join. Complete brief asked zero. Automatic run asked zero and named the missing facts. The late-order alert prevented a repeat question about who was affected. |
+| Contact and safety regressions | Tests covered unsupported contact channels and numbers and verified a draft after its unsupported contact copy was removed. A synthetic investment-returns test preserved the safety hold through a checked rewrite. The reviewer's exact N8 text was unavailable. |
+
+### Activation
+
+No new database migrations were needed. The previous migrations remain unapplied in this work. No live provider accounts were changed. Meta and LinkedIn ad libraries still have interfaces only. Breaking-trend and meme monitoring remain outside this workflow. The rework was never pushed or deployed.
+
+### Live Moments acceptance
+
+**Part 4 is incomplete.** The final DeepSeek run matched **39 of 60** answers and **15 of 17** required skips. The target is 54 of 60 and all required skips. T15 was marked Join with care. T41 returned no verdict after retry. The seven unanswered cases count as misses. Even if all seven had come back correct, this run would have matched only 46 of 60.
+
+The benchmark used the production hard skips, scorer and score thresholds. Only each case’s brand text and moment went to the model. The expected decisions stayed in the harness. Earlier runs also fell short, including 26 of 60 on the first run and 40 of 60 on the preceding DeepSeek configuration.
+
+The final run is recorded in `trial-output/round3-moments-acceptance.json` with its console output in `trial-output/round3-moments-acceptance.log`. Every mismatch in that final run is listed below.
+
+| Case | Moment | Expected | Actual |
+| --- | --- | --- | --- |
+| T07 | Monsoon season | Join | Join with care |
+| T09 | Valentine's Day | Join | Join with care |
+| T13 | Meta (Instagram/FB) outage | Join | Join with care |
+| T14 | Holi | Join with care | Join |
+| T15 | Pride Month | Skip | Join with care |
+| T19 | Spotify Wrapped week | Join with care | Skip |
+| T23 | Apple keynote night | Join | Join with care |
+| T27 | Pride Month | Join with care | Skip |
+| T34 | Exam Season (CBSE/JEE/NEET) | Join with care | Join |
+| T36 | Southwest Monsoon | Join | Join with care |
+| T38 | Valentine's Day | Join | Join with care |
+| T41 | International Coffee / Emoji Day | Skip | No verdict |
+| T42 | Diwali & Festive Handloom | Join | No verdict |
+| T45 | Union Budget / Billboard Banter | Join | Join with care |
+| T48 | Local Ingredient Regulation Quirk | Join | Join with care |
+| T50 | Christmas / Holiday Gifting | Join with care | Join |
+| T51 | Jan 1 New Year Resolution Rush | Join with care | No verdict |
+| T53 | Ramadan & Eid al-Fitr | Join | No verdict |
+| T55 | Euro / World Cup Refereeing Call | Join with care | No verdict |
+| T58 | Viral Industry Scandal / Outage | Join with care | No verdict |
+| T60 | World Environment Day Meme | Join with care | No verdict |

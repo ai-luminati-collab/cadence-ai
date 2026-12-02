@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
-import type { AgentItem } from '@/lib/agents/state'
+import { addAgentItems, type AgentItem } from '@/lib/agents/state'
 import { runSpecialistJson } from '@/lib/agent-runtime'
 import { isPromotion } from '@/lib/qc-gate'
 import { getTaskPostId } from '@/lib/task-lifecycle'
@@ -21,7 +21,7 @@ export interface MomentSchedule { id: string; post_id: string; run_at: string }
 export async function readSafetyHeadlines(markets: Market[], transport = fetch): Promise<SafetyHeadline[] | null> {
   const publishers = markets.includes('global') ? [] : markets.flatMap(market => regions[market] || [])
   const location = publishers.length ? '(' + publishers.map(country => 'sourcecountry:' + country).join(' OR ') + ')' : ''
-  const query = '("mass casualties" OR "terror attack" OR "natural disaster" OR "state of emergency" OR catastrophic OR "war declared" OR "war escalates" OR "national mourning" OR "public figure dies" OR obituary) ' + location
+  const query = '("mass casualties" OR "terror attack" OR "natural disaster" OR "state of emergency" OR earthquake OR flooding OR wildfire OR "war declared" OR "war escalates" OR "national mourning" OR "has died" OR "dies at" OR obituary) ' + location
   try {
     const response = await transport(gdelt + '?' + new URLSearchParams({ query: query.trim(), mode: 'artlist',
       format: 'json', timespan: '24h', maxrecords: '40', sort: 'HybridRel' }), { signal: AbortSignal.timeout(7000) })
@@ -39,8 +39,9 @@ export function pauseEligible(brand: BrandData, post: CalendarPost) {
   const sensitive = isPromotion(text) || /\b(?:jokes?|memes?|roast|puns?|parody|festive|celebrat\w*|happy holidays)\b/i.test(text)
   const approved = post.stage1Approved || (brand.agencyTasks || []).some(task => task.status === 'approved' && getTaskPostId(task) === post.id)
   const serviceUpdate = /\b(?:service|customer|delivery|operations?|shipping|stock)\s+update\b/i.test(text) || Boolean(post.serviceFacts?.length)
+  const offer = /\b(?:buy now|order now|shop now|claim (?:your|the)|save \d+|\d+%\s*off|sale|discount|limited offer|free shipping|cashback|coupon)\b/i.test(publicCopy(post))
   const informational = serviceUpdate || postType(post, brand) === 'education'
-  return sensitive && !(approved && informational && !isPromotion(publicCopy(post)))
+  return sensitive && !(approved && informational && !offer)
 }
 
 export function makeMomentPause(brand: BrandData, schedules: MomentSchedule[], headlines: SafetyHeadline[],
@@ -78,7 +79,7 @@ export async function runMomentSafety(brand: BrandData, now: Date, admin: Supaba
   }
   if (!headlines.length) return { summary: 'No serious news was found.' }
   const scheduled = await admin.from('scheduled_posts').select('id, post_id, run_at').eq('brand_id', brand.id)
-    .eq('status', 'scheduled').gte('run_at', now.toISOString()).lte('run_at', new Date(now.getTime() + 7 * 86_400_000).toISOString()).limit(80)
+    .eq('status', 'scheduled').gte('run_at', now.toISOString()).order('run_at').limit(80)
   if (scheduled.error) throw new Error('The schedule could not be checked.')
   const active = (scheduled.data || []) as MomentSchedule[]
   const ids = new Set(active.map(row => row.post_id))
@@ -94,10 +95,23 @@ export async function runMomentSafety(brand: BrandData, now: Date, admin: Supaba
   if (!result.ok || !Array.isArray(result.data?.matches)) return { summary: 'The news could not be confirmed. No schedules were changed.' }
   const item = makeMomentPause(brand, active, headlines, result.data.matches, now)
   if (!item?.momentPause) return { summary: 'No scheduled posts matched the news.' }
-  return { summary: item.summary, items: [item],
+  let committed: AgentItem | null = null
+  return { summary: item.summary,
+    change: (live: BrandData) => {
+      const before = new Map((brand.calendar || []).map(post => [post.id, post]))
+      const current = new Map((live.calendar || []).map(post => [post.id, post]))
+      const unchanged = active.filter(row => {
+        const original = before.get(row.post_id)
+        const latest = current.get(row.post_id)
+        return original && latest && original.topic === latest.topic && original.date === latest.date && publicCopy(original) === publicCopy(latest)
+      })
+      committed = makeMomentPause(live, unchanged, headlines, result.data.matches, now)
+      return committed ? addAgentItems(live, [committed]) : live
+    },
     afterSave: async () => {
+      if (!committed?.momentPause) return
       const paused = await admin.from('scheduled_posts').update({ status: 'needs_attention', note: pauseNote, updated_at: now.toISOString() })
-        .eq('brand_id', brand.id).eq('status', 'scheduled').in('id', item.momentPause!.scheduleIds)
+        .eq('brand_id', brand.id).eq('status', 'scheduled').in('id', committed.momentPause.scheduleIds)
       if (paused.error) throw new Error('The scheduled post holds could not be saved.')
     },
   }

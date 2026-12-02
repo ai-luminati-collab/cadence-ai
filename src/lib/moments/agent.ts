@@ -87,19 +87,28 @@ export async function runMomentSweep(brand: BrandData, now: Date) {
   const candidates = sweepMoments(brandMarkets(brand), now).filter(moment => !hardSkip(moment))
   const facts = savedFacts({ brandInfo: brand.brandInfo || {}, claimBank: brand.claimBank })
   const shortlist: ShortlistedMoment[] = []
-  for (let start = 0; start < candidates.length; start += 12) {
-    const batch = candidates.slice(start, start + 12)
-    const scores = await scoreMoments(facts, batch)
-    for (const [index, moment] of batch.entries()) {
-      const score = scores[index]
-      if (!score || judgeScore(moment, score) === 'skip' || typeof score.reason !== 'string' ||
-        typeof score.angle !== 'string' || /\b(?:use|show|add|copy|recreate) (?:an? |the )?(?:official |team |event )?(?:logo|trophy|footage|celebrity photo)\b/i.test(score.angle) ||
-        typeof score.production !== 'string') continue
-      shortlist.push({ key: momentKey(moment.name), moment, score })
+  let failedBatches = 0
+  for (let start = 0; start < candidates.length; start += 9) {
+    const batches = Array.from({ length: 3 }, (_, index) => candidates.slice(start + index * 3, start + index * 3 + 3))
+      .filter(batch => batch.length)
+    const results = await Promise.allSettled(batches.map(batch => scoreMoments(facts, batch)))
+    for (const [batchIndex, result] of results.entries()) {
+      if (result.status === 'rejected' || result.value.every(score => !score)) { failedBatches++; continue }
+      for (const [index, moment] of batches[batchIndex].entries()) {
+        const score = result.value[index]
+        if (!score || judgeScore(moment, score) === 'skip' || typeof score.reason !== 'string' ||
+          typeof score.angle !== 'string' || /\b(?:use|show|add|copy|recreate) (?:an? |the )?(?:official |team |event )?(?:logo|trophy|footage|celebrity photo)\b/i.test(score.angle) ||
+          typeof score.production !== 'string') continue
+        const concise = (value: string, limit: number) => stripLongDashes(value).replace(/\s+/g, ' ').trim().slice(0, limit)
+        shortlist.push({ key: momentKey(moment.name), moment, score: { ...score,
+          reason: concise(score.reason, 190), angle: concise(score.angle, 210), production: concise(score.production, 145),
+        } })
+      }
     }
   }
+  if (candidates.length && failedBatches === Math.ceil(candidates.length / 3)) throw new Error('The moment shortlist could not be scored.')
   const window = isoDay(monthStart(now)).slice(0, 7)
-  return { summary: 'Saved the six-month Moments shortlist.', change: (live: BrandData) => ({
+  return { summary: failedBatches ? 'Saved a partial Moments shortlist. Some dates could not be scored.' : 'Saved the six-month Moments shortlist.', change: (live: BrandData) => ({
     ...live, moments: { ...live.moments, shortlist: { window, moments: shortlist } },
   }) }
 }
@@ -119,7 +128,7 @@ export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null 
     keys.add(key)
     return [{
       ...entry, date, ...(date ? { from: [today, isoDay(new Date(Date.parse(date) - moment.leadTimeDays * dayMs))].sort()[1], until: date } : {}),
-      proof: example ? { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse), source: sourceUrl(example.link) } : undefined,
+      proof: example ? { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse).slice(0, 220), source: sourceUrl(example.link) } : undefined,
     } satisfies MomentCard]
   }).slice(0, 5)
   if (!cards.length) return null

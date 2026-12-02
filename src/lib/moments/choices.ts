@@ -66,7 +66,7 @@ export function chooseMoment(doc: BrandData, menuId: string, key: string, choice
   const after = merged.calendar.filter(post => postIds.includes(post.id))
   if (after.length !== count) return null
   const journal = after.map(post => ({ id: post.id + ':added', agent: 'moments' as const, createdAt: now.toISOString(),
-    postId: post.id, source: sourceUrl(card.moment.source), summary: 'Added a post you chose for ' + stripLongDashes(card.moment.name) + '.',
+    postId: post.id, acceptedAt: now.toISOString(), source: sourceUrl(card.moment.source), summary: 'Added a post you chose for ' + stripLongDashes(card.moment.name) + '.',
     calendarChange: { before: null, after: post },
   }))
   return { posts: after, doc: addAgentItems({ ...result, calendar: merged.calendar,

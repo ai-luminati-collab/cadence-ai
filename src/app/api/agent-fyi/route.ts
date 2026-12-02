@@ -29,7 +29,7 @@ export async function GET(req: Request) {
       const available = currentCard(doc, item.id, card.key, new Date())
       return available ? [available.card] : []
     }) } } : item).filter(item => !item.momentMenu || item.momentMenu.cards.length)
-  const hidden = new Set(all.filter(item => item.undoneAt).map(item => item.id))
+  const hidden = new Set((doc?.agentItems || []).filter(item => item.undoneAt || item.moment).map(item => item.id))
   const items = all.filter(item => !item.undoneAt && (item.agent !== 'report' || !!item.reportLines?.length)).slice(-30).reverse()
   for (const item of all) {
     if ((item.alertId || (item.momentPause && !item.momentPause.clearedAt)) && !item.undoneAt && !items.some(current => current.id === item.id)) items.push(item)

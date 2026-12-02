@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 const { brandMarkets, buildMonthlyMenu, runMomentSweep } = await import('../src/lib/moments/agent.ts')
 const { marketCalendar, sweepMoments } = await import('../src/lib/moments/sources.ts')
 const { chooseMoment, confirmMomentDate } = await import('../src/lib/moments/choices.ts')
-const { decision, hardSkip } = await import('../src/lib/moments/scoring.ts')
+const { decision, hardSkip, scoreMomentProfiles } = await import('../src/lib/moments/scoring.ts')
 const { makeMomentPause, isMomentSchedulePaused, runMomentSafety } = await import('../src/lib/moments/safety.ts')
 const { agentWindow } = await import('../src/lib/agents/scheduler.ts')
 const now = new Date('2027-01-01T03:17:00Z')
@@ -23,10 +23,10 @@ test('the checked India calendar covers six upcoming menu months and the sweep d
   process.env.SCALEWAY_API_KEY = 'test'
   t.mock.method(globalThis,'fetch',async (_,options)=>{
     const req=JSON.parse(options.body)
-    const {facts,moments}=JSON.parse(req.messages.at(-1).content)
-    assert.ok(facts.includes('Headphones'))
-    assert.ok(moments.every(moment=>!hardSkip(moment)))
-    return Response.json({choices:[{message:{content:JSON.stringify({scores:moments.map(({index})=>({index,...score}))})}}]})
+    const {candidates}=JSON.parse(req.messages.at(-1).content)
+    assert.ok(candidates.every(candidate=>candidate.facts.includes('Headphones')))
+    assert.ok(candidates.every(candidate=>!hardSkip(candidate.moment)))
+    return Response.json({choices:[{message:{content:JSON.stringify({scores:candidates.map(({index})=>({index,...score}))})}}]})
   })
   const result = await runMomentSweep(brand,now)
   assert.ok(result.change(brand).moments.shortlist.moments.some(item=>item.moment.name.includes('IPL') && item.score.angle.includes('headphones')))
@@ -73,7 +73,7 @@ test('moving dates stay unconfirmed and a campaign creates two unique slots only
 })
 
 test('daily news pause respects matched scheduled content and keeps approved informational posts', () => {
-  const posts=[{id:'sale',topic:'20% off today'},{id:'honest',topic:'Delivery update after festive delays',stage1Approved:true,outerCaption:'Orders are delayed.'},
+  const posts=[{id:'sale',topic:'20% off today'},{id:'honest',topic:'Delivery update after festive delays',stage1Approved:true,outerCaption:'Orders with holiday gifts are delayed.'},
     {id:'other',topic:'Holiday sale'}]
   const rows=posts.map(post=>({id:'schedule-'+post.id,post_id:post.id,run_at:'2027-01-02T12:00Z'}))
   const headlines=[{title:'Serious flooding in Mumbai',url:'https://example.com/flooding'}]
@@ -89,4 +89,18 @@ test('daily news provider outage leaves schedules untouched', async () => {
   const result=await runMomentSafety(brand,now,noDatabase,async()=>new Response(null,{status:503}))
   assert.match(result.summary,/No schedules were changed/)
   assert.equal(result.items,undefined)
+})
+
+test('a scoring retry keeps completed profiles and retries only a missing profile', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { candidates } = JSON.parse(JSON.parse(options.body).messages.at(-1).content)
+    calls.push(candidates.map(candidate => candidate.facts[0]))
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ scores: [{ ...score, index: 0,
+      reason: candidates[0].facts[0] }] }) } }] })
+  })
+  const scores = await scoreMomentProfiles([{ facts: ['Baker'], moment: event }, { facts: ['Gym'], moment: event }])
+  assert.deepEqual(calls, [['Baker', 'Gym'], ['Gym']])
+  assert.deepEqual(scores.map(result => result.reason), ['Baker', 'Gym'])
 })

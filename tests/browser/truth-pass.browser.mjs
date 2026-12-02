@@ -39,7 +39,8 @@ function fakeReply(body) {
   }
   if (system.startsWith('Review only whether')) return { role: 'assistant', content: '{"passed":true}' }
   if (system.startsWith('Check factual support')) return { role: 'assistant', content: '{"factualPassed":true,"guardrailPassed":true,"formatPassed":true,"issues":[]}' }
-  if (system.startsWith('Choose one post type')) return { role: 'assistant', content: '{"type":"education","evidence":{},"questions":{}}' }
+  if (system.startsWith('Choose one post type')) return { role: 'assistant',
+    content: JSON.stringify({ type: 'education', evidence: { topic: 'Gist', 'brand angle': 'Source-linked summaries' }, questions: {} }) }
   if (String(body.model).startsWith('deepseek')) {
     const workbench = lastUser.includes('Seed Topic 5 end')
     return { role: 'assistant', content: JSON.stringify({
