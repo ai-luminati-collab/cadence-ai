@@ -309,6 +309,8 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
     'src/app/(dashboard)/studio',
     'src/app/(dashboard)/onboarding/v2',
     'src/components/landing',
+    'src/components/site',
+    'src/app/not-found.tsx',
     'src/components/studio',
     'src/app/api/auth',
     'src/app/api/mcp',

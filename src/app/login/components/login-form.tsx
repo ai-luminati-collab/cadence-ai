@@ -3,11 +3,23 @@
 import * as React from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { resetBrandSyncSession } from '@/lib/sync/brandSync'
+import { START_SITE_KEY } from '@/lib/site-config'
+
+const never = () => () => {}
+function typedSite() {
+  try {
+    return localStorage.getItem(START_SITE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
 
 export function LoginForm({ initialSignUp = false }: { initialSignUp?: boolean }) {
   const [isLoading, setIsLoading] = React.useState<boolean>(false)
   const [isSignUp, setIsSignUp] = React.useState<boolean>(initialSignUp)
   const [message, setMessage] = React.useState<{ type: 'error' | 'success'; text: string } | null>(null)
+
+  const site = React.useSyncExternalStore(never, typedSite, () => '')
 
   const supabase = React.useMemo(() => createClient(), [])
 
@@ -81,7 +93,9 @@ export function LoginForm({ initialSignUp = false }: { initialSignUp?: boolean }
       <h1 className="s-h1">{isSignUp ? 'Create your account.' : 'Log in.'}</h1>
       <p className="s-lead" style={{ marginTop: 14 }}>
         {isSignUp
-          ? 'Start with your email. Your brands and calendars are saved to your account.'
+          ? site
+            ? `Then Blanc starts with ${site}.`
+            : 'Start with your email. Your brands and calendars are saved to your account.'
           : 'Your brands and calendars are saved to your account.'}
       </p>
 

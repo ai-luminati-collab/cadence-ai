@@ -8,3 +8,6 @@ export const SITE = {
   contactEmail: 'yashranka.sk@gmail.com',
   price: null as null | { amount: string; per: string; note: string },
 }
+
+/** Where the website typed on the home page waits until onboarding reads it. */
+export const START_SITE_KEY = 'blanc_start_site'

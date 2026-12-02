@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { START_SITE_KEY } from '@/lib/site-config'
 import { useRouter } from 'next/navigation'
 import {
   ArrowRight,
@@ -93,6 +94,21 @@ export default function GuidedOnboardingV2Page() {
       cancelledRef.current = true
       if (timerRef.current) clearInterval(timerRef.current)
     }
+  }, [])
+
+  // The website typed on the home page comes along, once.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const typed = localStorage.getItem(START_SITE_KEY)
+        if (!typed) return
+        localStorage.removeItem(START_SITE_KEY)
+        setWebsite((w) => w || typed)
+      } catch {
+        /* Storage is blocked: the field stays empty. */
+      }
+    }, 0)
+    return () => clearTimeout(t)
   }, [])
 
   const cartridge = useMemo(

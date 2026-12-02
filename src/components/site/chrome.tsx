@@ -2,13 +2,12 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { SITE } from '@/lib/site-config'
 import { NavMenu } from './nav-menu'
-import { TileStrip } from './tiles'
 
 /* eslint-disable @next/next/no-img-element */
 
 export const NAV_LINKS = [
   { href: '/#how', label: 'How it works' },
-  { href: '/#wont', label: 'What it will not do' },
+  { href: '/#wont', label: 'What it won’t do' },
   { href: '/#faq', label: 'Questions' },
 ] as const
 
@@ -20,7 +19,7 @@ export function Logo({ tone = 'colour', width = 132 }: { tone?: 'colour' | 'pape
 export function SiteNav({ signedIn = false }: { signedIn?: boolean }) {
   const action = signedIn
     ? { href: '/dashboard', label: 'Open Blanc' }
-    : { href: '/login?new=1', label: 'Start' }
+    : { href: '/login?new=1', label: 'Plan my month' }
   return (
     <header className="s-nav">
       <div className="s-wrap s-nav-row">
@@ -40,8 +39,9 @@ export function SiteNav({ signedIn = false }: { signedIn?: boolean }) {
               Log in
             </Link>
           )}
-          <Link href={action.href} className="s-btn">
-            {action.label}
+          <Link href={action.href} className="s-btn" aria-label={action.label}>
+            <span className="w-long">{action.label}</span>
+            <span className="w-short">{signedIn ? 'Open' : 'Start'}</span>
           </Link>
           <NavMenu links={[...NAV_LINKS, { href: '/docs', label: 'Docs' }, ...(signedIn ? [] : [{ href: '/login', label: 'Log in' }])]} />
         </div>
@@ -53,10 +53,9 @@ export function SiteNav({ signedIn = false }: { signedIn?: boolean }) {
 export function SiteFooter() {
   return (
     <footer className="s-footer">
-      <TileStrip count={14} seed={11} blank={9} />
       <div className="s-wrap s-footer-row">
         <div className="s-footer-brand">
-          <Logo tone="paper" width={160} />
+          <Logo tone="paper" width={132} />
           <p>Blanc plans and drafts your social posts. You approve every one.</p>
         </div>
         <nav aria-label="Footer" className="s-footer-links">

@@ -1,6 +1,6 @@
 import { Metadata } from 'next'
 import { SiteNav, SiteFooterLinks } from '@/components/site/chrome'
-import { TileStrip } from '@/components/site/tiles'
+import { Field } from '@/components/site/field'
 import { LoginForm } from './components/login-form'
 
 export const dynamic = 'force-dynamic'
@@ -19,12 +19,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       </a>
       <SiteNav />
       <main id="main" className="s-auth">
-        <aside className="s-auth-side on-blue">
+        <aside className="s-auth-side">
+          <Field layout="panel" />
           <div className="s-auth-side-text">
             <p className="s-poster">Fill the blank.</p>
             <p className="s-lead">Blanc plans and drafts your social posts. You approve every one.</p>
           </div>
-          <TileStrip count={14} seed={21} blank={4} />
         </aside>
         <section className="s-auth-main">
           <div>
