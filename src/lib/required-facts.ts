@@ -1,3 +1,4 @@
+import { offerFacts, readOffers } from './offers/catalog'
 import { isPromotion } from './qc-gate'
 import { runSpecialistJson } from './agent-runtime'
 import { stripLongDashes } from './text-hygiene'
@@ -30,6 +31,7 @@ export function savedFacts(params: {
 }) {
   const b = params.brandInfo
   return [b.name, b.industry, b.website, b.usp, ...b.primaryAudiences || [], ...b.coreProducts || [],
+    ...readOffers(b).filter(offer => offer.confirmedAt && !offer.removedAt && offer.focus !== 'rest').slice(0, 50).flatMap(offer => offerFacts(offer)),
     ...(params.claimBank || []).filter(c => c.approved && c.source !== 'hypothesis').map(c => c.claim),
     ...(params.activeRules || []).filter(r => r.kind === 'fact').map(r => r.statement),
   ].filter((s): s is string => !!s)
@@ -75,6 +77,7 @@ function missingFields(data: Assessment, facts: string[], alerts: string[] = [])
       !/\b(?:post|caption|draft|write|publish|schedule)\b/iu.test(clause)))) return false
     if ((key === 'when' || key === 'start and end') && facts.some(s =>
       /\b(?:this|next)\s+weekend\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,30}\b(?:to|through|until)\b/i.test(s))) return false
+    if (key === 'price' && facts.includes('DM for price')) return false
     if (key === 'price' && facts.some(s => /(?:\p{Sc}|\b(?:[A-Z]{3}\s+|(?:Rs|rs)\.?\s*))\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:\p{Sc}|(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|rupees?|rs|dirhams?|pesos?|euros?|dollars?)\b)/u.test(s))) return false
     // Keep literal evidence even if the model put it in its question field.
     const quote = data.evidence?.[key]

@@ -32,7 +32,7 @@ export interface PublishServiceDeps {
   ) => Partial<PlatformCredentials> | null | Promise<Partial<PlatformCredentials> | null>
   claim?: (p: { brandId: string; postId: string; platform: string; userId: string | null; confirmedNotLive: boolean }) => Promise<PublishClaim>
   finish?: (id: string | null, r: { status: 'published' | 'unknown' | 'failed'; externalId?: string | null; url?: string | null }) => Promise<void>
-  guardContent?: (input: { brandId: string; postId: string; platform: string; text: string }) => Promise<string | null>
+  guardContent?: (input: { brandId: string; postId: string; platform: string; text: string; imageUrls: string[] }) => Promise<string | null>
   fetchImpl?: typeof fetch
   linkedinApiVersion?: string
   allowedMediaHosts?: string[]
@@ -57,7 +57,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   const rawImages = Array.isArray(body.imageUrls) ? body.imageUrls : body.imageUrl ? [body.imageUrl] : []
   const imageUrls = rawImages.filter((u): u is string => typeof u === 'string' && u.length > 0)
   const postId = typeof body.postId === 'string' ? body.postId.trim() : ''
-  const guard = await deps.guardContent?.({ brandId, postId, platform, text })
+  const guard = await deps.guardContent?.({ brandId, postId, platform, text, imageUrls })
   if (guard) return error(409, guard)
   const key = normalizePublishPlatformKey(platform)
   const name = displayPlatformName(platform)

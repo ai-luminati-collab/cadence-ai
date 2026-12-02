@@ -33,6 +33,8 @@ import {
 import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
 import { contactCopyCleaner } from './contact-copy'
+import { offerFacts, readOffers } from './offers/catalog'
+import { offerOnPost, offerWriterContext } from './offers/checks'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -477,7 +479,9 @@ export async function produceStage2PostSpecialist(params: {
 }): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string; questions?: string[] }> {
   const { post, brandInfo } = params
   const moment = post.momentContext
-  const momentFacts = [...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
+  const offer = offerOnPost(readOffers(brandInfo), post)
+  const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []
+  const momentFacts = [...catalogFacts, ...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
   const details = await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
   if (details.questions.length) return { ok: false, error: '', questions: details.questions }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
@@ -677,6 +681,7 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 ${ownerFacts.join('\n')}
 SAVED FACTS:
 ${[...savedFacts(params), ...momentFacts].join('\n')}
+${offer ? offerWriterContext(offer, post) : ''}
 CURRENT OPERATIONAL PROBLEMS:
 ${(post.operationalAlerts || []).join('\n')}
 ${holdReason ? `Hold the original request: ${holdReason} Write only the replacement. For a service problem, acknowledge the delay without any offer or invented remedy.` : ''}
@@ -711,7 +716,7 @@ Maximum 45 words per caption, identical across platforms. Copy the safe factual 
 ${post.operationalAlerts?.length ? 'Write a sincere apology, the exact delay, cause and shipping date if supplied. No other content. Never mention a sale, Black Friday, offer or discount anywhere, even to say it is cancelled.' : 'Describe only the product, its supplied ingredients, origin and price. Omit all health conditions, results, feedback, testimonials, clinical tests, medical disclaimers and unsupplied manufacturing steps.'}
 Use the same facts in the image and every platform caption.` : ''}`
 
-  const cleanContactCopy = contactCopyCleaner([...ownerFacts, ...savedFacts(params)], brandInfo.name)
+  const cleanContactCopy = contactCopyCleaner([...ownerFacts, ...catalogFacts, ...savedFacts(params)], brandInfo.name)
   const parseDraft = (raw: Record<string, unknown>) => {
     const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
     const visualLayout = (validLayouts.has(String(raw.visualLayout))
@@ -805,6 +810,7 @@ Use the same facts in the image and every platform caption.` : ''}`
       content: {
         platform: normalized.platform,
         format,
+        topic: post.topic, offerSelection: post.offerSelection, uploadedPhotoUrl: post.uploadedPhotoUrl,
         assetBrief: draft.assetBrief,
         innerCopyHeadline: draft.innerCopyHeadline,
         innerCopySubcopy: draft.innerCopySubcopy,

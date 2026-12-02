@@ -35,7 +35,7 @@ export interface AgentItem {
   planSuggestion?: { topic: string }
   reportLines?: ReportLine[]
   moment?: MomentSuggestion
-  momentMenu?: { month: string; cards: MomentCard[] }
+  momentMenu?: { month: string; cards: MomentCard[]; focusReview?: Array<{ id: string; text: string }> }
   momentPause?: { scheduleIds: string[]; clearedAt?: string }
   competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }
   undoneAt?: string

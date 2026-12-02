@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
 import { isMissingTable } from '@/lib/server/admin'
+import { shopifyEnabled, syncShopCatalog } from '@/lib/offers/shopify'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { agentBudget, dailyAgentBudget } from './ai-budget'
 import { runSafety } from './safety'
@@ -65,6 +66,14 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
       let current = brand
+      if (shopifyEnabled() && Date.now() - started < timeoutMs - 20_000) {
+        const shop = await admin.from('offer_shopify_connections').select('synced_at').eq('brand_id', brand.id).maybeSingle()
+        if (shop.data && (!shop.data.synced_at || now.getTime() - Date.parse(shop.data.synced_at) >= 86_400_000)) {
+          await syncShopCatalog(brand.id, now).catch(() => undefined)
+          const fresh = await admin.from('brand_documents').select('data').eq('brand_id', brand.id).maybeSingle()
+          if (fresh.data) current = { ...(fresh.data.data as BrandData), id: brand.id }
+        }
+      }
       for (const job of jobs) {
         if (Date.now() - started > timeoutMs) return { enabled: true, ran }
         const window = agentWindow(job, now)

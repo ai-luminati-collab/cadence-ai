@@ -1,4 +1,6 @@
 // src/stores/brand.ts
+import type { Offer, OfferSelection } from '@/lib/offers/catalog'
+export type { Offer } from '@/lib/offers/catalog'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
@@ -104,21 +106,6 @@ export interface PredictedMetrics {
 }
 
 // ── Product/Service Intelligence ──
-export interface ProductEntry {
-  name: string
-  description: string
-  features: string[]
-  priceRange?: string
-  targetSegment?: string
-}
-
-export interface ServiceEntry {
-  name: string
-  description: string
-  deliverables: string[]
-  targetSegment?: string
-}
-
 export interface UploadedDoc {
   name: string
   type: 'pdf' | 'image' | 'doc' | 'url'
@@ -200,14 +187,14 @@ export interface BrandInfo {
   // Product/Service Intelligence
   coreProducts?: string[] // Anti-hallucination anchor: exact product/menu names the AI MUST use
   brandType?: 'product' | 'service' | 'hybrid'
-  productCatalog?: ProductEntry[]
-  serviceOfferings?: ServiceEntry[]
+  offers?: Offer[]
+  offerFocusGuess?: boolean
   productPageUrls?: string[]       // Links the AI can scrape for product features
   uploadedDocs?: UploadedDoc[]     // Pitch decks, PDFs, feature lists
 
   // Brand Media Library
   brandReferences?: BrandAsset[]   // Moodboards, reference images, PPTs, docs
-  productImages?: BrandAsset[]     // Product photos mapped to productCatalog
+  productImages?: BrandAsset[]     // Product photos mapped to offers
   brandLogos?: BrandAsset[]        // Logo files (PNG, SVG, WebP)
 
   // Typography
@@ -299,6 +286,8 @@ export interface CalendarPost {
   format: 'Reel' | 'Carousel' | 'Static' | 'Story' | 'Text' | 'Thread'
   pillar: string
   topic: string
+  offerSelection?: OfferSelection
+  offerAvailableAt?: string
   eventContext?: string // e.g., "Diwali Special", "Product Launch"
 
   // Content Bucket Tracking

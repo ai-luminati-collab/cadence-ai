@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     .map(item => item.momentMenu && doc ? { ...item, momentMenu: { ...item.momentMenu, cards: item.momentMenu.cards.flatMap(card => {
       const available = currentCard(doc, item.id, card.key, new Date())
       return available ? [available.card] : []
-    }) } } : item).filter(item => !item.momentMenu || item.momentMenu.cards.length)
+    }) } } : item).filter(item => !item.momentMenu || item.momentMenu.cards.length || item.momentMenu.focusReview?.length)
   const hidden = new Set((doc?.agentItems || []).filter(item => item.undoneAt || item.moment).map(item => item.id))
   const items = all.filter(item => !item.undoneAt && (item.agent !== 'report' || !!item.reportLines?.length)).slice(-30).reverse()
   for (const item of all) {

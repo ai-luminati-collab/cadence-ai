@@ -7,6 +7,9 @@ import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { savedFacts } from '@/lib/required-facts'
 import { produceStage2PostSpecialist } from '@/lib/specialist-agents'
 import { getTaskPostId, reconcilePostTasks } from '@/lib/task-lifecycle'
+import { readOffers } from '@/lib/offers/catalog'
+import { offerOnPost } from '@/lib/offers/checks'
+import { offerForSlot } from '@/lib/offers/planning'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { isMissingTable } from '@/lib/server/admin'
 import { activeAlertTexts, postType } from './autonomy-rules'
@@ -77,7 +80,7 @@ export function applyPlan(doc: BrandData, changes: PlanChange[], scheduled: Read
   return addAgentItems({ ...doc, calendar, agencyTasks: reconcilePostTasks(doc.id, doc.agencyTasks || [], calendar, removed) }, items)
 }
 
-type Proposal = { action?: string; postId?: string; date?: string; format?: string; platform?: string; topic?: string; evidenceId?: string }
+type Proposal = { action?: string; postId?: string; date?: string; format?: string; platform?: string; topic?: string; evidenceId?: string; productSlot?: boolean }
 
 export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient) {
   if (!brand.brandInfo) return { summary: 'Add a brand profile before planning.' }
@@ -91,11 +94,12 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   if (beliefs.error) throw new Error('The brand rules could not be read.')
   const activeRules = beliefs.data || []
   const facts = savedFacts({ brandInfo: brand.brandInfo, claimBank: brand.claimBank, activeRules })
+  const offers = readOffers(brand.brandInfo)
   const result = await runSpecialistJson<{ changes: Proposal[] }>({
     specialist: 'autonomous_plan', maxTokens: 1500, temperature: 0,
-    system: 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, and an optional evidenceId from the inputs. Move only for a clear reason. Leave the calendar alone if no change helps.',
+    system: 'Plan up to four useful calendar changes across the next two weeks. Use supplied facts, goals, real performance evidence and accepted suggestions. Never invent claims or copy competitor wording. Keep one slot per platform per day. Keep every locked or drafted slot. Return JSON with changes containing action (move, add or remove), postId for existing slots, date, platform, format, topic for an addition, an optional evidenceId, and productSlot true only for an offer showcase. Keep at least half the calendar non-product (story, education, process or customer questions). Move only for a clear reason. Leave the calendar alone if no change helps.',
     user: JSON.stringify({
-      start, end, facts, goals: brand.brandInfo.primaryGoals, strategy: brand.strategy,
+      start, end, facts, catalog: offers.filter(offer => offer.confirmedAt && offer.focus !== 'rest' && !offer.removedAt).slice(0, 50).map(offer => offer.name), goals: brand.brandInfo.primaryGoals, strategy: brand.strategy,
       observations: observations.map(({ id, summary }) => ({ id, summary })),
       calendar: slots.map(post => ({ id: post.id, date: post.date, platform: post.platform, format: post.format, topic: post.topic, ownerFacts: post.ownerFacts,
         locked: !!(isProtected(brand, post, locked) || post.stage2Ready || post.outerCaption) })),
@@ -124,6 +128,17 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
     if (!slot.topic || !slot.format || !slot.platform || !platforms.includes(slot.platform)) continue
     const post: CalendarPost = { id: randomUUID(), date, topic: stripLongDashes(slot.topic).slice(0, 140),
       platform: slot.platform, format: slot.format, pillar: 'Plan', productionStatus: 'queued', agentDraft: true, operationalAlerts: activeAlertTexts(brand) }
+    const planned = changes.flatMap(change => change.after || [])
+    const productSlot = proposal.productSlot === true || Boolean(offerOnPost(offers, post))
+    if (productSlot && offers.length) {
+      const occupied = slots.filter(item => item.offerSelection).length + planned.filter(item => item.offerSelection).length
+      if (occupied >= Math.max(0, Math.floor((slots.length + result.data.changes.filter(change => change.action === 'add').length) / 2))) continue
+      const row = offerForSlot(offers, [...(brand.calendar || []), ...planned], date)
+      if (!row) continue
+      post.offerSelection = row.selection
+      post.uploadedPhotoUrl = row.photo?.url
+      post.topic = `${row.offer.name}${row.selection.angle ? ` · ${row.selection.angle}` : ''}`
+    }
     if (brand.autonomy?.modes[postType(post, brand)] === 'suggest') {
       suggestions.push({ id: 'plan-idea:' + post.id, agent: 'plan', createdAt: now.toISOString(),
         summary: 'Suggested an idea for the next 14 days.' + context, planSuggestion: { topic: post.topic } })

@@ -32,7 +32,6 @@ import { hasAnyTextAIKey } from '@/lib/zdr-provider'
 import { BrandInfo, Strategy, ContentBucket } from '@/stores/brand'
 import { TopicalEvent } from './topicals'
 import { getAllKnowledgeSummary } from '@/lib/knowledge-loader'
-import { buildProductContext } from '@/lib/product-context'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 
 export interface BucketSelection {

@@ -1,3 +1,4 @@
+import { available, readOffers, selectPhoto, selectedPrice } from '@/lib/offers/catalog'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { runSpecialistJson } from '@/lib/agent-runtime'
@@ -60,6 +61,13 @@ export function chooseMoment(doc: BrandData, menuId: string, key: string, choice
       operationalAlerts: activeAlertTexts(doc),
       momentContext: { name: forbidden.length ? 'The event' : card.moment.name, date: card.date, restrictedNames: forbidden,
         source: sourceUrl(card.moment.source) || '' } }
+    const offer = readOffers(doc.brandInfo).find(item => item.id === card.offerId && available(item, post.date))
+    if (card.offerId && !offer) continue
+    if (offer) {
+      const photo = selectPhoto(offer)
+      post.offerSelection = { offerId: offer.id, photoId: photo?.id, price: selectedPrice(offer) }
+      post.uploadedPhotoUrl = photo?.url
+    }
     if (occupiedDays(post).some(k => taken.has(k))) continue
     posts.push(post)
     occupiedDays(post).forEach(k => taken.add(k))

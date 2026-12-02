@@ -1,6 +1,9 @@
 import type { BrandChatThread, BrandData } from '@/stores/brand'
 import type { AgentItem } from '@/lib/agents/state'
 import { agentBudget } from '@/lib/agents/ai-budget'
+import { available, readOffers } from '@/lib/offers/catalog'
+import { offerOnPost } from '@/lib/offers/checks'
+import { focusReview } from '@/lib/offers/planning'
 import { savedFacts } from '@/lib/required-facts'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import library from '../../knowledge-base/moments/cases.json' with { type: 'json' }
@@ -30,6 +33,8 @@ export interface MomentCard extends ShortlistedMoment {
   date?: string
   from?: string
   until?: string
+  offerId?: string
+  offerName?: string
   proof?: { text: string; source?: string }
 }
 export const MOMENTS_THREAD_ID = 'blanc:moment-menus'
@@ -158,14 +163,18 @@ export function buildMonthlyMenu(brand: BrandData, now: Date): AgentItem | null 
     const evidenceSource = sourceUrl(example?.link)
     if (!calendarSource || !example || !evidenceSource) return []
     keys.add(key)
+    const eligible = readOffers(brand.brandInfo).filter(offer => offer.confirmedAt && available(offer, date || next + '-01'))
+    const match = offerOnPost(eligible, { topic: score.angle })
     return [{
+      offerId: match?.id, offerName: match?.name,
       ...entry, date, ...(date ? { from: [today, isoDay(new Date(Date.parse(date) - moment.leadTimeDays * dayMs))].sort()[1], until: date } : {}),
       proof: { text: stripLongDashes(example.brand + ' · ' + example.ideaToReuse).slice(0, 220), source: evidenceSource },
     } satisfies MomentCard]
   }).slice(0, 5)
-  if (!cards.length) return null
+  const review = focusReview(brand)
+  if (!cards.length && !review?.length) return null
   return { id: 'moments-menu:' + next, agent: 'moments', createdAt: now.toISOString(),
-    summary: 'Next month: ' + cards.map(card => stripLongDashes(card.moment.name)).join(', '), momentMenu: { month: next, cards } }
+    summary: cards.length ? 'Next month: ' + cards.map(card => stripLongDashes(card.moment.name)).join(', ') : 'Still your focus?', momentMenu: { month: next, cards, focusReview: review } }
 }
 
 export async function runMomentMenu(brand: BrandData, now: Date) {

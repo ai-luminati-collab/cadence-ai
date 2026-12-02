@@ -8,6 +8,9 @@ import { approveTask, getTaskPostId } from '@/lib/task-lifecycle'
 import { canUseAutopilot, needsServiceRecheck, pausePromotion, postType, activeAlertTexts, uninterruptedApprovals } from '@/lib/agents/autonomy-rules'
 import { computePostTextFingerprint, getVerificationStatus } from '@/lib/verification-status'
 import { isMomentSchedulePaused, pauseNote } from '@/lib/moments/safety'
+import { recheckOffer } from '@/lib/offers/checks'
+import { noteOfferHold } from '@/lib/offers/publish'
+import type { Offer } from '@/lib/offers/catalog'
 import { sha256 } from './secret-box'
 
 export interface DueRow {
@@ -30,6 +33,7 @@ export interface SchedulerDeps {
   autopilotAuthorized?: (row: DueRow) => Promise<boolean>
   publish: Pick<PublishServiceDeps, 'readBrandCookie' | 'claim' | 'finish' | 'fetchImpl'>
   finishRow: (id: string, patch: { status: string; note: string | null; url: string | null }) => Promise<void>
+  readOffer?: (brandId: string, offer: Offer) => Promise<Offer | null>
   now?: () => number
   afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>) => Promise<string | null>
 }
@@ -62,6 +66,15 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   if (scheduleHash(post, row.platform) !== row.text_hash) return stop('The text changed after it was scheduled. Check it and schedule again.')
   if (getVerificationStatus(post) !== 'passed') return stop('The post needs a fresh check before it can go out.')
   if (!(await deps.mayPublish(row))) return stop('The person who scheduled this may no longer publish for this brand.')
+
+  const copy = getPublishText(post, row.platform)
+  const hold = await recheckOffer(brand, { ...post, offerAvailableAt: undefined }, copy, row.image_urls, {
+    now, autopilot: Boolean(row.autopilot_type), source: deps.readOffer ? offer => deps.readOffer!(row.brand_id, offer) : undefined,
+  })
+  if (hold) {
+    await deps.updateBrand(row.brand_id, doc => noteOfferHold(doc, post, hold, now))
+    return stop(hold)
+  }
 
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },

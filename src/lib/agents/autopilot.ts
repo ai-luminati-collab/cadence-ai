@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
+import { offerAutopilotAllowed } from '@/lib/offers/checks'
 import { runSpecialistJson } from '@/lib/agent-runtime'
 import { runPostVerificationAudit } from '@/lib/post-audit'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
@@ -15,7 +16,7 @@ export function autopilotEligible(brand: BrandData, post: CalendarPost) {
   return post.agentDraft === true && !post.needsDetails && !post.holdReason && !isPostLiveOrPossiblyLive(post) &&
     !activeAlertTexts(brand, post).length && canUseAutopilot(type) &&
     brand.autonomy?.modes[type] === 'autopilot' && !!brand.autonomy?.autopilotBy[type] &&
-    uninterruptedApprovals(brand, type) >= 10 && getVerificationStatus(post) === 'passed'
+    offerAutopilotAllowed(brand, post) && uninterruptedApprovals(brand, type) >= 10 && getVerificationStatus(post) === 'passed'
 }
 
 export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseClient) {
@@ -44,7 +45,8 @@ export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseC
     if (!connection || (connection.expiresAt && connection.expiresAt <= runAt)) continue
     if (platform === 'linkedin' ? !connection.personUrn : platform === 'instagram' ? !connection.igUserId : !connection.pageId) continue
     // Only use media that was already checked and stored with this post.
-    const imageUrls = post.generatedImageUrl?.startsWith('https://') ? [post.generatedImageUrl] : []
+    const image = post.offerSelection ? post.uploadedPhotoUrl : post.generatedImageUrl
+    const imageUrls = image?.startsWith('https://') ? [image] : []
     if ((platform === 'instagram' || post.format === 'Static') && !imageUrls.length) continue
     const risk = await runSpecialistJson<{ safe?: boolean }>({
       specialist: 'verification_auditor', temperature: 0, maxTokens: 500,

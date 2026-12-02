@@ -307,9 +307,9 @@ export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefre
     Major Competitors: ${brandDetails.competitors || 'None specified'}
     Target Platforms: ${brandDetails.platforms?.join(', ') || 'General Social Media'}
 
-    ${buildProductContext(brandDetails.brandType, brandDetails.productCatalog, brandDetails.serviceOfferings, brandDetails.uploadedDocs) ? `
+    ${buildProductContext(brandDetails) ? `
     === PRODUCT/SERVICE INTELLIGENCE ===
-    ${buildProductContext(brandDetails.brandType, brandDetails.productCatalog, brandDetails.serviceOfferings, brandDetails.uploadedDocs)}
+    ${buildProductContext(brandDetails)}
     ===================================
     ` : ''}
 

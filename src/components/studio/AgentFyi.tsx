@@ -108,9 +108,9 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
   }
 
   function momentMenu(item: AgentItem) {
-    if (!item.momentMenu?.cards.length) return null
+    if (!item.momentMenu) return null
     const buttons: Array<[MomentChoice, string]> = [['add','Add to calendar'], ['campaign','Build a campaign'], ['skip','Skip'], ['next','Next time']]
-    return <ul className="space-y-3">{item.momentMenu.cards.map(card => {
+    return <div className="space-y-3">{Boolean(item.momentMenu.focusReview?.length) && <div><strong>Still your focus?</strong><ul>{item.momentMenu.focusReview?.map(offer => <li key={offer.id}>{offer.text}</li>)}</ul><a className="underline" href="/offers">Review your offers</a></div>}<ul className="space-y-3">{item.momentMenu.cards.map(card => {
       const stateKey = item.id + ':' + card.key
       const source = card.moment.source.match(/https:\/\/[^\s)]+/u)?.[0]
       return <li className="rounded border p-3" key={card.key}>
@@ -118,6 +118,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
         <p>Why this brand · {card.score.reason}</p>
         <p>Window · {card.from ? card.from + ' to ' + card.until : card.date ? 'Through ' + card.date : 'Set after the date is confirmed'}</p>
         <p>Angle · {card.score.angle}</p>
+        <p>{card.offerName ? `Offer · ${card.offerName}` : 'No confirmed offer fits this moment.'}</p>
         <p>Proof · {card.proof?.source ? <a className="underline" href={card.proof.source} target="_blank" rel="noreferrer">{card.proof.text}</a> : card.proof?.text || 'No matching case in the library'}</p>
         <p>Risk · {(card.moment.risk ? card.moment.risk + ' · ' : '') + 'Pause if serious news makes this angle unsuitable.'}</p>
         <p>Cost · {card.score.production}</p>
@@ -127,7 +128,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
           disabled={busy !== null || (!card.date && (choice === 'add' || choice === 'campaign'))}
           onClick={() => void actOnMoment(item.id, { action: 'moment-choice', key: card.key, choice })}>{label}</button>)}
       </li>
-    })}</ul>
+    })}</ul></div>
   }
 
   const resume = (item: AgentItem | undefined) => item?.momentPause && !item.momentPause.clearedAt
@@ -151,7 +152,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
   const report = items.find(item => item.agent === 'report' && item.reportLines)
   const lines = report?.reportLines?.filter(line => !line.undoId || !dismissed.includes(line.undoId))
   const covered = new Set(lines?.map(line => line.undoId))
-  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || (!hideMenus && item.momentMenu.cards.length)))
+  const separate = items.filter(item => item.agent !== 'report' && !covered.has(item.id) && (!item.momentMenu || (!hideMenus && (item.momentMenu.cards.length || item.momentMenu.focusReview?.length))))
   if (!separate.length && !lines?.length) return null
   return (
     <section aria-label="BLANC FYI" className="mb-4 rounded-xl border p-4">

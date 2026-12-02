@@ -150,8 +150,8 @@ export default function GuidedOnboardingV2Page() {
           extractedDeckContext = parsedDocs.map((d) => `[${d.source}]\n${d.text.slice(0, 4000)}`).join('\n\n')
           setDeckNotes(extractedDeckContext)
           const prodRes = await extractFromMultipleSources({ parsedDocs, urls: website ? [website] : [] }).catch(() => null)
-          if (prodRes?.success && prodRes.data?.products?.length) {
-            extractedProducts = prodRes.data.products.map((p) => p.name)
+          if (prodRes?.success && prodRes.data?.offers?.length) {
+            extractedProducts = prodRes.data.offers.map((p) => p.name)
           }
         }
       }

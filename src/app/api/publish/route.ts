@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { executePublishRequest } from '@/lib/publish-service'
+import { recheckOffer } from '@/lib/offers/checks'
+import { readLiveOffer } from '@/lib/offers/shopify'
+import { noteOfferHold } from '@/lib/offers/publish'
+import { updateBrandDocument } from '@/lib/server/brand-document'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
 import { getAdmin } from '@/lib/server/admin'
@@ -24,7 +28,7 @@ export async function POST(req: NextRequest) {
       if (access.ok) return { userId: access.userId }
       return { errorStatus: access.status, errorMessage: access.status === 401 ? 'Sign in to publish.' : access.error }
     },
-    guardContent: async ({ brandId, postId, platform, text }) => {
+    guardContent: async ({ brandId, postId, platform, text, imageUrls }) => {
       const row = await admin?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
       const doc = row?.data?.data as BrandData | undefined
       const post = doc?.calendar?.find(item => item.id === postId)
@@ -33,6 +37,12 @@ export async function POST(req: NextRequest) {
       }
       if (pausePromotion(doc, post)) return 'Sales and offers are paused while a service problem is open.'
       if (needsServiceRecheck(doc, post)) return 'There is a new service alert. Check this draft again before publishing.'
+      const checked = { ...post, offerAvailableAt: rawBody?.confirmedOfferAvailable === true ? new Date().toISOString() : undefined }
+      const hold = await recheckOffer(doc, checked, text, imageUrls, { source: offer => readLiveOffer(brandId, offer) })
+      if (hold) {
+        await updateBrandDocument(brandId, live => noteOfferHold(live, post, hold))
+        return hold
+      }
       checkedPost = post
       return null
     },

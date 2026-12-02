@@ -1762,6 +1762,7 @@ export async function verifyPostAction(params: {
       inhibitedClaims: [...(params.inhibitedClaims || []), ...(params.post.momentContext?.restrictedNames || [])],
       content: {
         platform: params.post.platform,
+        topic: params.post.topic, offerSelection: params.post.offerSelection, uploadedPhotoUrl: params.post.uploadedPhotoUrl,
         format: params.post.format,
         assetBrief: params.post.assetBrief,
         innerCopyHeadline: params.post.innerCopyHeadline,

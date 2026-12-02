@@ -1,5 +1,7 @@
 'use server'
 
+import { readOffers } from '@/lib/offers/catalog'
+
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: any): string {
@@ -84,8 +86,8 @@ Communication Style: ${brandInfo.communicationStyle || 'Default'}
 ${strategy?.persona ? `Brand Persona: ${strategy.persona}` : ''}
 ${strategy?.oneLineStrategy ? `Strategy North Star: "${strategy.oneLineStrategy}"` : ''}
 ${brandInfo.brandType ? `Business Type: ${brandInfo.brandType}` : ''}
-${brandInfo.productCatalog?.length ? `Products: ${brandInfo.productCatalog.map(p => `${p.name} (${p.description})`).join(', ')}` : ''}
-${brandInfo.serviceOfferings?.length ? `Services: ${brandInfo.serviceOfferings.map(s => `${s.name} (${s.description})`).join(', ')}` : ''}
+${readOffers(brandInfo).filter(offer => offer.type !== 'service')?.length ? `Products: ${readOffers(brandInfo).filter(offer => offer.type !== 'service').map(p => `${p.name} (${p.description})`).join(', ')}` : ''}
+${readOffers(brandInfo).filter(offer => offer.type === 'service')?.length ? `Services: ${readOffers(brandInfo).filter(offer => offer.type === 'service').map(s => `${s.name} (${s.description})`).join(', ')}` : ''}
 
 Current AI Knowledge Base (rules the AI already follows):
 ${brandInfo.aiKnowledgeBase?.length ? brandInfo.aiKnowledgeBase.map((r, i) => `  ${i+1}. ${r}`).join('\n') : '  Empty — no learned rules yet.'}
@@ -171,8 +173,8 @@ Type: ${brandInfo.brandType || 'Not specified'}
 Audience: ${brandInfo.primaryAudiences?.join(', ') || 'Not defined'}
 Tone: ${brandInfo.tone?.join(', ') || 'Not set'}
 USP: ${brandInfo.usp || 'Not provided'}
-Products: ${brandInfo.productCatalog?.map(p => p.name).join(', ') || 'None cataloged'}
-Services: ${brandInfo.serviceOfferings?.map(s => s.name).join(', ') || 'None cataloged'}
+Products: ${readOffers(brandInfo).filter(offer => offer.type !== 'service')?.map(p => p.name).join(', ') || 'None cataloged'}
+Services: ${readOffers(brandInfo).filter(offer => offer.type === 'service')?.map(s => s.name).join(', ') || 'None cataloged'}
 Platforms: ${brandInfo.platforms?.join(', ') || 'Not set'}
 ${strategy ? `Strategy: ${strategy.oneLineStrategy || 'Generated'}` : 'Strategy: NOT GENERATED YET'}
 ${strategy ? `Persona: ${strategy.persona}` : ''}

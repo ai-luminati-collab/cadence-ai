@@ -1,5 +1,6 @@
 'use client'
 import Link from 'next/link'
+import { Tag } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import { LayoutDashboard, Calendar, PenTool, Settings, Sparkles, LogOut, Fingerprint, BarChart3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -12,6 +13,7 @@ const workspaceNavItems = [
   { href: '/workspace', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/strategy', label: 'Brand OS', icon: Fingerprint },
   { href: '/calendar', label: 'Calendar', icon: Calendar },
+  { href: '/offers', label: 'Offers', icon: Tag },
   { href: '/performance', label: 'Performance', icon: BarChart3 },
 ]
 

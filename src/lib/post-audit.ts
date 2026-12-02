@@ -7,6 +7,8 @@
  * rewriting a single byte of copy.
  */
 
+import { readOffers, type OfferSelection } from './offers/catalog'
+import { offerCopyIssues, offerOnPost, offerWriterContext } from './offers/checks'
 import { savedFacts } from './required-facts'
 import { isAllowlistOrCatalogRule, runDeterministicQC, type QCReport } from './qc-gate'
 import { runAdversarialVerificationAgent, type RunVerificationJsonFn } from './verification-agent'
@@ -16,6 +18,9 @@ import { computePostTextFingerprint, type VerificationStatus } from './verificat
 import type { BrandInfo, VerificationIssue, VerificationReport, VerifiedClaimItem } from '@/stores/brand'
 
 export interface AuditablePostContent {
+  topic?: string
+  offerSelection?: OfferSelection
+  uploadedPhotoUrl?: string
   assetBrief?: string
   platform: string
   format: string
@@ -35,7 +40,7 @@ export interface AuditablePostContent {
 }
 
 export async function runPostVerificationAudit(params: {
-  brandInfo: Pick<BrandInfo, 'name' | 'industry' | 'coreProducts' | 'website'>
+  brandInfo: Pick<BrandInfo, 'name' | 'industry' | 'coreProducts' | 'website' | 'offers' | 'productImages'>
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
@@ -51,6 +56,7 @@ export async function runPostVerificationAudit(params: {
   readImageOverride?: typeof readImageText
 }): Promise<{ qcReport: QCReport; verificationReport: VerificationReport; checkedTextHash: string }> {
   const { brandInfo, content } = params
+  const offer = offerOnPost(readOffers(brandInfo), { ...content, topic: content.topic || '' })
   const activeRules = params.activeRules || []
   const claimBank = params.claimBank || []
   const inhibitedClaims = params.inhibitedClaims || []
@@ -102,7 +108,7 @@ export async function runPostVerificationAudit(params: {
     inhibitedClaims,
     coreProducts: brandInfo.coreProducts,
     brandName: brandInfo.name,
-    canonicalWebsite: brandInfo.website,
+    canonicalWebsite: offer?.link || offer?.bookingLink ? undefined : brandInfo.website,
     autoRetryCount: retryCount,
     operationalAlerts: params.operationalAlerts,
   })
@@ -121,7 +127,7 @@ export async function runPostVerificationAudit(params: {
       inhibitedClaims,
       coreProducts: brandInfo.coreProducts,
       brandName: brandInfo.name,
-      canonicalWebsite: brandInfo.website,
+      canonicalWebsite: offer?.link || offer?.bookingLink ? undefined : brandInfo.website,
       autoRetryCount: retryCount,
     })
     for (const iss of platQc.issues) {
@@ -140,12 +146,12 @@ export async function runPostVerificationAudit(params: {
     platform: content.platform,
     format: content.format,
     claimBank,
-    verifiedProducts: brandInfo.coreProducts || [brandInfo.name],
+    verifiedProducts: offer ? [offer.name] : brandInfo.coreProducts || [brandInfo.name],
     savedFacts: [...savedFacts(params), ...(params.extraSavedFacts || [])],
-    hardGuardrails: activeRules.map((r) => ({
+    hardGuardrails: [...(offer ? [{ polarity: 'do', statement: offerWriterContext(offer, content) }] : []), ...activeRules.map((r) => ({
       polarity: r.polarity || 'do',
       statement: r.statement,
-    })),
+    }))],
     inhibitedClaims,
     ownerFacts: params.ownerFacts,
     operationalAlerts: params.operationalAlerts,
@@ -189,7 +195,12 @@ export async function runPostVerificationAudit(params: {
     .filter(date => !sources.some(s => s.toLowerCase().includes(date.toLowerCase())))
     .map(phrase => ({ severity: 'blocker', category: 'unsupported_claim', phrase,
       reason: 'The owner and saved facts do not give this date.', suggestedFix: 'Remove the date.' }))
-  const mergedIssues: VerificationIssue[] = [...detBlockers, ...dateIssues, ...adv.issues, ...unreadImage]
+  const offerIssues: VerificationIssue[] = (offer ? offerCopyIssues(offer, content.offerSelection, copy,
+    [content.uploadedPhotoUrl, content.generatedImageUrl].filter((url): url is string => Boolean(url)))
+    : content.offerSelection ? ['Select an offer that is still in the catalog.'] : []).map(reason => ({
+    severity: 'blocker', category: 'guardrail_violation', phrase: 'Offer card', reason, suggestedFix: 'Use the confirmed Offer card for this post.',
+  }))
+  const mergedIssues: VerificationIssue[] = [...detBlockers, ...dateIssues, ...offerIssues, ...adv.issues, ...unreadImage]
   const hasAnyBlocker = detHasBlocker || mergedIssues.some((i) => i.severity === 'blocker')
   const advStatus: VerificationStatus = adv.status || (adv.passed && adv.modelUsed ? 'passed' : 'unavailable')
 

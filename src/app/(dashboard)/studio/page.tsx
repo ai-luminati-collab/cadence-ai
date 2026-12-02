@@ -2,6 +2,8 @@
 
 import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
 import { AutonomySettings } from '@/components/studio/AutonomySettings'
+import { readOffers } from '@/lib/offers/catalog'
+import { offerOnPost } from '@/lib/offers/checks'
 import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
 import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
 import { AgentFyi } from '@/components/studio/AgentFyi'
@@ -1747,6 +1749,10 @@ function StudioInner() {
     opts: { confirmedNotLive?: boolean } = {}
   ) => {
     const targetBrandId = brand.id
+    const draft = brand.calendar?.find(post => post.id === postId)
+    const offer = draft && offerOnPost(readOffers(brand.brandInfo), draft)
+    const confirmAvailable = offer?.stock === 'one_of_a_kind'
+    if (confirmAvailable && !window.confirm(`Is ${offer.name} still available?`)) return
     const lockKey = `${targetBrandId}:${postId}:${normalizePublishPlatformKey(platform)}`
     if (publishLocksRef.current.has(lockKey)) return
     publishLocksRef.current.add(lockKey)
@@ -1793,6 +1799,7 @@ function StudioInner() {
                 imageUrls,
                 postId,
                 confirmedNotLive: opts.confirmedNotLive === true,
+                confirmedOfferAvailable: confirmAvailable,
               }),
             }).then(async (r) => ({ status: r.status, ok: r.ok, body: await r.text() })),
             PUBLISH_CLIENT_TIMEOUT_MS,

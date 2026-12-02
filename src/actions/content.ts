@@ -63,12 +63,7 @@ export async function generatePostContent(
   const knowledgeContext = brandOSContext ? '' : await getFullKnowledgeContext(post.platform, post.format)
 
   // Build product/service intelligence context
-  const productContext = buildProductContext(
-    brandInfo.brandType,
-    brandInfo.productCatalog,
-    brandInfo.serviceOfferings,
-    brandInfo.uploadedDocs
-  )
+  const productContext = buildProductContext(brandInfo)
 
   // Build the field request dynamically from the spec
   const fieldPrompt = spec.draftFields.map(f => 
