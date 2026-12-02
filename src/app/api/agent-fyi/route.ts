@@ -5,11 +5,11 @@ import { clearOperationalSignal } from '@/lib/agents/safety'
 import { acceptAgentItem } from '@/lib/agents/accept'
 import { scheduledIds } from '@/lib/agents/plan'
 import { undoAgentItem } from '@/lib/agents/state'
-import { chooseMoment, confirmMomentDate, currentCard, makeChosenMoments } from '@/lib/moments/choices'
+import { currentCard, makeChosenMoments, saveMomentAction } from '@/lib/moments/choices'
 import { monthStart, isoDay } from '@/lib/moments/sources'
 import { pauseNote } from '@/lib/moments/safety'
 import type { MomentChoice } from '@/lib/moments/agent'
-import type { BrandData, CalendarPost } from '@/stores/brand'
+import type { BrandData } from '@/stores/brand'
 
 export const maxDuration = 300
 
@@ -57,15 +57,8 @@ export async function POST(req: Request) {
       (input.action === 'moment-date' && typeof input.date !== 'string')) {
       return Response.json({ error: 'Choose a valid moment action.' }, { status: 400 })
     }
-    const now = new Date()
-    let chosen: { brand: BrandData; posts: CalendarPost[]; card: NonNullable<ReturnType<typeof currentCard>>['card'] } | undefined
-    const saved = await updateBrandDocument(input.brandId, live => {
-      if (input.action === 'moment-date') return confirmMomentDate(live, input.id, input.key, input.date, now)
-      const selection = currentCard(live, input.id, input.key, now)
-      const result = selection && chooseMoment(live, input.id, input.key, input.choice as MomentChoice, now)
-      chosen = result && selection ? { brand: { ...live, id: input.brandId }, posts: result.posts, card: selection.card } : undefined
-      return result?.doc || null
-    })
+    const action = input.action === 'moment-date' ? { date: input.date as string } : { choice: input.choice as MomentChoice }
+    const { saved, chosen } = await saveMomentAction(input.brandId, input.id, input.key, action, new Date())
     if (!saved) return Response.json({ error: 'This moment is no longer available or has too few open slots.' }, { status: 409 })
     if (chosen) await makeChosenMoments(chosen.brand, chosen.card, chosen.posts, admin).catch(() => undefined)
     return Response.json({ ok: true, postIds: chosen?.posts.map(post => post.id) || [] })

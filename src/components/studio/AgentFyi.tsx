@@ -84,7 +84,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost }: { brandId: string;
       if (args.action === 'moment-choice') {
         setItems(items => items.map(item => item.id === id && item.momentMenu
           ? { ...item, momentMenu: { ...item.momentMenu, cards: item.momentMenu.cards.filter(card => card.key !== args.key) } } : item))
-        if (data.postIds?.length) { await syncBrandsFromServer(); onMakePost(data.postIds[0]) }
+        if (data.postIds?.length) { await syncBrandsFromServer(); onOpenPost(data.postIds[0]) }
       } else if (args.action === 'moment-date') {
         setItems(items => items.map(item => item.id === id && item.momentMenu
           ? { ...item, momentMenu: { ...item.momentMenu, cards: item.momentMenu.cards.map(card => card.key === args.key

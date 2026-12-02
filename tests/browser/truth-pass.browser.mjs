@@ -149,7 +149,7 @@ try {
   for (const d of ['Page', 'Runtime']) await cdp.send(`${d}.enable`)
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
 
-  const net = { bodies: [], reply: null, failActions: false, uploads: 0, failUpload: false, scheduled: [], meta: null, chosen: null }
+  const net = { bodies: [], reply: null, failActions: false, uploads: 0, failUpload: false, scheduled: [], meta: null, chosen: null, momentItems: [], momentRequests: [], rejectMoment: false }
   const ok = (platform = 'LinkedIn') => ({ http: 200, body: { status: 'published', platform, externalId: 'urn:1', url: 'https://www.linkedin.com/feed/update/urn1', message: `Published to ${platform}.` } })
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${BASE}/*`, requestStage: 'Request' }] })
   cdp.on.set('Fetch.requestPaused', async (p) => {
@@ -164,6 +164,15 @@ try {
     }
     const answer = (body, code = 200) => cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: code, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {})
     const u = p.request.url
+    if (u.includes('/api/agent-fyi')) {
+      if (p.request.method === 'POST') {
+        net.momentRequests.push(JSON.parse(p.request.postData || '{}'))
+        if (net.rejectMoment) return answer({ error: 'This moment is no longer available or has too few open slots.' }, 409)
+        net.momentItems = []
+        return answer({ ok: true, postIds: ['post_3'] })
+      }
+      return answer({ items: net.momentItems })
+    }
     if (u.includes('/api/media/upload')) return net.failUpload ? answer({ ok: false }, 503) : answer({ ok: true, url: `https://store.example/${++net.uploads}.jpg` })
     if (u.includes('/api/schedule')) {
       if (p.request.method === 'POST') {
@@ -200,7 +209,7 @@ try {
     }
   }
   const reset = async () => {
-    net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; llmDelay.ms = 0
+    net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; net.momentItems = []; net.momentRequests = []; net.rejectMoment = false; llmDelay.ms = 0
     await cdp.send('Page.navigate', { url: `${BASE}/login` })
     await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
     await cdp.eval(`
@@ -407,6 +416,29 @@ try {
       await goCalendar(); await openPost(3)
       const s = await state()
       assert.equal(s.badge, 'passed')
+    },
+    'M Moments choice survives a failed save and opens the post thread after success': async () => {
+      net.momentItems = [{
+        id: 'moments-menu:test', agent: 'moments', summary: 'Next month: Winter Design Week',
+        momentMenu: { month: '2027-01', cards: [{
+          key: 'winter design week', date: '2027-01-15', from: '2027-01-01', until: '2027-01-15',
+          moment: { name: 'Winter Design Week', type: 'event', source: 'https://example.com/events' },
+          score: { reason: 'Relevant readers.', angle: 'Show a source-linked summary.', production: 'One photo.' },
+        }] },
+      }]
+      await click('Today & Queue', `document.querySelector('nav')`)
+      const fyi = `document.querySelector('[aria-label="BLANC FYI"]')`
+      await cdp.until(`${fyi}?.innerText.includes('Winter Design Week')`, 'Moments card')
+      net.rejectMoment = true
+      await click('Add to calendar', fyi)
+      await cdp.until(`${fyi}?.innerText.includes('too few open slots')`, 'rejected choice')
+      assert.ok(await cdp.eval(`return ${fyi}.innerText.includes('Add to calendar')`))
+      net.rejectMoment = false
+      await click('Add to calendar', fyi)
+      await cdp.until(`${CHAT_INPUT} && !document.body.innerText.includes('Add to calendar')`, 'post thread handoff')
+      assert.equal((await state()).badge, undefined, 'a Moments choice should open the thread without launching drafting again')
+      assert.deepEqual(net.momentRequests.map(request => request.choice), ['add', 'add'])
+      assert.equal(net.bodies.length, 0)
     },
     'I save fails, nothing sent': async () => {
       net.failActions = true

@@ -39,7 +39,7 @@ export function pauseEligible(brand: BrandData, post: CalendarPost) {
   const sensitive = isPromotion(text) || /\b(?:jokes?|memes?|roast|puns?|parody|festive|celebrat\w*|happy holidays)\b/i.test(text)
   const approved = post.stage1Approved || (brand.agencyTasks || []).some(task => task.status === 'approved' && getTaskPostId(task) === post.id)
   const serviceUpdate = /\b(?:service|customer|delivery|operations?|shipping|stock)\s+update\b/i.test(text) || Boolean(post.serviceFacts?.length)
-  const offer = /\b(?:buy now|order now|shop now|claim (?:your|the)|save \d+|\d+%\s*off|sale|discount|limited offer|free shipping|cashback|coupon)\b/i.test(publicCopy(post))
+  const offer = /\b(?:(?:buy|shop|order|book) now|claim (?:your|the)|save \d+|\d+%\s*off (?:all|any|select|your next)|(?:our|the) sale (?:starts|is live|ends)|(?:use|redeem|apply) (?:your |our |the )?(?:discount|coupon|promo code)|(?:get|enjoy) (?:free shipping|cashback))\b/i.test(publicCopy(post))
   const informational = serviceUpdate || postType(post, brand) === 'education'
   return sensitive && !(approved && informational && !offer)
 }

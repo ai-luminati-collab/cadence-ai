@@ -73,6 +73,34 @@ export function chooseMoment(doc: BrandData, menuId: string, key: string, choice
     agencyTasks: reconcilePostTasks(doc.id, doc.agencyTasks || [], merged.calendar, []) }, journal) }
 }
 
+export async function saveMomentAction(
+  brandId: string,
+  menuId: string,
+  key: string,
+  action: { date: string } | { choice: MomentChoice },
+  now: Date,
+  update = updateBrandDocument,
+) {
+  let changed = false
+  let chosen: { brand: BrandData; card: MomentCard; posts: CalendarPost[] } | undefined
+  const saved = await update(brandId, live => {
+    changed = false
+    chosen = undefined
+    if ('date' in action) {
+      const next = confirmMomentDate(live, menuId, key, action.date, now)
+      changed = next !== null
+      return next
+    }
+    const selected = currentCard(live, menuId, key, now)
+    const result = selected && chooseMoment(live, menuId, key, action.choice, now)
+    if (!selected || !result) return null
+    changed = true
+    chosen = { brand: { ...live, id: brandId }, card: selected.card, posts: result.posts }
+    return result.doc
+  })
+  return saved && changed ? { saved: true, chosen } : { saved: false, chosen: undefined }
+}
+
 async function referenceBrief(brand: BrandData, card: MomentCard) {
   const cases = referenceCases(card.moment, brand).map(({ brand, outcome, whatHappened, ideaToReuse, mustNotCopy, link }) =>
     ({ brand, outcome, whatHappened, ideaToReuse, mustNotCopy, link }))

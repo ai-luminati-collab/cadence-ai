@@ -147,3 +147,27 @@ The final run is recorded in `trial-output/round3-moments-acceptance.json` with 
 | T55 | Euro / World Cup Refereeing Call | Join with care | No verdict |
 | T58 | Viral Industry Scandal / Outage | Join with care | No verdict |
 | T60 | World Environment Day Meme | Join with care | No verdict |
+
+### Round 3 master prompt recheck
+
+The audit used the Round 3 master prompt and the checked-in research pack. All 11 supplied files still match byte for byte. The shortlist, menu, saved choices, case reference step, question flow, and contact cleanup are present. Representative fixtures cover solemn and hard skips, future dates, the five-card limit, Skip and Next time across years, and the GDELT outage path.
+
+Three follow-up fixes came out of the audit. A rejected or superseded Moments choice now returns a conflict and leaves the card visible. A saved choice opens the scoped post thread without starting a second draft from the browser. A delivery update can mention that an order came from a sale without being treated as an offer.
+
+Work still open against the prompt:
+
+- The 60-case live acceptance gate remains unmet at 39/60, with two required skips missed. All 21 misses are listed above. This audit kept the scoring implementation unchanged and used that same recorded live benchmark.
+- The monthly card appears in the main BLANC FYI. A separate chat transcript entry is still missing. A card can appear without a matching proof case, and some supplied sources are text references without clickable links.
+- Referencing can use checked cases and connected, approved competitor evidence. A choice creates slots and hands the brief into automatic drafting and verification. A separate Studio action is still needed to produce or upload the final picture where the format needs one.
+- Moving dates currently use owner confirmation. A live connected Meta discovery and a successful end-to-end GDELT run through an actual scheduled pause and resume were not verified. Tests cover matching and protecting informational copy plus the outage path with fixtures. The public GDELT smoke check timed out.
+- The contact cleanup and investment hold were verified with regression fixtures. The exact reviewer N8 text was not supplied. An unsafe final rewrite deliberately keeps a blocked verification status, while the hold reason explains the safety decision to the user.
+
+Meta and LinkedIn ad libraries remain interface-only. Breaking-trend and meme feeds were excluded as requested. No migration files were added and none were applied to a deployment. All changes stayed local.
+
+| Recheck validation | Result |
+| --- | --- |
+| `npm run -s test:v2` | 162 passed, 0 failed, 0 skipped |
+| `npm run -s test:db` | 65 passed, 0 failed using local PGlite fixtures |
+| `npx tsc --noEmit -p .` and changed-file ESLint | Passed |
+| Full browser suite | 34/34 passed in both themes, including the two new Moments-choice checks. The suite used local fixtures. |
+| Live Moments score used for sign-off | 39/60, 15/17 required skips, 7 no verdicts. The scoring path was unchanged in this audit. |

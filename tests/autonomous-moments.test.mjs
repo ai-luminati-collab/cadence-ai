@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 const { brandMarkets, buildMonthlyMenu, runMomentSweep } = await import('../src/lib/moments/agent.ts')
 const { marketCalendar, sweepMoments } = await import('../src/lib/moments/sources.ts')
-const { chooseMoment, confirmMomentDate } = await import('../src/lib/moments/choices.ts')
+const { chooseMoment, confirmMomentDate, saveMomentAction } = await import('../src/lib/moments/choices.ts')
 const { decision, hardSkip, scoreMomentProfiles } = await import('../src/lib/moments/scoring.ts')
 const { makeMomentPause, isMomentSchedulePaused, runMomentSafety } = await import('../src/lib/moments/safety.ts')
 const { agentWindow } = await import('../src/lib/agents/scheduler.ts')
@@ -72,8 +72,30 @@ test('moving dates stay unconfirmed and a campaign creates two unique slots only
   assert.equal(chooseMoment(result.doc,item.id,'pending','add',now),null)
 })
 
+test('a rejected or superseded Moments action cannot report a successful save', async () => {
+  const doc = withMenu(withList(brand, [seed('final')]))
+  const menu = doc.agentItems[0]
+  const rejected = await saveMomentAction(brand.id, menu.id, 'final', { date: '2027-02-22' }, now,
+    async (_, update) => {
+      assert.equal(update(doc), null)
+      return true
+    })
+  assert.equal(rejected.saved, false)
+  const superseded = await saveMomentAction(brand.id, menu.id, 'final', { choice: 'add' }, now,
+    async (_, update) => {
+      assert.equal(update(doc).calendar.length, 1)
+      const newer = chooseMoment(doc, menu.id, 'final', 'skip', now).doc
+      assert.equal(update(newer), null)
+      return true
+    })
+  assert.deepEqual(superseded, { saved: false, chosen: undefined })
+  const accepted = await saveMomentAction(brand.id, menu.id, 'final', { choice: 'add' }, now, async (_, update) => !!update(doc))
+  assert.equal(accepted.saved, true)
+  assert.equal(accepted.chosen.posts.length, 1)
+})
+
 test('daily news pause respects matched scheduled content and keeps approved informational posts', () => {
-  const posts=[{id:'sale',topic:'20% off today'},{id:'honest',topic:'Delivery update after festive delays',stage1Approved:true,outerCaption:'Orders with holiday gifts are delayed.'},
+  const posts=[{id:'sale',topic:'20% off today'},{id:'honest',topic:'Delivery update after festive delays',stage1Approved:true,outerCaption:'Orders placed during the holiday sale are delayed.'},
     {id:'other',topic:'Holiday sale'}]
   const rows=posts.map(post=>({id:'schedule-'+post.id,post_id:post.id,run_at:'2027-01-02T12:00Z'}))
   const headlines=[{title:'Serious flooding in Mumbai',url:'https://example.com/flooding'}]
