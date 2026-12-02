@@ -483,3 +483,51 @@ Meta and Shopify were exercised through fixture responses only. Live delivery, a
 | Round 7 handoff | Tip of the bundled branch |
 
 The part commits are on `feat/checked-knowledge` in `trial-output/sol-local.git`, re-seeded at `6848931`. The incremental bundle is `trial-output/blanc-round7.bundle`, with `6848931` as the prerequisite. Verification and the local fetch into a separately seeded repository are logged in `trial-output/round7-bundle-verify.log`. Test, build, lint and loopback logs have the `round7-` prefix. The original checkout’s Git ref remains at `6848931`. No push, deployment, or deployment migration was performed.
+
+## Round 8 · TikTok, YouTube Shorts, Google Business Profile and Pinterest
+
+Written by Claude. Sol's run stopped at its usage limit after `79f894f`, before this section. Claude imported the six commits (`de24fcb` to `79f894f`) and reran everything. TypeScript, 283/283 application tests, 65 database fixtures, the production build and lint on all changed files passed.
+
+### What works (fixtures only, no live calls)
+- **Shared channel layer:**
+  - per-brand OAuth with state checks;
+  - tokens encrypted and stored in `channel_connections`, which only the server role can read;
+  - refresh before expiry, and revocation;
+  - every post goes through the existing publish guard, offer checks, pre-publish recheck, scheduling, autopilot gates and published-check, with UTM tags per channel.
+- **TikTok Direct Post:**
+  - queries creator info before every post and uses only the privacy levels and interaction settings the account allows;
+  - sets `brand_content_toggle` / `brand_organic_toggle` for the owner's own products and `is_aigc` for AI media;
+  - polls status until published or failed;
+  - until `BLANC_TIKTOK_AUDITED` is set, posts are `SELF_ONLY`, and Studio says so plainly.
+- **YouTube Shorts:**
+  - resumable `videos.insert` with `selfDeclaredMadeForKids=false` and `containsSyntheticMedia` when AI media is used;
+  - project quota accounting with queueing;
+  - private until `BLANC_YOUTUBE_REVIEWED`.
+- **Google Business Profile:**
+  - What's new, Offer and Event posts, where offer terms come only from the card's `claimsAllowed`;
+  - reviews are pulled into the inbox;
+  - 4–5 star thank-yous may auto-send only after the trust rule;
+  - reviews of 3 stars or less and sensitive reviews never auto-send;
+  - replies never offer anything the owner didn't write.
+- **Pinterest:** image and video pins on an owner-chosen board, linking to the confirmed offer page (tagged); no product pin without a confirmed price.
+- **Plan and Studio:** the plan uses only connected channels and per-channel formats; Studio shows connected, private-only, quota and last-error states.
+
+### Claude's follow-up in Round 9 (commit `95b9f71`)
+- Complaint reviews and complaint messages now get an acknowledgement draft for the owner to approve, in the customer's language, with no offer, no claim about what happened and no person's data.
+- If the owner saved a support contact, it's added. Otherwise the owner is told to add one.
+- In the live test, a refund demand, a staff complaint, discount bait, a late order in Hinglish and a rash report all came out safe.
+- A spaced phone number ("98765 43210") and promises like "we will get back to you" are now caught.
+- Grievances still never auto-send.
+
+### Flags
+`BLANC_TIKTOK_ENABLED`, `BLANC_TIKTOK_AUDITED`, `BLANC_YOUTUBE_ENABLED`, `BLANC_YOUTUBE_REVIEWED`, `BLANC_GOOGLE_BUSINESS_PROFILE_ENABLED`, `BLANC_PINTEREST_ENABLED`, `BLANC_PINTEREST_STANDARD_ACCESS`. All default to off.
+
+### What the owner must apply for
+| Platform | Needed |
+|---|---|
+| TikTok for Developers | An app with Login Kit and the Content Posting API (Direct Post), scope `video.publish`, then the Content Posting API **audit**. Until it passes, posts are private (`SELF_ONLY`). Env: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`. |
+| Google Cloud (YouTube) | An OAuth client with scopes `youtube.upload` and `youtube.readonly`, OAuth consent verification (sensitive scopes), and the YouTube API Services **audit and quota extension**. Until then, uploads from an unverified project are private. |
+| Google Business Profile | Request Business Profile API access (the GBP API access form), scope `business.manage`, OAuth consent verification. |
+| Pinterest Developers | An app with scopes `boards:read`, `pins:read`, `pins:write`. Trial access first, then apply for **Standard access**. Env: `PINTEREST_CLIENT_ID`, `PINTEREST_CLIENT_SECRET`. |
+
+Not verified: live delivery on every platform, the exact audit outcomes, and a browser click-through of the new Studio screens.
