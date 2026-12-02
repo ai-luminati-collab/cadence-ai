@@ -12,6 +12,8 @@ export function appendOwnerFact(facts: OwnerFact[] = [], text: string, source: O
 // The calendar lives inside the versioned brand JSON document.
 declare module '@/stores/brand' {
   interface CalendarPost {
+    needsDetails?: boolean
+    pendingQuestions?: string[]
     ownerFacts?: OwnerFact[]
   }
 }

@@ -38,3 +38,15 @@ test('legacy posts preserve exact owner input across JSON storage', () => {
   assert.equal(appendOwnerFact(facts,text,'brief').length,1)
   assert.ok(Date.parse(facts[0].createdAt))
 })
+
+const { selectQuestions } = await import('../src/lib/required-facts.ts')
+test('only missing facts are asked, up to three and never automatically', () => {
+  const facts = ['bread ₹450 Saturday DM']
+  const data = {type:'launch', evidence:{product:'bread', price:'₹450', when:'Saturday','how to buy':'DM'}, questions:{price:'Kitne ka hai?'}}
+  assert.deepEqual(selectQuestions(data,facts,true),{needsDetails:false,questions:[]})
+  data.evidence.price = 'invented'
+  assert.deepEqual(selectQuestions(data,facts,true).questions,['Kitne ka hai?'])
+  data.evidence = {}
+  assert.equal(selectQuestions(data,facts,true).questions.length,3)
+  assert.deepEqual(selectQuestions(data,facts,false),{needsDetails:true,questions:[]})
+})

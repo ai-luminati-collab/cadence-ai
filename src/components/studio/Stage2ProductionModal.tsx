@@ -1491,7 +1491,9 @@ export function Stage2ProductionModal({
                 </div>
               )}
 
-              {/* Single Edit with BLANC Box */}
+              {post.pendingQuestions?.length ? (
+                <p role="status">BLANC: {post.pendingQuestions.join(' ')} Reply below or type “skip”.</p>
+              ) : post.needsDetails ? <p>Needs details</p> : null}
               <form
                 onSubmit={handleRunBlancEdit}
                 className="rounded-2xl border p-4 space-y-2.5"

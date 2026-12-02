@@ -29,6 +29,7 @@ import {
   normalizePlatformFormat,
   type QCReport,
 } from './qc-gate'
+import { assessPost, savedFacts } from './required-facts'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -92,6 +93,7 @@ export interface ReelShootSheet {
 }
 
 export interface Stage2ProducedAsset {
+  needsDetails: boolean
   postId: string
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
   deliverableMode: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
@@ -466,8 +468,11 @@ export async function produceStage2PostSpecialist(params: {
   savedReelReferences?: Array<{ url: string; note: string }>
   growthDigest?: GrowthIntelDigest | null
   revisionInstruction?: string
-}): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string }> {
+  interactive?: boolean
+}): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string; questions?: string[] }> {
   const { post, brandInfo } = params
+  const details = await assessPost(post, savedFacts(params), params.interactive)
+  if (details.questions.length) return { ok: false, error: '', questions: details.questions }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
   const format = normalized.format
   const isCarousel = format === 'Carousel'
@@ -815,6 +820,7 @@ ${formatSchema}`
   return {
     ok: true,
     data: {
+      needsDetails: details.needsDetails,
       postId: post.id,
       format,
       deliverableMode,

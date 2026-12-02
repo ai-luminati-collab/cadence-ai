@@ -230,7 +230,7 @@ export async function callZdrChat(params: {
       })
 
       const raw = response.choices[0]?.message?.content || ''
-      const cleaned = stripLongDashes(stripReasoningTags(raw))
+      const cleaned = params.job === 'required_facts' ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))
       if (cleaned && (!routed || (response.choices[0]?.finish_reason !== 'length' && !/<think>/i.test(cleaned)))) {
         if (routed?.length === 2) {
           const draft = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))

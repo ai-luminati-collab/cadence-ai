@@ -1390,14 +1390,14 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
-  const handleProduceSinglePost = async (postId: string, revisionInstruction?: string, ownerInput = false) => {
+  const handleProduceSinglePost = async (postId: string, revisionInstruction?: string, ownerInput = false, automatic = false) => {
     const targetBrandId = brand.id
     const latestBrand = useBrandStore.getState().brands[targetBrandId]
     const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
     const ownerFacts = ownerInput && revisionInstruction
-      ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, 'brief')
+      ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, targetPost.pendingQuestions?.length ? 'answer' : 'brief')
       : targetPost.ownerFacts
     const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
     updateCalendarPostForBrand(targetBrandId, postId, {
@@ -1415,6 +1415,7 @@ function StudioInner() {
           brandInfo: lightBrandInfo,
           strategy: latestBrand?.strategy || brand.strategy,
           deck: resolvedDeck,
+          interactive: !automatic && !targetPost.pendingQuestions?.length && (!revisionInstruction || ownerInput),
           post: { ...targetPost, ownerFacts },
           claimBank: latestBrand?.claimBank || brand.claimBank || [],
           inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
@@ -1428,6 +1429,12 @@ function StudioInner() {
         ),
       ])
 
+      if ('questions' in res && res.questions?.length) {
+        updateCalendarPostForBrand(targetBrandId, postId, {
+          productionStatus: 'queued', pendingQuestions: res.questions, needsDetails: true,
+        })
+        return
+      }
       if (!res.success || !('data' in res) || !res.data) {
         const errMsg = res.error || 'Could not produce Stage 2 content right now. Please retry.'
         updateCalendarPostForBrand(targetBrandId, postId, {
@@ -1452,6 +1459,7 @@ function StudioInner() {
         stage2Ready: true,
         productionStatus: 'ready',
         productionError: null,
+        pendingQuestions: [], needsDetails: produced.needsDetails,
         deliverableMode: produced.deliverableMode,
         assetBrief: produced.assetBrief,
         visualLayout: produced.visualLayout,
@@ -1556,7 +1564,7 @@ function StudioInner() {
     try {
       // Run slots sequentially so Scaleway open-source endpoints never contend or hit batch timeouts
       for (const p of toRetry) {
-        await handleProduceSinglePost(p.id)
+        await handleProduceSinglePost(p.id, undefined, false, true)
       }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
@@ -1598,7 +1606,7 @@ function StudioInner() {
     try {
       // Run slots sequentially so open-source Scaleway never contends on concurrent calls
       for (const p of toProduce) {
-        await handleProduceSinglePost(p.id)
+        await handleProduceSinglePost(p.id, undefined, false, true)
       }
       void flushBrandSync(useBrandStore.getState().brands)
     } finally {
@@ -1610,7 +1618,7 @@ function StudioInner() {
     setStage2PublishNotice(null)
     setActiveStage2PostId(postId)
     const target = (brand.calendar || []).find((p) => p.id === postId)
-    if (target && !target.stage2Ready) {
+    if (target && !target.pendingQuestions?.length && !target.stage2Ready) {
       void handleProduceSinglePost(postId)
     }
   }
@@ -1619,7 +1627,7 @@ function StudioInner() {
     setStage2PublishNotice(null)
     setActiveStage2PostId(postId)
     const target = (brand.calendar || []).find((p) => p.id === postId)
-    if (target && !target.stage2Ready && !producingPostIds.includes(postId)) {
+    if (target && !target.pendingQuestions?.length && !target.stage2Ready && !producingPostIds.includes(postId)) {
       void handleProduceSinglePost(postId)
     }
   }

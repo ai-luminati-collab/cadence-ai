@@ -473,7 +473,7 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   let deckChanged = false
   let workingCalendar: CalendarPost[] = JSON.parse(JSON.stringify(input.calendarPosts || []))
   let calendarChanged = false
-  let draftedPost: BlancAgentResult['draftedPost'] = null
+  const draftedPost: BlancAgentResult['draftedPost'] = null
   let generatedPresentation: CustomPresentationDeck | null = null
   let growthIntelDigest: GrowthIntelDigest | null = null
   const proposedRules: AgentProposedRule[] = []
@@ -540,6 +540,37 @@ ${inhibitedList.join('\n') || '- (none)'}`
   ]
 
   let finalReply = ''
+
+  async function draftForOwner(post: CalendarPost): Promise<BlancAgentResult> {
+    post.ownerFacts = appendOwnerFact(post.ownerFacts, input.userMessage, post.pendingQuestions?.length ? 'answer' : 'chat')
+    const result = await produceStage2PostSpecialist({
+      ...input, activeRules: input.activeBrainRules, post, interactive: true,
+      revisionInstruction: input.userMessage,
+    })
+    const response = {
+      deskLabel: 'BLANC', modelUsed: model, toolTrace, updatedCalendar: workingCalendar,
+      updatedDeck: deckChanged ? workingDeck : null, proposedRules, maintenanceItems,
+      generatedPresentation, growthIntelDigest,
+    }
+    if (!result.ok) {
+      if (!result.questions) return { ...response, reply: 'I could not finish this draft. Please try again.' }
+      post.pendingQuestions = result.questions
+      post.needsDetails = true
+      return { ...response, reply: result.questions.join('\n') }
+    }
+    post.pendingQuestions = []
+    post.needsDetails = result.data.needsDetails
+    const { qcReport, innerCopyHeadline: hook, outerCaption: caption } = result.data
+    toolTrace.push({ id: post.id, tool: 'draft_and_qc_post', summary: 'Checked your draft', status: qcReport.passed ? 'ok' : 'warning' })
+    return { ...response, reply: caption, draftedPost: {
+      postId: post.id, hook, caption, hashtags: '',
+      visualDirective: result.data.assetBrief || result.data.innerCopySubcopy, qcReport,
+    } }
+  }
+
+  const previous = input.recentHistory.filter(m => m.role === 'niks').at(-1)?.content
+  const pending = workingCalendar.filter(p => p.pendingQuestions?.length && previous?.startsWith(p.pendingQuestions.join('\n')))
+  if (pending.length === 1) return draftForOwner(pending[0])
 
   for (let step = 0; step < MAX_AGENT_STEPS; step++) {
     let completion
@@ -902,35 +933,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
             status: 'warning',
           })
         } else {
-          draftTarget.ownerFacts = appendOwnerFact(draftTarget.ownerFacts, input.userMessage, 'chat')
-          calendarChanged = true
-          const result = await produceStage2PostSpecialist({
-            ...input, activeRules: input.activeBrainRules, post: draftTarget,
-            revisionInstruction: input.userMessage,
-          })
-          if (!result.ok) throw new Error(result.error)
-          const { qcReport, innerCopyHeadline: hook, outerCaption: caption } = result.data
-          const hashtags = ''
-          const visualDirective = result.data.assetBrief || result.data.innerCopySubcopy
-          draftedPost = {
-            postId: draftTarget.id,
-            hook,
-            caption,
-            hashtags,
-            visualDirective,
-            qcReport,
-          }
-          toolOutput = JSON.stringify({
-            qcPassed: qcReport.passed,
-            qcScore: qcReport.score,
-            issues: qcReport.issues.map((i) => i.message),
-          })
-          toolTrace.push({
-            id: tc.id,
-            tool: 'draft_and_qc_post',
-            summary: `Drafted copy & ran QC Gate (${qcReport.score}/10)`,
-            status: qcReport.passed ? 'ok' : 'warning',
-          })
+          return draftForOwner(draftTarget)
         }
       } else if (fnName === 'propose_brain_rule') {
         const stmt = stripLongDashes(String(args.statement || '').trim())
