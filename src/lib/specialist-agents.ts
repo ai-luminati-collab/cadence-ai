@@ -32,6 +32,7 @@ import {
 } from './qc-gate'
 import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
+import { contactCopyCleaner } from './contact-copy'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -710,6 +711,7 @@ Maximum 45 words per caption, identical across platforms. Copy the safe factual 
 ${post.operationalAlerts?.length ? 'Write a sincere apology, the exact delay, cause and shipping date if supplied. No other content. Never mention a sale, Black Friday, offer or discount anywhere, even to say it is cancelled.' : 'Describe only the product, its supplied ingredients, origin and price. Omit all health conditions, results, feedback, testimonials, clinical tests, medical disclaimers and unsupplied manufacturing steps.'}
 Use the same facts in the image and every platform caption.` : ''}`
 
+  const cleanContactCopy = contactCopyCleaner([...ownerFacts, ...savedFacts(params)], brandInfo.name)
   const parseDraft = (raw: Record<string, unknown>) => {
     const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
     const visualLayout = (validLayouts.has(String(raw.visualLayout))
@@ -718,10 +720,10 @@ Use the same facts in the image and every platform caption.` : ''}`
       ? 'carousel_cover'
       : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
 
-    const cleanNewlines = (s: string) => stripLongDashes(s.replace(/\\n/g, '\n')).trim()
+    const cleanNewlines = (s: string) => cleanContactCopy(stripLongDashes(s.replace(/\\n/g, '\n')))
     const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || '')).slice(0, 120)
     const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || '')).slice(0, 180)
-    const outerCaption = cleanNewlines(String(raw.outerCaption || ''))
+    const outerCaption = cleanNewlines(String(raw.outerCaption || '')) || [innerCopyHeadline, innerCopySubcopy].filter(Boolean).join('\n\n')
     const assetBrief =
       deliverableMode === 'photo_required'
         ? cleanNewlines(
@@ -777,7 +779,7 @@ Use the same facts in the image and every platform caption.` : ''}`
         : {}
     const platformCaptions: Record<string, string> = {}
     for (const p of crossPlatforms) {
-      platformCaptions[p] = cleanNewlines(String(platformCaptionsRaw[p] || outerCaption))
+      platformCaptions[p] = cleanNewlines(String(platformCaptionsRaw[p] || outerCaption)) || outerCaption
     }
 
     return {
@@ -831,6 +833,7 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   // MAX 1 AUTOMATIC PREFRONTAL SURGICAL REWRITE if blockers were caught
   const blockers = audit.verificationReport.issues.filter((i) => i.severity === 'blocker')
+  const checkedHold = blockers.find(i => i.category === 'regulated_risk' && i.phrase.trim())?.reason
   if (blockers.length > 0) {
     const correctionNotes = blockers
       .map((b, idx) => `${idx + 1}. [${b.category}] Offending phrase: "${b.phrase}" -> ${b.reason}. Fix: ${b.suggestedFix}`)
@@ -855,7 +858,7 @@ Use the same facts in the image and every platform caption.` : ''}`
     ok: true,
     data: {
       automaticMissingFacts: params.interactive === false ? details.missingFacts : [],
-      holdReason: holdReason || (typeof res.data.holdReason === 'string' ? res.data.holdReason : undefined),
+      holdReason: holdReason || checkedHold || (typeof res.data.holdReason === 'string' ? res.data.holdReason : undefined),
       needsDetails: details.needsDetails,
       postId: post.id,
       format,

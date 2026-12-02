@@ -532,7 +532,8 @@ ${inhibitedList.join('\n') || '- (none)'}`
     toolTrace.push({ id: post.id, tool: 'draft_and_qc_post', summary: 'Checked your draft', status: qcReport.passed ? 'ok' : 'warning' })
     const report = result.data.verificationReport
     const reply = [
-      result.data.holdReason && `I held the original request. ${result.data.holdReason} Here is a replacement.`,
+      result.data.holdReason && ('I held the original request. ' + result.data.holdReason +
+        (report.passed ? ' Here is a replacement.' : ' This draft is still on hold.')),
       caption, !report.passed && 'This draft cannot be published yet.',
       ...report.issues.filter(i => i.severity === 'blocker').map(explainIssue),
       report.status === 'unavailable' && 'I could not finish the check. Please check it again.',

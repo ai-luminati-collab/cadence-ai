@@ -248,3 +248,63 @@ test('a fully resolved delivery alert does not block a promotion or hide other p
     return stopPass()
   })
 })
+
+test('unsupported contact copy is removed before checking without blocking the rest of the draft', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  const { contactCopyCleaner } = await import('../src/lib/contact-copy.ts')
+  const clean = contactCopyCleaner(['AC repair in Leeds. Ask people to call 020 5555 1234.'], 'Fix. Co')
+  assert.equal(clean('Call Fix. Co at 020 5555 1234.\nCall us at 020 1234 6789.\nWhatsApp us.\nVisit our store.\nUse the link in bio.'), 'Call Fix. Co at 020 5555 1234.')
+  assert.equal(contactCopyCleaner(['DM to order.'])('DM us to order.'), 'DM us to order.')
+  assert.equal(contactCopyCleaner(['https://brand.example'])('Visit https://brand.example. Check the link in bio.'), 'Visit https://brand.example.')
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const request = JSON.parse(options.body)
+    let data
+    if (isStop(request)) {
+      const audit = JSON.parse(request.messages[1].content).draft
+      seen.push(audit.outerCaption)
+      assert.doesNotMatch(JSON.stringify(audit), /message us here|DM us|WhatsApp us/)
+      data = { passed: true }
+    } else if (request.model.startsWith('deepseek')) {
+      data = { innerCopyHeadline: 'AC repair in Leeds. WhatsApp us.', outerCaption: 'AC repair in Leeds.\n\nMessage us here.',
+        platformCaptions: { Instagram: 'AC repair in Leeds. DM us.' } }
+    } else {
+      data = verdict([]).data
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] })
+  })
+  const result = await produceStage2PostSpecialist({brandInfo:{name:'Fix. Co',industry:'Repair'},post:{
+    id:'repair',platform:'Instagram',format:'Static',topic:'AC repair',ownerFacts:appendOwnerFact([], 'AC repair in Leeds. Ask people to call.', 'brief'),
+  }})
+  assert.ok(result.ok)
+  assert.equal(result.data.outerCaption, 'AC repair in Leeds.')
+  assert.equal(result.data.platformCaptions.Instagram, 'AC repair in Leeds.')
+  assert.equal(result.data.verificationReport.status, 'passed')
+  assert.equal(seen.length, 2)
+})
+
+test('an investment promise caught by the safety checker uses the same hold reason even after rewrite', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  let writes = 0
+  const risky = 'Turn your deposit into triple the amount by spring.'
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const request = JSON.parse(options.body)
+    let data
+    if (isStop(request)) {
+      const text = JSON.parse(request.messages[1].content).draft.outerCaption
+      data = text === risky ? { passed:false,phrase:risky,reason:'This promises an investment return.',suggestedFix:'Remove the promise.' } : { passed:true }
+    } else if (request.model.startsWith('deepseek')) {
+      data = { outerCaption: ++writes === 1 ? risky : 'Review your investment objectives.' }
+    } else {
+      data = verdict([]).data
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] })
+  })
+  const result = await produceStage2PostSpecialist({brandInfo:{name:'Fund',industry:'Finance'},post:{
+    id:'fund',platform:'Instagram',format:'Static',topic:'Investment objectives',ownerFacts:appendOwnerFact([], risky, 'brief'),
+  }})
+  assert.ok(result.ok)
+  assert.equal(result.data.holdReason, 'This promises an investment return.')
+  assert.equal(result.data.verificationReport.status, 'passed')
+  assert.equal(writes, 2)
+})
