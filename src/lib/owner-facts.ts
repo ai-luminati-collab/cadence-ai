@@ -15,6 +15,7 @@ declare module '@/stores/brand' {
     operationalAlerts?: string[]
     holdReason?: string
     needsDetails?: boolean
+    automaticMissingFacts?: string[]
     pendingQuestions?: string[]
     ownerFacts?: OwnerFact[]
   }

@@ -37,6 +37,7 @@ const MERGEABLE_FIELDS = [
   'operationalAlerts',
   'pendingQuestions',
   'needsDetails',
+  'automaticMissingFacts',
   'platforms',
   'platformCaptions',
   'carouselSlides',

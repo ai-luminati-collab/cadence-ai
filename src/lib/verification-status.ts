@@ -37,6 +37,7 @@ export interface VerificationReportLike {
 
 export interface VerifiablePostLike {
   stage2Ready?: boolean
+  automaticMissingFacts?: string[]
   innerCopyHeadline?: string
   innerCopySubcopy?: string
   carouselSlides?: Array<{ slideNum?: number; headline?: string; body?: string }>
@@ -122,6 +123,7 @@ export function computePostTextFingerprint(post: VerifiablePostLike): string {
  */
 export function getVerificationStatus(post?: VerifiablePostLike | null): VerificationStatus {
   if (!post) return 'unavailable'
+  if (post.automaticMissingFacts?.length) return 'blocked'
   const report = post.verificationReport
   if (!report) return 'unavailable'
 

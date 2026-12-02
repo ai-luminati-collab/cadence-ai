@@ -143,9 +143,9 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
       revisionInstruction: post.experiment ? 'Open with a single real question about the verified subject. Keep the format, timing and facts as planned.' : undefined,
     })
     if (!draft.ok) continue
-    const { holdReason, needsDetails, deliverableMode, visualLayout, assetBrief, innerCopyHeadline, innerCopySubcopy,
+    const { holdReason, needsDetails, automaticMissingFacts, deliverableMode, visualLayout, assetBrief, innerCopyHeadline, innerCopySubcopy,
       reelShootSheet, carouselSlides, outerCaption, platformCaptions, verificationReport, qcReport } = draft.data
-    changes.push({ before: null, after: { ...post, holdReason, needsDetails, deliverableMode, visualLayout, assetBrief,
+    changes.push({ before: null, after: { ...post, holdReason, needsDetails, automaticMissingFacts, deliverableMode, visualLayout, assetBrief,
       innerCopyHeadline, innerCopySubcopy, reelShootSheet, carouselSlides, outerCaption, platformCaptions,
       verificationReport, qcPassed: qcReport.passed, qcScore: qcReport.score, stage2Ready: true, productionStatus: 'ready',
     }, reason: 'Added a ' + slot.format.toLowerCase() + ' draft for ' + date + '.' + context })

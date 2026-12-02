@@ -6,11 +6,21 @@ import type { BrandInfo, CalendarPost, VerifiedClaimItem } from '@/stores/brand'
 export const requiredFacts = {
   launch: ['product', 'price', 'when', 'how to buy'],
   sale: ['included items', 'offer', 'start and end', 'how to claim'],
+  program: ['program', 'price', 'start date', 'how to join'],
   event: ['event or opening', 'where', 'when', 'how to join'],
   service: ['service', 'where', 'contact or booking'],
   announcement: ['change', 'audience', 'when'],
   education: ['topic', 'brand angle'],
   service_update: ['problem', 'affected customers', 'resolution timing'],
+}
+
+const defaultQuestions: Record<string, string> = {
+  program: 'What is the class or program?',
+  price: 'How much does it cost?',
+  'start date': 'What date does it start?',
+  'how to join': 'How can someone join?',
+  'affected customers': 'Which customers are affected?',
+  'resolution timing': 'When do you expect the issue to be resolved?',
 }
 
 export function savedFacts(params: {
@@ -38,8 +48,19 @@ function validQuote(key: string, quote: unknown, facts: string[]): quote is stri
   return true
 }
 
-function missingFields(data: Assessment, facts: string[]) {
+function missingFields(data: Assessment, facts: string[], alerts: string[] = []) {
   return requiredFacts[data.type].filter(key => {
+    if (key === 'affected customers' && alerts.some(alert =>
+      /\b(?:\d[\d,]*|all|some|most|several|many|affected|pending|backlogged)\b[^.!?\n]{0,40}\b(?:orders?|customers?|buyers?|shipments?|subscribers?|members?|bookings?)\b/iu.test(alert))) return false
+    if (key === 'program' && facts.some(source =>
+      /\b[\p{L}][\p{L}\d-]+\s+(?:batch|cohort|class series|training program(?:me)?)\b/iu.test(source))) return false
+    if (key === 'start date') {
+      const calendarTime = /\b(?:20\d{2}-\d{2}-\d{2}|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|(?:this|next)\s+(?:week|month))\b|\b\d{1,2}\s+(?:jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/iu
+      const quote = data.evidence?.[key]
+      if (validQuote(key, quote, facts) && calendarTime.test(quote)) return false
+      return !facts.some(source => source.split(/[.!?\n]+/u).some(clause => calendarTime.test(clause) &&
+        !/\b(?:write|publish|draft|caption)\b/iu.test(clause)))
+    }
     if (['how to buy', 'how to claim', 'how to join', 'contact or booking'].includes(key)) {
       if (facts.some(s => /(?:https?:\/\/|www\.)\S+|\b(?:book|buy|claim|order|register|join|reserve)\b[^.!?\n]{0,32}\b(?:website|online|in person)\b|\b(?:DM|direct message|WhatsApp|call|phone|tel)\b[^\n]{0,28}(?:\d[\d ().+-]{6,}\d|(?:to )?(?:order|book|register|join))\b/iu.test(s))) return false
       if (data.type === 'event' && data.evidence.where && facts.some(s => s.includes(data.evidence.where)) &&
@@ -54,7 +75,7 @@ function missingFields(data: Assessment, facts: string[]) {
       !/\b(?:post|caption|draft|write|publish|schedule)\b/iu.test(clause)))) return false
     if ((key === 'when' || key === 'start and end') && facts.some(s =>
       /\b(?:this|next)\s+weekend\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b[^.!?\n]{0,30}\b(?:to|through|until)\b/i.test(s))) return false
-    if (key === 'price' && facts.some(s => /(?:\p{Sc}|\b[A-Z]{3}\s+)\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:\p{Sc}|(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|rupees?|rs|dirhams?|pesos?|euros?|dollars?)\b)/u.test(s))) return false
+    if (key === 'price' && facts.some(s => /(?:\p{Sc}|\b(?:[A-Z]{3}\s+|(?:Rs|rs)\.?\s*))\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:\p{Sc}|(?:USD|EUR|GBP|INR|CAD|AUD|AED|JPY|rupees?|rs|dirhams?|pesos?|euros?|dollars?)\b)/u.test(s))) return false
     // Keep literal evidence even if the model put it in its question field.
     const quote = data.evidence?.[key]
     if (key === 'contact or booking' && typeof quote === 'string') {
@@ -68,16 +89,18 @@ function missingFields(data: Assessment, facts: string[]) {
   })
 }
 
-export function selectQuestions(data: Assessment | undefined, facts: string[], interactive: boolean) {
-  if (!data || !Object.hasOwn(requiredFacts, data.type) || !data.evidence) {
-    return { needsDetails: true, questions: [] }
-  }
-  const missing = missingFields(data, facts)
-  const questions = interactive ? missing.slice(0, 3).map(key => {
-    const q = data.questions?.[key]
-    return typeof q === 'string' && /[?？؟]/u.test(q) ? stripLongDashes(q.split(/(?<=[?？؟])/)[0]) : ''
+function listQuestions(data: Assessment, missing: string[], interactive: boolean) {
+  const questions = interactive ? missing.slice(0, 3).flatMap(key => {
+    const question = data.questions?.[key]
+    return typeof question === 'string' && /[?？؟]/u.test(question) ? [stripLongDashes(question.split(/(?<=[?？؟])/)[0])] : []
   }) : []
-  return { needsDetails: !!missing.length, questions: [...new Set(questions.filter(Boolean))] }
+  return [...new Set(questions)]
+}
+
+export function selectQuestions(data: Assessment | undefined, facts: string[], interactive: boolean) {
+  if (!data || !Object.hasOwn(requiredFacts, data.type) || !data.evidence) return { needsDetails: true, questions: [] }
+  const missing = missingFields(data, facts)
+  return { needsDetails: !!missing.length, questions: listQuestions(data, missing, interactive) }
 }
 
 function readAssessment(payload: unknown, types: Partial<typeof requiredFacts>): Assessment | undefined {
@@ -98,17 +121,20 @@ function readAssessment(payload: unknown, types: Partial<typeof requiredFacts>):
 export async function assessPost(post: CalendarPost, saved: string[], interactive = false) {
   const words = (post.ownerFacts || []).map(f => f.text)
   const last = post.ownerFacts?.at(-1)
-  const skip = last?.source === 'answer' || /\b(just write|skip|leave it out|bas likh)\b/i.test(last?.text || '')
+  const skip = /\b(just write|skip|leave it out|bas likh)\b/i.test(last?.text || '')
   const alerts = post.operationalAlerts || []
   const heldPromotion = alerts.length > 0 && isPromotion(words.join('\n'))
+  const initial = words[0] || post.topic || ''
+  const programLaunch = /\b(?:new|launch(?:ing)?|introduc(?:e|ing)|enrol(?:l?ment|l?ing))\b[^.!?\n]{0,70}\b(?:batch|cohort|recurring classes|class series|training program(?:me)?)\b/iu.test(initial)
+  const forcedType = heldPromotion ? 'service_update' : programLaunch ? 'program' : undefined
   const { service_update, ...standardTypes } = requiredFacts
-  const types = heldPromotion ? { service_update } : standardTypes
+  const types = heldPromotion ? { service_update } : programLaunch ? { program: requiredFacts.program } : standardTypes
   const prompt = [
     'Choose one post type. Return only this JSON structure: {"type":"selected type","evidence":{"field":"verbatim quote or empty string"},"questions":{"field":"short question or empty string"}}.',
     'For the selected type, return EVERY key in both evidence and questions. Do not return keys for the other types.',
     'For a present fact, put a short verbatim quote in evidence and an empty string in questions. For a missing one, put an empty string in evidence and one short question in questions.',
     'Only use the brief, additional words or saved facts as evidence.',
-    'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A named session at a set date is an event. A new item for purchase is a launch. Appointment availability, service hours and ways to book are service posts, even when a brief calls them an announcement. Use announcement for other changes to what customers or members can access.',
+    'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A new recurring class, cohort or batch being offered for enrollment is a program. An ordinary one-off event, or a session whose planned attendance is already set, is an event. A clock time alone never answers a program start date. A new item for purchase is a launch. Appointment availability, service hours and ways to book are service posts, even when a brief calls them an announcement. Use announcement for other changes to what customers or members can access.',
     'Accept an audience identified by eligibility or scope, including anyone who has access. A bare pronoun such as you is not an audience. For where, quote an actual location, never an admission policy. Accept explicit or relative timing, including changes already in effect, dates and weekdays. For an announcement, timing means when the change applies to the audience. Never ask when the social post itself should be published. A stated window can be enough, including the month or day of the week without a specific day or hour. A single window may give both ends.',
     'Accept a price in any currency or an explicitly free price. Accept a usable phone number, messaging order instruction, booking website, or named shop, market stall or cart where customers can buy in person. A city or neighbourhood is enough to answer where. Never assume a contact channel that was not given.',
     'For education accept a supplied specialty or perspective as the brand angle. If a promotion is held, ask about resolving the problem. Never ask for details to support an unsafe claim.',
@@ -136,8 +162,14 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
     })
     return result.ok ? readAssessment(result.data, types) : undefined
   }
-  const data = await assess(prompt, 'required_facts')
-  const first = selectQuestions(data, sources, ask)
+  function resultFor(data?: Assessment) {
+    if (!data?.evidence) return { needsDetails: true, questions: [] as string[], missingFacts: ['details to confirm'] }
+    const missingFacts = missingFields(data, sources, alerts)
+    return { needsDetails: !!missingFacts.length, questions: listQuestions(data, missingFacts, ask), missingFacts }
+  }
+  const emptyForced: Assessment | undefined = forcedType ? { type: forcedType, evidence: {}, questions: {} } : undefined
+  const data = await assess(prompt, 'required_facts', forcedType) || emptyForced
+  const first = resultFor(data)
   if (!ask || !first.needsDetails) return first
   // A request about booking an existing service can look like a general announcement.
   const ambiguousAnnouncement = data?.type === 'announcement'
@@ -147,13 +179,13 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
       ? 'Reassess this post as ' + data.type + '. Only fill these fields: ' + JSON.stringify(requiredFacts[data.type]) + '. Look for evidence that the earlier check may have missed.'
       : 'Classify according to the aim of the post, then fill only the selected required fields.'
   const checked = await assess(prompt + '\n' + task, 'required_facts_review', ambiguousAnnouncement ? undefined : data?.type)
-  if (ambiguousAnnouncement && checked?.type === 'service' && !missingFields(checked, sources).length) {
-    return { needsDetails: false, questions: [] }
+  if (ambiguousAnnouncement && checked?.type === 'service' && !missingFields(checked, sources, alerts).length) {
+    return resultFor(checked)
   }
   const finish = async (assessment: Assessment) => {
-    const selected = selectQuestions(assessment, sources, ask)
+    const selected = resultFor(assessment)
     if (!selected.needsDetails) return selected
-    const fields = missingFields(assessment, sources).slice(0, 3)
+    const fields = selected.missingFacts.slice(0, 3)
     const language = await runSpecialistJson<{ language: string }>({
       specialist: 'required_facts', temperature: 0, maxTokens: 250,
       system: 'Identify the language and writing system of this owner message. Identify each language if it code-switches. Roman letters do not make a language English. English names and technical terms can occur inside sentences from another language. Return only a JSON object with a short language string in English, mentioning the script.',
@@ -173,9 +205,12 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
         '\nSelected post type: ' + assessment.type + '\nMissing fields: ' + JSON.stringify(fields),
       jsonSchema: { type: 'object', additionalProperties: false, required: ['questions'], properties: { questions: questionsSchema } },
     })
-    if (!result.ok) return selected
-    const localized = selectQuestions({ ...assessment, questions: result.data?.questions }, sources, ask)
-    return localized.questions.length >= selected.questions.length ? localized : selected
+    const localized = result.ok && result.data?.questions ? result.data.questions : {}
+    const questions = Object.fromEntries(fields.map(field => {
+      const provided = [localized[field], assessment.questions?.[field]].find(q => typeof q === 'string' && /[?？؟]/u.test(q))
+      return [field, provided || defaultQuestions[field] || 'What should readers know about ' + field + '?']
+    }))
+    return resultFor({ ...assessment, questions })
   }
   if (data && checked?.type === data.type) {
     const evidence = { ...checked.evidence }
@@ -189,5 +224,6 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
     return finish({ type: data.type, evidence, questions })
   }
   if (data) return finish(data)
-  return checked ? finish(checked) : first
+  if (checked) return finish(checked)
+  return words.length ? { ...first, questions: ['What details should readers know about this post?'] } : first
 }

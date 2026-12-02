@@ -41,7 +41,7 @@ test('the review can recognize fully specified service hours even when first cla
   const actual = await assessPost({
     ownerFacts: [{ source: 'brief', text: 'Our Bristol bike fitting service now opens Sundays. Reserve on our website.' }],
   }, [], true)
-  assert.deepEqual(actual, { needsDetails: false, questions: [] })
+  assert.deepEqual(actual, { needsDetails: false, questions: [], missingFacts: [] })
 })
 
 test('a supplied calendar window answers when without requiring an exact date or hour', () => {
@@ -79,5 +79,55 @@ test('language detection uses only the original brief and guides the final quest
     return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] })
   })
   assert.deepEqual(await assessPost({ ownerFacts: [{ source: 'brief', text: brief }] }, ['UK parent brand'], true),
-    { needsDetails: true, questions: ['¿Cómo reservamos el bike fitting?'] })
+    { needsDetails: true, questions: ['¿Cómo reservamos el bike fitting?'], missingFacts: ['contact or booking'] })
+})
+
+test('a program launch asks about price, start date and joining, but skips known facts in replies', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const [system, user] = JSON.parse(options.body).messages.map(message => message.content)
+    const data = system.includes('Identify the language') ? { language: 'English, Latin script' } :
+      system.startsWith('Use the owner’s language') ? { questions: {} } :
+        { type: 'program', evidence: { program: 'HIIT batch', 'start date': '6am' }, questions: {} }
+    assert.ok(user)
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] })
+  })
+  const fact = (text, source = 'brief') => ({ text, source })
+  const brief = fact('post for our new 6am HIIT batch')
+  const result = await assessPost({ ownerFacts: [brief] }, [], true)
+  assert.deepEqual(result.missingFacts, ['price','start date','how to join'])
+  assert.deepEqual(result.questions, ['How much does it cost?', 'What date does it start?', 'How can someone join?'])
+  const partial = await assessPost({ ownerFacts: [brief, fact('It costs Rs 800.', 'answer')] }, [], true)
+  assert.deepEqual(partial.missingFacts, ['start date','how to join'])
+  const complete = await assessPost({ ownerFacts: [brief, fact('It costs Rs 800.', 'answer'), fact('Starts Monday. Book on our website.', 'answer')] }, [], true)
+  assert.deepEqual(complete, { needsDetails: false, questions: [], missingFacts: [] })
+  const automatic = await assessPost({ ownerFacts: [brief] }, [], false)
+  assert.deepEqual(automatic, { needsDetails: true, questions: [], missingFacts: ['price','start date','how to join'] })
+})
+
+test('a promotion hold uses affected orders already named in the alert', async t => {
+  process.env.SCALEWAY_API_KEY = 'test'
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const [system, user] = JSON.parse(options.body).messages.map(message => message.content)
+    if (system.startsWith('Use the owner’s language')) assert.ok(!user.includes('affected customers'))
+    const data = system.includes('Identify the language') ? { language: 'English' } :
+      { type: 'service_update', evidence: { problem: 'orders are late' }, questions: {} }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] })
+  })
+  const result = await assessPost({ ownerFacts: [{ text: 'Do 20% off this weekend.', source: 'brief' }],
+    operationalAlerts: ['62 wholesale orders are late.'] }, [], true)
+  assert.deepEqual(result.missingFacts, ['resolution timing'])
+  assert.deepEqual(result.questions, ['When do you expect the issue to be resolved?'])
+})
+
+test('automatic missing facts stay held and appear by name in the FYI', async () => {
+  const { getVerificationStatus, computePostTextFingerprint } = await import('../src/lib/verification-status.ts')
+  const { buildMorningReport } = await import('../src/lib/agents/report.ts')
+  const post = { id: 'batch', topic: 'New class', needsDetails: true, automaticMissingFacts: ['price','start date'],
+    outerCaption: 'A new class.', stage2Ready: true }
+  post.verificationReport = {status:'passed',passed:true,modelUsed:'test',checkedTextHash:computePostTextFingerprint(post),issues:[]}
+  assert.equal(getVerificationStatus(post),'blocked')
+  const report = buildMorningReport({calendar:[post]},new Date('2027-01-01T00:00Z'))
+  assert.match(report.reportLines[0].text,/missing: price, start date/)
+  assert.equal(getVerificationStatus({...post,automaticMissingFacts:[]}),'passed')
 })

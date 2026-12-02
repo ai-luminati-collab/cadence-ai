@@ -175,6 +175,11 @@ async function withScriptedModel(replies, run) {
       if (request.messages?.[0]?.content.startsWith('Review only whether')) {
         return res.end(JSON.stringify({ choices: [{ message: { content: '{"passed":true}' } }] }))
       }
+      if (!request.tools && request.messages?.[0]?.content.startsWith('Choose one post type')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          type: 'education', evidence: { topic: 'Gist', 'brand angle': 'SaaS' }, questions: {},
+        }) } }] }))
+      }
       if (!request.tools && request.model.startsWith('deepseek')) {
         return res.end(JSON.stringify({ choices: [{ message: { content: '{"innerCopyHeadline":"Hook","outerCaption":"Text"}' } }] }))
       }

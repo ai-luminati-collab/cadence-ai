@@ -27,11 +27,11 @@ export function buildMorningReport(doc: BrandData, now: Date): AgentItem | null 
     const state = post.pendingQuestions?.length || post.needsDetails ? 'details' : status === 'blocked' ? 'blocked'
       : post.stage2Ready && status === 'passed' ? 'review' : null
     if (!state) continue
-    const id = 'post:' + post.id + ':' + state + ':' + (post.verificationReport?.checkedTextHash || '')
+    const id = 'post:' + post.id + ':' + state + ':' + (post.verificationReport?.checkedTextHash || '') + ':' + (post.automaticMissingFacts || []).join(',')
     if (priorStates.has(id)) continue
     const action = state === 'details' ? ' needs more details.' : state === 'blocked' ? ' has a blocker to resolve.' : ' is ready to approve.'
     lines.push({ id, group: state === 'review' ? 'Ready to approve' : 'Needs you',
-      text: stripLongDashes(post.topic) + action, postId: post.id })
+      text: stripLongDashes(post.topic) + (post.automaticMissingFacts?.length ? ' · missing: ' + post.automaticMissingFacts.join(', ') : action), postId: post.id })
   }
   if (!lines.length) return null
   return {

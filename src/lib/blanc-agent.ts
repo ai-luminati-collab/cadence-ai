@@ -527,6 +527,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
     }
     post.pendingQuestions = []
     post.needsDetails = result.data.needsDetails
+    post.automaticMissingFacts = result.data.automaticMissingFacts
     const { qcReport, innerCopyHeadline: hook, outerCaption: caption } = result.data
     toolTrace.push({ id: post.id, tool: 'draft_and_qc_post', summary: 'Checked your draft', status: qcReport.passed ? 'ok' : 'warning' })
     const report = result.data.verificationReport

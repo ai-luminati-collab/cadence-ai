@@ -190,7 +190,7 @@ test('a skipped or automatic post records missing details without asking', async
   const {assessPost} = await import('../src/lib/required-facts.ts')
   t.mock.method(globalThis,'fetch',async () => Response.json({choices:[{message:{content:'{"type":"launch","evidence":{}}'}}]}))
   for (const [text,interactive] of [['just write it',true],['skip',true],['launch',false]]) {
-    assert.deepEqual(await assessPost({ownerFacts:appendOwnerFact([],text,'brief')},[],interactive),{questions:[],needsDetails:true})
+    assert.deepEqual(await assessPost({ownerFacts:appendOwnerFact([],text,'brief')},[],interactive),{questions:[],needsDetails:true,missingFacts:['product','price','when','how to buy']})
   }
 })
 

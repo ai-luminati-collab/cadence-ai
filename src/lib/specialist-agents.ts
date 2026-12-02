@@ -97,6 +97,7 @@ export interface ReelShootSheet {
 export interface Stage2ProducedAsset {
   holdReason?: string
   needsDetails: boolean
+  automaticMissingFacts?: string[]
   postId: string
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
   deliverableMode: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
@@ -853,6 +854,7 @@ Use the same facts in the image and every platform caption.` : ''}`
   return {
     ok: true,
     data: {
+      automaticMissingFacts: params.interactive === false ? details.missingFacts : [],
       holdReason: holdReason || (typeof res.data.holdReason === 'string' ? res.data.holdReason : undefined),
       needsDetails: details.needsDetails,
       postId: post.id,

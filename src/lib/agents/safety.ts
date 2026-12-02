@@ -107,7 +107,7 @@ export async function runSafety(brand: BrandData, now: Date, admin: SupabaseClie
     Object.assign(draft, {
       outerCaption: asset.outerCaption, innerCopyHeadline: asset.innerCopyHeadline, innerCopySubcopy: asset.innerCopySubcopy,
       platformCaptions: asset.platformCaptions, assetBrief: asset.assetBrief, visualLayout: asset.visualLayout,
-      deliverableMode: asset.deliverableMode, stage2Ready: true, needsDetails: true, productionStatus: 'ready',
+      deliverableMode: asset.deliverableMode, stage2Ready: true, needsDetails: true, automaticMissingFacts: asset.automaticMissingFacts, productionStatus: 'ready',
     })
   }
   return { summary: 'Paused sales and offers after new complaints.', change: (live: BrandData) => {
