@@ -13,8 +13,6 @@ export type ChannelSettings = {
   category?: string
   madeForKids?: boolean
   kind?: 'standard' | 'offer' | 'event' | 'product'
-  start?: string
-  end?: string
 }
 
 export type ChannelContent = {

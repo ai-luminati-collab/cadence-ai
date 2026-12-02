@@ -74,8 +74,8 @@ async function pinterestVideo(url: string, token: string, transport: typeof fetc
   form.set('file', new Blob([bytes], { type: 'video/mp4' }), 'pin.mp4')
   const uploaded = await channelFetch(uploadHost(registration.upload_url), { method: 'POST', body: form }, transport, 16_000)
   if (!uploaded.ok) throw new ChannelError('Pinterest rejected the checked video file.')
-  for (let attempt = 0; attempt < 6; attempt++) {
-    if (attempt) await wait(1800)
+  for (let attempt = 0; attempt < 9; attempt++) {
+    if (attempt) await wait(3000)
     const data = await pinterest('media/' + encodeURIComponent(registration.media_id), token, transport)
     if (data.status === 'succeeded') return registration.media_id
     if (data.status === 'failed') throw new ChannelError('Pinterest could not process the checked video file.')

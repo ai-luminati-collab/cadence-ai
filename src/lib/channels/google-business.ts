@@ -22,23 +22,33 @@ async function googleBusiness(url: string, token: string, transport: typeof fetc
 }
 
 export async function businessTargets(token: string, transport: typeof fetch = fetch) {
-  const accounts = await googleBusiness(accountApi + 'accounts?pageSize=20', token, transport)
+  const accounts: { name: string }[] = []
+  let accountPage = ''
+  for (let page = 0; page < 5; page++) {
+    const query = new URLSearchParams({ pageSize: '20' })
+    if (accountPage) query.set('pageToken', accountPage)
+    const data = await googleBusiness(accountApi + 'accounts?' + query, token, transport)
+    if (Array.isArray(data.accounts)) accounts.push(...data.accounts)
+    accountPage = typeof data.nextPageToken === 'string' ? data.nextPageToken : ''
+    if (!accountPage) break
+  }
   const results = []
-  for (const account of (accounts.accounts || []).slice(0, 20)) {
+  for (const account of accounts) {
     if (!/^accounts\/\d+$/.test(account.name)) continue
     let pageToken = ''
-    do {
+    for (let page = 0; page < 5; page++) {
       const query = new URLSearchParams({ readMask: 'name,title,storefrontAddress,serviceArea', pageSize: '100' })
       if (pageToken) query.set('pageToken', pageToken)
-      const page = await googleBusiness(infoApi + account.name + '/locations?' + query, token, transport)
-      for (const location of page.locations || []) {
+      const data = await googleBusiness(infoApi + account.name + '/locations?' + query, token, transport)
+      for (const location of data.locations || []) {
         const id = account.name + '/' + location.name
         if (googleLocation.test(id) && typeof location.title === 'string') {
           results.push({ id, label: location.title, local: !!(location.storefrontAddress || location.serviceArea) })
         }
       }
-      pageToken = typeof page.nextPageToken === 'string' ? page.nextPageToken : ''
-    } while (pageToken && results.length < 200)
+      pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : ''
+      if (!pageToken || results.length >= 200) break
+    }
     if (results.length >= 200) break
   }
   return [...new Map(results.map(location => [location.id.split('/').at(-1), location])).values()].slice(0, 200)

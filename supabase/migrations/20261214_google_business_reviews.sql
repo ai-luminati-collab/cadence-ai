@@ -23,7 +23,8 @@ begin
   if p_auto and p_status = 'review' and t.last_inbound_id = p_id then
     update public.inbox_threads set consecutive_auto = greatest(0, consecutive_auto - 1) where id = t.id;
   end if;
-  if p_status = 'sent' and not p_auto and p_approval and m.type in ('price','availability','hours or location','booking','sizing','compliment','google review') then
+  if p_status = 'sent' and not p_auto and p_approval and ((m.type = 'google review') = (t.platform = 'google_business_profile'))
+    and m.type in ('price','availability','hours or location','booking','sizing','compliment','google review') then
     insert into public.inbox_reply_trust(brand_id, type, approvals) values (p_brand, m.type, 1)
       on conflict (brand_id, type) do update set approvals = inbox_reply_trust.approvals + 1;
   end if;
@@ -43,4 +44,3 @@ begin
   delete from public.inbox_deleted_customers where deleted_at < now() - interval '90 days';
 end;
 $$;
-

@@ -1,0 +1,30 @@
+{
+  "tiktok": {
+    "creator": {"data":{"creator_nickname":"BLANC Fixture","creator_username":"blanc_demo","privacy_level_options":["PUBLIC_TO_EVERYONE","SELF_ONLY"],"comment_disabled":false,"duet_disabled":true,"stitch_disabled":true,"max_video_post_duration_sec":60},"error":{"code":"ok","message":""}},
+    "video": {"data":{"publish_id":"v_pub_fixture"},"error":{"code":"ok","message":""}},
+    "photo": {"data":{"publish_id":"p_pub_fixture"},"error":{"code":"ok","message":""}},
+    "processing": {"data":{"status":"PROCESSING_DOWNLOAD"},"error":{"code":"ok","message":""}},
+    "failed": {"data":{"status":"FAILED","fail_reason":"picture_size_check_failed"},"error":{"code":"ok","message":""}},
+    "private": {"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[]},"error":{"code":"ok","message":""}},
+    "unaudited": {"error":{"code":"unaudited_client_can_only_post_to_private_accounts","message":"SANITIZED"}}
+  },
+  "youtube": {
+    "uploaded": {"id":"S9m3a2Q4rTx","status":{"privacyStatus":"private","uploadStatus":"uploaded"}},
+    "processed": {"items":[{"id":"S9m3a2Q4rTx","snippet":{"title":"Handmade cup","description":"Handmade cup\nhttps://shop.example.test/cup?utm_source=youtube\n#pottery","channelId":"UCFixture"},"status":{"privacyStatus":"private","uploadStatus":"processed","containsSyntheticMedia":true}}]},
+    "quota": {"error":{"errors":[{"reason":"quotaExceeded"}]}},
+    "refresh": {"access_token":"fixture-replacement","expires_in":3600},
+    "revoked": {"error":"invalid_grant"}
+  },
+  "business": {
+    "accounts": {"accounts":[{"name":"accounts/101"}]},
+    "locations": {"locations":[{"name":"locations/202","title":"Fixture shop","serviceArea":{"businessType":"CUSTOMER_LOCATION_ONLY"}}]},
+    "post": {"name":"accounts/101/locations/202/localPosts/post_1","state":"PROCESSING"},
+    "reviews": {"reviews":[{"name":"accounts/101/locations/202/reviews/r_1","updateTime":"2026-12-02T10:00:00Z","starRating":"FIVE","comment":"Great service!","reviewer":{"displayName":"Fixture Reviewer"}},{"name":"accounts/101/locations/202/reviews/r_2","updateTime":"2026-12-02T09:00:00Z","starRating":"THREE","comment":"OK"},{"name":"accounts/101/locations/202/reviews/r_3","updateTime":"2026-12-01T10:00:00Z","starRating":"FIVE","reviewReply":{"comment":"Already answered"}}]}
+  },
+  "pinterest": {
+    "boards": {"items":[{"id":"700","name":"Pottery"}]},
+    "media": {"media_id":"fixture-media","upload_url":"https://pinterest-media-upload.s3-accelerate.amazonaws.com/","upload_parameters":{"key":"fixture/key","policy":"fixture-policy"}},
+    "complete": {"media_id":"fixture-media","status":"succeeded"},
+    "pin": {"id":"991","board_id":"700","media":{"media_type":"image"}}
+  }
+}
