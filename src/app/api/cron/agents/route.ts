@@ -18,8 +18,8 @@ export async function GET(req: NextRequest) {
   if (!admin) return Response.json({ enabled: false, ran: 0 })
   try {
     const now = new Date()
-    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now), backfillShopOrders(admin, now), admin.rpc('expire_sales_data'),
-      ...(boostsEnabled() ? [runBoostMaintenance(admin, now), captureBoostMetrics(admin, now)] : [])])
+    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now), backfillShopOrders(admin, now), admin.rpc('expire_sales_data'), runBoostMaintenance(admin, now),
+      ...(boostsEnabled() ? [captureBoostMetrics(admin, now)] : [])])
     if (agents.status === 'rejected') throw new Error('Agent jobs could not finish.')
     return Response.json(agents.value)
   } catch {

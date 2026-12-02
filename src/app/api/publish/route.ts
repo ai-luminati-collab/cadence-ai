@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     claim: claimPublish,
     finish: finishPublish,
   })
-  if (admin && checkedPost && 'status' in result.body && result.body.status === 'published') {
+  if (admin && checkedPost && sentText !== undefined && 'status' in result.body && result.body.status === 'published') {
     const mediaCount = reel ? 1 : Array.isArray(rawBody?.imageUrls) ? rawBody.imageUrls.length : rawBody?.imageUrl ? 1 : 0
     const notice = await notePublishedCheck(admin, String(rawBody.brandId).trim(), checkedPost, result.body.platform,
       result.body.externalId, mediaCount, result.body.url, sentText).catch(() => 'The post was sent but its live version could not be checked.')

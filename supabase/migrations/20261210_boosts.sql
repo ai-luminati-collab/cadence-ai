@@ -30,6 +30,7 @@ create table public.boosts (
   check ((approved_by is null) = (approved_at is null))
 );
 create index boosts_monitor_idx on public.boosts (status, last_check);
+create unique index boosts_meta_ad_idx on public.boosts (ad_id) where ad_id is not null;
 create unique index boosts_one_per_post on public.boosts (brand_id, post_id, (quote->>'platform'))
   where status in ('provisioning','active','attention','pausing','paused','resuming');
 

@@ -102,10 +102,11 @@ export function boostSuggestions(brand: BrandData, now: Date, tracked: ReadonlyS
     const age = now.getTime() - at
     const day = now.toISOString().slice(0, 10)
     const likes = firstDayLikes(post)
+    const stock = offer?.variants.find(variant => variant.id === post.offerSelection?.variantId)?.stock || offer?.stock
     if (known.has(id) || !['instagram', 'facebook'].includes(platform) || post.format === 'Story' ||
       !post.publishResults?.[platform]?.externalId || post.publishResults[platform].status !== 'published' ||
       !(age >= 0 && age <= 7 * dayMs) || likes === null ||
-      !offer || !['hero', 'push'].includes(offer.focus) || !available(offer, day) ||
+      !offer?.confirmedAt || !['in', 'low'].includes(stock || '') || !['hero', 'push'].includes(offer.focus) || !available(offer, day) ||
       !checkedStock(offer, post.offerSelection?.variantId, now.getTime()) || !selectedPrice(offer, post.offerSelection?.variantId)) return []
     const history = posts.filter(other => other.format === post.format && normalizePublishPlatformKey(other.platform) === platform &&
       Date.parse(other.publishResults?.[platform]?.at || other.publishedAt || '') < at)

@@ -11,7 +11,7 @@ import { inboxEnabled } from '@/lib/inbox/types'
 import { inboxAccount } from '@/lib/inbox/graph'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { getConnection, type Connection } from '@/lib/server/connections'
-import { canonicalOfferLink } from '@/lib/sales/links'
+import { canonicalOfferLink, webUrl } from '@/lib/sales/links'
 import { preparePaidDestination, restoreOfferLinks } from '@/lib/sales/redirects'
 import { sha256 } from '@/lib/server/secret-box'
 import { runStopCheck } from '@/lib/verification-agent'
@@ -77,10 +77,12 @@ async function semanticPolicy(text: string) {
 
 const liveOffer = (brand: BrandData, post: CalendarPost) => readOffers(brand.brandInfo).find(card => card.id === post.offerSelection?.offerId)
 const digestSource = (text: string, post: CalendarPost, attachments: unknown) => sha256(JSON.stringify([text, postOfferText(post), attachments]))
+type QuoteChecks = { stop?: typeof runStopCheck; classify?: typeof semanticPolicy; fetch?: typeof fetch }
+
 export async function quoteBoost(admin: SupabaseClient, brand: BrandData, postId: string, platform: BoostPlatform,
-  settings: BoostSettings, connection: Connection, input: Pick<BoostQuote, 'dailyBudget' | 'days' | 'audience' | 'objective'>, now: Date) {
+  settings: BoostSettings, connection: Connection, input: Pick<BoostQuote, 'dailyBudget' | 'days' | 'audience' | 'objective'>, now: Date, checks: QuoteChecks = {}) {
   if (input.objective === 'profile' && platform !== 'instagram') throw new BoostError('Choose an Instagram post for profile visits.')
-  const api = metaBoostApi(connection.accessToken)
+  const api = metaBoostApi(connection.accessToken, checks.fetch)
   const current = await boostSource(admin, brand, postId, platform, connection, api)
   const { post } = current
   const offer = liveOffer(brand, post)
@@ -90,8 +92,8 @@ export async function quoteBoost(admin: SupabaseClient, brand: BrandData, postId
   const policy = boostPolicy(post, offer, copy, now.getTime())
   if (policy.blocks.length) throw new BoostError(policy.blocks[0])
   const [stop, category] = await Promise.all([
-    runStopCheck({ outerCaption: policy.text }, activeAlertTexts(brand, post)),
-    semanticPolicy(policy.text),
+    (checks.stop || runStopCheck)({ outerCaption: policy.text }, activeAlertTexts(brand, post)),
+    (checks.classify || semanticPolicy)(policy.text),
   ])
   if (stop) throw new BoostError(stop.issue.reason)
   if (category.special.length) throw new BoostError('Meta special category is blocked: ' + category.special.join(', ') + '.')
@@ -103,9 +105,14 @@ export async function quoteBoost(admin: SupabaseClient, brand: BrandData, postId
   if (input.dailyBudget * input.days > settings.monthly_cap) throw new BoostError('This boost alone exceeds the brand’s monthly cap.')
   const destination = input.objective === 'traffic' ? offer.link || offer.bookingLink : undefined
   if (input.objective === 'traffic' && !destination) throw new BoostError('Traffic needs a confirmed offer link.')
-  if (destination && platform === 'facebook' && (!current.attachments.length ||
-    current.attachments.some(entry => canonicalOfferLink(entry.unshimmed_url || entry.target?.url || '') !== canonicalOfferLink(destination)))) {
+  const attachmentUrls = current.attachments.map(entry => entry.unshimmed_url || entry.target?.url || '')
+  if (destination && platform === 'facebook' && (!attachmentUrls.length ||
+    attachmentUrls.some(url => canonicalOfferLink(url) !== canonicalOfferLink(destination)))) {
     throw new BoostError('This Facebook post needs an existing clickable attachment that matches the confirmed offer link.')
+  }
+  if (destination && platform === 'facebook' && offer.noTracking && attachmentUrls.some(raw =>
+    [...(webUrl(raw)?.searchParams.keys() || [])].some(key => /^utm_/i.test(key)))) {
+    throw new BoostError('This Facebook attachment was published with tracking. Choose an untagged post or a different boost objective.')
   }
   if (input.objective === 'messages' && (!inboxEnabled() || !await inboxAccount(admin, brand.id, platform))) {
     throw new BoostError('Connect this channel to the Studio Inbox before boosting for messages.')
@@ -146,12 +153,18 @@ export async function validateBoost(admin: SupabaseClient, brand: BrandData, row
   if (q.pageId !== connection.pageId || (q.platform === 'instagram' && q.instagramId !== connection.igUserId)) {
     throw new BoostError('The connected Meta account changed. Review the boost again.')
   }
+  const account = await api.account(q.accountId)
+  if (account.currency !== q.currency) throw new BoostError('The Meta ad account’s billing currency changed.')
   const current = await boostSource(admin, brand, row.post_id, q.platform, connection, api)
   const offer = liveOffer(brand, current.post)
   const currentDestination = offer?.link || offer?.bookingLink
   if (q.externalId !== current.externalId || q.sourceDigest !== digestSource(current.text, current.post, current.attachments) ||
     q.offerId !== offer?.id || q.tracking !== !offer?.noTracking || q.firstParty !== (offer?.allowClickTracking === true) || (q.destination && q.destination !== currentDestination)) {
     throw new BoostError('The post or offer settings changed. Review a new approval card.')
+  }
+  if (q.platform === 'instagram' && q.destination &&
+    q.paidUrl !== await preparePaidDestination(admin, brand.id, offer, current.post.id, q.platform)) {
+    throw new BoostError('The paid link settings changed. Review a new approval card.')
   }
   const copy = await restoreOfferLinks(admin, brand.id, offer, current.post.id, current.text)
   const policy = boostPolicy(current.post, offer, copy, now.getTime())
@@ -164,13 +177,13 @@ export async function validateBoost(admin: SupabaseClient, brand: BrandData, row
   if (category.special.length || [...new Set([...policy.warnings, ...category.warnings])].some(warning => !q.warnings.includes(warning))) {
     throw new BoostError('The Meta policy review changed. Review a new approval card.')
   }
-  return api
 }
 
 /** This accepts only the row returned by the approval claim. A partial or ambiguous create never replays. */
 export async function provisionBoost(row: BoostRow, api: MetaBoostApi,
   save: (fields: Record<string, string>) => Promise<void>, now = Date.now) {
   if (row.status !== 'provisioning' || !row.approved_by || !row.approved_at ||
+    row.approved_by !== row.quoted_by || !Number.isFinite(Date.parse(row.starts_at)) ||
     row.campaign_id || Date.parse(row.starts_at) <= now()) throw new BoostError('The stored approval is required and must still be current.')
   const q = row.quote
   const campaign = await api.createCampaign(q, row.id)
@@ -211,14 +224,16 @@ export async function monitorBoost(row: BoostRow, api: MetaBoostApi, now: Date, 
   return reason
 }
 
-export async function noteBoostPause(row: BoostRow, now: Date) {
+export async function noteBoostPause(row: Pick<BoostRow, 'id' | 'brand_id' | 'post_id' | 'last_check' | 'pause_reason'>,
+  now: Date, save = updateBrandDocument) {
   if (!row.pause_reason) return false
-  return updateBrandDocument(row.brand_id, doc => addAgentItems(doc, [{ id: 'boost-pause:' + row.id + ':' + row.last_check,
+  return save(row.brand_id, doc => addAgentItems(doc, [{ id: 'boost-pause:' + row.id + ':' + row.last_check,
     agent: 'safety', postId: row.post_id, createdAt: now.toISOString(), summary: 'Boost paused. ' + row.pause_reason }]))
 }
 
 export async function runBoostMaintenance(admin: SupabaseClient, now: Date) {
   const day = now.toISOString().slice(0, 10)
+  const deadline = Date.now() + 140_000
   await admin.from('boosts').update({ status: 'ended' }).in('status', ['provisioning', 'active', 'attention', 'paused', 'pausing', 'resuming'])
     .lte('ends_at', now.toISOString())
   await admin.from('boosts').delete().in('status', ['quote', 'declined'])
@@ -239,6 +254,7 @@ export async function runBoostMaintenance(admin: SupabaseClient, now: Date) {
   const active = await admin.from('boosts').select('*').in('status', ['active', 'pausing'])
     .lte('starts_at', now.toISOString()).or('last_check.is.null,last_check.lt.' + day).order('last_check', { nullsFirst: true }).limit(70)
   for (const row of (active.data || []) as BoostRow[]) {
+    if (Date.now() >= deadline - 15_000) break
     try {
       const connection = await getConnection(row.brand_id, 'meta')
       if (!connection) continue

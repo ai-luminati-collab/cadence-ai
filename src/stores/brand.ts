@@ -366,6 +366,7 @@ export interface PostPerformanceMetrics {
   engagementRate: number        // (likes+comments+shares+saves) / followers * 100
   impressions?: number
   reach?: number
+  uniqueViewers?: number
   lastUpdatedAt: string         // ISO date
   snapshots: MetricSnapshot[]   // time-series: 24h, 48h, 7d
 }

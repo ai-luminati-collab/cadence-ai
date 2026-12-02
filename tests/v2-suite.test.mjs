@@ -365,10 +365,10 @@ test('pre-deploy hygiene gate: dynamic scan for zero long dashes, zero legacy na
   assert.match(studioSrc, /syncBrandsFromServer/, 'Studio must pull saved brands from Supabase on mount')
 
   // Public legal routes guard: middleware must allow /privacy, /terms, /data-deletion without auth redirect
-  const mwSrc = fs.readFileSync(path.join(root, 'src/middleware.ts'), 'utf8')
+  const mwSrc = fs.readFileSync(path.join(root, 'src/proxy.ts'), 'utf8')
   const sbMwSrc = fs.readFileSync(path.join(root, 'src/lib/supabase/middleware.ts'), 'utf8')
   for (const route of ['docs', 'privacy', 'terms', 'data-deletion']) {
-    assert.ok(mwSrc.includes(route), `src/middleware.ts must exempt /${route}`)
+    assert.ok(mwSrc.includes(route), `src/proxy.ts must exempt /${route}`)
     assert.ok(sbMwSrc.includes(`/${route}`), `src/lib/supabase/middleware.ts must allow /${route} publicly`)
   }
 })

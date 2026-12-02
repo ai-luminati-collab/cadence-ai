@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "source": { "id": "101_202", "message": "Banarasi saree for a festival." },
+    "account": { "id": "act_301", "name": "Owner ad account", "currency": "INR", "account_status": 1, "min_daily_budget": 100 },
+    "reach": { "data": [{ "estimate_ready": true, "users_lower_bound": 1400, "users_upper_bound": 2300 }] },
+    "campaign": { "id": "401" },
+    "adSet": { "id": "402" },
+    "ad": { "id": "403" },
+    "status": { "success": true },
+    "insights": { "data": [{ "spend": "320.00", "reach": "825", "actions": [
+      { "action_type": "post_engagement", "value": "10" },
+      { "action_type": "post_hide", "value": "3" }
+    ] }] }
+  },
+  "shopifyOrder": {
+    "admin_graphql_api_id": "gid://shopify/Order/801",
+    "id": 801,
+    "created_at": "2026-12-02T06:10:00Z",
+    "total_price": "4999.00",
+    "currency": "INR",
+    "landing_site": "https://shop.example.test/products/saree?utm_source=instagram&utm_medium=social&utm_campaign=blanc&utm_content=post-7&email=private%40example.test",
+    "referring_site": "https://www.instagram.com/private-name?phone=2025550155",
+    "email": "private@example.test",
+    "phone": "2025550155",
+    "customer": { "first_name": "Private First" },
+    "shipping_address": { "address1": "Private Street" },
+    "line_items": [{ "product_id": 701, "variant_id": 702, "name": "Private Label", "properties": [{ "value": "Private engraving" }] }]
+  }
+}

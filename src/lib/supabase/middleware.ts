@@ -27,9 +27,9 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  // Use getSession() instead of getUser() in middleware.
+  // Use getSession() instead of getUser() in Proxy.
   // getSession() reads from the cookie (no network call) so it won't
-  // trigger MIDDLEWARE_INVOCATION_TIMEOUT on Vercel's Edge runtime.
+  // make a network call before matching routes.
   // The heavier getUser() validation happens in API routes via requireAuth().
   const {
     data: { session },

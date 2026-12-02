@@ -40,7 +40,8 @@ function reachAndEngagement(post: CalendarPost) {
   if (!metrics) return ['reach untracked', 'engagement untracked']
   const available = metrics.availableMetrics
   const reach = usable(metrics.reach) && (metrics.reach > 0 || available?.length)
-    ? count(metrics.reach, 'reached') + ' (estimated by the platform)' : 'reach untracked'
+    ? count(metrics.reach, 'reached') + ' (estimated by the platform)'
+    : usable(metrics.uniqueViewers) ? count(metrics.uniqueViewers, 'unique viewers') + ' (estimated by the platform)' : 'reach untracked'
   const names = ['likes', 'comments', 'shares', 'saves'] as const
   const sums = names.flatMap(name => usable(metrics[name]) && (!available || available.includes(name)) ? [metrics[name]] : [])
   const engagement = sums.length

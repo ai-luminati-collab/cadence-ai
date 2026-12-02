@@ -17,7 +17,9 @@ export async function captureBoostMetrics(admin: SupabaseClient, now: Date) {
     .gt('finished_at', new Date(now.getTime() - dayMs).toISOString())
     .lte('finished_at', new Date(now.getTime() - 22 * 3_600_000).toISOString()).order('finished_at').limit(80)
   if (result.error) return
+  const deadline = Date.now() + 140_000
   for (const row of (result.data || []) as Published[]) {
+    if (Date.now() >= deadline - 12_000) break
     try {
       if (!/^\d+(?:_\d+)?$/.test(row.external_id)) continue
       const stored = await admin.from('brand_documents').select('data').eq('brand_id', row.brand_id).maybeSingle()

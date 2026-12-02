@@ -109,7 +109,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     calendar: (doc.calendar || []).map((p) => (p.id === row.post_id ? { ...p, ...mergeCalendarPublishResult(p, row.platform, entry) } : p)),
     agencyTasks: (doc.agencyTasks || []).map((t) => (result.status === 'published' && getTaskPostId(t) === row.post_id ? approveTask(t) : t)),
   }))
-  const notice = result.status === 'published' ? await deps.afterPublished?.(row, checked, result, sentText).catch(() =>
+  const notice = result.status === 'published' && sentText !== undefined ? await deps.afterPublished?.(row, checked, result, sentText).catch(() =>
     'The post was sent but its live version could not be checked.') : null
   await deps.finishRow(row.id, { status: result.status, note: notice || result.message, url: result.status === 'published' ? result.url : null })
   return result.status

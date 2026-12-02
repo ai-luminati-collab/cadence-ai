@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
-import { getConnection } from '@/lib/server/connections'
+import { inboxAccount, type InboxAccount } from '@/lib/inbox/graph'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { fetchPostMetrics } from '@/lib/server/metrics'
 import type { PostPerformanceMetrics } from '@/stores/brand'
@@ -28,12 +28,16 @@ export async function GET(req: NextRequest) {
     .limit(200)
 
   const byBrand = new Map<string, Map<string, { platform: string; metrics: PostPerformanceMetrics }>>()
+  const accounts = new Map<string, InboxAccount | null>()
   const started = Date.now()
   for (const row of rows || []) {
     if (Date.now() - started > 200_000) break
-    const connection = await getConnection(row.brand_id, 'meta')
+    if (row.platform !== 'facebook' && row.platform !== 'instagram') continue
+    const key = row.brand_id + ':' + row.platform
+    if (!accounts.has(key)) accounts.set(key, await inboxAccount(admin, row.brand_id, row.platform))
+    const connection = accounts.get(key)
     if (!connection) continue
-    const metrics = await fetchPostMetrics(row.platform, row.external_id, connection.accessToken, nowIso)
+    const metrics = await fetchPostMetrics(row.platform, row.external_id, connection.token, nowIso)
     if (!metrics) continue
     const brand = byBrand.get(row.brand_id) || new Map()
     brand.set(`${row.post_id}|${row.platform}`, { platform: row.platform, metrics })
@@ -46,7 +50,7 @@ export async function GET(req: NextRequest) {
       calendar: (doc.calendar || []).map((p) => {
         // A post on two platforms shows the result of its main one
         const own = found.get(`${p.id}|${normalizePublishPlatformKey(p.platform)}`) || found.get(`${p.id}|instagram`) || found.get(`${p.id}|facebook`)
-        return own ? { ...p, performanceMetrics: own.metrics } : p
+        return own ? { ...p, performanceMetrics: { ...own.metrics, snapshots: p.performanceMetrics?.snapshots || [] } } : p
       }),
     }))
     if (saved) updated += found.size
