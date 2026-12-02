@@ -192,7 +192,7 @@ export function postModels(job?: string): string[] | undefined {
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
   const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
-    : (job === 'verification_auditor' || job === 'required_facts_review') ? [checker]
+    : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
     : job === 'required_facts' ? [fast] : undefined
   if (chain && ([writer, fallback].some(m => m.toLowerCase() === checker.toLowerCase()) ||
     chain.some(m => /claude|gpt|gemini/i.test(m) || !/^(deepseek|qwen|gemma|llama|glm|kimi|mistral)[\w.-]*$/i.test(m)))) {

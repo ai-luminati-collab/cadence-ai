@@ -37,4 +37,5 @@ export function isRoutineDue(r: Routine, now: Date): boolean {
   return false
 }
 
-export const RUNNABLE_ROUTINES = new Set(['sch_trend_3d', 'sch_comp_3d', 'sch_brain_weekly', 'sch_monthly_cal'])
+// The shared agents scheduler owns automatic planning and reviews.
+export const RUNNABLE_ROUTINES = new Set<string>()
