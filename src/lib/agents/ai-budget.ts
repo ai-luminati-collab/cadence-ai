@@ -12,6 +12,7 @@ export function dailyAgentBudget() {
 // Conservative EUR ceiling per million tokens for the named Scaleway models.
 // Scope automatic calls to reviewed models so an override cannot bypass the cap.
 const ceilings: Readonly<Record<string, number>> = {
+  'glm-5.3': 8,
   'gemma-4-26b-a4b-it': 1,
   'qwen3-235b-a22b-instruct-2507': 6,
   'deepseek-v4.1-flash-1017': 6,

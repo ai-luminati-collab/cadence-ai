@@ -5,6 +5,20 @@ import assert from 'node:assert/strict'
 const isStop = req => req.messages[0].content.startsWith('Review only whether')
 const { postModels, callZdrChat } = await import('../src/lib/zdr-provider.ts')
 
+// Each fixture installs its own provider environment and restores it after the test.
+test.beforeEach(t => {
+  const settings = { BLANC_WRITER_MODEL: '', BLANC_WRITER_FALLBACK_MODEL: '', BLANC_CHECKER_MODEL: '',
+    BLANC_FAST_MODEL: '', BLANC_THINKING_MODEL: '', SCALEWAY_API_KEY: 'test', SCALEWAY_MODEL: 'qwen3-235b' }
+  const previous = Object.fromEntries(Object.keys(settings).map(name => [name, process.env[name]]))
+  Object.assign(process.env, settings)
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+})
+
 test('post jobs have independent open models', () => {
   assert.deepEqual(postModels('copy_narrative'), ['deepseek-v4.1-flash-1017','qwen3.5-397b-a17b'])
   assert.deepEqual(postModels('visual_reel_director'), postModels('copy_narrative'))
@@ -14,7 +28,6 @@ test('post jobs have independent open models', () => {
 })
 
 test('empty and truncated writer replies try the fallback once', async t => {
-  process.env.SCALEWAY_API_KEY = 'test'
   for (const finish of ['stop','length']) {
     const calls = []
     const fetch = t.mock.method(globalThis, 'fetch', async (_, opts) => {
@@ -131,10 +144,9 @@ test('server evidence and questions survive a chat merge but tool arguments cann
 test('BLANC resumes a pending chat post and checks the exact answer', async t => {
   const {runBlancAgent} = await import('../src/lib/blanc-agent.ts')
   const {mergeAgentCalendar} = await import('../src/lib/agent-calendar-merge.ts')
-  const brief = '  bread, Saturday, DM  '
-  const answer = '  Rs 450\nper loaf  '
+  const brief = '  bread, DM to order  '
+  const answer = '  Saturday\nfor pickup  '
   const prompts = []
-  process.env.SCALEWAY_MODEL = 'qwen3-235b'
   t.mock.method(globalThis,'fetch',async (_,opts) => {
     const req = JSON.parse(opts.body)
     prompts.push(req)
@@ -142,16 +154,19 @@ test('BLANC resumes a pending chat post and checks the exact answer', async t =>
     if (req.tools) message = {role:'assistant',tool_calls:[{id:'1',type:'function',function:{name:'draft_and_qc_post',arguments:'{"postId":"p"}'}}]}
     else {
       const data = isStop(req) ? {passed:true} : (req.model.startsWith('gemma') || req.messages[0].content.startsWith('Choose one post type')) ? {
-        type:'launch',evidence:{product:'bread',when:'Saturday','how to buy':'DM',price:'Rs 450'},questions:{price:'Price?'}
+        type:'launch',evidence:{product:'bread',when:'Saturday','how to buy':'DM',price:'Rs 450'},questions:{when:'Which day?'}
       } : req.model.startsWith('deepseek') ? {outerCaption:'Bread for Rs 450. DM to order.'} : verdict([]).data
       message = {role:'assistant',content:JSON.stringify(data)}
     }
     return Response.json({choices:[{message}]})
   })
-  const base = [{id:'p',platform:'Instagram',format:'Static',topic:'AI plan'}]
-  const input = {brandInfo:{name:'Shop',industry:'Bakery'},activeBrainRules:[],calendarPosts:base,recentHistory:[],userMessage:brief}
+  const base = [{id:'p',platform:'Instagram',format:'Static',topic:'AI plan',offerSelection:{offerId:'bread'}}]
+  const { newOffer } = await import('../src/lib/offers/catalog.ts')
+  const stamp = '2026-12-01T00:00:00Z'
+  const bread = { ...newOffer('bread', 'Bread'), confirmedAt: stamp, priceConfirmedAt: stamp, price: 'Rs 450' }
+  const input = {brandInfo:{name:'Shop',industry:'Bakery',offers:[bread]},activeBrainRules:[],calendarPosts:base,recentHistory:[],userMessage:brief}
   const first = await runBlancAgent(input)
-  assert.equal(first.reply,'Price?')
+  assert.equal(first.reply,'Which day?')
   const calendarPosts = mergeAgentCalendar({base,live:base,agent:first.updatedCalendar}).calendar
   const second = await runBlancAgent({...input,calendarPosts,userMessage:answer,recentHistory:[{role:'niks',content:first.reply}]})
   assert.deepEqual(second.updatedCalendar[0].ownerFacts.map(f=>[f.source,f.text]),[['chat',brief],['answer',answer]])
@@ -250,7 +265,6 @@ test('a fully resolved delivery alert does not block a promotion or hide other p
 })
 
 test('unsupported contact copy is removed before checking without blocking the rest of the draft', async t => {
-  process.env.SCALEWAY_API_KEY = 'test'
   const { contactCopyCleaner } = await import('../src/lib/contact-copy.ts')
   const clean = contactCopyCleaner(['AC repair in Leeds. Ask people to call 020 5555 1234.'], 'Fix. Co')
   assert.equal(clean('Call Fix. Co at 020 5555 1234.\nCall us at 020 1234 6789.\nWhatsApp us.\nVisit our store.\nUse the link in bio.'), 'Call Fix. Co at 020 5555 1234.')
@@ -284,7 +298,6 @@ test('unsupported contact copy is removed before checking without blocking the r
 })
 
 test('an investment promise caught by the safety checker uses the same hold reason even after rewrite', async t => {
-  process.env.SCALEWAY_API_KEY = 'test'
   let writes = 0
   const risky = 'Turn your deposit into triple the amount by spring.'
   t.mock.method(globalThis, 'fetch', async (_, options) => {
@@ -307,4 +320,24 @@ test('an investment promise caught by the safety checker uses the same hold reas
   assert.equal(result.data.holdReason, 'This promises an investment return.')
   assert.equal(result.data.verificationReport.status, 'passed')
   assert.equal(writes, 2)
+})
+
+test('Scaleway thinking jobs default to GLM with room for reasoning, and log routes once', async t => {
+  const { logPostModels } = await import('../src/lib/zdr-provider.ts')
+  const log = t.mock.method(console, 'info', () => {})
+  logPostModels()
+  logPostModels()
+  assert.equal(log.mock.callCount(), 1)
+  const routes = log.mock.calls[0].arguments[1]
+  assert.deepEqual(routes.moments_scorer, ['glm-5.3'])
+  assert.deepEqual(routes.moment_reference, ['glm-5.3'])
+  assert.equal(JSON.stringify(routes).includes(process.env.SCALEWAY_API_KEY), false)
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const request = JSON.parse(options.body)
+    assert.equal(request.model, 'glm-5.3')
+    assert.ok(request.max_tokens >= 8000)
+    return Response.json({ choices: [{ message: { content: '{}' } }] })
+  })
+  await callZdrChat({ job: 'moments_scorer', system: '', user: '', maxTokens: 2400 })
+  assert.equal(postModels('moments_scorer', 'custom_zdr')[0], 'deepseek-v4.1-flash-1017')
 })

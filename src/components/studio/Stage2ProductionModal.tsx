@@ -1,8 +1,8 @@
 'use client'
 
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
-import { readOffers, type OfferScene } from '@/lib/offers/catalog'
-import { offerOnPost } from '@/lib/offers/checks'
+import { readOffers, selectPhoto, selectedPrice, type OfferScene } from '@/lib/offers/catalog'
+import { hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
 import { explainIssue } from '@/lib/owner-facts'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -1543,7 +1543,22 @@ export function Stage2ProductionModal({
               )}
 
               {post.holdReason && <p>I held the original request. {post.holdReason} {verifStatus === 'passed' ? 'This draft is a replacement.' : 'This draft is still on hold.'}</p>}
-              {post.pendingQuestions?.length ? (
+              {(!post.offerSelection && (post.pendingQuestions?.includes(pickOfferQuestion) || hasOfferClaims(postOfferText(post)))) && (
+                <label className="block text-sm">
+                  {pickOfferQuestion}
+                  <select className="ml-2 rounded border p-1" value="" onChange={event => {
+                    const option = readOffers(info).find(item => item.id === event.target.value)
+                    if (!option) return
+                    const photo = selectPhoto(option)
+                    onUpdatePost({ offerSelection: { offerId: option.id, photoId: photo?.id, price: selectedPrice(option) },
+                      uploadedPhotoUrl: photo?.url, pendingQuestions: [], stage1Approved: false, verificationReport: undefined })
+                  }}>
+                    <option value="">Select an offer</option>
+                    {readOffers(info).filter(item => item.confirmedAt && !item.removedAt).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {post.pendingQuestions?.length && !post.pendingQuestions.includes(pickOfferQuestion) ? (
                 <p role="status">BLANC: {post.pendingQuestions.join(' ')} Reply below or type “skip”.</p>
               ) : post.needsDetails ? <p>{post.automaticMissingFacts?.length ? 'Missing: ' + post.automaticMissingFacts.join(', ') : 'Needs details'}</p> : null}
               <form

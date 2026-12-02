@@ -447,3 +447,34 @@ test('price, urgency and discount wording is judged by meaning, not by one spell
   for (const plain of ['Weaving takes 2 weeks. Open at 11am.', 'We weave for just 2 hours a day on the border.', 'Woven since 1998, 6 yards long.',
     'Pairs well with our 50 ml oil.', 'Visit shop no. 12, Lajpat Nagar.', 'Blend: 20% cotton, 80% silk.']) assert.deepEqual(flag(plain), [], plain)
 })
+
+test('unlinked offer claims in copy or artboard text hold automation and trigger one owner question', async () => {
+  const { produceStage2PostSpecialist } = await import('../src/lib/specialist-agents.ts')
+  const { pickOfferQuestion, unlinkedOfferHold } = await import('../src/lib/offers/checks.ts')
+  const brand = profile([checkedOffer])
+  const base = { ...offerDraft, offerSelection: undefined, topic: checkedOffer.name, outerCaption: 'A closer look.' }
+  for (const text of ['Price: 3999', '@ 3999/-', 'A few pieces left', 'Back in stock', 'Free shipping']) {
+    for (const post of [{ ...base, outerCaption: text }, { ...base, codeArtboardHtml: '<p>' + text + '</p>' }]) {
+      assert.equal(offerAutopilotAllowed(brand, post, +now), false)
+      assert.equal(await recheckOffer(brand, post, post.outerCaption, [], { now: +now }), unlinkedOfferHold)
+      assert.deepEqual(await produceStage2PostSpecialist({ brandInfo: brand.brandInfo, post, interactive: true }),
+        { ok: false, error: '', questions: [pickOfferQuestion] })
+    }
+  }
+  assert.equal(await recheckOffer(brand, base, base.outerCaption, [], { now: +now }), null)
+})
+
+test('an IPv6-only website has a clear fallback and is only resolved for IPv4', async () => {
+  const { readWebsite } = await import('../src/lib/offers/website.ts')
+  for (const noAddresses of [false, true]) {
+    let calls = 0
+    await assert.rejects(readWebsite(new URL('https://v6.example'), undefined, async (name, opts) => {
+      calls++
+      assert.equal(name, 'v6.example')
+      assert.deepEqual(opts, { family: 4, all: true })
+      if (noAddresses) return []
+      throw Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' })
+    }), { message: "We can't read this site. Use photos or a spreadsheet instead." })
+    assert.equal(calls, 1)
+  }
+})

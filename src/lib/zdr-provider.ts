@@ -171,11 +171,11 @@ export async function resolveOpenModelChain(cfg: ZdrProviderConfig): Promise<str
       }
       const chain = ranked.slice(0, 5)
       cachedCatalog = { cacheKey, models: chain, fetchedAt: Date.now() }
-      console.log(`🔓 Open-Source (${cfg.provider}) ranked models: ${chain.join(' -> ')}`)
+      console.log(`Open-Source (${cfg.provider}) ranked models: ${chain.join(' -> ')}`)
       return chain
     }
-  } catch (err) {
-    console.warn(`⚠️ Open model catalog lookup failed for ${cfg.provider}:`, err instanceof Error ? err.message : err)
+  } catch {
+    console.warn(`Open model catalog lookup failed for ${cfg.provider}.`)
   }
 
   return cfg.provider === 'prem' ? ['glm-5-3', ...SCALEWAY_FALLBACK_MODELS] : SCALEWAY_FALLBACK_MODELS
@@ -186,12 +186,15 @@ export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
   return chain[0] || SCALEWAY_FALLBACK_MODELS[0]
 }
 
-export function postModels(job?: string): string[] | undefined {
+const postJobs = ['copy_narrative', 'visual_reel_director', 'verification_auditor', 'required_facts_review',
+  'autonomous_plan', 'moments_scorer', 'moment_reference', 'required_facts', 'moment_safety', 'owner_edit'] as const
+
+export function postModels(job?: string, provider = getZdrConfig()?.provider): string[] | undefined {
   const writer = process.env.BLANC_WRITER_MODEL?.trim() || 'deepseek-v4.1-flash-1017'
   const fallback = process.env.BLANC_WRITER_FALLBACK_MODEL?.trim() || 'qwen3.5-397b-a17b'
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
-  const thinking = process.env.BLANC_THINKING_MODEL?.trim() || writer
+  const thinking = process.env.BLANC_THINKING_MODEL?.trim() || (provider === 'scaleway' ? 'glm-5.3' : writer)
   const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
     : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
     : job === 'moments_scorer' || job === 'moment_reference' ? [thinking]
@@ -201,6 +204,15 @@ export function postModels(job?: string): string[] | undefined {
     throw new Error('Choose open models and a separate checker.')
   }
   return chain
+}
+
+let startupModelsLogged = false
+export function logPostModels() {
+  if (startupModelsLogged) return
+  startupModelsLogged = true
+  const provider = getZdrConfig()?.provider
+  const models = Object.fromEntries(postJobs.map(job => [job, postModels(job, provider)]))
+  console.info('BLANC job models', models)
 }
 
 export async function callZdrChat(params: {
@@ -223,19 +235,18 @@ export async function callZdrChat(params: {
   const requestTimeout = momentScoring ? 180_000 : automatic ? 45_000 : 75_000
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL,
     ...(automatic || momentJudgement ? { maxRetries: 0, timeout: requestTimeout } : {}) })
-  const routed = postModels(params.job)
+  const routed = postModels(params.job, cfg.provider)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
 
   for (const model of modelChain.slice(0, 3)) {
-    const maxTokens = Math.max(routed?.length === 2 ? 8000 : 0, params.maxTokens ?? 8192)
+    const maxTokens = Math.max(routed?.length === 2 || (cfg.provider === 'scaleway' && momentJudgement) ? 8000 : 0, params.maxTokens ?? 8192)
     if (automatic) {
       if (automatic.deadline && automatic.deadline - Date.now() < 1500) throw new Error('There is no time left in this agent run.')
       const bytes = Buffer.byteLength(params.system + params.user + (params.evidence || '') + JSON.stringify(params.jsonSchema || {}))
       await reserveAutomaticModelCall(cfg.provider, model, bytes, maxTokens)
     }
     try {
-      console.log(`🔓 Calling open-source (${cfg.provider}) model=${model} ...`)
       const response = await client.chat.completions.create({
         model,
         ...((params.job === 'required_facts' || params.job === 'moment_safety' || params.job === 'owner_edit') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
@@ -274,7 +285,7 @@ export async function callZdrChat(params: {
       if (/403|401|insufficient permissions|unauthorized/i.test(msg)) {
         throw new Error(formatOpenProviderError(cfg.provider, err))
       }
-      console.warn(`⚠️ Open model ${model} failed on ${cfg.provider}, trying next open model.`)
+      console.warn(`Open model ${model} failed on ${cfg.provider}, trying next open model.`)
     }
   }
 

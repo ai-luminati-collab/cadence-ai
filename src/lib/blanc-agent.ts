@@ -17,6 +17,8 @@
  */
 
 export { findOperationalAlerts } from './owner-facts'
+import { pickOfferQuestion } from './offers/checks'
+import { readOffers, selectPhoto, selectedPrice } from './offers/catalog'
 import { explainIssue, appendOwnerFact, findOperationalAlerts } from './owner-facts'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
@@ -433,7 +435,17 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   const alerts = [...new Set([...findOperationalAlerts([...workingCalendar.flatMap(p => p.operationalAlerts || []), ...recent]), ...(input.brandAlerts || [])])]
   for (const post of workingCalendar) {
     if (JSON.stringify(post.operationalAlerts || []) !== JSON.stringify(alerts)) {
-      post.operationalAlerts = alerts
+      if (post.pendingQuestions?.includes(pickOfferQuestion)) {
+      const name = input.userMessage.trim().toLowerCase()
+      const matches = readOffers(input.brandInfo).filter(offer => offer.confirmedAt && !offer.removedAt &&
+        (offer.name.toLowerCase() === name || offer.id.toLowerCase() === name))
+      if (matches.length === 1) {
+        const offer = matches[0]
+        const photo = selectPhoto(offer)
+        post.offerSelection = { offerId: offer.id, photoId: photo?.id, price: selectedPrice(offer) }
+      }
+    }
+    post.operationalAlerts = alerts
       if (post.verificationReport) post.verificationReport = markVerificationStale(post.verificationReport)
       calendarChanged = true
     }

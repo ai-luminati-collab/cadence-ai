@@ -1,4 +1,5 @@
 import type { BrandData, CalendarPost } from '@/stores/brand'
+import { extractArtboardText } from '../image-text'
 import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
 
 export const scarcity = /\b(?:only \d+ left|(?:only |just )?(?:a )?few (?:\p{L}+ )?left|(?:only |just )\d+ (?:\p{L}+ )?left|\d+ (?:pieces|pcs|units|items) left|low stock|almost sold out|selling (?:fast|out)|going fast|limited stock|limited (?:pieces|quantit(?:y|ies)|units)|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
@@ -35,6 +36,21 @@ export function moneyMentions(text: string) {
     raw: match[0], value: Number(match[num].replace(/,/g, '')), currency: cur ? currencyCode(match[cur]) : undefined,
   }))).filter(item => Number.isFinite(item.value))
 }
+export const pickOfferQuestion = 'Which Offer card is this post about?'
+export const unlinkedOfferHold = 'Choose the Offer card this post is about.'
+
+export function hasOfferClaims(text: string): boolean {
+  return Boolean(moneyMentions(text).length || promotion.test(text) || scarcity.test(text) ||
+    stockLanguage.test(text) || /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(text))
+}
+
+export function postOfferText(post: Partial<CalendarPost>): string {
+  return [post.outerCaption, ...Object.values(post.platformCaptions || {}), post.innerCopyHeadline, post.innerCopySubcopy,
+    ...((post.carouselSlides || []).map(slide => [slide.headline, slide.body].join(' '))),
+    ...(post.reelShootSheet?.shots || []).flatMap(shot => [shot.onScreenText, shot.spokenLine]),
+    extractArtboardText(post.codeArtboardHtml)].filter(Boolean).join('\n')
+}
+
 function priceMatches(cardPrice: string, mention: { value: number; currency?: string }) {
   const card = moneyMentions(cardPrice)
   const values = card.length ? card : [...cardPrice.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(match => ({ value: Number(match[0].replace(/,/g, '')), currency: undefined }))
@@ -110,6 +126,7 @@ export function hasAiOfferMedia(brand: BrandData, post: CalendarPost, media: str
 
 export function offerAutopilotAllowed(brand: BrandData, post: CalendarPost, now = Date.now()) {
   const offer = offerOnPost(readOffers(brand.brandInfo), post)
+  if (!post.offerSelection && hasOfferClaims(postOfferText(post))) return false
   if (!offer) return !post.offerSelection
   const variantId = post.offerSelection?.variantId
   if (post.generatedImageUrl && !approvedOfferScenes(offer, variantId).some(scene => scene.url === post.generatedImageUrl)) return false
@@ -124,10 +141,12 @@ export async function recheckOffer(brand: BrandData, post: CalendarPost, copy: s
   const now = options.now ?? Date.now()
   const offers = readOffers(brand.brandInfo)
   const card = offerOnPost(offers, post)
+  copy = [copy, postOfferText({ ...post, outerCaption: undefined, platformCaptions: undefined })].filter(Boolean).join('\n')
+  if (!post.offerSelection && hasOfferClaims(copy)) return unlinkedOfferHold
   if (!card) return post.offerSelection ? 'This offer was removed. Choose another offer before publishing.' : null
   const variantId = post.offerSelection?.variantId
   const source = await Promise.resolve().then(() => options.source ? options.source(card) : card).catch(() => undefined)
-  const dependsOnSource = moneyMentions(copy).length || promotion.test(copy) || scarcity.test(copy) || stockLanguage.test(copy) || /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(copy)
+  const dependsOnSource = hasOfferClaims(copy)
   if (source === undefined && (dependsOnSource || options.autopilot)) return `${card.name}: the source could not be reached. Check the price and stock before publishing.`
   if (source === null || card.removedAt || card.stock === 'out' || source?.removedAt || source?.stock === 'out') return `${card.name} is out of stock or removed. The post is on hold.`
   const current = source || card

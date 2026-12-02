@@ -33,6 +33,7 @@ const AGENT_STRING_FIELDS = [
 const MERGEABLE_FIELDS = [
   ...AGENT_STRING_FIELDS,
   // Supplied by the server from owner input, never by pickAgentPostUpdates.
+  'offerSelection',
   'ownerFacts',
   'operationalAlerts',
   'pendingQuestions',
@@ -46,6 +47,7 @@ const MERGEABLE_FIELDS = [
 
 /** Changing any of these means the previous check no longer covers the post. */
 const CHECKED_FIELDS: ReadonlySet<string> = new Set([
+  'offerSelection',
   'ownerFacts',
   'operationalAlerts',
   'platform',

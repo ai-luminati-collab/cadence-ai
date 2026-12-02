@@ -25,10 +25,19 @@ for (const [prefix, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) blocked.addSubnet(prefix, bits)
 
-async function publicResource(url: URL, image = false): Promise<{ status: number; bytes: Buffer; redirect?: string }> {
+const unreadableSite = "We can't read this site. Use photos or a spreadsheet instead."
+class NoIpv4Address extends Error {
+  constructor() { super(unreadableSite) }
+}
+
+async function publicResource(url: URL, image = false, resolve = lookup): Promise<{ status: number; bytes: Buffer; redirect?: string }> {
   if (url.protocol !== 'https:' || url.port || url.username || url.password || isIP(url.hostname)) throw new Error('Invalid public URL.')
-  const addresses = await lookup(url.hostname, { family: 4, all: true })
-  if (!addresses.length || addresses.some(({ address }) => blocked.check(address))) throw new Error('Invalid website address.')
+  const addresses = await resolve(url.hostname, { family: 4, all: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOTFOUND' || error.code === 'ENODATA') throw new NoIpv4Address()
+    throw error
+  })
+  if (!addresses.length) throw new NoIpv4Address()
+  if (addresses.some(({ address }) => blocked.check(address))) throw new Error('Invalid website address.')
   return new Promise((resolve, reject) => {
     const request = https.get(url, { agent: false, family: 4, lookup: (_, options, callback) => {
       if (options.all) callback(null, addresses)
@@ -59,8 +68,8 @@ async function publicResource(url: URL, image = false): Promise<{ status: number
   })
 }
 
-async function publicPage(url: URL) {
-  const { bytes, ...response } = await publicResource(url)
+async function publicPage(url: URL, resolve?: typeof lookup) {
+  const { bytes, ...response } = await publicResource(url, false, resolve)
   return { ...response, text: bytes.toString('utf8') }
 }
 
@@ -145,24 +154,28 @@ export function parseProductPage(html: string, page: URL): Offer[] {
   })
 }
 
-export async function readWebsite(site: URL, fetchPage = publicPage) {
+export async function readWebsite(site: URL, fetchPage = (url: URL) => publicPage(url), resolve?: typeof lookup) {
+  const readPage = resolve ? (url: URL) => publicPage(url, resolve) : fetchPage
   const checked = new Map<string, Promise<string>>()
   const sameDomain = (url: URL) => url.protocol === 'https:' && !url.username && !url.password && !url.port && host(url) === host(site)
   const rules = (url: URL) => {
     let result = checked.get(url.origin)
     if (!result) {
-      result = fetchPage(new URL('/robots.txt', url)).then(response => {
+      result = readPage(new URL('/robots.txt', url)).then(response => {
         if (response.status === 404 || response.status === 410) return ''
         if (response.status === 200) return response.text
         return 'User-agent: *\nDisallow: /'
-      }).catch(() => 'User-agent: *\nDisallow: /')
+      }).catch(error => {
+        if (error instanceof NoIpv4Address) throw error
+        return 'User-agent: *\nDisallow: /'
+      })
       checked.set(url.origin, result)
     }
     return result
   }
   const read = async (url: URL, hops = 0): Promise<{ text: string; page: URL }> => {
     if (!sameDomain(url) || !robotsAllows(await rules(url), url)) return { text: '', page: url }
-    const response = await fetchPage(url)
+    const response = await readPage(url)
     if (response.status >= 300 && response.status < 400 && response.redirect && hops < 3) return read(new URL(response.redirect, url), hops + 1)
     return { text: response.text, page: url }
   }
