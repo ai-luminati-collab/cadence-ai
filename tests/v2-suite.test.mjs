@@ -773,7 +773,7 @@ test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, f
   )
   assert.equal(
     selectFalEngine({ industry: 'D2C Skincare', prompt: 'Place dropper bottle on wet slate studio shot', hasReferencePhotos: true }),
-    'nano-banana-2'
+    'nano-banana-2.1'
   )
   assert.equal(
     selectFalEngine({ industry: 'B2B SaaS', prompt: 'Clean flat editorial vector illustration of private VPC' }),
@@ -781,11 +781,11 @@ test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, f
   )
   assert.equal(
     selectFalEngine({ industry: 'Luxury Fashion', prompt: 'Surreal conceptual ad magazine cover poster' }),
-    'gpt-image'
+    'gpt-image-2'
   )
   assert.equal(
-    selectFalEngine({ requestedEngine: 'nano-banana-2', industry: 'B2B SaaS', prompt: 'Anything' }),
-    'nano-banana-2'
+    selectFalEngine({ requestedEngine: 'nano-banana-2.1', industry: 'B2B SaaS', prompt: 'Anything' }),
+    'nano-banana-2.1'
   )
 
   const compiled = compileAntiSlopVisualPrompt({
@@ -940,11 +940,11 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
   assert.match(studioSrc, /const returningFromOAuth/, 'Studio must stay in live stage when returning from Meta/LinkedIn OAuth')
 
   // AUD-35: fal.ai routes reference-backed jobs to real /edit endpoints + Stage 2 includes styleScreenshots + visible thumbnail strip
-  assert.match(falSrc, /fal-ai\/nano-banana-2\/edit/, 'fal-visual-router must call fal-ai/nano-banana-2/edit for reference images')
+  assert.match(falSrc, /google\/nano-banana-2\.1\/edit/, 'fal-visual-router must call google/nano-banana-2.1/edit for reference images')
   assert.match(falSrc, /fal-ai\/flux-2-pro\/edit/, 'fal-visual-router must call fal-ai/flux-2-pro/edit for reference images')
   assert.equal(
     selectFalEngine({ industry: 'B2B SaaS & Tech', prompt: 'Clean modern launch visual', hasReferencePhotos: true }),
-    'nano-banana-2',
+    'nano-banana-2.1',
     'Auto router must pick reference-capable nano-banana-2 when reference images are attached'
   )
   assert.match(stage2Src, /visualKit\?\.styleScreenshots/, 'Stage2ProductionModal must attach visualKit.styleScreenshots to fal.ai')

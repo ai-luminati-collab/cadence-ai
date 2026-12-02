@@ -303,6 +303,7 @@ export function Stage2ProductionModal({
           aspect: codeAspect,
           visualKit,
           referenceImageUrls: refs,
+          hasProductPhotos: attachedFalRefs.some(ref => ref.id.startsWith('prod_')),
           preferTextFree: falTextFree,
         }),
         65000,

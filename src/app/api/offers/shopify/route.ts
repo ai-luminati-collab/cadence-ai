@@ -68,4 +68,3 @@ export async function POST(req: Request) {
   const result = await admin?.from('offer_shopify_connections').update({ synced_at: null }).eq('brand_id', row.data.brand_id)
   return new Response(null, { status: result?.error ? 503 : 204 })
 }
-

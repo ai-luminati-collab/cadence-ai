@@ -1950,7 +1950,7 @@ export async function generateBespokeCodeVisualAction(params: {
 /**
  * PHASE 2 TIER 2: FAL.AI 4-ENGINE VISUAL ROUTER ACTION
  * Routes photorealistic humans/food/skincare/luxury (flux-2-pro), product-in-scene
- * (nano-banana-2), conceptual ads (gpt-image), and flat editorial illustrations (recraft-v3)
+ * (Nano Banana 2.1 or GPT Image 2), conceptual ads (GPT Image 2), and flat editorial illustrations (recraft-v3)
  * through a single FAL_KEY with reference-photo anchoring.
  */
 export async function generateFalVisualAction(params: {
@@ -1961,6 +1961,7 @@ export async function generateFalVisualAction(params: {
   aspect?: ArtboardAspect
   visualKit?: import('@/stores/brand').BrandVisualKit | null
   referenceImageUrls?: string[]
+  hasProductPhotos?: boolean
   preferTextFree?: boolean
 }): Promise<{ success: boolean; data?: FalVisualGenerationResult; error?: string; needsApiKey?: boolean }> {
   await guardAI()

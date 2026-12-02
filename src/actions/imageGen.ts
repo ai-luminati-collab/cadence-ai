@@ -2,7 +2,7 @@
 
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
-function sanitizeActionError(msg: any): string {
+function sanitizeActionError(msg: unknown): string {
   if (!msg || typeof msg !== 'string') return 'An unexpected error occurred.';
   const patterns = [
     [/credit balance is too low/i, 'AI service temporarily unavailable.'],
@@ -27,113 +27,24 @@ function sanitizeActionError(msg: any): string {
 
 
 import OpenAI from 'openai'
-import { CalendarPost, ContentDraft, BrandInfo, Strategy, BrandAsset, PostReference, FeedAesthetic, VisualGuardrail, VisualRef } from '@/stores/brand'
+import { generateFalVisual } from '@/lib/fal-visual-router'
+import { CalendarPost, ContentDraft, BrandInfo, Strategy, BrandAsset, PostReference, FeedAesthetic, VisualGuardrail } from '@/stores/brand'
 
-const getOpenAI = () => new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-
-// Available image generation models
-export type ImageModel = 
-  | 'gpt-image-2'        // OpenAI GPT Image 2 - highest fidelity
-  | 'gpt-image-1.5'      // OpenAI GPT Image 1.5 - best text rendering
-  | 'gpt-image-mini'     // OpenAI GPT Image Mini - cost-effective
-
-const MODEL_MAP = {
-  'gpt-image-2': 'gpt-image-2',
-  'gpt-image-1.5': 'gpt-image-1.5',
-  'gpt-image-mini': 'gpt-image-1-mini',
-} as const
-
+export type ImageModel = 'gpt-image-2' | 'gpt-image-mini' | 'nano-banana-2.1'
 const DEFAULT_MODEL: ImageModel = 'gpt-image-2'
 
-function normalizeImageModel(model: ImageModel | string): ImageModel {
-  if (model === 'gpt-image-2' || model === 'gpt-image-1.5' || model === 'gpt-image-mini') return model
-  return DEFAULT_MODEL
-}
-
-// ──────────────────────────────────────
-// Core Generation - Routes to correct provider
-// ──────────────────────────────────────
-
-async function generateImage(
-  prompt: string, 
-  model: ImageModel = DEFAULT_MODEL, 
-  referenceImages?: string[]
-): Promise<string> {
-  const normalizedModel = normalizeImageModel(model)
-  return generateViaOpenAI(prompt, MODEL_MAP[normalizedModel], referenceImages)
-}
-
-/**
- * Generate via OpenAI GPT Image.
- */
-async function generateViaOpenAI(prompt: string, modelId: string, referenceImages?: string[]): Promise<string> {
-  if (referenceImages?.length) {
-    return generateViaOpenAIWithReferences(prompt, modelId, referenceImages)
+async function generateImage(prompt: string, model: ImageModel, referenceImages: string[] | undefined, brandInfo: BrandInfo): Promise<string> {
+  if (model !== 'gpt-image-mini' || referenceImages?.length) {
+    const result = await generateFalVisual({ brandName: brandInfo.name, industry: brandInfo.industry, subjectPrompt: prompt, aspect: '1:1',
+      requestedEngine: model === 'nano-banana-2.1' ? model : 'gpt-image-2', referenceImageUrls: referenceImages })
+    if (!result.ok) throw new Error(result.error)
+    return result.data.imageUrl
   }
-
-  const response = await getOpenAI().images.generate({
-    model: modelId,
-    prompt,
-    n: 1,
-    size: '1024x1024',
-    quality: 'high',
-    output_format: 'png',
-  })
-
-  const b64 = response.data?.[0]?.b64_json
-  if (!b64) throw new Error('No image data returned from GPT Image')
-
-  return `data:image/png;base64,${b64}`
-}
-
-async function generateViaOpenAIWithReferences(prompt: string, modelId: string, referenceImages: string[]): Promise<string> {
-  const content: any[] = [
-    {
-      type: 'input_text',
-      text: prompt,
-    },
-  ]
-
-  for (const refImg of referenceImages.slice(0, 3)) {
-    const match = refImg.match(/^data:([^;]+);base64,(.+)$/)
-    if (match) {
-      content.push({
-        type: 'input_image',
-        image_url: `data:${match[1]};base64,${match[2]}`,
-        detail: 'high',
-      })
-    }
-  }
-
-  if (content.length === 1) {
-    return generateViaOpenAI(prompt, modelId)
-  }
-
-  const imageTool: any = {
-    type: 'image_generation',
-    model: modelId,
-    action: 'edit',
-    size: '1024x1024',
-    quality: 'high',
-    output_format: 'png',
-  }
-
-  if (modelId !== 'gpt-image-2' && modelId !== 'gpt-image-1-mini') {
-    imageTool.input_fidelity = 'high'
-  }
-
-  const response = await getOpenAI().responses.create({
-    model: 'gpt-5.5',
-    input: [{ role: 'user', content }],
-    tools: [imageTool],
-  })
-
-  const imageCall = response.output.find((output) => output.type === 'image_generation_call')
-  const b64 = imageCall?.type === 'image_generation_call' ? imageCall.result : null
-
-  if (!b64) throw new Error('No image data returned from GPT Image')
-
-  return `data:image/png;base64,${b64}`
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+  const response = await client.images.generate({ model: 'gpt-image-1-mini', prompt, n: 1, size: '1024x1024', quality: 'high', output_format: 'png' })
+  const image = response.data?.[0]?.b64_json
+  if (!image) throw new Error('No image data returned from GPT Image Mini.')
+  return `data:image/png;base64,${image}`
 }
 
 // ──────────────────────────────────────
@@ -264,11 +175,10 @@ export async function generateStaticVisual(
 
     const approvedRef = getApprovedVisualRefUrl(post)
     const refs = await collectReferenceImages(brandInfo, tenureRefs, draft.postReferences, approvedRef)
-    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined)
+    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined, brandInfo)
     return { success: true, imageUrl }
-  } catch (error: any) {
-    console.error('Static visual generation failed:', error)
-    return { success: false, error: sanitizeActionError(error.message) || 'Failed to generate static visual' }
+  } catch (error: unknown) {
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : undefined) || 'Failed to generate static visual' }
   }
 }
 
@@ -312,7 +222,7 @@ export async function generateCarouselVisuals(
       postRefs: draft.postReferences,
     })
 
-    const coverUrl = await generateImage(coverPrompt, model, refs.length > 0 ? refs : undefined)
+    const coverUrl = await generateImage(coverPrompt, model, refs.length > 0 ? refs : undefined, brandInfo)
     imageUrls.push(coverUrl)
 
     // Generate content slides
@@ -331,14 +241,13 @@ export async function generateCarouselVisuals(
         guardrails: brandInfo.visualGuardrails,
       })
 
-      const slideUrl = await generateImage(slidePrompt, model, refs.length > 0 ? refs : undefined)
+      const slideUrl = await generateImage(slidePrompt, model, refs.length > 0 ? refs : undefined, brandInfo)
       imageUrls.push(slideUrl)
     }
 
     return { success: true, imageUrls }
-  } catch (error: any) {
-    console.error('Carousel generation failed:', error)
-    return { success: false, error: sanitizeActionError(error.message) || 'Failed to generate carousel' }
+  } catch (error: unknown) {
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : undefined) || 'Failed to generate carousel' }
   }
 }
 
@@ -372,11 +281,10 @@ export async function generateStoryVisual(
 
     const approvedRef = getApprovedVisualRefUrl(post)
     const refs = await collectReferenceImages(brandInfo, tenureRefs, draft.postReferences, approvedRef)
-    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined)
+    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined, brandInfo)
     return { success: true, imageUrl }
-  } catch (error: any) {
-    console.error('Story generation failed:', error)
-    return { success: false, error: sanitizeActionError(error.message) || 'Failed to generate story visual' }
+  } catch (error: unknown) {
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : undefined) || 'Failed to generate story visual' }
   }
 }
 

@@ -3,8 +3,8 @@
  *
  * Single FAL_KEY unified router covering every organic/photorealistic/stylized visual job:
  *   1. flux-2-pro     (fal-ai/flux-2-pro)              : Photorealistic humans, food, skincare, luxury spaces + multi-ref anchoring
- *   2. nano-banana-2  (fal-ai/nano-banana-2)           : Product-in-scene composites, exact prompt following & visual edits
- *   3. gpt-image      (fal-ai/gpt-image-1.5)           : Conceptual campaigns, surreal brand art & complex text-in-image ads
+ *   2. nano-banana-2.1(google/nano-banana-2.1)           : Product-in-scene composites, exact prompt following & visual edits
+ *   3. gpt-image-2    (openai/gpt-image-2)           : Conceptual campaigns, surreal brand art & complex text-in-image ads
  *   4. recraft-v3     (fal-ai/recraft/v3/text-to-image): Clean flat editorial illustrations, brand icons & non-human vector art
  *
  * Never passes raw user topics straight to an image model; compiles camera/lighting grammar,
@@ -16,7 +16,7 @@ import type { BrandVisualKit } from '@/stores/brand'
 const stripLongDashes = (s: string): string =>
   (s || '').replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/\s{2,}/g, ' ').trim()
 
-export type FalEngineId = 'auto' | 'flux-2-pro' | 'nano-banana-2' | 'gpt-image' | 'recraft-v3'
+export type FalEngineId = 'auto' | 'flux-2-pro' | 'nano-banana-2.1' | 'gpt-image-2' | 'recraft-v3'
 export type ResolvedFalEngineId = Exclude<FalEngineId, 'auto'>
 
 export interface FalEngineSpec {
@@ -39,22 +39,23 @@ export const FAL_ENGINE_CATALOG: Record<ResolvedFalEngineId, FalEngineSpec> = {
     approxCostUsd: '~$0.03 to $0.05 / image',
     supportsRefImages: true,
   },
-  'nano-banana-2': {
-    id: 'nano-banana-2',
-    label: 'Nano Banana 2 (Reference & Scene Conditioning)',
-    endpoint: 'fal-ai/nano-banana-2',
-    editEndpoint: 'fal-ai/nano-banana-2/edit',
+  'nano-banana-2.1': {
+    id: 'nano-banana-2.1',
+    label: 'Nano Banana 2.1 (Reference & Scene Conditioning)',
+    endpoint: 'google/nano-banana-2.1',
+    editEndpoint: 'google/nano-banana-2.1/edit',
     bestFor: 'Exact visual reference matching, product/UI placement, style transfer, ad composites',
-    approxCostUsd: '~$0.067 / image',
+    approxCostUsd: 'Token billed; varies with references, thinking and output resolution',
     supportsRefImages: true,
   },
-  'gpt-image': {
-    id: 'gpt-image',
-    label: 'GPT Image (Conceptual & Typography Ads)',
-    endpoint: 'fal-ai/gpt-image-1.5',
+  'gpt-image-2': {
+    id: 'gpt-image-2',
+    label: 'GPT Image 2 (Conceptual & Typography Ads)',
+    endpoint: 'openai/gpt-image-2',
+    editEndpoint: 'openai/gpt-image-2/edit',
     bestFor: 'Stylized creative campaigns, multi-object conceptual scenes, embedded ad typography',
-    approxCostUsd: '~$0.04 to $0.08 / image',
-    supportsRefImages: false,
+    approxCostUsd: 'Token billed; varies with references, size and output quality',
+    supportsRefImages: true,
   },
   'recraft-v3': {
     id: 'recraft-v3',
@@ -70,7 +71,7 @@ export const FAL_ENGINE_CATALOG: Record<ResolvedFalEngineId, FalEngineSpec> = {
  * Creative Director Auto-Router: picks the optimal fal.ai model by job type
  * while always honoring an explicit user override.
  * IMPORTANT: Whenever real reference images are attached and requestedEngine === 'auto',
- * ALWAYS route to a true multi-reference `/edit` engine (`nano-banana-2` or `flux-2-pro`)
+ * ALWAYS route to a true multi-reference `/edit` engine (Nano Banana 2.1, GPT Image 2 or FLUX.2 Pro)
  * so reference photos/moodboards are ACTUALLY seen by the model instead of silently ignored!
  */
 export function selectFalEngine(params: {
@@ -78,12 +79,17 @@ export function selectFalEngine(params: {
   industry: string
   prompt: string
   hasReferencePhotos?: boolean
+  hasProductPhotos?: boolean
   preferTextFreeForHybrid?: boolean
 }): ResolvedFalEngineId {
-  if (params.requestedEngine && params.requestedEngine !== 'auto') {
+  if (params.requestedEngine && params.requestedEngine !== 'auto' && Object.hasOwn(FAL_ENGINE_CATALOG, params.requestedEngine)) {
     return params.requestedEngine
   }
   const combined = `${params.industry || ''} ${params.prompt || ''}`.toLowerCase()
+
+  if (params.hasReferencePhotos && params.hasProductPhotos) {
+    return /\b(?:text|label|typography|lettering|logo)\b/i.test(combined) ? 'gpt-image-2' : 'nano-banana-2.1'
+  }
 
   // When reference images exist, prioritize true multi-reference conditioning models!
   if (params.hasReferencePhotos) {
@@ -97,7 +103,7 @@ export function selectFalEngine(params: {
     ) {
       return 'flux-2-pro'
     }
-    return 'nano-banana-2'
+    return 'nano-banana-2.1'
   }
 
   if (/\b(illustration|vector|flat art|isometric|icon|editorial art|line art|minimalist drawing)\b/i.test(combined)) {
@@ -107,7 +113,7 @@ export function selectFalEngine(params: {
     !params.preferTextFreeForHybrid &&
     /\b(poster|billboard|magazine cover|surreal|conceptual ad|typography|headline on image)\b/i.test(combined)
   ) {
-    return 'gpt-image'
+    return 'gpt-image-2'
   }
   if (
     /\b(human|founder|portrait|person|people|food|sandwich|chai|coffee|restaurant|qsr|skincare|skin|serum|luxury|hotel|resort|architecture|interior|lifestyle|fashion)\b/i.test(
@@ -142,9 +148,9 @@ export function compileAntiSlopVisualPrompt(params: {
   const grammarByEngine: Record<ResolvedFalEngineId, string> = {
     'flux-2-pro':
       'Shot on 35mm editorial photography lens, natural directional lighting, authentic micro-textures, subtle film grain, true-to-life skin and material fidelity. Avoid plastic airbrushed skin, neon cyberpunk glow, stock-photo smiles, and oversaturated HDR.',
-    'nano-banana-2':
+    'nano-banana-2.1':
       'Commercial studio composition with crisp physical lighting, accurate product geometry and proportions, realistic shadows and reflections. Avoid distorted packaging, extra artifacts, and generic AI glow.',
-    'gpt-image':
+    'gpt-image-2':
       'High-craft editorial campaign art direction with intentional negative space, clean visual hierarchy, crisp typography if requested, and modern agency taste. Avoid cluttered layouts and generic clip-art.',
     'recraft-v3':
       'Clean flat editorial illustration with disciplined geometric shapes, balanced whitespace, refined modern print aesthetic. Avoid muddy 3D glowing spheres, generic tech gradients, and visual clutter.',
@@ -190,26 +196,29 @@ export async function generateFalVisual(params: {
   visualKit?: BrandVisualKit | null
   referenceImageUrls?: string[]
   preferTextFree?: boolean
+  hasProductPhotos?: boolean
 }): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
   // Only pass raster images (png/jpeg/webp/https) to fal.ai edit endpoints; SVG data URLs are rejected by vision encoders
-  const refs = (params.referenceImageUrls || [])
+  let refs = (params.referenceImageUrls || [])
     .filter((u) => {
       if (!u || typeof u !== 'string') return false
       if (/^https?:\/\//i.test(u)) return !/\.svg(\?|$)/i.test(u)
       if (/^data:image\/(png|jpe?g|webp);base64,/i.test(u)) return true
       return false
     })
-    .slice(0, 6)
+
 
   const engine = selectFalEngine({
     requestedEngine: params.requestedEngine,
     industry: params.industry,
     prompt: params.subjectPrompt,
     hasReferencePhotos: refs.length > 0,
+    hasProductPhotos: params.hasProductPhotos,
     preferTextFreeForHybrid: params.preferTextFree,
   })
   const spec = FAL_ENGINE_CATALOG[engine]
+  refs = refs.slice(0, engine === 'nano-banana-2.1' ? 14 : engine === 'gpt-image-2' ? 16 : 6)
   const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
   const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
 
@@ -246,10 +255,15 @@ export async function generateFalVisual(params: {
   const payload: Record<string, unknown> = {
     prompt: compiledPrompt,
     num_images: 1,
-    aspect_ratio: sizing.aspect_ratio,
+    ...(engine === 'gpt-image-2' ? {} : { aspect_ratio: sizing.aspect_ratio }),
     output_format: 'png',
   }
-  if (engine === 'flux-2-pro' || engine === 'recraft-v3') {
+  if (engine === 'gpt-image-2') {
+    payload.image_size = params.aspect === '4:5' || !params.aspect ? { width: 1024, height: 1280 } : sizing.image_size
+    payload.quality = 'high'
+  } else if (engine === 'nano-banana-2.1') {
+    payload.resolution = '1K'
+  } else if (engine === 'flux-2-pro' || engine === 'recraft-v3') {
     payload.image_size = sizing.image_size
   }
   if (useEditEndpoint) {
@@ -271,10 +285,9 @@ export async function generateFalVisual(params: {
     })
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => '')
       return {
         ok: false,
-        error: `fal.ai (${spec.label} via ${resolvedEndpoint}) returned ${response.status}: ${stripLongDashes(errText.slice(0, 220) || 'Generation failed.')}`,
+        error: `fal.ai (${spec.label} via ${resolvedEndpoint}) returned ${response.status}. Generation failed.`,
       }
     }
 
