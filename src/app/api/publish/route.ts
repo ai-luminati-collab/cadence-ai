@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { executePublishRequest } from '@/lib/publish-service'
-import { hasAiOfferMedia, recheckOffer } from '@/lib/offers/checks'
+import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
+import { readOffers } from '@/lib/offers/catalog'
 import { readLiveOffer } from '@/lib/offers/shopify'
-import { noteOfferHold } from '@/lib/offers/publish'
+import { noteOfferHold, prepareOfferMedia } from '@/lib/offers/publish'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
@@ -23,6 +24,7 @@ export async function POST(req: NextRequest) {
   const admin = getAdmin()
   let checkedPost: CalendarPost | undefined
   let aiMade = false
+  let usesOffer = false
   const result = await executePublishRequest(rawBody, {
     authenticate: async (brandId) => {
       const access = await checkBrandAccess(brandId, 'publish')
@@ -46,10 +48,12 @@ export async function POST(req: NextRequest) {
       }
       checkedPost = post
       aiMade = hasAiOfferMedia(doc, post, imageUrls)
+      usesOffer = Boolean(offerOnPost(readOffers(doc.brandInfo), post))
       return null
     },
     readBrandCookie: (provider, brandId) => getConnection(brandId, provider, req),
     aiMade: () => aiMade,
+    prepareMedia: urls => usesOffer ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
     claim: claimPublish,
     finish: finishPublish,
   })

@@ -48,10 +48,10 @@ export async function GET(req: Request) {
   if (!doc?.brandInfo) return fail('Save the brand profile before adding offers.', 404)
   const [shop, meta] = await Promise.all([getShopConnection(brandId), getConnection(brandId, 'meta')])
   return Response.json({ offers: readOffers(doc.brandInfo), website: doc.brandInfo.website, shopifyEnabled: shopifyEnabled(),
-    shop: shop?.shop, instagram: Boolean(meta?.igUserId), focusGuess: doc.brandInfo.offerFocusGuess })
+    shop: shop?.shop, instagram: Boolean(meta?.igUserId), focusGuess: doc.brandInfo.offerFocusGuess, websiteReviews: doc.brandInfo.offerWebsiteReviews })
 }
 
-const confirmPayload = z.object({ offers: z.array(offerSchema).min(1).max(350), requestId: z.uuid(), initial: z.boolean().optional(), guess: z.boolean().optional() })
+const confirmPayload = z.object({ offers: z.array(offerSchema).min(1).max(350), requestId: z.uuid(), initial: z.boolean().optional(), guess: z.boolean().optional(), website: webLink.optional() })
 const photoInput = z.array(z.object({ url: webLink, own: z.boolean() })).min(1).max(12)
 
 export async function POST(req: Request) {
@@ -67,35 +67,59 @@ export async function POST(req: Request) {
   const now = new Date()
   const method = form ? 'menu' : payload?.method
   try {
+    if (method === 'still-selling' && typeof payload.offerId === 'string' && typeof payload.selling === 'boolean') {
+      let changed = false
+      const saved = await updateBrandDocument(brandId, live => {
+        changed = false
+        if (!live.brandInfo) return null
+        const offers = readOffers(live.brandInfo)
+        if (!offers.some(offer => offer.id === payload.offerId && !offer.removedAt)) return null
+        changed = true
+        return { ...live, brandInfo: { ...live.brandInfo, offers: offers.map(offer => offer.id === payload.offerId ? { ...offer,
+          lastSellingConfirmedAt: now.toISOString(), focus: payload.selling ? offer.focus : 'rest' } : offer) },
+          agentItems: live.agentItems?.map(item => item.momentMenu?.focusReview?.some(row => row.id === payload.offerId && row.stillSelling) ? { ...item,
+            momentMenu: { ...item.momentMenu, focusReview: item.momentMenu.focusReview.filter(row => row.id !== payload.offerId) } } : item) }
+      })
+      return saved && changed ? Response.json({ ok: true }) : fail('This offer could not be updated.', 409)
+    }
     if (method === 'confirm') {
       const parsed = confirmPayload.safeParse(payload)
       if (!parsed.success) return fail('Check the offer fields and dates, then try saving again.')
-      const { offers, requestId, initial, guess } = parsed.data
+      const { offers, requestId, initial, guess, website } = parsed.data
+      const verifiedWebsite = website && offers.some(offer => offer.id.startsWith('website:')) ? ownerSite(website, doc.brandInfo.website).href : undefined
       if (offers.filter(offer => offer.focus === 'hero').length > 3) return fail('Choose up to three Hero offers.')
       if (offers.some(offer => offer.priceOnRequest && offer.price || offer.window?.start && offer.window.end && offer.window.start > offer.window.end ||
           offer.focus === 'push' && !(offer.window?.start && offer.window.end))) return fail('Choose one price option, and set valid start and end dates for each Push.')
       if (new Set(offers.map(offer => offer.id)).size !== offers.length) return fail('Each offer must have a unique ID.')
       let posts: NonNullable<BrandData['calendar']> = []
       let confirmed = offers
+      let tooManyHeroes = false
       const saved = await updateBrandDocument(brandId, live => {
         if (!live.brandInfo) return null
         const prior = readOffers(live.brandInfo)
+        tooManyHeroes = false
         confirmed = offers.map(offer => {
           const old = prior.find(item => item.id === offer.id)
           const available = offer.stock === old?.stock
           return { ...offer, scenes: old?.scenes, sceneChecks: old?.sceneChecks, confirmedAt: old?.confirmedAt || now.toISOString(),
             priceConfirmedAt: offer.price || offer.priceOnRequest || offer.variants.some(variant => variant.price) ? now.toISOString() : undefined,
-            priceSource: offer.price !== old?.price && old ? 'owner' : offer.priceSource || 'owner',
-            stockSource: available ? offer.stockSource : offer.stockSource || 'owner',
+            priceSource: offer.priceSource || (offer.price || offer.priceOnRequest ? 'owner' : undefined),
+            stockSource: offer.stock === 'unknown' ? undefined : offer.stockSource || 'owner',
             stockCheckedAt: offer.stock === 'unknown' ? undefined : available ? offer.stockCheckedAt || old?.stockCheckedAt : now.toISOString(),
           }
         })
         const ids = new Set(confirmed.map(offer => offer.id))
-        const next = { ...live, brandInfo: { ...live.brandInfo, offerFocusGuess: guess ?? live.brandInfo.offerFocusGuess, offers: [...prior.filter(offer => !ids.has(offer.id)), ...confirmed] } }
+        const merged = [...prior.filter(offer => !ids.has(offer.id)), ...confirmed]
+        tooManyHeroes = merged.filter(offer => !offer.removedAt && offer.focus === 'hero').length > 3
+        if (tooManyHeroes) return null
+        const next = { ...live, brandInfo: { ...live.brandInfo, offerWebsite: verifiedWebsite || live.brandInfo.offerWebsite,
+          offerWebsiteReviews: live.brandInfo.offerWebsiteReviews?.filter(offer => !ids.has(offer.id)),
+          offerFocusGuess: guess ?? live.brandInfo.offerFocusGuess, offers: merged } }
         const existing = (live.calendar || []).filter(post => post.id.startsWith(`offer-intro:${requestId}:`))
         posts = existing.length || !initial ? existing : draftOfferPosts(next, confirmed, requestId, now)
         return { ...next, calendar: existing.length || !posts.length ? live.calendar : [...(live.calendar || []), ...posts] }
       })
+      if (tooManyHeroes) return fail('Choose up to three Hero offers across the catalog.')
       if (saved) {
         const awaiting = confirmed.filter(offer => !offer.detailListConfirmed && !offer.detailList.length && sceneRefs(offer).length).slice(0, 4)
         if (awaiting.length) after(() => Promise.allSettled(awaiting.map(offer => saveSuggestedDetails(brandId, offer))))
@@ -103,7 +127,8 @@ export async function POST(req: Request) {
       return saved ? Response.json({ offers: confirmed, posts }) : fail('The offer cards could not be saved. Try again.', 503)
     }
     if (method === 'website' && typeof payload.url === 'string' && payload.ownsDomain === true) {
-      return Response.json({ offers: await readWebsite(ownerSite(payload.url, doc.brandInfo.website)) })
+      const website = ownerSite(payload.url, doc.brandInfo.website)
+      return Response.json({ offers: await readWebsite(website), website: website.href })
     }
     if (method === 'sheet' && typeof payload.text === 'string' && payload.text.length <= 150_000) {
       const offers = parseSpreadsheet(payload.text, now)

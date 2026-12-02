@@ -336,3 +336,35 @@ No fal or Scaleway key was configured locally. No live images were generated, so
 Studio records the original and final draft copy when an owner approves their edit. Rejections with a reason enter the same history. Repeated saves on one post preserve the original so they do not inflate the pattern count. The daily feedback job classifies recent edits with the open fast model. Complete emoji and hashtag removals also have direct checks. A pattern needs three distinct posts among the last 20 edits before BLANC asks to save it. Only one rule proposal stays open at a time.
 
 Yes saves the rule in Brand Brain. No suppresses the pattern for 60 days. The owner can delete the rule in Brand Brain. The writer receives approved rules. The checker deterministically handles emoji, hashtag, word, format and length rules, and reviews tone and CTA rules through its guardrails. A fact suggestion needs separate confirmation. Offer updates compare against the current saved fact so a stale suggestion cannot overwrite a newer correction. Existing Studio edit-pattern prompts were replaced by this flow. The classifier’s live behavior has not been verified without a Scaleway key.
+
+## Round 4 · Part F · Verification and closeout
+
+The final application suite includes 33 Round 4 tests. All 16 seller types import through their specified paths in fixtures. Each runs confirmation, price and scarcity checks, media ownership checks, and a 14-day allocation. The Shopify fashion fixture paginates 300 products with six color variants each. The password-protected and empty Shopify cases exercise the offer-photo handoff. Four website templates cover Shopify, WooCommerce, Wix and Squarespace. Separate checks cover robots.txt, sitemap boundaries, exact listing links, legacy data, live-source holds, fal request schemas, an SPF 30 versus SPF 50 mismatch through the real-photo fallback, approved image reuse, and feedback proposals and enforcement.
+
+The final pass also connects the offer editor to new-brand onboarding, adds a weekly website review queue that requires owner confirmation, adds monthly Yes and Rest actions for offers without a store or website source, and carries a fact correction into FYI when it blocks verification. Offer photos keep their catalog association through publishing. External originals are prepared as JPEGs only after the publish guard checks their association.
+
+| Verification | Result |
+| --- | --- |
+| `npm run -s test:v2` | 202 passed, 0 failed, 0 skipped. Includes all 33 Round 4 tests. |
+| `npm run -s test:db` | 65 passed, 0 failed in PGlite. The new Shopify connection migration was not applied. |
+| `npx tsc --noEmit -p .` | Passed. |
+| `npm run -s build -- --webpack` | Passed. The built Offers page, authentication gate and disabled Shopify route passed a loopback smoke check. |
+| ESLint on new modules and Round 4 fixtures | Passed. The comparison with the Part A checkpoint found zero introduced diagnostics across touched files. |
+| Repository-wide `npm run -s lint` | Still fails on existing diagnostics. 218 errors and 63 warnings remain, down from 227 errors and 66 warnings at Part A. |
+| Existing headless browser suite | Blocked before the first browser case. Chrome exited before its debugging endpoint became available in this sandbox. No browser pass is claimed. |
+| Live Round 3 and image runs | No configured Scaleway or fal key. Round 3 remains live-unverified, and no live image pass rates are available. |
+
+Activation gaps are connected Shopify sync and webhook delivery, Instagram photo import and label behavior, live open-model classification and vision, and browser acceptance. Shopify notifications queue a refresh for the next agent tick. Large catalogs can set focus offer by offer. Collection filters and offer-level competitor matching were not built in this pass. PDF import needs Poppler on the application host. Website scans cover up to 60 product URLs per read, and photo grouping supports up to 12 images per import. Automated checks use fixture data. No deployment, push or deployment migration was performed.
+
+### Local commits
+
+| Part | Local commit |
+| --- | --- |
+| A · Round 3 closeout and reviewer follow-up | `bb60976` |
+| B · Offer cards and source-aware publishing | `a00c152` |
+| C · Image model swap | `bc608d5` |
+| D · Checked product scenes | `2a24ed5` |
+| E · Owner feedback | `bd75b47` |
+| F · Fixture suite and final report | Tip of the bundled `feat/checked-knowledge` branch |
+
+The six commits are in `trial-output/sol-local.git`. The portable bundle is `trial-output/blanc-rounds-3-4.bundle`, with `240a62a` as its prerequisite. The main checkout contains the implementation and report. Its branch ref remains at `240a62a` because the sandbox denied the main index write. Verification logs are under `trial-output/sol-final-*`, `trial-output/sol-lint-delta.log`, `trial-output/sol-http-smoke.log`, and `trial-output/sol-browser.log`.

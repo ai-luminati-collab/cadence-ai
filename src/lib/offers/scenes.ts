@@ -82,7 +82,7 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
   const { offer, variantId, placement } = params
   const refs = sceneRefs(offer, variantId)
   const reference = referenceKey(offer, variantId)
-  const prior = approvedOfferScenes(offer, variantId).find(scene => scene.aiMade)
+  const prior = approvedOfferScenes(offer, variantId).find(scene => scene.aiMade && scene.placement === placement)
   if (prior) return { scene: prior, checks: [] }
   if (!refs.length) throw new Error('Add a usable real photo of this offer and variant first.')
   if (!offer.detailListConfirmed || !offer.detailList.length) throw new Error('Confirm the product details on its Offer card first.')
@@ -106,10 +106,10 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
     if (!issue && !url) issue = 'The checked image could not be saved.'
     const at = new Date().toISOString()
     checks.push({ id: `${id}:${attempt}`, model: engine, at, passed: !issue, issue: issue || undefined })
-    if (url) return { scene: { id, url, model: engine, referenceKey: reference, variantId, checkedAt: at, aiMade: true } satisfies OfferScene, checks }
+    if (url) return { scene: { id, url, model: engine, referenceKey: reference, variantId, placement, checkedAt: at, aiMade: true } satisfies OfferScene, checks }
   }
   const url = await (deps.layout || realPhotoLayout)(params.brandId, refs[0])
   const at = new Date().toISOString()
   checks.push({ id: `${id}:real`, model: 'real photo layout', at, passed: true })
-  return { scene: { id, url, model: 'real photo layout', referenceKey: reference, variantId, checkedAt: at, approvedAt: at, aiMade: false } satisfies OfferScene, checks }
+  return { scene: { id, url, model: 'real photo layout', referenceKey: reference, variantId, placement, checkedAt: at, approvedAt: at, aiMade: false } satisfies OfferScene, checks }
 }

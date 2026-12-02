@@ -8,9 +8,9 @@ import { approveTask, getTaskPostId } from '@/lib/task-lifecycle'
 import { canUseAutopilot, needsServiceRecheck, pausePromotion, postType, activeAlertTexts, uninterruptedApprovals } from '@/lib/agents/autonomy-rules'
 import { computePostTextFingerprint, getVerificationStatus } from '@/lib/verification-status'
 import { isMomentSchedulePaused, pauseNote } from '@/lib/moments/safety'
-import { hasAiOfferMedia, recheckOffer } from '@/lib/offers/checks'
+import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
 import { noteOfferHold } from '@/lib/offers/publish'
-import type { Offer } from '@/lib/offers/catalog'
+import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { sha256 } from './secret-box'
 
 export interface DueRow {
@@ -33,6 +33,7 @@ export interface SchedulerDeps {
   autopilotAuthorized?: (row: DueRow) => Promise<boolean>
   publish: Pick<PublishServiceDeps, 'readBrandCookie' | 'claim' | 'finish' | 'fetchImpl'>
   finishRow: (id: string, patch: { status: string; note: string | null; url: string | null }) => Promise<void>
+  prepareOfferMedia?: (brandId: string, urls: string[]) => Promise<string[]>
   readOffer?: (brandId: string, offer: Offer) => Promise<Offer | null>
   now?: () => number
   afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>) => Promise<string | null>
@@ -78,7 +79,9 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
 
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
-    { ...deps.publish, aiMade: () => hasAiOfferMedia(brand, post, row.image_urls), authenticate: async () => ({ userId: row.created_by }) }
+    { ...deps.publish, aiMade: () => hasAiOfferMedia(brand, post, row.image_urls),
+      prepareMedia: deps.prepareOfferMedia && offerOnPost(readOffers(brand.brandInfo), post) ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
+      authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)
   const result: PublishResult = body

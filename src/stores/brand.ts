@@ -189,6 +189,8 @@ export interface BrandInfo {
   brandType?: 'product' | 'service' | 'hybrid'
   offers?: Offer[]
   offerFocusGuess?: boolean
+  offerWebsite?: string
+  offerWebsiteReviews?: Offer[]
   productPageUrls?: string[]       // Links the AI can scrape for product features
   uploadedDocs?: UploadedDoc[]     // Pitch decks, PDFs, feature lists
 

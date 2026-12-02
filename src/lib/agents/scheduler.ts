@@ -1,3 +1,4 @@
+import { runWebsiteOfferReview } from '@/lib/offers/website'
 import { runOwnerEditLearning } from '@/lib/learning/review'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
@@ -36,6 +37,7 @@ const jobs: AgentJob[] = [
   { name: 'moments', frequency: 'half-year', hour: 1, run: runMomentSweep },
   { name: 'moments', frequency: 'monthly', hour: 2, run: runMomentMenu },
   { name: 'owner-feedback', frequency: 'daily', hour: 4, run: runOwnerEditLearning },
+  { name: 'safety', frequency: 'weekly', hour: 1, run: runWebsiteOfferReview },
   { name: 'report', frequency: 'daily', hour: 4, run: runReport },
   { name: 'learning', frequency: 'weekly', hour: 5, run: async (brand, now) => learningReview(brand, now) },
   { name: 'plan', frequency: 'weekly', hour: 6, run: runPlan },
@@ -80,11 +82,12 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
         if (Date.now() - started > timeoutMs) return { enabled: true, ran }
         const window = agentWindow(job, now)
         if (!window) continue
+        if (job.run === runWebsiteOfferReview && !current.brandInfo?.offerWebsite) continue
         if (job.run === runOwnerEditLearning && !current.ownerDraftEdits?.length) continue
         if (job.run === runMomentMenu && momentMenuWaitingForSweep(current, now)) continue
         const shortlist = current.moments?.shortlist
         const continuingSweep = job.run === runMomentSweep && shortlist?.window === window.slice(-7) && shortlist.pending?.length
-        const windowKey = continuingSweep ? window + ':' + now.toISOString().slice(0, 13) : window
+        const windowKey = job.run === runWebsiteOfferReview ? 'offer-website:' + window : continuingSweep ? window + ':' + now.toISOString().slice(0, 13) : window
         const claim = await admin.from('agent_runs').insert({
           brand_id: row.brand_id, agent: job.name, window_key: windowKey, status: 'running',
         }).select('id').single()

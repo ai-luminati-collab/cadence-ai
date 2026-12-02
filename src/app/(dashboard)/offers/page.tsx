@@ -14,7 +14,7 @@ const primary = 'rounded bg-[var(--studio-ink)] px-4 py-2 text-sm text-[var(--st
 const panel = 'space-y-4 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-5'
 const label = 'block space-y-1 text-sm'
 
-type Catalog = { offers: Offer[]; website?: string; shop?: string; shopifyEnabled?: boolean; instagram?: boolean; focusGuess?: boolean }
+type Catalog = { offers: Offer[]; website?: string; shop?: string; shopifyEnabled?: boolean; instagram?: boolean; focusGuess?: boolean; websiteReviews?: Offer[] }
 
 async function responseData<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}))
@@ -33,6 +33,8 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
   const [posts, setPosts] = useState<CalendarPost[]>([])
   const [method, setMethod] = useState<Method>('website')
   const [source, setSource] = useState('')
+  const [websiteSource, setWebsiteSource] = useState<string>()
+  const [onboarding, setOnboarding] = useState(false)
   const [ownsDomain, setOwnsDomain] = useState(false)
   const [ownPhotos, setOwnPhotos] = useState(true)
   const [files, setFiles] = useState<File[]>([])
@@ -44,13 +46,19 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
 
   useEffect(() => {
     const controller = new AbortController()
+    const query = new URLSearchParams(location.search)
     void fetch(`/api/offers?brandId=${encodeURIComponent(brandId)}`, { signal: controller.signal }).then(responseData<Catalog>).then(data => {
       setCatalog(data)
       setSource(data.website || '')
-      const shop = new URLSearchParams(location.search).get('shopify')
+      const shop = query.get('shopify')
+      setOnboarding(query.get('onboarding') === '1')
       if (shop === 'connected') { setMethod('shopify'); setNotice('Shopify connected. Read the store to review its offers.') }
       if (shop === 'error') setError('Shopify could not connect. Try again or choose another import.')
-    }).catch(err => { if (!controller.signal.aborted) setError(err.message) })
+    }).catch(err => {
+      if (controller.signal.aborted) return
+      setOnboarding(query.get('onboarding') === '1')
+      setError(err.message)
+    })
     return () => controller.abort()
   }, [brandId])
 
@@ -67,7 +75,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
   async function read(importMethod: Method | 'instagram') {
     setError(''); setNotice(''); setBusy(true)
     try {
-      let result: { offers: Offer[] }
+      let result: { offers: Offer[]; website?: string }
       if (importMethod === 'manual') result = { offers: [newOffer(`manual:${crypto.randomUUID()}`, '')] }
       else if (importMethod === 'photos') {
         if (!files.length || files.length > 12) throw new Error('Choose one to 12 images at a time.')
@@ -89,6 +97,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
         location.href = `/api/offers/shopify?${new URLSearchParams({ brandId, shop: source.trim().toLowerCase() })}`
         return
       } else result = await send({ method: importMethod, url: source, text: source, ownsDomain })
+      setWebsiteSource(result.website)
       setInitial(true)
       setRequestId(crypto.randomUUID())
       setCards(result.offers.map(offer => ({ ...offer, ...catalog.offers.find(old => old.id === offer.id && old.confirmedAt) })))
@@ -106,9 +115,9 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
       if (initial && offers.some(offer => !offer.price?.trim() && !offer.priceOnRequest && !offer.variants.some(variant => variant.price))) {
         throw new Error('Enter a price or choose price on request for each offer you keep.')
       }
-      const result = await send<{ offers: Offer[]; posts: CalendarPost[] }>({ method: 'confirm', offers, requestId, initial, guess: initial ? guess : undefined })
+      const result = await send<{ offers: Offer[]; posts: CalendarPost[] }>({ method: 'confirm', offers, requestId, initial, website: websiteSource, guess: initial ? guess : undefined })
       const ids = new Set(result.offers.map(offer => offer.id))
-      setCatalog(current => ({ ...current, focusGuess: initial ? guess : current.focusGuess, offers: [...current.offers.filter(offer => !ids.has(offer.id)), ...result.offers] }))
+      setCatalog(current => ({ ...current, websiteReviews: current.websiteReviews?.filter(offer => !ids.has(offer.id)), focusGuess: initial ? guess : current.focusGuess, offers: [...current.offers.filter(offer => !ids.has(offer.id)), ...result.offers] }))
       useBrandStore.setState(state => {
         const doc = state.brands[brandId]
         if (!doc?.brandInfo) return state
@@ -124,7 +133,9 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
   }
 
   return <main className="mx-auto max-w-4xl space-y-6 p-5 sm:p-10" style={{ color: 'var(--studio-ink)' }}>
-    <header><h1 className="text-3xl font-semibold">Offers</h1></header>
+    <header className="flex flex-wrap items-center justify-between gap-2"><h1 className="text-3xl font-semibold">Offers</h1>
+      {onboarding && <Link className="text-sm underline" href={`/studio?kickoff=fork&brandId=${encodeURIComponent(brandId)}`}>{catalog.offers.length ? 'Continue setup' : 'Skip for now'}</Link>}
+    </header>
     {error && <p role="alert" className="rounded border border-red-400 px-4 py-3">{error}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {cards.length ? <section className="space-y-4">
@@ -152,6 +163,12 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
         {method === 'photos' && catalog.instagram && <button className={button} disabled={busy} onClick={() => void read('instagram')}>Import our Instagram images</button>}
       </div>
     </section>}
+    {!cards.length && Boolean(catalog.websiteReviews?.length) && <section className={panel}>
+      <h2 className="text-xl font-semibold">Website changes to review</h2>
+      <button className={button} onClick={() => { setWebsiteSource(undefined); setCards(catalog.websiteReviews || []); setInitial(false); setRequestId(crypto.randomUUID()) }}>
+        Review {catalog.websiteReviews?.length} changed offers
+      </button>
+    </section>}
     {!!posts.length && <section className={panel}><h2 className="text-xl font-semibold">Your first drafts</h2>
       {posts.map(post => <article key={post.id} className="space-y-1 border-t border-[var(--studio-border)] py-3"><h3 className="font-medium">{post.topic}</h3><p className="whitespace-pre-line text-sm">{post.outerCaption}</p></article>)}
       <Link className="underline" href={`/studio?brandId=${encodeURIComponent(brandId)}`}>Open drafts in Studio</Link>
@@ -160,7 +177,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
       {catalog.focusGuess && <p className="text-sm">Suggested Heroes are a guess based on the number of photos. You can change them.</p>}
       {catalog.offers.filter(offer => !offer.removedAt).map(offer => <div key={offer.id} className="flex items-center justify-between gap-3 border-t border-[var(--studio-border)] py-2">
         <div><p>{offer.name}</p><p className="text-sm text-[var(--studio-ink-muted)]">{offer.confirmedAt ? offer.focus : 'Needs confirmation'} · {offer.priceOnRequest ? 'Price on request' : offer.price || 'Price missing'}</p></div>
-        <button className={button} onClick={() => { setCards([offer]); setInitial(false); setRequestId(crypto.randomUUID()); setError('') }}>Edit</button>
+        <button className={button} onClick={() => { setWebsiteSource(undefined); setCards([offer]); setInitial(false); setRequestId(crypto.randomUUID()); setError('') }}>Edit</button>
       </div>)}
     </section>}
   </main>
@@ -192,6 +209,8 @@ function OfferEditor({ brandId, offer, onChange, onRemove }: { brandId: string; 
       <label className={label}>Stock<select className={field} value={offer.stock} onChange={event => onChange({ stock: event.target.value as Offer['stock'], stockSource: 'owner', stockCheckedAt: new Date().toISOString() })}>{['unknown', 'in', 'low', 'out', 'made_to_order', 'one_of_a_kind'].map(type => <option key={type} value={type}>{type.replaceAll('_', ' ')}</option>)}</select></label>
       <label className={label}>Window starts<input className={field} type="date" value={offer.window?.start || ''} onChange={event => onChange({ window: { ...offer.window, start: event.target.value || undefined } })} /></label>
       <label className={label}>Window ends<input className={field} type="date" value={offer.window?.end || ''} onChange={event => onChange({ window: { ...offer.window, end: event.target.value || undefined } })} /></label>
+      <label className={label}>Margin band (optional)<select className={field} value={offer.marginBand || ''} onChange={event => onChange({ marginBand: (event.target.value || undefined) as Offer['marginBand'] })}>
+        <option value="">Unset</option><option>high</option><option>normal</option><option>low</option></select></label>
       {textField('Listing link', 'link')}{textField('Description', 'description')}
       {offer.stock === 'made_to_order' && textField('Lead time', 'leadTime')}
       {['service', 'event'].includes(offer.type) && <>{textField('Timing', 'timing')}{textField('Duration', 'duration')}{textField('Booking link', 'bookingLink')}

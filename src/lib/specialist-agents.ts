@@ -682,7 +682,6 @@ ${ownerFacts.join('\n')}
 SAVED FACTS:
 ${[...savedFacts(params), ...momentFacts].join('\n')}
 ${offer ? offerWriterContext(offer, post) : ''}
-${(brandInfo.learnedEditRules || []).map(rule => `Owner-approved rule: ${rule.statement}`).join('\n')}
 CURRENT OPERATIONAL PROBLEMS:
 ${(post.operationalAlerts || []).join('\n')}
 ${holdReason ? `Hold the original request: ${holdReason} Write only the replacement. For a service problem, acknowledge the delay without any offer or invented remedy.` : ''}

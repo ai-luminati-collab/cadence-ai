@@ -1,8 +1,9 @@
+import type { BrandData } from '@/stores/brand'
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
-import { newOffer, type Offer } from './catalog'
+import { newOffer, readOffers, type Offer } from './catalog'
 
 const market = /(?:^|\.)(?:amazon|etsy|meesho|ebay|flipkart|walmart|aliexpress|alibaba|shopee|mercadolibre)\./i
 const host = (url: URL) => url.hostname.replace(/^www\./, '')
@@ -182,4 +183,29 @@ export async function readWebsite(site: URL, fetchPage = publicPage) {
   }
   if (!direct.length) throw new Error('No active products found. Try a product page, photos or a spreadsheet.')
   return [...new Map(direct.map(offer => [offer.id, offer])).values()]
+}
+
+export function reviewWebsiteCatalog(brand: BrandData, listed: Offer[]): Offer[] {
+  const existing = new Map(readOffers(brand.brandInfo).map(offer => [offer.id, offer]))
+  return listed.flatMap(candidate => {
+    const prior = existing.get(candidate.id)
+    if (!prior) return [candidate]
+    if (prior.price === candidate.price && prior.stock === candidate.stock && prior.link === candidate.link && prior.name === candidate.name) return []
+    return [{ ...prior, name: candidate.name, price: candidate.price,
+      priceOnRequest: candidate.price ? false : prior.priceOnRequest, priceSource: candidate.priceSource,
+      stock: candidate.stock, stockSource: candidate.stockSource, stockCheckedAt: candidate.stockCheckedAt, link: candidate.link }]
+  })
+}
+
+export async function runWebsiteOfferReview(brand: BrandData, now: Date) {
+  const info = brand.brandInfo
+  if (!info?.offerWebsite) return { summary: 'No offer website connected.' }
+  const source = ownerSite(info.offerWebsite, info.website)
+  const pages = await readWebsite(source)
+  const candidates = reviewWebsiteCatalog(brand, pages)
+  return { summary: candidates.length ? 'Website offers to review.' : 'No offer changes found.',
+    items: candidates.length ? [{ id: `offer-website:${now.toISOString().slice(0, 10)}`, agent: 'safety' as const,
+      summary: `${candidates.length} website offers need confirmation. Open Offers to review the changes.`, createdAt: now.toISOString() }] : [],
+    change: (live: BrandData) => live.brandInfo && live.brandInfo.offerWebsite === info.offerWebsite ? { ...live,
+      brandInfo: { ...live.brandInfo, offerWebsiteReviews: reviewWebsiteCatalog(live, pages) } } : live }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { BrandData } from '@/stores/brand'
+import { prepareOfferMedia } from '@/lib/offers/publish'
 import { readLiveOffer } from '@/lib/offers/shopify'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
         readBrand: async (id) => ((await admin.from('brand_documents').select('data').eq('brand_id', id).maybeSingle()).data?.data as BrandData) || null,
         updateBrand: updateBrandDocument,
         readOffer: readLiveOffer,
+        prepareOfferMedia,
         mayPublish: async (r) => {
           const { data: brand } = await admin.from('brands').select('workspace_id, archived_at').eq('id', r.brand_id).maybeSingle()
           if (!brand || brand.archived_at || !r.created_by) return false

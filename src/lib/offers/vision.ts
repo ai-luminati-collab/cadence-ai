@@ -24,8 +24,8 @@ const grading = z.object({ index: z.number().int().nonnegative(), role: z.enum([
   grade: z.enum(['use_as_is', 'use_after_cleanup', 'not_usable']), reshootTip: z.string().max(200).optional(), supplier: z.boolean() })
 const photoGroups = z.object({ groups: z.array(z.object({ name: z.string().min(1).max(180), category: z.string().max(180), photos: z.array(grading) })) })
 
-export async function offersFromPhotos(photos: Array<{ readUrl: string; storedUrl: string; owner: boolean }>): Promise<Offer[]> {
-  const result = await visionJson(photoGroups, `Group photos of identical items (including different angles). Every image has its zero-based position in the request. Return {"groups":[{"name":"suggested name","category":"category","photos":[{"index":0,"role":"main|detail|in-use","grade":"use_as_is|use_after_cleanup|not_usable","supplier":false,"reshootTip":"one-line tip if not usable"}]}]}. Grade blurry, undersized, heavily cluttered or another shop's watermarked photos not_usable. Cleanup is only light, crop or background. Never infer a price or stock.`, photos.map(photo => photo.readUrl))
+export async function offersFromPhotos(photos: Array<{ readUrl: string; storedUrl: string; owner: boolean }>, read = visionJson): Promise<Offer[]> {
+  const result = await read(photoGroups, `Group photos of identical items (including different angles). Every image has its zero-based position in the request. Return {"groups":[{"name":"suggested name","category":"category","photos":[{"index":0,"role":"main|detail|in-use","grade":"use_as_is|use_after_cleanup|not_usable","supplier":false,"reshootTip":"one-line tip if not usable"}]}]}. Grade blurry, undersized, heavily cluttered or another shop's watermarked photos not_usable. Cleanup is only light, crop or background. Never infer a price or stock.`, photos.map(photo => photo.readUrl))
   const used = new Set<number>()
   const groups = result.groups.flatMap((group, i) => {
     const mapped: OfferPhoto[] = group.photos.flatMap(({ index, role, grade, supplier, reshootTip }) => {
@@ -43,8 +43,8 @@ export async function offersFromPhotos(photos: Array<{ readUrl: string; storedUr
 
 const menu = z.object({ lines: z.array(z.object({ name: z.string().min(1).max(180), type: offerSchema.shape.type,
   price: z.string().max(80).nullish(), duration: z.string().max(120).nullish(), timing: z.string().max(180).nullish() })) })
-export async function offersFromMenu(images: string[]) {
-  const value = await visionJson(menu, 'Read each offer line. Return {"lines":[{"name":"verbatim","type":"product|service|bundle|event","price":null,"duration":null,"timing":null}]}. Copy visible prices with their currency and exact class or batch times. Leave missing or unclear values null. Never infer them.', images)
+export async function offersFromMenu(images: string[], read = visionJson) {
+  const value = await read(menu, 'Read each offer line. Return {"lines":[{"name":"verbatim","type":"product|service|bundle|event","price":null,"duration":null,"timing":null}]}. Copy visible prices with their currency and exact class or batch times. Leave missing or unclear values null. Never infer them.', images)
   return value.lines.map(line => ({ ...newOffer(`menu:${crypto.randomUUID()}`, line.name, line.type),
     price: line.price || undefined, duration: line.duration || undefined, timing: line.timing || undefined }))
 }

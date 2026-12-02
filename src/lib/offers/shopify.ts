@@ -89,13 +89,13 @@ export async function getShopConnection(brandId: string): Promise<Connection | n
 }
 
 export async function readLiveOffer(brandId: string, offer: Offer) {
-  if (!shopifyEnabled() || !offer.sourceId || offer.priceSource !== 'store' && offer.stockSource !== 'store') return offer
+  if (!shopifyEnabled() || !offer.sourceId) return offer
   const connection = await getShopConnection(brandId)
   if (!connection) throw new Error('Shopify is unavailable.')
   const result = await shopGraph<{ shop: { currencyCode: string }; product?: ShopifyProduct | null }>(connection,
     `query Product($id: ID!) { shop { currencyCode } product(id: $id) { ${productFields} } }`, { id: offer.sourceId })
   const fresh = result.product ? productOffer(result.product, result.shop.currencyCode, new Date()) : null
-  return fresh && mergeStoreOffer(offer, fresh)
+  return fresh && { ...mergeStoreOffer(offer, fresh), stock: fresh.stock, stockCheckedAt: fresh.stockCheckedAt, price: fresh.price }
 }
 
 function mergeStoreOffer(before: Offer, fresh: Offer): Offer {

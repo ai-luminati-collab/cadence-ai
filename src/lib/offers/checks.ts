@@ -36,6 +36,10 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
   if (scarcity.test(copy) && (!checkedStock(offer, variant?.id, now) || (variant?.stock || offer.stock) !== 'low')) {
     issues.push('Remove scarcity or urgency wording unless low stock was checked within 24 hours.')
   }
+  const quantities = [...copy.matchAll(/\b(?:only )?\d+ (?:units? |items? )?left\b/giu)].map(match => match[0].toLowerCase())
+  if (quantities.some(quantity => !offer.claimsAllowed.some(claim => claim.toLowerCase().includes(quantity)))) {
+    issues.push('Remove the exact number remaining unless the Offer card confirms that quantity.')
+  }
   const advertisedAvailability = /\b(?:in stock|available now|still available|back in stock|made to order)\b/iu.test(copy)
   if (advertisedAvailability && !checkedStock(offer, variant?.id, now)) issues.push('Remove the availability claim until stock is checked.')
   if (selection?.variantId && (!variant || variant.stock === 'out') || variant && offer.variants.some(item => item.id !== variant.id &&
@@ -70,6 +74,7 @@ export function offerAutopilotAllowed(brand: BrandData, post: CalendarPost, now 
   const offer = offerOnPost(readOffers(brand.brandInfo), post)
   if (!offer) return !post.offerSelection
   const variantId = post.offerSelection?.variantId
+  if (post.generatedImageUrl && !approvedOfferScenes(offer, variantId).some(scene => scene.url === post.generatedImageUrl)) return false
   return Boolean(available(offer, post.date) && offer.stock !== 'one_of_a_kind' && selectedPrice(offer, variantId) && checkedStock(offer, variantId, now) &&
     offer.photos.some(photo => photo.ownPhoto && usablePhoto(photo) && photo.id === post.offerSelection?.photoId &&
       (!variantId || offer.variants.find(variant => variant.id === variantId)?.photoIds.includes(photo.id))))
@@ -83,7 +88,7 @@ export async function recheckOffer(brand: BrandData, post: CalendarPost, copy: s
   const card = offerOnPost(offers, post)
   if (!card) return post.offerSelection ? 'This offer was removed. Choose another offer before publishing.' : null
   const variantId = post.offerSelection?.variantId
-  const source = await (options.source?.(card) || Promise.resolve(card)).catch(() => undefined)
+  const source = await Promise.resolve().then(() => options.source ? options.source(card) : card).catch(() => undefined)
   const dependsOnSource = [...copy.matchAll(prices)].length || scarcity.test(copy) || stockLanguage.test(copy) || /\b(?:dm|message) (?:us )?for (?:the )?price\b/iu.test(copy)
   if (source === undefined && (dependsOnSource || options.autopilot)) return `${card.name}: the source could not be reached. Check the price and stock before publishing.`
   if (source === null || card.removedAt || card.stock === 'out' || source?.removedAt || source?.stock === 'out') return `${card.name} is out of stock or removed. The post is on hold.`
@@ -103,5 +108,5 @@ export async function recheckOffer(brand: BrandData, post: CalendarPost, copy: s
   if (options.autopilot && !offerAutopilotAllowed({ ...brand, brandInfo: brand.brandInfo && { ...brand.brandInfo, offers: [current] } }, post, now)) {
     return `${card.name} does not meet the offer requirements for Autopilot.`
   }
-  return offerCopyIssues(card, post.offerSelection, copy, media, now)[0] || null
+  return offerCopyIssues({ ...card, stock: current.stock, stockCheckedAt: current.stockCheckedAt, variants: current.variants }, post.offerSelection, copy, media, now)[0] || null
 }

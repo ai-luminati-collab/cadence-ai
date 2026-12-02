@@ -90,6 +90,7 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
     `- Positioning: ${stripLongDashes(deck?.northStar || strategy?.oneLineStrategy || brandInfo.usp || brandInfo.name)}`,
     `- Verified Products (NEVER invent others): ${coreProducts.join(', ')}`,
     `- Hard Never-Dos: ${avoidRules.length ? avoidRules.join(' | ') : 'Zero AI slop, zero fabricated claims, zero long dashes'}`,
+    ...(scope === 'copy' ? (brandInfo.learnedEditRules || []).map(rule => `- Owner-approved rule: ${rule.statement}`) : []),
     bannedWords.length ? `- Banned Words: ${bannedWords.join(', ')}` : '',
   ]
     .filter(Boolean)

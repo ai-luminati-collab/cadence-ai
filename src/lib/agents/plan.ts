@@ -109,7 +109,8 @@ export async function runPlan(brand: BrandData, now: Date, admin: SupabaseClient
   const changes: PlanChange[] = []
   const suggestions: AgentItem[] = []
   const platforms = brand.brandInfo.platforms || []
-  for (const proposal of result.data.changes.slice(0, 4)) {
+  const proposals = result.data.changes.slice(0, 4).sort((a, b) => String(a?.date || '').localeCompare(String(b?.date || '')))
+  for (const proposal of proposals) {
     if (!proposal || typeof proposal !== 'object') continue
     const prior = slots.find(post => post.id === proposal.postId)
     const date = proposal.date

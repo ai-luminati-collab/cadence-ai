@@ -14,7 +14,7 @@ export const photoSchema = z.object({
   beforeAfter: z.boolean().optional(), consent: z.boolean().optional(),
 })
 const sceneSchema = z.object({ id: text, url: webLink, model: text, checkedAt: timestamp, approvedAt: timestamp.optional(),
-  variantId: text.optional(), referenceKey: text, aiMade: z.boolean() })
+  variantId: text.optional(), placement: z.enum(['worn', 'held', 'in use', 'in a setting']).optional(), referenceKey: text, aiMade: z.boolean() })
 export type OfferScene = z.infer<typeof sceneSchema>
 export const offerDetailSchema = z.object({ feature: text.min(1), value: text.min(1), exact: z.boolean() })
 export const offerSchema = z.object({
@@ -34,6 +34,7 @@ export const offerSchema = z.object({
   detailListConfirmed: z.boolean().default(false), confirmedAt: timestamp.optional(), removedAt: timestamp.optional(),
   scenes: z.array(sceneSchema).optional(),
   sceneChecks: z.array(z.object({ id: text, model: text, at: timestamp, passed: z.boolean(), issue: text.optional() })).optional(),
+  lastSellingConfirmedAt: timestamp.optional(),
   sourceId: text.optional(), language: text.optional(),
 })
 export type Offer = z.infer<typeof offerSchema>
@@ -113,5 +114,6 @@ export function offerFacts(offer: Offer, variantId?: string) {
   const variant = offer.variants.find(item => item.id === variantId)
   return [offer.name, offer.description, offer.priceOnRequest && offer.confirmedAt ? 'DM for price' : price,
     variant ? variant.name : offer.variants.map(item => item.name).join(', '), offer.link, offer.bookingLink,
-    offer.duration, offer.timing, offer.leadTime, ...offer.included, ...offer.claimsAllowed].filter((value): value is string => Boolean(value))
+    offer.duration, offer.timing, offer.leadTime, ...offer.included, ...offer.claimsAllowed,
+    ...(offer.detailListConfirmed ? offer.detailList.map(detail => detail.value) : [])].filter((value): value is string => Boolean(value))
 }

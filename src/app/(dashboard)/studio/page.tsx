@@ -2,9 +2,9 @@
 
 import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
 import { AutonomySettings } from '@/components/studio/AutonomySettings'
-import { baselineForEdit, recordOwnerFeedback } from '@/lib/learning/owner-edits'
+import { baselineForEdit, captureUnconfirmedFactEdit, recordOwnerFeedback } from '@/lib/learning/owner-edits'
 import { LearnedRulesPanel } from '@/components/studio/LearnedRulesPanel'
-import { readOffers } from '@/lib/offers/catalog'
+import { readOffers, selectedPrice } from '@/lib/offers/catalog'
 import { offerOnPost } from '@/lib/offers/checks'
 import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
 import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
@@ -1628,12 +1628,24 @@ function StudioInner() {
       }
 
       const { verificationReport, qcReport } = res.data
+      const offer = offerOnPost(readOffers(liveBrandAfter.brandInfo), livePostAfter)
+      const confirmedPrice = offer && selectedPrice(offer, livePostAfter.offerSelection?.variantId)
       updateCalendarPostForBrand(targetBrandId, postId, {
         qcScore: qcReport.score,
         qcPassed: verificationReport.status === 'passed',
         operationalAlerts: verifyAlerts,
         verificationReport,
+        ...(verificationReport.passed && livePostAfter.offerSelection ? {
+          offerSelection: { ...livePostAfter.offerSelection, price: confirmedPrice },
+        } : {}),
       })
+      if (livePostAfter.draftEditBaseline && verificationReport.issues.some(issue => issue.severity === 'blocker' &&
+        /price|timing|name|unsupported_claim/i.test(`${issue.category} ${issue.reason}`))) {
+        useBrandStore.setState(state => {
+          const live = state.brands[targetBrandId]
+          return live ? { brands: { ...state.brands, [targetBrandId]: captureUnconfirmedFactEdit(live, postId, new Date()) } } : state
+        })
+      }
 
       const matchingTask = (liveBrandAfter?.agencyTasks || []).find(
         (t) => t.payload?.postId === postId || t.id === postId

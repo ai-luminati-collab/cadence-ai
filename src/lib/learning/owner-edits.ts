@@ -19,6 +19,7 @@ export interface OwnerDraftEdit {
   format: CalendarPost['format']
   beforeFormat?: CalendarPost['format']
   reason?: string
+  factOnly?: boolean
   assessed?: boolean
   pattern?: EditPattern
   fact?: FactCorrection
@@ -60,6 +61,16 @@ export function recordOwnerFeedback(brand: BrandData, postId: string, now: Date,
   return { ...brand, calendar: brand.calendar?.map(item => item.id !== postId ? item : reason ? { ...original, stage1Approved: false,
     holdReason: 'Owner rejected this draft. Revise it before requesting approval again.', verificationReport: markVerificationStale(original.verificationReport) } : original) || [],
     ownerDraftEdits: !isEdit || latestEdits.some(item => item.id === event.id) ? latestEdits : [...latestEdits, event].slice(-100) }
+}
+
+export function captureUnconfirmedFactEdit(brand: BrandData, postId: string, now: Date): BrandData {
+  const recorded = recordOwnerFeedback(brand, postId, now)
+  const edit = recorded.ownerDraftEdits?.at(-1)
+  if (!edit || (brand.ownerDraftEdits || []).some(item => item.id === edit.id)) return brand
+  const id = `fact:${edit.id}`
+  const edits = brand.ownerDraftEdits || []
+  if (edits.some(item => item.id === id)) return brand
+  return { ...brand, ownerDraftEdits: [...edits, { ...edit, id, factOnly: true }].slice(-100) }
 }
 
 export function patternKey(pattern: EditPattern) {

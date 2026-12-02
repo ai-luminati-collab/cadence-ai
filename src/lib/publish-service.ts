@@ -37,6 +37,7 @@ export interface PublishServiceDeps {
   linkedinApiVersion?: string
   allowedMediaHosts?: string[]
   aiMade?: () => boolean
+  prepareMedia?: (urls: string[]) => Promise<string[]>
   wait?: (ms: number) => Promise<void>
 }
 
@@ -68,6 +69,13 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   const dryStop = await stopBeforeSending({ platform, text, imageUrls, credentials })
   if (dryStop) return respond(dryStop)
 
+  let preparedMedia = imageUrls
+  try {
+    if (deps.prepareMedia) preparedMedia = await deps.prepareMedia(imageUrls)
+  } catch {
+    return error(409, 'Could not prepare the Offer photo. Open the post, choose an available photo, and try again.')
+  }
+
   const claim: PublishClaim = deps.claim
     ? await deps.claim({ brandId, postId, platform, userId: auth.userId, confirmedNotLive: body.confirmedNotLive === true })
     : { kind: 'claimed', id: null }
@@ -85,7 +93,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
   let result: PublishResult
   try {
     result = await publishToPlatform({
-      platform, text, imageUrls, credentials, aiMade: deps.aiMade?.(),
+      platform, text, imageUrls: preparedMedia, credentials, aiMade: deps.aiMade?.(),
       fetchImpl: deps.fetchImpl, linkedinApiVersion: deps.linkedinApiVersion, allowedMediaHosts: deps.allowedMediaHosts, wait: deps.wait,
     })
   } catch {

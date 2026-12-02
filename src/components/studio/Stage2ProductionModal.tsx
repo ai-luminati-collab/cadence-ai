@@ -307,7 +307,7 @@ export function Stage2ProductionModal({
     if (!response.ok || !result.scene) throw new Error(result.error || 'The scene could not be checked.')
     return result.scene
   }
-  async function useScene(scene: OfferScene) {
+  async function applyScene(scene: OfferScene) {
     await syncBrandsFromServer()
     onUpdatePost({ generatedImageUrl: scene.url, generatedImageModel: scene.model, offerSceneId: scene.id, aiMadeVisual: scene.aiMade,
       hybridOverlayEnabled: false }, scene.aiMade ? 'Applied an approved AI scene' : 'Applied the real photo layout')
@@ -317,7 +317,7 @@ export function Stage2ProductionModal({
   async function approveScene(sceneId: string) {
     setFalGenerating(true)
     setFalError(null)
-    try { await useScene(await requestScene('approve', sceneId)) }
+    try { await applyScene(await requestScene('approve', sceneId)) }
     catch (err) { setFalError(err instanceof Error ? err.message : 'The scene could not be saved.') }
     finally { setFalGenerating(false) }
   }
@@ -329,7 +329,7 @@ export function Stage2ProductionModal({
     try {
       if (offer && brandId) {
         const scene = await requestScene('generate')
-        if (scene.approvedAt) await useScene(scene)
+        if (scene.approvedAt) await applyScene(scene)
         else setSceneCandidate({ key: offerSceneKey, scene })
         return
       }

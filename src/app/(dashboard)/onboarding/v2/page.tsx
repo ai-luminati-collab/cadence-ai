@@ -353,7 +353,7 @@ export default function GuidedOnboardingV2Page() {
         withTimeout(flushBrandSync(useBrandStore.getState().brands), 4500),
       ])
 
-      router.push(`/studio?kickoff=fork&brandId=${encodeURIComponent(createdBrandId)}`)
+      router.push(`/offers?onboarding=1&brandId=${encodeURIComponent(createdBrandId)}`)
     } catch {
       setCommitting(false)
     }

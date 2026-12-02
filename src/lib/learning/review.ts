@@ -25,7 +25,8 @@ function simplePattern(edit: OwnerDraftEdit): EditPattern | undefined {
 
 function assess(brand: BrandData, edit: OwnerDraftEdit, row?: Suggestion) {
   const next = { ...edit, assessed: true }
-  const pattern = simplePattern(edit)
+  if (edit.factOnly && row?.kind !== 'fact') return row ? next : edit
+  const pattern = edit.factOnly ? undefined : simplePattern(edit)
   if (pattern) return { ...next, pattern }
   if (!row) return edit
   if (row.kind === 'call to action') return { ...next, pattern: { kind: row.kind, operation: 'remove' } satisfies EditPattern }

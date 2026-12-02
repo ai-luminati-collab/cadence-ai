@@ -41,7 +41,8 @@ export function draftOfferPosts(brand: BrandData, offers: Offer[], requestId: st
       id: `offer-intro:${requestId}:${posts.length}`, date: day, platform, format: platform === 'Instagram' || photo ? 'Static' : 'Text',
       pillar: 'Offer', topic: `${headline}${selection.angle ? ` · ${selection.angle}` : ''}`, offerSelection: selection,
       outerCaption: [headline, ...facts.filter(fact => fact !== variant)].join('\n'), innerCopyHeadline: headline,
-      uploadedPhotoUrl: photo?.url, stage2Ready: true, productionStatus: 'ready', agentDraft: true,
+      uploadedPhotoUrl: photo?.url, needsDetails: offer.type === 'event' && !offer.timing,
+      automaticMissingFacts: offer.type === 'event' && !offer.timing ? ['event or session timing'] : undefined, stage2Ready: true, productionStatus: 'ready', agentDraft: true,
       deliverableMode: photo || platform === 'Instagram' ? 'photo_required' : 'text_only',
       ...(!photo && platform === 'Instagram' ? { assetBrief: `Take a sharp, well-lit photo of ${offer.name} in front of a plain background.` } : {}),
     }
@@ -62,7 +63,9 @@ export function focusReview(brand: BrandData) {
       const angle = brand.calendar?.find(post => post.id === evidence.postId)?.offerSelection?.angle
       return [{ id: offer.id, text: `${offer.name}${angle ? ` (${angle})` : ''} beat its usual ${evidence.evidence?.metric}. Consider Hero.`, rank: 2 }]
     }
-    return [{ id: offer.id, text: `Recently confirmed: ${offer.name}. Still selling it?`, rank: 1 }]
+    const ongoing = !['store', 'website'].includes(offer.priceSource || '') && (!offer.lastSellingConfirmedAt ||
+      Date.parse(offer.lastSellingConfirmedAt) < Date.now() - 30 * 86_400_000)
+    return [{ id: offer.id, text: ongoing ? `Still selling ${offer.name}?` : `${offer.name} is marked ${offer.focus}.`, rank: 1, stillSelling: ongoing }]
   }).sort((a, b) => b.rank - a.rank)
   return (candidates.length ? candidates : offers.filter(offer => offer.focus === 'hero').map(offer => ({ id: offer.id, text: `${offer.name} is a Hero.` }))).slice(0, 3)
 }
