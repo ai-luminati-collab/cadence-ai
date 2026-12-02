@@ -75,7 +75,8 @@ export function offerWriterContext(offer: Offer, post: Pick<CalendarPost, 'offer
   return `OFFER CARD FOR THIS POST: ${offerFacts(offer, variant).join(' | ')}. Use only these facts for prices, variants, sizes, offers and links. ${offer.priceOnRequest && offer.confirmedAt ? 'DM for price is the owner’s exact instruction.' : 'Do not add contact instructions.'} ${checkedStock(offer, variant) ? `Stock state: ${offer.variants.find(item => item.id === variant)?.stock || offer.stock}.` : 'Omit stock, scarcity and urgency claims.'} ${offer.claimsBanned.length ? `Never use these claims: ${offer.claimsBanned.join(' | ')}.` : ''} Never infer size, fit or how the product sits from a photo.`
 }
 
-export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSelection'], copy: string, media: string[] = [], now = Date.now()) {
+export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSelection'], copy: string, media: string[] = [], now = Date.now(),
+  options: { allowUnavailableVariant?: boolean } = {}) {
   const issues: string[] = []
   const variant = offer.variants.find(item => item.id === selection?.variantId)
   const price = selectedPrice(offer, variant?.id)
@@ -97,7 +98,7 @@ export function offerCopyIssues(offer: Offer, selection: CalendarPost['offerSele
   }
   const advertisedAvailability = /\b(?:in stock|available now|still available|back in stock|made to order)\b/iu.test(copy)
   if (advertisedAvailability && !checkedStock(offer, variant?.id, now)) issues.push('Remove the availability claim until stock is checked.')
-  if (selection?.variantId && (!variant || variant.stock === 'out') || variant && offer.variants.some(item => item.id !== variant.id &&
+  if (selection?.variantId && (!variant || variant.stock === 'out' && !options.allowUnavailableVariant) || variant && offer.variants.some(item => item.id !== variant.id &&
       !fold(variant.name).includes(fold(item.name)) && fold(copy).includes(fold(item.name)))) {
     issues.push('Use the selected available variant from the Offer card.')
   }
