@@ -21,14 +21,14 @@ export function operatorAlerts(data: Signals, missed: string[]): OperatorAlert[]
   return alerts
 }
 
-export async function sendEmail(to: string, subject: string, text: string, idempotencyKey?: string, transport = fetch) {
+export async function sendEmail(to: string, subject: string, text: string, idempotencyKey?: string, transport = fetch, replyTo?: string) {
   const key = process.env.RESEND_API_KEY?.trim()
   if (!key || !to.trim()) return false
   return transport('https://api.resend.com/emails', {
     method: 'POST', signal: AbortSignal.timeout(8000),
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json',
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
-    body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL || 'BLANC <onboarding@resend.dev>', to: [to], subject, text }),
+    body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL || 'BLANC <onboarding@resend.dev>', to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
   }).then(response => response.ok).catch(() => false)
 }
 

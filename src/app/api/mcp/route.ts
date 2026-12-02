@@ -138,7 +138,7 @@ export const POST = withApiTelemetry("api/mcp", async function POST(req: NextReq
     }
 
     return rpcError(id, -32602, `Unknown tool: ${name}`)
-  } catch (err) {
+  } catch {
     safeLog('failed')
     return text(id, 'The tool call failed. Please retry.', true)
   }

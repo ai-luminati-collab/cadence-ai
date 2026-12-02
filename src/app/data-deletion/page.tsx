@@ -60,13 +60,10 @@ export default async function DataDeletionPage({
         </section>
 
         <section>
-          <h2>Option 3: Delete your whole account by email</h2>
+          <h2>Option 3: Delete your BLANC account</h2>
           <p>
-            To permanently delete your entire Blanc workspace, Brand Brain memory, and stored drafts, email{' '}
-            <a href="mailto:yashranka.sk@gmail.com?subject=Blanc%20Data%20Deletion%20Request">
-              yashranka.sk@gmail.com
-            </a>{' '}
-            from your registered account email. All workspace records are permanently removed within 48 hours.
+            Sign in and open <Link href="/account">Account</Link> to permanently delete your BLANC login and
+            the workspaces you created. Export brand data from Studio’s Help &amp; support tab first if you want a copy.
           </p>
         </section>
     </LegalShell>

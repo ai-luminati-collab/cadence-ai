@@ -1,5 +1,7 @@
 'use client'
 
+import { ItemFeedback } from './ItemFeedback'
+
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { inboxDay, inboxHour, inboxPlatforms, inboxTypes } from '@/lib/inbox/types'
@@ -195,6 +197,7 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
     {(item.sent || item.draft) && <div className="rounded-lg border border-[var(--studio-border)] p-3">
       <h3 className="text-sm font-medium">{item.sent ? 'Sent reply' : 'Draft reply'}</h3>
       <p className="mt-1 whitespace-pre-wrap break-words text-sm" dir="auto">{item.sent || item.draft}</p>
+      <ItemFeedback brandId={brandId} kind="reply" subject={item.id} />
       {!item.sent && !!item.sources.length && <details className="mt-2 text-sm">
         <summary className="cursor-pointer">Sources ({item.sources.length})</summary>
         <ul className="mt-1 list-disc space-y-1 pl-5">{item.sources.map(source => <li key={source.id} className="break-words">{source.label} · {source.fact}</li>)}</ul>

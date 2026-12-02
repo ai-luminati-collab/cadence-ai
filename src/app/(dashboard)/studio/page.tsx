@@ -128,10 +128,11 @@ import { isChannel } from '@/lib/channels/catalog'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
+import { SupportView } from '@/components/studio/SupportView'
 import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type LiveWorkspaceTab = 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type LiveWorkspaceTab = 'help' | 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
 type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
@@ -376,7 +377,7 @@ function StudioInner() {
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
-    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox', 'boosts', 'billing'].includes(t)) {
+    if (t && ['calendar', 'chat', 'today', 'schedules', 'brain', 'connectors', 'onboarding', 'inbox', 'boosts', 'billing', 'help'].includes(t)) {
       return t as LiveWorkspaceTab
     }
     return 'calendar'
@@ -2500,6 +2501,7 @@ function StudioInner() {
     { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
     ...(billing.status?.canManage ? [{ id: 'billing' as const, label: 'Billing', icon: CheckSquare }] : []),
     { id: 'onboarding', label: 'Onboarding', icon: FolderArchive },
+    { id: 'help', label: 'Help & support', icon: MessageSquare },
   ]
 
   const renderChatComposer = () => (
@@ -2813,6 +2815,8 @@ function StudioInner() {
               error={briefingError}
               onRetry={() => (briefingPhase === 'strategy' ? void runStrategyBriefing() : void runCalendarBriefing())}
             />
+          ) : activeTab === 'help' ? (
+            <SupportView key={brand.id} brandId={brand.id} />
           ) : activeTab === 'billing' ? (
             <BillingView key={brand.id} brandId={brand.id} status={billing.status} refresh={billing.refresh} />
           ) : activeTab === 'post' && activePostTask ? (

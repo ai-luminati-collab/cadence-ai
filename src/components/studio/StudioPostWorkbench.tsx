@@ -1,5 +1,7 @@
 'use client'
 
+import { ItemFeedback } from './ItemFeedback'
+
 import React, { useMemo, useState } from 'react'
 import {
   ArrowLeft,
@@ -292,6 +294,7 @@ export function StudioPostWorkbench({
             </button>
           )}
 
+          {calendarPostId && (hook || caption) && <ItemFeedback key={calendarPostId} brandId={brandId} kind="draft" subject={calendarPostId} />}
           {task.status !== 'approved' && (
             <button
               type="button"

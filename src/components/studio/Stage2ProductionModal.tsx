@@ -50,6 +50,7 @@ import {
 import { getVisibleCaption } from '@/lib/post-copy'
 import type { PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
+import { ItemFeedback } from './ItemFeedback'
 import { ReelEditor } from '@/components/studio/ReelEditor'
 import { ChannelPostOptions } from './PublishingChannels'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
@@ -570,6 +571,7 @@ export function Stage2ProductionModal({
         <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* LEFT COLUMN: Visual / Carousel Slides / Reel Shoot Sheet */}
           <div className="lg:col-span-6 space-y-4">
+            {brandId && (post.stage2Ready || activeCaption) && <ItemFeedback key={post.id} brandId={brandId} kind="draft" subject={post.id} />}
             {brandId && supportsRenderedReel && <ReelEditor key={brandId + post.id} brandId={brandId} post={post}
               linkedOffer={!!post.offerSelection} blocked={Object.values(post.publishResults || {}).some(entry => entry.status !== 'failed') ||
                 post.publishStatus === 'published' || post.publishStatus === 'tracking'} onChange={onUpdatePost} />}

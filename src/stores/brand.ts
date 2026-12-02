@@ -1997,3 +1997,11 @@ async function getUserStorageKey(baseName: string): Promise<string | null> {
   }
   return process.env.NODE_ENV === 'production' ? null : baseName
 }
+
+/** Remove the signed-in account’s cache before clearing the browser session. */
+export async function clearLocalBrandData() {
+  const key = await getUserStorageKey('cadence-brand-storage')
+  if (!key) return
+  const { del } = await import('idb-keyval')
+  await del(key)
+}

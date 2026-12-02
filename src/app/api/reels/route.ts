@@ -20,13 +20,14 @@ export const runtime = 'nodejs'
 export const maxDuration = 300
 
 const fail = (message: string, status = 422) => Response.json({ error: message }, { status })
-const pathPrefix = (brand: string, post: string) => createHash('sha256').update(JSON.stringify([brand, post])).digest('hex') + '/'
+const legacyPathPrefix = (brand: string, post: string) => createHash('sha256').update(JSON.stringify([brand, post])).digest('hex') + '/'
+const pathPrefix = (brand: string, post: string) => 'clips/' + brand + '/' + legacyPathPrefix(brand, post)
 const ids = z.object({ brandId: z.string().min(1).max(150), postId: z.string().min(1).max(150) })
 const request = z.discriminatedUnion('action', [
   ids.extend({ action: z.literal('upload'), contentType: z.enum(['video/mp4', 'video/quicktime']),
     bytes: z.number().int().min(1).max(35_000_000) }),
   ids.extend({ action: z.literal('enqueue'), mode: z.enum(['owner', 'template', 'motion']),
-    clipPaths: z.array(z.string().max(110)).max(3).default([]), endCard: z.boolean().default(false),
+    clipPaths: z.array(z.string().max(200)).max(3).default([]), endCard: z.boolean().default(false),
     musicId: z.string().max(100).optional(), motionFrom: z.uuid().optional(), model: z.enum(motionModels).optional(), draftHash: z.string().length(16) }),
   ids.extend({ action: z.literal('approve'), id: z.uuid() }),
 ])
@@ -110,8 +111,8 @@ export const POST = withApiTelemetry("api/reels", async function POST(req: NextR
   if (mode === 'motion' && ((!motionFrom && !motionEnabled()) || !offer?.detailListConfirmed || !offer.detailList.length))
     return fail('Confirm the offer’s product details before using AI motion.')
   if (mode === 'owner' && (!clipPaths.length || clipPaths.some(path => {
-    const prefix = pathPrefix(brandId, postId)
-    return !path.startsWith(prefix) || !/^[a-f0-9-]{36}\.(mp4|mov)$/.test(path.slice(prefix.length))
+    const prefixes = [pathPrefix(brandId, postId), legacyPathPrefix(brandId, postId)]
+    return !prefixes.some(prefix => path.startsWith(prefix) && /^[a-f0-9-]{36}\.(mp4|mov)$/.test(path.slice(prefix.length)))
   }))) return fail('Upload the original clips for this draft first.')
   try { reelMusic(musicId) } catch { return fail('Choose a library track with a commercial-use licence record.') }
 

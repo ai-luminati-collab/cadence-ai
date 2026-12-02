@@ -3,7 +3,6 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { addAgentItems } from '@/lib/agents/state'
 import { dailyAgentBudget } from '@/lib/agents/ai-budget'
 import { getAdmin } from '@/lib/server/admin'
-import { checkBrandAccess } from '@/lib/server/brand-access'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { aiBudgetLevel, workspaceEntitlement } from './entitlements'
 import { billingEnabled } from './plans'
@@ -60,6 +59,7 @@ export async function reserveJobAi(db: SupabaseClient, brandId: string, runId: s
 
 export async function withOwnerAi<T>(brandId: string, task: () => Promise<T>): Promise<T | { success: false; error: string }> {
   if (!billingEnabled()) return task()
+  const { checkBrandAccess } = await import('@/lib/server/brand-access')
   const access = await checkBrandAccess(brandId, 'edit')
   if (!access.ok || !access.userId) return { success: false, error: 'Sign in with edit access to this brand.' }
   const db = getAdmin()

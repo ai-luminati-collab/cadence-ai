@@ -1,5 +1,7 @@
 'use client'
 
+import { ItemFeedback } from './ItemFeedback'
+
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -150,6 +152,7 @@ export function ReelEditor({ brandId, post, linkedOffer, blocked, onChange }: Pr
             {preview.music.title} · {preview.music.license}
           </a>}
         </div>
+        <ItemFeedback key={preview.id} brandId={brandId} kind="reel" subject={preview.id} />
         {!blocked && <div className="flex flex-wrap gap-2">
           {selected?.id !== preview.id && <button type="button" className="rounded border px-3 py-1.5"
             onClick={() => selectVideo(preview, job?.verification)}>Use this reel</button>}

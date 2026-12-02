@@ -18,7 +18,7 @@ export const POST = withApiTelemetry("api/niks", async function POST(req: NextRe
 
     const result = await chatWithNiks(input, brandInfo, strategy)
     return NextResponse.json(result, { status: result.success ? 200 : 400 })
-  } catch (err) {
+  } catch {
     safeLog('failed')
     return NextResponse.json({ success: false, error: 'NIKS request failed.' }, { status: 500 })
   }
