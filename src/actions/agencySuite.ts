@@ -1747,6 +1747,8 @@ export async function verifyPostAction(params: {
     ]
 
     const audit = await runPostVerificationAudit({
+      ownerFacts: params.post.ownerFacts?.map(f => f.text),
+      operationalAlerts: params.post.operationalAlerts,
       brandInfo: params.brandInfo,
       activeRules,
       claimBank: params.claimBank || [],

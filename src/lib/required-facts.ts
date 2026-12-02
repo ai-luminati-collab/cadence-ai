@@ -12,7 +12,7 @@ export const requiredFacts = {
 }
 
 export function savedFacts(params: {
-  brandInfo: BrandInfo
+  brandInfo: Partial<BrandInfo>
   claimBank?: VerifiedClaimItem[]
   activeRules?: Array<{ kind?: string; statement: string }>
 }) {

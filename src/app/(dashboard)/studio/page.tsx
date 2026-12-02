@@ -1,6 +1,6 @@
 'use client'
 
-import { appendOwnerFact } from '@/lib/owner-facts'
+import { appendOwnerFact, findOperationalAlerts } from '@/lib/owner-facts'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -1396,12 +1396,15 @@ function StudioInner() {
     const targetPost = (latestBrand?.calendar || brand.calendar || []).find((p) => p.id === postId)
     if (!targetPost) return
 
+    const operationalAlerts = findOperationalAlerts([
+      ...(targetPost.operationalAlerts || []), ...(ownerInput && revisionInstruction ? [revisionInstruction] : []),
+    ])
     const ownerFacts = ownerInput && revisionInstruction
       ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, targetPost.pendingQuestions?.length ? 'answer' : 'brief')
       : targetPost.ownerFacts
     const beforeText = targetPost.outerCaption || targetPost.innerCopyHeadline || targetPost.topic
     updateCalendarPostForBrand(targetBrandId, postId, {
-      ownerFacts,
+      ownerFacts, operationalAlerts,
       productionStatus: 'producing',
       productionError: null,
     })
@@ -1416,7 +1419,7 @@ function StudioInner() {
           strategy: latestBrand?.strategy || brand.strategy,
           deck: resolvedDeck,
           interactive: !automatic && !targetPost.pendingQuestions?.length && (!revisionInstruction || ownerInput),
-          post: { ...targetPost, ownerFacts },
+          post: { ...targetPost, ownerFacts, operationalAlerts },
           claimBank: latestBrand?.claimBank || brand.claimBank || [],
           inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
           savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],

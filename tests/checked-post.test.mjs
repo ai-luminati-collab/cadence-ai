@@ -50,3 +50,31 @@ test('only missing facts are asked, up to three and never automatically', () => 
   assert.equal(selectQuestions(data,facts,true).questions.length,3)
   assert.deepEqual(selectQuestions(data,facts,false),{needsDetails:true,questions:[]})
 })
+
+const { findOperationalAlerts } = await import('../src/lib/owner-facts.ts')
+test('shipping resolution leaves independent stock problems open', () => {
+  assert.deepEqual(findOperationalAlerts(['140 orders are late','hero product out of stock','orders are all shipped now']),['hero product out of stock'])
+})
+
+const { produceStage2PostSpecialist } = await import('../src/lib/specialist-agents.ts')
+test('both writer attempts and checks receive the original words', async t => {
+  const words = '  Owner said ₹450\n2–3 days  '
+  const requests = []
+  t.mock.method(globalThis,'fetch',async (_,opts) => {
+    const req = JSON.parse(opts.body)
+    requests.push(req)
+    const data = req.model.startsWith('deepseek') ? {outerCaption:'Sold out in 3 hours'} :
+      {factualPassed:false,formatPassed:true,guardrailPassed:true,issues:[{severity:'blocker',category:'unsupported_claim',phrase:'3 hours',reason:'No evidence'}]}
+    return Response.json({choices:[{message:{content:JSON.stringify(data)}}]})
+  })
+  const result = await produceStage2PostSpecialist({brandInfo:{name:'Bread',industry:'Bakery'},post:{
+    id:'p',platform:'Instagram',format:'Static',topic:'PLAN ONLY',ownerFacts:appendOwnerFact([],words,'brief')
+  }})
+  assert.ok(result.ok)
+  assert.equal(requests.length,5)
+  for (const req of requests) {
+    assert.ok(req.messages[1].content.includes(words))
+    if (req.model.startsWith('qwen')) assert.ok(!req.messages[1].content.includes('PLAN ONLY'))
+  }
+  assert.ok(requests[3].messages[1].content.includes('No evidence'))
+})

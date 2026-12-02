@@ -16,7 +16,8 @@
  * - Returns a visible `toolTrace` so the founder sees every real tool BLANC ran.
  */
 
-import { appendOwnerFact } from './owner-facts'
+export { findOperationalAlerts } from './owner-facts'
+import { appendOwnerFact, findOperationalAlerts } from './owner-facts'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
 import {
@@ -229,20 +230,8 @@ const BLANC_AGENT_TOOLS: ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'draft_and_qc_post',
-      description: 'Write or revise a post hook, full caption, hashtags, and art direction, and immediately validate it through the deterministic Anti-AI-Slop QC Gate.',
-      parameters: {
-        type: 'object',
-        properties: {
-          postId: { type: 'string' },
-          platform: { type: 'string' },
-          format: { type: 'string' },
-          hook: { type: 'string' },
-          caption: { type: 'string' },
-          hashtags: { type: 'string' },
-          visualDirective: { type: 'string' },
-        },
-        required: ['postId', 'hook', 'caption'],
-      },
+      description: 'Ask for missing facts, write and check this post. Always use this for a draft. Add a calendar slot first if needed.',
+      parameters: { type: 'object', properties: { postId: { type: 'string' } }, required: ['postId'] },
     },
   },
   {
@@ -455,24 +444,21 @@ export { parseInlineXmlToolCalls, stripToolCallXml, type ParsedXmlToolCall }
 /**
  * Run the real multi-step tool-calling BLANC Creative Director Agent.
  */
-/** Sentences where the founder mentions an operational problem (late orders, no stock, broken checkout). */
-export function findOperationalAlerts(messages: string[]): string[] {
-  const rx = /\b(?:late (?:orders?|deliver(?:y|ies)|shipments?|dispatch)|(?:orders?|deliver(?:y|ies)|shipments?|parcels?) (?:are |is |were |was |running )?(?:[\d-]+ (?:days?|weeks?) )?(?:late|delayed|stuck)|delayed|delays? in (?:shipping|delivery|dispatch)|backlog|not (?:yet )?(?:shipped|delivered)|out of stock|stock ?out|sold out|no stock|refunds? pending|angry (?:customers|dms|messages)|complaints|checkout (?:is )?(?:down|broken)|site (?:is )?down)\b/i
-  const out: string[] = []
-  for (const msg of messages) {
-    for (const sentence of String(msg || '').split(/(?<=[.!?\n])\s+/)) {
-      if (rx.test(sentence) && sentence.trim().length < 300) out.push(sentence.trim())
-    }
-  }
-  return out.slice(-3)
-}
-
 export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentResult> {
   const toolTrace: AgentToolStep[] = []
   let workingDeck: StrategySlideDeck | null = input.deck ? JSON.parse(JSON.stringify(input.deck)) : null
   let deckChanged = false
   let workingCalendar: CalendarPost[] = JSON.parse(JSON.stringify(input.calendarPosts || []))
   let calendarChanged = false
+  const recent = [...input.recentHistory.filter(m => m.role === 'user').map(m => m.content), input.userMessage]
+  const alerts = findOperationalAlerts([...workingCalendar.flatMap(p => p.operationalAlerts || []), ...recent])
+  for (const post of workingCalendar) {
+    if (JSON.stringify(post.operationalAlerts || []) !== JSON.stringify(alerts)) {
+      post.operationalAlerts = alerts
+      if (post.verificationReport) post.verificationReport = markVerificationStale(post.verificationReport)
+      calendarChanged = true
+    }
+  }
   const draftedPost: BlancAgentResult['draftedPost'] = null
   let generatedPresentation: CustomPresentationDeck | null = null
   let growthIntelDigest: GrowthIntelDigest | null = null
@@ -507,6 +493,7 @@ TODAY'S DATE: ${todayIso}. NEVER refer to 2024 as the current year.
 ${ANTI_SLOP_CONSTITUTION}
 
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
+- For any post draft, use draft_and_qc_post. Never draft in your reply or a calendar update.
 - You have REAL tools to inspect and directly mutate the Strategy Presentation, Content Calendar, Post Drafts (with QC Gate), live web search, and Brand Brain proposals.
 - CALENDAR REBUILDS & BRAND LAUNCHES (REAL CAMPAIGN ARCHITECTURE, NOT FILLER): When the founder asks to launch their brand properly, build a launch rollout, or redo/restructure the calendar around a campaign, IMMEDIATELY call "manage_calendar_posts" with action "replace_all" and supply 8 to 12 chronological posts starting from ${todayIso} or tomorrow. Architect a real multi-beat campaign: (1) Pre-Launch Tension & Problem Framing (Founder POV), (2) Launch Day Hero Reveal + Live Proof (Company + Founder tandem), (3) Hero-Asset Cutdowns (1 specific product wedge per post, NEVER a brochure listing all products at once), and (4) Distribution & Comment Hooks (objection teardown, benchmark receipt, operator debate). Do NOT call "create_presentation" for a launch calendar!
 - When the founder asks you to CHANGE a specific calendar slot (e.g., "adjust the 2026-12-02 post"), ALWAYS call "inspect_workspace" first to get the EXACT postId for that date, then call "manage_calendar_posts" with that EXACT postId updating BOTH "topic" AND "conceptSummary". Never claim you updated a different date!
@@ -542,6 +529,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
   let finalReply = ''
 
   async function draftForOwner(post: CalendarPost): Promise<BlancAgentResult> {
+    post.operationalAlerts = alerts
     post.ownerFacts = appendOwnerFact(post.ownerFacts, input.userMessage, post.pendingQuestions?.length ? 'answer' : 'chat')
     const result = await produceStage2PostSpecialist({
       ...input, activeRules: input.activeBrainRules, post, interactive: true,
@@ -782,7 +770,10 @@ ${inhibitedList.join('\n') || '- (none)'}`
               usageStory: item.usageStory ? String(item.usageStory) : '',
             })
           )
-          for (const post of added) post.ownerFacts = appendOwnerFact([], input.userMessage, 'chat')
+          for (const post of added) {
+            post.operationalAlerts = alerts
+            post.ownerFacts = appendOwnerFact([], input.userMessage, 'chat')
+          }
           workingCalendar = [...workingCalendar, ...added]
           calendarChanged = true
           toolOutput = JSON.stringify({ ok: true, addedCount: added.length, addedIds: added.map((a) => a.id) })
@@ -878,6 +869,7 @@ ${inhibitedList.join('\n') || '- (none)'}`
               pillar: stripLongDashes(String(p.pillar || 'Brand Launch')),
               bucketName: p.bucketName ? stripLongDashes(String(p.bucketName)) : 'Launch Sequence',
               topic,
+              operationalAlerts: alerts,
               ownerFacts: appendOwnerFact([], input.userMessage, 'chat'),
               conceptSummary: summary,
               psychTrigger: stripLongDashes(String(p.psychTrigger || 'First-impression launch momentum')),

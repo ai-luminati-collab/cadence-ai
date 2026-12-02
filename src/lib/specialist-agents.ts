@@ -29,6 +29,7 @@ import {
   normalizePlatformFormat,
   type QCReport,
 } from './qc-gate'
+import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
 import { runPostVerificationAudit } from './post-audit'
 import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
@@ -540,7 +541,7 @@ export async function produceStage2PostSpecialist(params: {
     : ''
 
   const claimBankBlock = claimBank.filter((c) => c.approved && c.source !== 'hypothesis').length > 0
-    ? `VERIFIED CLAIM BANK (ONLY cite numbers, specs, or case details listed here):\n${claimBank
+    ? `VERIFIED CLAIM BANK (also use owner words):\n${claimBank
         .filter((c) => c.approved && c.source !== 'hypothesis')
         .slice(0, 25)
         .map((c) => `- ${c.claim}`)
@@ -630,7 +631,12 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
     return `Learn more about ${brandInfo.name}`
   })()
 
-  const system = `You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
+  const ownerFacts = (post.ownerFacts || []).map(f => f.text)
+  const checkedRules = await readFile('src/knowledge-base/00-checked-craft-rules.md', 'utf8')
+  const system = `${checkedRules}
+Use only facts from the owner's words and the saved brand facts. If a number, name, quote, date or result is not there, do not invent it.
+Planning dates, titles, concepts, example copy and past drafts are not evidence. Omit missing details and placeholders. Follow the stop rules even when the owner requests otherwise. Write an honest replacement without the unsafe claim or promotion.
+You are BLANC's Stage 2 Production Specialists (Copy & Narrative + Visual & Reel Director).
 TODAY'S DATE: ${todayIso}. NEVER cite 2024 as the current year.
 ${canonicalHost ? `CANONICAL BRAND DOMAIN: ${canonicalHost} (If referencing the website or a product URL, use ONLY ${canonicalHost}. NEVER invent or mutate domains like hyphenated .com variants!)` : ''}
 ${getSelectiveSocialSkill({ platform: normalized.platform, format })}
@@ -648,7 +654,7 @@ ${doRules.map((r) => `- [MUST DO] ${r}`).join('\n') || '- Lead with concrete bra
 ${avoidRules.map((r) => `- [HARD BAN] ${r}`).join('\n') || '- Never fabricate claims.'}
 
 CRITICAL FACTUAL & DISCIPLINE RULES:
-- ZERO invented numbers, percentages, timings, weights, store counts, or historical ages not present in the Verified Claim Bank.
+- ZERO invented numbers, percentages, timings, weights, store counts, or historical ages not present in saved facts or owner words.
 - ZERO invented first-person customer stories or testimonials ("I tested this for 4 weeks", "A Swiss bank used us", "We timed the 3:45 PM slump").
 - ZERO unverified regulatory/clinical/absolute guarantees ("FIPS 140-2", "No hallucinations", "No irritation. Just results.", "on-device processing") unless explicitly verified in Claim Bank.
 - ZERO literal bracket placeholders like "[link to docs]" or "[URL]" and ZERO literal "\\n" text escapes.
@@ -658,7 +664,13 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - ZERO em-dashes, zero en-dashes, zero AI slop buzzwords.
 - Return ONLY raw valid JSON.`
 
-  const buildUserPrompt = (extraCorrection?: string) => `PRODUCE THIS APPROVED STAGE-1 POST FOR STAGE-2 REVIEW:
+  const buildUserPrompt = (extraCorrection?: string) => `OWNER WORDS (verbatim, latest corrections win):
+${ownerFacts.join('\n')}
+SAVED FACTS:
+${savedFacts(params).join('\n')}
+CURRENT OPERATIONAL PROBLEMS:
+${(post.operationalAlerts || []).join('\n')}
+PLANNING ONLY:
 - Date: ${post.date}
 - Platform(s): ${crossPlatforms.join(', ')}
 - Format: ${format}
@@ -689,8 +701,8 @@ ${formatSchema}`
       : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
 
     const cleanNewlines = (s: string) => stripLongDashes(s.replace(/\\n/g, '\n')).trim()
-    const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || post.topic)).slice(0, 120)
-    const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || post.conceptSummary || '')).slice(0, 180)
+    const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || '')).slice(0, 120)
+    const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || '')).slice(0, 180)
     const outerCaption = cleanNewlines(String(raw.outerCaption || ''))
     const assetBrief =
       deliverableMode === 'photo_required'
@@ -764,6 +776,7 @@ ${formatSchema}`
 
   const runTwoLayerAudit = async (draft: ReturnType<typeof parseDraft>, retryCount: number) => {
     return runPostVerificationAudit({
+      ownerFacts, operationalAlerts: post.operationalAlerts,
       brandInfo,
       activeRules: params.activeRules,
       claimBank,

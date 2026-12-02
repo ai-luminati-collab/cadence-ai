@@ -7,6 +7,7 @@
  * rewriting a single byte of copy.
  */
 
+import { savedFacts } from './required-facts'
 import { isAllowlistOrCatalogRule, runDeterministicQC, type QCReport } from './qc-gate'
 import { runAdversarialVerificationAgent, type RunVerificationJsonFn } from './verification-agent'
 import { readImageText } from './image-reader'
@@ -137,6 +138,7 @@ export async function runPostVerificationAudit(params: {
     format: content.format,
     claimBank,
     verifiedProducts: brandInfo.coreProducts || [brandInfo.name],
+    savedFacts: savedFacts(params),
     hardGuardrails: activeRules.map((r) => ({
       polarity: r.polarity || 'do',
       statement: r.statement,

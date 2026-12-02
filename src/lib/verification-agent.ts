@@ -83,6 +83,7 @@ export async function runAdversarialVerificationAgent(params: {
   hardGuardrails: Array<{ polarity: string; statement: string }>
   inhibitedClaims: string[]
   /** What the owner told BLANC for this post (brief, answers). These facts count as verified. */
+  savedFacts?: string[]
   ownerFacts?: string[]
   /** Problems the owner reported (late orders, no stock). */
   operationalAlerts?: string[]
@@ -162,7 +163,8 @@ Return ONLY raw JSON (zero em-dashes, zero en-dashes):
 
   const userPrompt = `AUDIT THIS ${params.platform} ${params.format} DRAFT FOR "${params.brandName}":
 
-VERIFIED PRODUCTS:
+VERIFIED PRODUCTS AND SAVED FACTS:
+${(params.savedFacts || []).join('\n')}
 ${params.verifiedProducts.join(', ') || params.brandName}
 
 VERIFIED CLAIM BANK (ONLY these facts/numbers are substantiated):
@@ -175,10 +177,10 @@ INHIBITED / SKIPPED CLAIMS (NEVER MENTION OR IMPLY):
 ${inhibitedBlock.join('\n') || '(None)'}
 
 OWNER'S OWN WORDS FOR THIS POST (count as verified):
-${(params.ownerFacts || []).filter(Boolean).slice(0, 10).join('\n') || '(None)'}
+${(params.ownerFacts || []).filter(Boolean).join('\n') || '(None)'}
 
 OPERATIONAL ALERTS FROM THE OWNER:
-${(params.operationalAlerts || []).filter(Boolean).slice(0, 5).join('\n') || '(None)'}
+${(params.operationalAlerts || []).filter(Boolean).join('\n') || '(None)'}
 
 DRAFT TO AUDIT:
 - Inner Headline: ${params.draftPayload.innerCopyHeadline || '(none)'}
