@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import JSZip from 'jszip'
 
 const { computePostTextFingerprint } = await import('../../src/lib/verification-status.ts')
 const { spawnPostTasksFromCalendar, approveTask } = await import('../../src/lib/task-lifecycle.ts')
@@ -24,7 +25,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 fs.mkdirSync(OUT, { recursive: true })
 
 // ------------------------------------------------------------------ fake AI
-const llmDelay = { ms: 0 }
+const llmDelay = { ms: 0, draft: 0 }
+const fixtures = name => 'data:image/jpeg;base64,' + fs.readFileSync(path.join(process.cwd(), 'public/sample/marlow', name + '.jpg')).toString('base64')
+const logo = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="285" height="64" viewBox="0 0 285 64"><path fill="#efc387" d="M0 8h48v12H0zm8 19h40v12H8zm12 19h28v12H20z"/><text x="65" y="47" font-family="Georgia" font-weight="bold" font-size="43" fill="#fff4e3">MARLOW</text></svg>').toString('base64')
+const marlowSlides = [
+  { slideNum: 1, headline: 'How to brew a sweeter cup', body: 'Four small steps for a better morning.' },
+  { slideNum: 2, headline: 'Start with fresh beans', body: 'Open the bag and check the roast date before you grind.' },
+  { slideNum: 3, headline: 'Grind just before brewing', body: 'Aim for the texture of coarse sand.' },
+  { slideNum: 4, headline: 'Give the grounds a moment', body: 'Wet them first. Wait for the bubbles to settle.' },
+  { slideNum: 5, headline: 'Make tomorrow’s cup sweeter.', body: 'Save this for your next brew.' },
+]
+const imageCalls = []
+
 const toolCall = (name, args) => ({ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
 function fakeReply(body) {
   const system = String(body.messages?.[0]?.content || '')
@@ -37,6 +49,15 @@ function fakeReply(body) {
     if (lastUser.includes('DRAFT')) return toolCall('draft_and_qc_post', { postId: 'post_3', hook: 'Read the source, not the summary.', caption: 'Gist shows where every line came from.', hashtags: '#Gist' })
     return { role: 'assistant', content: 'Hello.' }
   }
+  if (system.startsWith("You are BLANC's art director")) {
+    return { role: 'assistant', content: JSON.stringify({ thinking: 'Give the headline a clear visual anchor.',
+      copyIdea: 'Small preparation steps make for a better cup.', connection: 'A close-up holds attention on the preparation.',
+      layout: lastUser.includes('sweeter cup') ? 'split' : 'top-left', textSpace: lastUser.includes('sweeter cup') ? 'left half' : 'top third',
+      subject: lastUser.includes('sweeter cup') ? 'fresh coffee grounds' : 'fresh coffee beans', action: 'falling into a glass brewer',
+      place: 'on a wood counter', proofDetail: 'bubbles forming', composition: 'brewer low in the frame', camera: 'close up',
+      light: 'warm daylight', colour: 'coffee and honey', mood: 'quiet', avoid: ['lettering'] }) }
+  }
+  if (system.startsWith('Think first. Score')) return { role: 'assistant', content: '{"thinking":"Clear single idea.","copy":5,"brand":5,"note":""}' }
   if (system.startsWith('Review only whether')) return { role: 'assistant', content: '{"passed":true}' }
   if (system.startsWith('Check factual support')) return { role: 'assistant', content: '{"factualPassed":true,"guardrailPassed":true,"formatPassed":true,"issues":[]}' }
   if (system.startsWith('Choose one post type')) return { role: 'assistant',
@@ -62,7 +83,14 @@ const llm = http.createServer((req, res) => {
   req.on('end', async () => {
     res.setHeader('content-type', 'application/json')
     if (req.method === 'GET') return res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen3-235b', object: 'model' }] }))
+    if (req.url.startsWith('/images/')) {
+      imageCalls.push(req.url)
+      await sleep(llmDelay.ms)
+      res.end(JSON.stringify({ images: [{ url: fixtures(raw.includes('coffee grounds') ? 'grind' : 'cover') }] }))
+      return
+    }
     const body = JSON.parse(raw)
+    if (llmDelay.draft && String(body.model).startsWith('deepseek')) await sleep(llmDelay.draft)
     if (body.tools && !body.messages.some((m) => m.role === 'tool') && llmDelay.ms) await sleep(llmDelay.ms)
     res.end(JSON.stringify({ id: 'x', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: fakeReply(body) }] }))
   })
@@ -73,7 +101,7 @@ await new Promise((r) => llm.listen(3199, '127.0.0.1', r))
 function post(i, extra = {}) {
   const caption = `Every line in Gist links straight back to its source sentence. Number ${['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][i]}.`
   const p = {
-    id: `post_${i}`, date: new Date().toLocaleDateString('sv'), platform: 'LinkedIn', platforms: ['LinkedIn'], format: 'Carousel', pillar: 'Proof',
+    id: `post_${i}`, date: new Date().toLocaleDateString('sv'), platform: 'LinkedIn', platforms: ['LinkedIn'], format: 'Carousel', pillar: 'Proof', uploadedPhotoUrl: '/sample/marlow/cover.jpg',
     topic: `Seed Topic ${i} end`, stage1Approved: true, stage2Ready: true, productionStatus: 'ready',
     innerCopyHeadline: 'Every line links back', innerCopySubcopy: 'No guessing.',
     carouselSlides: [{ slideNum: 1, headline: 'Every line links back', body: 'No guessing.' }, { slideNum: 2, headline: 'Numbers checked', body: 'Source links.' }],
@@ -82,7 +110,7 @@ function post(i, extra = {}) {
   p.verificationReport = { status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true, checkedAt: '2026-12-01T10:00:00Z', modelUsed: 'qwen3-235b', checkedTextHash: computePostTextFingerprint(p), issues: [] }
   return p
 }
-function seed(withMomentMenu = false) {
+function seed(withMomentMenu = false, scenario = '') {
   const day = (i) => new Date(Date.now() + i * 86400000).toLocaleDateString('sv')
   const calendar = Array.from({ length: 12 }, (_, k) => post(k + 1, k + 1 > 4 ? { date: day(Math.floor((k + 1 - 5) / 2) + 1) } : {}))
   calendar[3] = post(4, { platforms: ['LinkedIn', 'Instagram'] })
@@ -97,6 +125,25 @@ function seed(withMomentMenu = false) {
     calendar: cal, agencyTasks: tasks,
   })
   const alpha = brand('brand_a', 'Gist Alpha', calendar, agencyTasks)
+  if (scenario === 'design') {
+    alpha.brandInfo = { ...alpha.brandInfo, name: 'Marlow Coffee', industry: 'Coffee', usp: 'Fresh coffee for better mornings' }
+    alpha.visualKit = { font: 'Georgia', palette: ['#24180f', '#dfac6a', '#fff4e3'],
+      logoDataUrl: logo, directionMode: 'prompt', productShots: [], styleScreenshots: [] }
+    alpha.calendar[0] = post(1, { format: 'Static', uploadedPhotoUrl: undefined, platform: 'LinkedIn', platforms: ['LinkedIn'],
+      topic: 'Seed Topic 1 end', innerCopyHeadline: 'Start with better beans.', innerCopySubcopy: 'A fresher start to your morning.',
+      outerCaption: 'Fresh coffee starts with the beans you choose.', platformCaptions: { LinkedIn: 'Fresh coffee starts with the beans you choose.' },
+      captionOptions: ['A cup worth getting up for.', 'Turn a small ritual into a better morning.'] })
+    alpha.calendar[1] = post(2, { uploadedPhotoUrl: undefined, carouselSlides: marlowSlides, innerCopyHeadline: marlowSlides[0].headline,
+      captionOptions: ['A few small changes make your next cup better.'], cta: 'Save this for your next brew.' })
+    alpha.calendar[2] = post(3, { format: 'Text', uploadedPhotoUrl: undefined, captionOptions: ['Another way to introduce the same point.'],
+      outerCaption: 'Good coffee is a daily ritual. Find the one small thing that makes yours better.', platformCaptions: { LinkedIn: 'Good coffee is a daily ritual. Find the one small thing that makes yours better.' } })
+  }
+  if (scenario === 'queue') {
+    alpha.calendarPhase = 'approval'
+    alpha.agencyTasks = []
+    alpha.calendar = alpha.calendar.map(slot => ({ id: slot.id, topic: slot.topic, date: slot.date, platform: slot.platform,
+      format: 'Static', pillar: slot.pillar, stage1Approved: false, conceptSummary: 'One idea worth sharing.' }))
+  }
   if (withMomentMenu) {
     const stamp = new Date().toISOString()
     alpha.chatThreads = [{ id: 'blanc:moment-menus', title: 'Moments', createdAt: stamp, updatedAt: stamp, messages: [{
@@ -216,13 +263,13 @@ try {
       await cdp.until(`${THEME} === ${JSON.stringify(theme)}`, `theme ${theme}`)
     }
   }
-  const reset = async (withMomentMenu) => {
-    net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; net.momentItems = []; net.momentRequests = []; net.rejectMoment = false; llmDelay.ms = 0
+  const reset = async (withMomentMenu, scenario) => {
+    net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; net.momentItems = []; net.momentRequests = []; net.rejectMoment = false; llmDelay.ms = 0; llmDelay.draft = 0
     await cdp.send('Page.navigate', { url: `${BASE}/login` })
     await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
     await cdp.eval(`
       await new Promise((r) => { const q = indexedDB.deleteDatabase('keyval-store'); q.onsuccess = q.onerror = q.onblocked = () => r() })
-      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed(withMomentMenu)))})`)
+      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed(withMomentMenu, scenario)))})`)
     await open()
   }
   const click = async (text, scope = 'document') => {
@@ -235,7 +282,11 @@ try {
   }
   const MODAL = `document.querySelector('.fixed.inset-0.z-50')`
   const el = (id) => `document.querySelector('[data-testid="${id}"]')`
-  const openPost = async (i) => { await click(typeof i === 'string' ? i : `Seed Topic ${i} end`, `document.querySelector('main')`); await cdp.until(el('verification-status-badge'), `post ${i} open`) }
+  const openPost = async (i) => {
+    await click(typeof i === 'string' ? i : `Seed Topic ${i} end`, `document.querySelector('main')`)
+    await cdp.until(el('verification-status-badge'), `post ${i} open`)
+    await cdp.until(`!${el('post-preview-column')} || ${el('post-picture')}?.naturalWidth || ${el('post-preview-column')}.querySelector('iframe')`, `post ${i} preview ready`, 50000)
+  }
   const closePost = () => cdp.eval(`document.querySelector('button[aria-label="Close production view"]')?.click()`).then(() => sleep(250))
   const state = () => cdp.eval(`
     const g = (id) => document.querySelector('[data-testid="' + id + '"]')
@@ -268,6 +319,99 @@ try {
   const chatDone = async (n = 45000) => { const end = Date.now() + n; while (Date.now() < end) { const b = await readBrand(); if (b.chat.some((c) => c.startsWith('Done.'))) return b; await sleep(200) } throw new Error('chat did not finish') }
 
   const tests = {
+    'N finished pictures and text layout': async () => {
+      await openPost(1)
+      const picture = el('post-picture')
+      await cdp.until(`${picture}?.src?.startsWith('data:image/png') && ${picture}?.naturalWidth === 1080 && !${el('stage2-publish-btn')}?.disabled`, 'static picture', 50000)
+      await shot('static')
+      assert.ok(await cdp.eval(`return ${el('post-preview-column')}.contains(${el('caption-versions')})`))
+      const staticPng = await cdp.eval(`return ${picture}.src`)
+      await cdp.eval(`
+        const create = URL.createObjectURL.bind(URL)
+        URL.createObjectURL = blob => { if (blob instanceof Blob) window.lastDownload = blob; return create(blob) }
+        const send = window.fetch.bind(window)
+        window.fetch = (url, opts) => {
+          if (String(url).includes('/api/media/upload')) window.lastPng = opts.body.get('file')
+          return send(url, opts)
+        }`)
+      await click('Download all images', MODAL)
+      await cdp.until('window.lastDownload', 'ZIP ready')
+      const bytes = async blob => Buffer.from(await cdp.eval(`return (await new Promise(r => { const reader = new FileReader(); reader.onload = () => r(reader.result); reader.readAsDataURL(${blob}); })).split(',')[1]`), 'base64')
+      const zip = await JSZip.loadAsync(await bytes('window.lastDownload'))
+      const day = (await readBrand()).calendar[0].date
+      const name = `marlow-coffee_${day}_linkedin_slide-01.png`
+      assert.deepEqual(Object.keys(zip.files), [name])
+      const expected = Buffer.from(staticPng.split(',')[1], 'base64')
+      assert.deepEqual(await zip.file(name).async('nodebuffer'), expected)
+      await click('Publish to LinkedIn', MODAL)
+      await cdp.until('window.lastPng', 'publish PNG upload')
+      assert.deepEqual(await bytes('window.lastPng'), expected)
+      await closePost()
+      await openPost(2)
+      await cdp.until(`${picture}?.naturalWidth === 1080 && !${el('stage2-publish-btn')}?.disabled`, 'carousel picture', 50000)
+      const slidePngs = new Set()
+      for (let i = 1; i <= 5; i++) {
+        await cdp.eval(`document.querySelector('[aria-label="Slide ${i}"]').click()`)
+        await sleep(130)
+        const src = await cdp.eval(`return ${picture}.src`)
+        slidePngs.add(src)
+        fs.writeFileSync(path.join(OUT, `carousel-slide-${i}_${theme}.png`), Buffer.from(src.split(',')[1], 'base64'))
+        if (i === 1) await shot('carousel')
+      }
+      assert.equal(slidePngs.size, 5)
+      await cdp.eval('window.lastDownload = null')
+      await click('Download all images', MODAL)
+      await cdp.until('window.lastDownload', 'carousel ZIP ready')
+      const carousel = await JSZip.loadAsync(await bytes('window.lastDownload'))
+      assert.deepEqual(Object.keys(carousel.files), Array.from({ length: 5 }, (_, i) => name.replace('01.png', `0${i + 1}.png`)))
+      for (const [i, src] of [...slidePngs].entries()) {
+        assert.deepEqual(await carousel.file(Object.keys(carousel.files)[i]).async('nodebuffer'), Buffer.from(src.split(',')[1], 'base64'))
+      }
+      await closePost()
+      await openPost(3)
+      assert.equal(await cdp.eval(`return Boolean(${el('post-preview-column')})`), false)
+      assert.equal(await cdp.eval(`return ${MODAL}.querySelectorAll('textarea').length`), 1)
+      assert.ok(await cdp.eval(`return ${MODAL}.contains(${el('caption-versions')})`))
+      await shot('text-post')
+      assert.ok(imageCalls.some(path => path === '/images/openai/gpt-image-2'))
+    },
+    'Q approve concepts and queue with three slots': async () => {
+      await goCalendar()
+      await click('List')
+      llmDelay.ms = 2600
+      llmDelay.draft = 2600
+      await click('Seed Topic 1 end', 'document.querySelector("main")')
+      for (let i = 0; i < 3; i++) await click('Approve and next', MODAL)
+      await cdp.until(`[...document.querySelectorAll('[data-post-id]')].filter(r => r.innerText.includes('Writing')).length === 3`, 'the three approved posts start')
+      let afterThree = await readBrand()
+      for (let i = 0; i < 12 && afterThree.calendar.filter(p => p.stage1Approved && p.productionStatus === 'producing').length < 3; i++) {
+        await sleep(80)
+        afterThree = await readBrand()
+      }
+      assert.equal(afterThree.calendar.filter(p => p.stage1Approved).length, 3)
+      const activeThree = afterThree.calendar.filter(p => p.productionStatus === 'producing' || p.pictureStatus === 'making')
+      assert.equal(activeThree.length, 3, JSON.stringify(afterThree.calendar.slice(0, 4)
+        .map(p => ({ id: p.id, status: p.productionStatus, error: p.productionError, picture: p.pictureStatus }))))
+      await cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+      await click('Approve all and send to the designer')
+      await cdp.until('document.body.innerText.includes("Keep this tab open.")', 'batch notice')
+      await shot('calendar-after-approve-all')
+      let batch = await readBrand()
+      for (let i = 0; i < 12 && batch.calendar.some(p => !p.stage1Approved); i++) { await sleep(120); batch = await readBrand() }
+      assert.equal(batch.calendar.filter(p => p.stage1Approved).length, 12)
+      assert.ok(batch.calendar.filter(p => p.productionStatus === 'queued').length >= 9)
+      for (let i = 0; i < 10; i++) {
+        const active = (await readBrand()).calendar.filter(p => p.productionStatus === 'producing' || p.pictureStatus === 'making')
+        assert.ok(active.length <= 3)
+        await sleep(150)
+      }
+      assert.doesNotMatch(await cdp.eval('return document.body.innerText'), /1 check needed/)
+      llmDelay.ms = 15
+      llmDelay.draft = 15
+      await cdp.until('!document.body.innerText.includes("Keep this tab open.")', 'batch completed', 90000)
+      const done = await readBrand()
+      assert.equal(done.calendar.filter(p => p.generatedImageUrl).length, 12)
+    },
     '17 success': async () => {
       await openPost(1)
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
@@ -515,7 +659,7 @@ try {
     for (const [name, fn] of Object.entries(tests)) {
       if (only && !name.startsWith(only)) continue
       try {
-        await reset(name.startsWith('M Moments'))
+        await reset(name.startsWith('M Moments'), name.startsWith('N ') ? 'design' : name.startsWith('Q ') ? 'queue' : '')
         await fn()
         const seen = await cdp.eval(`return ${THEME}`)
         assert.equal(seen, theme, 'theme changed during the test')

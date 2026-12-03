@@ -27,32 +27,25 @@ function sanitizeActionError(msg: unknown): string {
 }
 
 
-import OpenAI from 'openai'
+import { describeProfile } from '@/lib/image-profile'
 import { generateFalVisual, isScreenProductBrand, sceneBriefText } from '@/lib/fal-visual-router'
 import { directScene } from '@/lib/art-director'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { CalendarPost, ContentDraft, BrandInfo, Strategy, BrandAsset, PostReference, FeedAesthetic, VisualGuardrail } from '@/stores/brand'
 
-export type ImageModel = 'gpt-image-2' | 'gpt-image-mini' | 'nano-banana-2.1'
+export type ImageModel = 'gpt-image-2'
 const DEFAULT_MODEL: ImageModel = 'gpt-image-2'
 
 /** keep = real product photos the picture must show exactly. style = looks to learn from; read for patterns, never sent as pictures. */
 type RefSet = { keep: string[]; style: string[] }
 
 async function generateImage(prompt: string, model: ImageModel, refs: RefSet, brandInfo: BrandInfo): Promise<string> {
-  if (model !== 'gpt-image-mini' || refs.keep.length || refs.style.length) {
-    const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
-    const result = await generateFalVisual({ brandName: brandInfo.name, industry: brandInfo.industry, subjectPrompt: prompt, aspect: '1:1',
-      requestedEngine: model === 'nano-banana-2.1' ? model : 'gpt-image-2', referenceImageUrls: refs.keep, stylePatterns,
-      hasProductPhotos: refs.keep.length > 0 })
-    if (!result.ok) throw new Error(result.error)
-    return result.data.imageUrl
-  }
-  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-  const response = await client.images.generate({ model: 'gpt-image-1-mini', prompt, n: 1, size: '1024x1024', quality: 'high', output_format: 'png' })
-  const image = response.data?.[0]?.b64_json
-  if (!image) throw new Error('No image data returned from GPT Image Mini.')
-  return `data:image/png;base64,${image}`
+  const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
+  const result = await generateFalVisual({ brandName: brandInfo.name, industry: brandInfo.industry, subjectPrompt: prompt, aspect: '1:1',
+    requestedEngine: model, referenceImageUrls: refs.keep, stylePatterns: [stylePatterns, describeProfile(brandInfo.imageProfile)].filter(Boolean).join(' '),
+    hasProductPhotos: refs.keep.length > 0 })
+  if (!result.ok) throw new Error(result.error)
+  return result.data.imageUrl
 }
 
 // ──────────────────────────────────────
@@ -138,8 +131,8 @@ async function collectReferenceImages(
 /** Asks the art director for one shootable scene and adds it to a built prompt. The prompt is unchanged if no scene comes back. */
 async function withScene(prompt: string, post: CalendarPost, draft: ContentDraft, brandInfo: BrandInfo, refs: RefSet, headline: string): Promise<string> {
   const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
-  const scene = await directScene({ brandName: brandInfo.name, industry: brandInfo.industry, aspect: '1:1', stylePatterns, productPhoto: refs.keep.length > 0,
-    post: { platform: post.platform, format: post.format, topic: post.topic, caption: draft.caption, headline, pillar: post.pillar } })
+  const scene = await directScene({ brandName: brandInfo.name, industry: brandInfo.industry, aspect: '1:1', imageProfile: brandInfo.imageProfile, stylePatterns, productPhoto: refs.keep.length > 0,
+    post: { platform: post.platform, format: post.format, topic: post.topic, caption: draft.caption, slides: post.carouselSlides, headline, pillar: post.pillar } })
   const text = scene ? sceneBriefText(scene) : ''
   return text ? `${prompt}\n\nThe scene to show (from the art director): ${text}${scene!.avoid.length ? ` Avoid: ${scene!.avoid.join('; ')}.` : ''}` : prompt
 }
@@ -209,14 +202,9 @@ export async function generateCarouselVisuals(
   await guardAI()
   try {
     const coverSlide = draft.platformFields?.coverSlide || ''
-    const slideBreakdown = draft.platformFields?.slideBreakdown || ''
     const visualDirective = draft.platformFields?.visualDirective || draft.visualDescription || ''
 
-    const slides = slideBreakdown
-      .split(/\n/)
-      .filter(l => l.trim().length > 0)
-      .slice(0, slideCount)
-
+    void slideCount // Inner slides are composed locally.
     const approvedRef = getApprovedVisualRefUrl(post)
     const refs = await collectReferenceImages(brandInfo, tenureRefs, draft.postReferences, approvedRef)
     const imageUrls: string[] = []
@@ -238,26 +226,6 @@ export async function generateCarouselVisuals(
 
     const coverUrl = await generateImage(await withScene(coverPrompt, post, draft, brandInfo, refs, coverSlide), model, refs, brandInfo)
     imageUrls.push(coverUrl)
-
-    // Generate content slides
-    for (let i = 0; i < Math.min(slides.length, 2); i++) {
-      const slidePrompt = buildImagePrompt({
-        type: 'carousel_slide',
-        brandInfo,
-        persona: strategy.persona,
-        onImageCopy: slides[i],
-        bodyText: '',
-        visualDirective,
-        concept: post.topic,
-        pillar: post.pillar,
-        slideNumber: i + 2,
-        feedAesthetic,
-        guardrails: brandInfo.visualGuardrails,
-      })
-
-      const slideUrl = await generateImage(slidePrompt, model, refs, brandInfo)
-      imageUrls.push(slideUrl)
-    }
 
     return { success: true, imageUrls }
   } catch (error: unknown) {

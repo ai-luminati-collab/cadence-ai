@@ -43,6 +43,7 @@ import {
   type FalEngineId,
   type FalVisualGenerationResult,
 } from '@/lib/fal-visual-router'
+import { describeProfile, imageProfile, type ImageProfile } from '@/lib/image-profile'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { writeCaptionOptions } from '@/lib/caption-options'
 import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
@@ -2015,12 +2016,6 @@ async function generateBespokeCodeVisualActionImpl(params: {
   }
 }
 
-/**
- * PHASE 2 TIER 2: FAL.AI 4-ENGINE VISUAL ROUTER ACTION
- * Routes photorealistic humans/food/skincare/luxury (flux-2-pro), product-in-scene
- * (Nano Banana 2.1 or GPT Image 2), conceptual ads (GPT Image 2), and flat editorial illustrations (recraft-v3)
- * through a single FAL_KEY with reference-photo anchoring.
- */
 export async function generateFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
   return withOwnerAi(params.brandId ?? '', () => generateFalVisualActionImpl(params))
 }
@@ -2037,6 +2032,7 @@ async function generateFalVisualActionImpl(params: {
   /** Style references: read for patterns, never sent to the image model. */
   styleReferenceUrls?: string[]
   /** The post, so the art director can plan one scene before the picture is made. */
+  imageProfile?: ImageProfile
   post?: ScenePost
   hasProductPhotos?: boolean
   preferTextFree?: boolean
@@ -2044,14 +2040,15 @@ async function generateFalVisualActionImpl(params: {
   await guardAI()
   try {
     const { styleReferenceUrls, post, ...rest } = params
-    const stylePatterns = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
+    const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
+    const stylePatterns = learned || rest.imageProfile?.feel || ''
     const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-      stylePatterns, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-    const res = await generateFalVisual({ ...rest, stylePatterns, scene })
+      stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+    const res = await generateFalVisual({ ...rest, stylePatterns: [stylePatterns, describeProfile(rest.imageProfile)].filter(Boolean).join(' '), scene })
     if (!res.ok) {
       return {
         success: false,
-        error: res.needsApiKey ? res.error : sanitizeError(res.error),
+        error: res.error,
         needsApiKey: res.needsApiKey,
       }
     }
@@ -2087,4 +2084,12 @@ async function generateCaptionOptionsActionImpl(params: {
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }
+}
+
+export async function buildImageProfileAction(brandId: string, info: Partial<BrandInfo>, kit: import('@/stores/brand').BrandVisualKit) {
+  return withOwnerAi(brandId, async () => {
+    await guardAI()
+    const refs = kit.styleScreenshots.flatMap(shot => shot.dataUrl ? [shot.dataUrl] : [])
+    return { success: true as const, profile: imageProfile(info, kit, await readStylePatterns(refs)) }
+  })
 }

@@ -9,14 +9,14 @@ const DEFAULT_VISION_MODEL = 'mistral-small-3.2-24b-instruct-2506'
 const MAX_REFS = 6
 const cache = new Map<string, string>()
 
-export const STYLE_PATTERN_FIELDS = ['background', 'colours', 'energy', 'setting', 'light', 'framing', 'mood'] as const
+export const STYLE_PATTERN_FIELDS = ['background', 'colours', 'energy', 'setting', 'light', 'framing', 'people', 'avoid', 'mood'] as const
 
 const READER_PROMPT = `These are a brand's style references. Do not describe any single image.
 Find the PATTERNS they share, so a designer can make new pictures with the same feel without copying any of them.
 If a reference is an app screen, website or document, take only its colour theme, background treatment and mood. Never describe the screen, its layout, buttons or words.
 Ignore all text, fonts, logos and UI.
 Reply with JSON only, one short phrase per key:
-{"background":"","colours":"","energy":"how still or dynamic: movement, angles, motion","setting":"what surrounds the subject","light":"","framing":"crop, distance, negative space","mood":""}`
+{"thinking":"brief visual rationale","people":"people or no people","avoid":"what would clash","background":"","colours":"","energy":"how still or dynamic: movement, angles, motion","setting":"what surrounds the subject","light":"","framing":"crop, distance, negative space","mood":""}`
 
 const usable = (url: string) =>
   /^https:\/\//i.test(url) ? !/\.svg(\?|$)/i.test(url) : /^data:image\/(png|jpe?g|webp);base64,/i.test(url)

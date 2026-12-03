@@ -1,5 +1,6 @@
 // The art director: turns a post into one shootable scene before any picture is made.
 // It works from BLANC's graphic design skills (src/knowledge-base/design-skills) and the brand's style patterns.
+import { describeProfile, type ImageProfile, type PictureLayout } from './image-profile'
 import fs from 'fs'
 import path from 'path'
 import { callZdrChat } from './zdr-provider'
@@ -34,6 +35,7 @@ export interface ScenePost {
   platform?: string
   format?: string
   topic: string
+  slides?: { headline: string; body?: string }[]
   caption?: string
   headline?: string
   concept?: string
@@ -46,12 +48,14 @@ Think first, about THIS brand and THIS post: who will see it, what they should f
 Then decide the approach that serves this post best. Two posts from the same brand should not look like copies of each other.
 Use a guideline when it helps this post; break it when the post is better for it, and say why in your thinking.`
 
+const layouts: PictureLayout[] = ['top-left', 'bottom-band', 'split', 'big-number', 'quote']
 const SCENE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['thinking', 'approach', 'subject', 'action', 'place', 'proofDetail', 'composition', 'textSpace', 'camera', 'light', 'colour', 'mood', 'avoid'],
+  required: ['thinking', 'copyIdea', 'connection', 'layout', 'approach', 'subject', 'action', 'place', 'proofDetail', 'composition', 'textSpace', 'camera', 'light', 'colour', 'mood', 'avoid'],
   properties: {
-    thinking: { type: 'string' }, approach: { type: 'string' },
+    thinking: { type: 'string' }, copyIdea: { type: 'string' }, connection: { type: 'string' },
+    layout: { type: 'string', enum: layouts }, approach: { type: 'string' },
     subject: { type: 'string' }, action: { type: 'string' }, place: { type: 'string' }, proofDetail: { type: 'string' },
     composition: { type: 'string' }, textSpace: { type: 'string' }, camera: { type: 'string' }, light: { type: 'string' },
     colour: { type: 'string' }, mood: { type: 'string' }, avoid: { type: 'array', items: { type: 'string' } },
@@ -63,6 +67,7 @@ export function sceneRequest(params: {
   industry: string
   post: ScenePost
   aspect?: string
+  imageProfile?: ImageProfile
   stylePatterns?: string
   palette?: string[]
   productPhoto?: boolean
@@ -78,7 +83,12 @@ export function sceneRequest(params: {
     post.headline ? `Headline that will sit on the picture: ${post.headline}` : '',
     post.concept ? `Idea: ${post.concept}` : '',
     post.pillar ? `Theme: ${post.pillar}` : '',
-    post.caption ? `Caption: ${post.caption.slice(0, 900)}` : '',
+    post.caption ? `Caption: ${post.caption}` : '',
+    ...(post.slides || []).map((s, i) => `Slide ${i + 1}: ${s.headline} — ${s.body || ''}`),
+    params.imageProfile ? 'Brand image profile: ' + describeProfile(params.imageProfile) : '',
+    'After thinking, give copyIdea (the one idea the picture must show in a sentence), then connection (how the scene makes that idea visible at a glance).',
+    'Choose layout for this post. Match textSpace to it: top-left, bottom third for bottom-band, left or right half for split. Use big-number only for a leading figure or quote for quoted words. Avoid repeating recent compositions.',
+    'Reject a person at a laptop, handshake or stock smile unless the post is literally about that moment.',
     params.palette?.length ? `Brand colours: ${params.palette.slice(0, 4).join(', ')}` : '',
     params.stylePatterns ? `Brand style patterns (take the feel, never copy): ${params.stylePatterns}` : '',
     'thinking: 2 to 4 sentences on who sees this, what they should feel, what will stop the scroll, and why your approach fits this post.',
@@ -94,7 +104,10 @@ export function parseScene(raw: string): SceneBrief | null {
   let data: Record<string, unknown>
   try { data = JSON.parse(raw.slice(start, end + 1)) } catch { return null }
   const text = (key: string) => typeof data[key] === 'string' ? (data[key] as string).trim() : ''
+  const layout = text('layout') as PictureLayout
+  if (!layouts.includes(layout) || !text('copyIdea') || !text('connection') || !text('textSpace') || !text('thinking')) return null
   const scene: SceneBrief = {
+    copyIdea: text('copyIdea'), connection: text('connection'), layout,
     thinking: text('thinking'), approach: text('approach'),
     subject: text('subject'), action: text('action'), place: text('place'), proofDetail: text('proofDetail'),
     composition: text('composition'), textSpace: text('textSpace'), camera: text('camera'), light: text('light'),
@@ -105,14 +118,16 @@ export function parseScene(raw: string): SceneBrief | null {
 }
 
 /** One scene per post. Null on any failure: a picture is still made from the plain prompt. */
-export async function directScene(params: Parameters<typeof sceneRequest>[0]): Promise<SceneBrief | null> {
+export async function directScene(params: Parameters<typeof sceneRequest>[0], chat = callZdrChat): Promise<SceneBrief | null> {
   const skills = designSkills()
   if (!skills || !params.post.topic?.trim()) return null
+  const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SCENE_TIMEOUT_MS) })
   try {
-    return await Promise.race([late, writeScene(params, skills)])
+    return await Promise.race([late, writeScene(params, skills, chat, controller.signal)])
   } finally {
+    controller.abort()
     clearTimeout(timer)
   }
 }
@@ -120,18 +135,42 @@ export async function directScene(params: Parameters<typeof sceneRequest>[0]): P
 // The picture itself needs most of the time budget, so the scene gets a short window.
 const SCENE_TIMEOUT_MS = 25_000
 
-async function writeScene(params: Parameters<typeof sceneRequest>[0], skills: string): Promise<SceneBrief | null> {
-  try {
-    const res = await callZdrChat({
-      job: 'art_director',
-      system: `You are BLANC's art director. Before any picture is made, you think about the post and decide what the picture shows.\n\n${DESIGN_JUDGEMENT}\n\n${skills}`,
-      user: sceneRequest(params),
-      jsonSchema: SCENE_SCHEMA as unknown as Record<string, unknown>,
-      maxTokens: 1400,
-      temperature: 0.7,
+
+function generic(scene: SceneBrief, post: ScenePost) {
+  const copy = [post.headline, post.caption, post.topic, ...post.slides?.map(s => s.headline + ' ' + s.body) || []].join(' ')
+  return [/\b(?:person|man|woman|worker|professional|someone)\b.{0,45}\b(?:at|using|on|facing) (?:a |the |their |his |her )?(?:laptop|computer)\b/i,
+    /handshake|shaking hands/i, /stock smile|smiling (?:at|into) (?:the )?camera/i]
+    .some(pattern => pattern.test(scene.subject + ' ' + scene.action) && !pattern.test(copy))
+}
+
+async function writeScene(params: Parameters<typeof sceneRequest>[0], skills: string, chat: typeof callZdrChat, signal: AbortSignal) {
+  const request = sceneRequest(params)
+  const plan = async (note = '') => {
+    if (signal.aborted) return null
+    const res = await chat({
+      job: 'art_director', signal,
+      system: `You are BLANC's art director. Decide what the picture shows.\n${DESIGN_JUDGEMENT}\n${skills}`,
+      user: request + note, jsonSchema: SCENE_SCHEMA as unknown as Record<string, unknown>, maxTokens: 1400, temperature: 0.7,
     })
     return parseScene(res.text)
-  } catch {
-    return null
   }
+  const first = await plan().catch(() => null)
+  if (!first || signal.aborted) return null
+  const stock = generic(first, params.post)
+  let note = stock ? 'Replace the generic subject with visible proof of the headline.' : ''
+  try {
+    const result = await chat({
+      job: 'art_director', signal, temperature: 0, maxTokens: 350,
+      system: 'Think first. Score 1 to 5 separately: does the picture say what the headline says (copy), and is it this brand (brand)? Give one actionable note.',
+      user: request + '\nProposed scene: ' + JSON.stringify(first),
+      jsonSchema: { type: 'object', additionalProperties: false, required: ['thinking', 'copy', 'brand', 'note'],
+        properties: { thinking: { type: 'string' }, copy: { type: 'integer', minimum: 1, maximum: 5 },
+          brand: { type: 'integer', minimum: 1, maximum: 5 }, note: { type: 'string' } } },
+    })
+    const score = JSON.parse(result.text)
+    if (Math.min(score.copy, score.brand) < 4) note += ' ' + (score.note || 'Make the idea and brand more specific.')
+  } catch { /* A missing critic must never approve a known stock scene. */ }
+  if (!note) return first
+  const revised = await plan('\nPrevious scene: ' + JSON.stringify(first) + '\nRewrite once. Critic: ' + note).catch(() => null)
+  return revised && !generic(revised, params.post) ? revised : null
 }

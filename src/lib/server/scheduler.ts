@@ -106,7 +106,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
       video: () => reel || undefined,
       prepareText: deps.prepareText ? (text, platform) => deps.prepareText!(row.brand_id, offer, row.post_id, platform, text, catalog) : undefined,
       onSentText: text => { sentText = text },
-      prepareMedia: !newChannel && !reel && deps.prepareOfferMedia && offer ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
+      prepareMedia: !newChannel && !reel && deps.prepareOfferMedia && (offer || row.platform.toLowerCase() === 'instagram') ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
       authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)

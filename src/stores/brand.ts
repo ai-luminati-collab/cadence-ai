@@ -138,6 +138,8 @@ export interface GenerationEvent {
 }
 
 export interface BrandInfo {
+  imageProfile?: import('@/lib/image-profile').ImageProfile
+  pricingPage?: string
   name: string
   industry: string
   industryCustom?: string
@@ -318,7 +320,10 @@ export interface CalendarPost {
   codeArtboardHtml?: string // Phase 2 Tier 1: Bespoke custom-coded HTML/CSS/SVG artboard
   codeArtboardAspect?: '4:5' | '1:1' | '16:9' | '9:16'
   codeArtboardDesignType?: string
-  generatedImageUrl?: string // Phase 2 Tier 2: fal.ai 4-Engine generated image URL
+  pictureStatus?: 'making' | 'ready'
+  pictureError?: string
+  picturePlacement?: import('@/lib/image-profile').Placement
+  generatedImageUrl?: string
   generatedImageModel?: string
   hybridOverlayEnabled?: boolean // Phase 2 Tier 3: Real/AI photo + pixel-exact code typography overlay
   visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
@@ -449,6 +454,8 @@ export interface BrandChatThread {
 }
 
 export interface BrandVisualKit {
+  font?: string
+  fontUrl?: string
   logoName?: string
   logoDataUrl?: string
   logoPlacement?: string
@@ -524,7 +531,7 @@ export interface BrandData {
   draftHistory: Record<string, ContentDraft[]> // A/B Memory: previous variants per post
   predictedMetrics: PredictedMetrics | null
   onboardingPath: 'ai' | 'manual' | null
-  researchData: any | null
+  researchData: import('@/actions/research').BrandResearch | null
   toneFingerprint: ToneFingerprint | null
   lastKbAudit: string | null // ISO date of last knowledge base audit
   generationEvents: GenerationEvent[] // AI evolution: tracks every generation + user action
@@ -592,7 +599,7 @@ interface BrandState {
   resetActiveBrand: () => void
   setPredictedMetrics: (metrics: PredictedMetrics) => void
   setOnboardingPath: (path: 'ai' | 'manual') => void
-  setResearchData: (data: any) => void
+  setResearchData: (data: import('@/actions/research').BrandResearch) => void
   addAiKnowledge: (fact: string) => void
   removeAiKnowledge: (fact: string) => void
   addRejectedBrainRule: (ruleStatement: string) => void
@@ -1803,7 +1810,7 @@ export const useBrandStore = create<BrandState>()(
           const key = await getUserStorageKey(name)
           if (!key) return
           await set(key, JSON.stringify(value)) // local cache
-          scheduleSave((value as any)?.state?.brands || {}) // server (source of truth)
+          scheduleSave(value.state.brands || {}) // server (source of truth)
         },
         removeItem: async (name) => {
           if (typeof window === 'undefined') return
@@ -1897,7 +1904,9 @@ function mergeBrandMaps(
  * in-memory brand created while async hydration was in flight, and NEVER
  * snapping activeBrandId onto Brand A while creating a new brand.
  */
-async function withServerState(local: any): Promise<any> {
+type PersistedBrands = { state: Pick<BrandState, 'brands' | 'activeBrandId'>; version?: number }
+
+async function withServerState(local: PersistedBrands | null): Promise<PersistedBrands | null> {
   const localBrands = local?.state?.brands || {}
   const serverBrands = await loadFromServer(localBrands)
   if (!serverBrands) return local

@@ -122,7 +122,7 @@ export function renderEditorialVisualSvgDataUrl(input: RenderEditorialVisualInpu
   const brandLabelXml = escapeXml(brandLabelRaw)
   const badgeFontSize = brandLabelRaw.length > 16 ? 13 : brandLabelRaw.length > 11 ? 14 : 16
   const badgeW = Math.max(130, Math.min(360, Math.round(brandLabelRaw.length * (badgeFontSize * 0.85) + 38)))
-  const logoBlock = input.logoDataUrl
+  const logoBlock = input.logoDataUrl && /^data:image\//i.test(input.logoDataUrl)
     ? `<image href="${escapeXml(input.logoDataUrl)}" x="${w - pad - 110}" y="${h - pad - 54}" width="110" height="44" preserveAspectRatio="xMaxYMid meet" />`
     : `<g transform="translate(${w - pad - badgeW}, ${h - pad - 42})">
         <rect x="0" y="0" width="${badgeW}" height="40" rx="8" fill="${accent}" />

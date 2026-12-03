@@ -233,7 +233,7 @@ const checkedOffer = normalized(newOffer('serum', 'Daily SPF'), { price: 'USD 45
 const offerDraft = { id: 'product-draft', date: day(0), platform: 'Instagram', format: 'Static', topic: 'Daily SPF',
   offerSelection: { offerId: checkedOffer.id, photoId: 'tube', price: 'USD 45.00' }, uploadedPhotoUrl: logo('tube').url, outerCaption: 'Daily SPF\nUSD 45.00' }
 
-test('fal routes both models to documented generation and edit schemas', async t => {
+test('all picture requests use GPT Image 2, even with legacy model overrides', async t => {
   const old = process.env.FAL_KEY
   process.env.FAL_KEY = 'fixture'
   t.after(() => { if (old) process.env.FAL_KEY = old; else delete process.env.FAL_KEY })
@@ -248,14 +248,12 @@ test('fal routes both models to documented generation and edit schemas', async t
     assert.ok((await generateFalVisual({ ...opts, requestedEngine: engine })).ok)
     assert.ok((await generateFalVisual({ ...opts, requestedEngine: engine, referenceImageUrls: refs })).ok)
   }
-  assert.deepEqual(calls.map(call => call.url), ['https://fal.run/google/nano-banana-2.1', 'https://fal.run/google/nano-banana-2.1/edit',
-    'https://fal.run/openai/gpt-image-2', 'https://fal.run/openai/gpt-image-2/edit'])
+  assert.deepEqual(calls.map(call => call.url), [
+    'https://fal.run/openai/gpt-image-2', 'https://fal.run/openai/gpt-image-2/edit',
+    'https://fal.run/openai/gpt-image-2', 'https://fal.run/openai/gpt-image-2/edit',
+  ])
   assert.equal(calls[0].body.image_urls, undefined)
-  assert.equal(calls[1].body.image_urls.length, 14)
-  assert.equal(calls[1].body.aspect_ratio, '4:5')
-  assert.equal(calls[1].body.resolution, '1K')
-  assert.equal(calls[2].body.image_urls, undefined)
-  assert.equal(calls[3].body.image_urls.length, 16)
+  assert.equal(calls[1].body.image_urls.length, 16)
   assert.deepEqual(calls[3].body.image_size, { width: 1024, height: 1280 })
   assert.equal(calls[3].body.aspect_ratio, undefined)
   assert.equal(calls[3].body.quality, 'high')

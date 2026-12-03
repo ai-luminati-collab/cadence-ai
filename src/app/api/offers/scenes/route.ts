@@ -1,4 +1,5 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
+import { imageProfile } from '@/lib/image-profile'
 import { z } from 'zod'
 import type { BrandData } from '@/stores/brand'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -11,13 +12,13 @@ import { offerOnPost } from '@/lib/offers/checks'
 export const maxDuration = 300
 const payload = z.object({ brandId: z.string().min(1), offerId: z.string().optional(), postId: z.string().optional(),
   action: z.enum(['details', 'generate', 'approve', 'library']), sceneId: z.string().optional(), prompt: z.string().max(600).default(''),
-  placement: z.enum(['worn', 'held', 'in use', 'in a setting']).default('in a setting'), model: z.enum(['nano-banana-2.1', 'gpt-image-2']).optional() })
+  placement: z.enum(['worn', 'held', 'in use', 'in a setting']).default('in a setting'), refresh: z.boolean().optional() })
 const error = (message: string, status = 422) => Response.json({ error: message }, { status })
 
 export const POST = withApiTelemetry("api/offers/scenes", async function POST(req: Request) {
   const input = payload.safeParse(await req.json().catch(() => null))
   if (!input.success) return error('Choose an offer or draft first.', 400)
-  const { brandId, postId, offerId, action, sceneId, model, prompt, placement } = input.data
+  const { brandId, postId, offerId, action, sceneId, refresh, prompt, placement } = input.data
   const access = await checkBrandAccess(brandId, 'edit')
   if (!access.ok || !access.userId) return error('Sign in with edit access to the brand.', 403)
   const row = await getAdmin()?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
@@ -32,7 +33,9 @@ export const POST = withApiTelemetry("api/offers/scenes", async function POST(re
   if (action === 'library') return Response.json({ scenes: approvedOfferScenes(offer, variantId) })
   try {
     if (action === 'details') return Response.json({ details: await saveSuggestedDetails(brandId, offer) })
-    const generated = action === 'generate' ? await generateOfferScene({ brandId, brandName: info.name, industry: info.industry, offer, variantId, placement, prompt, model }) : undefined
+    const generated = action === 'generate' ? await generateOfferScene({ brandId, brandName: info.name, industry: info.industry, offer, variantId, placement, prompt, refresh,
+      imageProfile: imageProfile(info, doc?.visualKit), post: post ? { topic: post.topic + (prompt ? '\n' + prompt : ''),
+        caption: post.outerCaption, headline: post.innerCopyHeadline, slides: post.carouselSlides, platform: post.platform, format: post.format } : undefined }) : undefined
     let savedScene = generated?.scene
     let changed = false
     const saved = await updateBrandDocument(brandId, live => {

@@ -195,19 +195,19 @@ export function hasActionableVerificationIssues(report?: VerificationReportLike 
   return report.issues.some((i) => typeof i.phrase === 'string' && i.phrase.trim().length > 0)
 }
 
-export function getVerificationLabel(status: VerificationStatus, issueCount = 0): string {
-  switch (status) {
-    case 'passed':
-      return 'Verified'
-    case 'blocked': {
-      const n = Math.max(1, issueCount)
-      return n === 1 ? '1 check needed' : `${n} checks needed`
-    }
-    case 'unavailable':
-      return 'Check did not run'
-    case 'stale':
-      return 'Edited, needs re-check'
-  }
+export function getVerificationLabel(status: VerificationStatus, _issueCount = 0): string {
+  void _issueCount
+  return status === 'passed' ? 'Ready to approve' : status === 'blocked' ? 'Needs your answer' : 'Writing'
+}
+
+export function calendarPostState(post: import('@/stores/brand').CalendarPost) {
+  if (post.pendingQuestions?.length || post.needsDetails) return 'Needs your answer'
+  if (post.productionStatus === 'failed') return 'Could not write'
+  if (post.productionStatus === 'queued') return 'Waiting to start'
+  if (post.productionStatus === 'producing' || !post.stage2Ready && !post.outerCaption) return 'Writing'
+  if (post.pictureError) return 'Could not make the picture'
+  if (post.pictureStatus === 'making') return 'Making the picture'
+  return getVerificationLabel(getVerificationStatus(post))
 }
 
 /**

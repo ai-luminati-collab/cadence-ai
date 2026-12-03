@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import sharp from 'sharp'
-import { generateFalVisual, sceneBriefText, selectFalEngine } from '@/lib/fal-visual-router'
-import { directScene } from '@/lib/art-director'
+import { describeProfile, type ImageProfile } from '@/lib/image-profile'
+import { generateFalVisual, sceneBriefText } from '@/lib/fal-visual-router'
+import { directScene, type ScenePost } from '@/lib/art-director'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { approvedOfferScenes, offerDetailSchema, readOffers, referenceKey, sceneRefs, type Offer, type OfferPhoto, type OfferScene } from './catalog'
@@ -105,26 +106,26 @@ async function storeCheckedScene(brandId: string, url: string) {
 
 type SceneDeps = { generate?: typeof generateFalVisual; check?: typeof checkImage; layout?: typeof realPhotoLayout; store?: typeof storeCheckedScene; direct?: typeof directScene }
 export async function generateOfferScene(params: { brandId: string; brandName: string; industry: string; offer: Offer; variantId?: string;
-  placement: 'worn' | 'held' | 'in use' | 'in a setting'; prompt: string; model?: 'nano-banana-2.1' | 'gpt-image-2' }, deps: SceneDeps = {}) {
+  placement: 'worn' | 'held' | 'in use' | 'in a setting'; prompt: string; imageProfile?: ImageProfile; post?: ScenePost; refresh?: boolean }, deps: SceneDeps = {}) {
   const { offer, variantId, placement } = params
   const refs = sceneRefs(offer, variantId)
   const reference = referenceKey(offer, variantId)
-  const prior = approvedOfferScenes(offer, variantId).find(scene => scene.aiMade && scene.placement === placement)
-  if (prior) return { scene: prior, checks: [] }
+  const prior = approvedOfferScenes(offer, variantId).find(scene => scene.model === 'gpt-image-2' && scene.aiMade && scene.placement === placement)
+  if (prior && !params.post && !params.refresh) return { scene: prior, checks: [] }
   if (!refs.length) throw new Error('Add a usable real photo of this offer and variant first.')
   if (!offer.detailListConfirmed || !offer.detailList.length) throw new Error('Confirm the product details on its Offer card first.')
   const checks: NonNullable<Offer['sceneChecks']> = []
   const id = crypto.randomUUID()
-  const engine = params.model || selectFalEngine({ industry: params.industry, prompt: `${params.prompt} ${offer.detailList.some(detail => detail.exact) ? 'label' : ''}`,
-    hasReferencePhotos: true, hasProductPhotos: true })
+  const engine = 'gpt-image-2'
   let issue = ''
   // The art director thinks about the scene once; the product rules below always win over it.
-  const planned = refs.length >= 2 ? await (deps.direct || directScene)({ brandName: params.brandName, industry: params.industry, productPhoto: true,
-    post: { topic: `${offer.name}, ${placement}. ${params.prompt}`, format: 'Static' } }).catch(() => null) : null
+  const planned = refs.length >= 2 ? await (deps.direct || directScene)({ brandName: params.brandName, industry: params.industry, productPhoto: true, imageProfile: params.imageProfile,
+    post: params.post || { topic: `${offer.name}, ${placement}. ${params.prompt}`, format: 'Static' } }).catch(() => null) : null
   const sceneText = planned ? sceneBriefText(planned) : ''
   if (refs.length >= 2) for (let attempt = 0; attempt < 4; attempt++) {
     const result = await (deps.generate || generateFalVisual)({ brandName: params.brandName, industry: params.industry,
       subjectPrompt: `Show ${offer.name} ${placement}. Scene request: ${params.prompt}.${sceneText ? ` Art direction: ${sceneText}` : ''} Preserve the product pixel-for-pixel in shape, colors, label, numbers and parts. Use the real references as ground truth. Keep all product details readable. ${JSON.stringify(offer.detailList)} ${issue ? `Fix the previous mismatch: ${issue}` : ''}`,
+      scene: planned, stylePatterns: describeProfile(params.imageProfile),
       referenceImageUrls: refs.map(photo => photo.url), hasProductPhotos: true, requestedEngine: engine, timeoutMs: 36_000 })
     if (!result.ok) {
       checks.push({ id: `${id}:${attempt}`, model: engine, at: new Date().toISOString(), passed: false, issue: 'Generation was unavailable.' })
@@ -137,7 +138,7 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
     if (!issue && !url) issue = 'The checked image could not be saved.'
     const at = new Date().toISOString()
     checks.push({ id: `${id}:${attempt}`, model: engine, at, passed: !issue, issue: issue || undefined })
-    if (url) return { scene: { id, url, model: engine, referenceKey: reference, variantId, placement, checkedAt: at, aiMade: true } satisfies OfferScene, checks }
+    if (url) return { scene: { id, url, model: engine, referenceKey: reference, variantId, placement, picturePlacement: result.data.placement, checkedAt: at, aiMade: true } satisfies OfferScene, checks }
   }
   const url = await (deps.layout || realPhotoLayout)(params.brandId, refs[0])
   const at = new Date().toISOString()

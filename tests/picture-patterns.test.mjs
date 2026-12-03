@@ -18,7 +18,7 @@ test('style reader skips unusable references without calling a model', async () 
 
 test('pictures take inspiration from patterns and never copy', () => {
   const prompt = compileAntiSlopVisualPrompt({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Ending the day with a clear head',
-    engine: 'flux-2-pro', preferTextFree: true, stylePatterns: 'background: soft cream; colours: cream and coral; mood: calm' })
+    engine: 'gpt-image-2', preferTextFree: true, stylePatterns: 'background: soft cream; colours: cream and coral; mood: calm' })
   assert.match(prompt, /inspiration from the brand's style patterns \(background: soft cream/)
   assert.match(prompt, /not a template/)
   assert.match(prompt, /real moment from life/)
@@ -27,15 +27,15 @@ test('pictures take inspiration from patterns and never copy', () => {
 })
 
 test('physical brands are not told to avoid screens', () => {
-  const prompt = compileAntiSlopVisualPrompt({ brandName: 'Ethereal by UG', industry: 'jewellery', subjectPrompt: 'Ring on a hand', engine: 'flux-2-pro' })
+  const prompt = compileAntiSlopVisualPrompt({ brandName: 'Ethereal by UG', industry: 'jewellery', subjectPrompt: 'Ring on a hand', engine: 'gpt-image-2' })
   assert.doesNotMatch(prompt, /app screens/)
   assert.equal(isScreenProductBrand('jewellery'), false)
   assert.equal(isScreenProductBrand('SaaS'), true)
 })
 
 test('app brands get a real photographic scene by default', () => {
-  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'Ending the day with a clear head' }), 'flux-2-pro')
-  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'flat vector illustration of a clock' }), 'recraft-v3')
+  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'Ending the day with a clear head' }), 'gpt-image-2')
+  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'flat vector illustration of a clock' }), 'gpt-image-2')
 })
 
 test('style references never reach the image model; product photos stay exact', async () => {
@@ -68,6 +68,7 @@ const { designSkills, directScene, parseScene, sceneRequest } = await import('..
 const { sceneBriefText } = await import('../src/lib/fal-visual-router.ts')
 
 const gistScene = {
+  thinking: 'Show the sensation of time lost.', copyIdea: 'Copying interrupts reading.', connection: 'A cold mug shows time passing.', layout: 'top-left',
   subject: 'a woman in her thirties in a grey knit jumper', action: 'leaning back from her laptop and rubbing her eyes',
   place: 'at a kitchen table late in the evening', proofDetail: 'a cold half-drunk mug of tea next to a printed report',
   composition: 'subject on the left third, table edge leading in', textSpace: 'the dark wall in the top third',
@@ -107,7 +108,7 @@ test('scene replies are parsed safely', () => {
 
 test('with a scene, the picture prompt leads with the scene and leaves the brand name out', () => {
   const prompt = compileAntiSlopVisualPrompt({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'The 45 seconds you waste',
-    engine: 'flux-2-pro', preferTextFree: true, scene: gistScene, stylePatterns: 'mood: calm' })
+    engine: 'gpt-image-2', preferTextFree: true, scene: gistScene, stylePatterns: 'mood: calm' })
   assert.match(prompt, /^A real photograph for a Mac productivity app brand\. A woman in her thirties/)
   assert.doesNotMatch(prompt, /Gist/)
   assert.match(prompt, /Also avoid: readable screen content; stock smile\./)
@@ -187,4 +188,45 @@ test('the post screen is one picture, one caption, other versions and one edit b
   assert.match(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'makes the picture by itself')
   assert.match(modal, /fixes < 2 && startOnce\(`fix:/, 'fixes what the check finds, at most twice')
   assert.match(modal, /PICTURE_WORDS\.test\(instruction\)/, 'the edit box can change the picture too')
+})
+
+test('scene critic reads all copy and the image profile, then requests one rewrite', async () => {
+  const calls = []
+  const revised = { ...gistScene, subject: 'a pile of marked paragraphs beside a sand timer' }
+  const result = await directScene({ brandName: 'Brand', industry: 'Productivity',
+    post: { topic: 'Copying', headline: '45 seconds', caption: 'Stay in the document.', slides: [{ headline: 'One last jump', body: 'Back to the source.' }] },
+    imageProfile: { palette: { background: '#ffeeff', accent: '#111111', ink: '#112233' }, font: 'Georgia',
+      logos: [], feel: 'Editorial and dry', people: 'No people', settings: 'Worktable', avoid: 'Screens', history: [], lessons: [] },
+  }, async request => {
+    calls.push(request)
+    return { text: JSON.stringify(calls.length === 1 ? gistScene : calls.length === 2
+      ? { thinking: 'The gesture is vague.', copy: 2, brand: 3, note: 'Show the time lost with an object.' } : revised) }
+  })
+  assert.deepEqual(result, { ...revised, approach: '' })
+  assert.equal(calls.length, 3)
+  for (const value of ['45 seconds', 'Stay in the document.', 'Back to the source.', 'Editorial and dry', 'copyIdea', 'connection']) {
+    assert.ok(calls[0].user.includes(value), value)
+  }
+  assert.match(calls[2].user, /Show the time lost with an object/)
+})
+
+test('production queue runs three jobs, deduplicates and starts the next when a slot opens', async () => {
+  const { ProductionQueue } = await import('../src/lib/production-queue.ts')
+  const queue = new ProductionQueue()
+  const started = []
+  const release = []
+  const jobs = Array.from({ length: 6 }, (_, n) => queue.add(String(n), () => new Promise(resolve => {
+    started.push(n)
+    release[n] = resolve
+  })))
+  assert.equal(queue.add('0', () => assert.fail('duplicate')), jobs[0])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, [0, 1, 2])
+  release[1]()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, [0, 1, 2, 3])
+  for (const n of [0, 2, 3]) release[n]()
+  await new Promise(resolve => setImmediate(resolve))
+  for (const n of [4, 5]) release[n]()
+  await Promise.all(jobs)
 })

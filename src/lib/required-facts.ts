@@ -16,6 +16,7 @@ export const requiredFacts = {
 }
 
 const defaultQuestions: Record<string, string> = {
+  'how to buy': 'Where should people buy or sign up?',
   program: 'What is the class or program?',
   price: 'How much does it cost?',
   'start date': 'What date does it start?',
@@ -30,7 +31,7 @@ export function savedFacts(params: {
   activeRules?: Array<{ kind?: string; statement: string }>
 }) {
   const b = params.brandInfo
-  return [b.name, b.industry, b.website, b.usp, ...b.primaryAudiences || [], ...b.coreProducts || [], ...b.confirmedOwnerFacts || [],
+  return [b.name, b.industry, b.website, b.pricingPage, b.usp, ...b.primaryAudiences || [], ...b.coreProducts || [], ...b.confirmedOwnerFacts || [],
     ...readOffers(b).filter(offer => offer.confirmedAt && !offer.removedAt && offer.focus !== 'rest').slice(0, 50).flatMap(offer => offerFacts(offer)),
     ...(params.claimBank || []).filter(c => c.approved && c.source !== 'hypothesis').map(c => c.claim),
     ...(params.activeRules || []).filter(r => r.kind === 'fact').map(r => r.statement),
@@ -64,6 +65,7 @@ function missingFields(data: Assessment, facts: string[], alerts: string[] = [])
         !/\b(?:write|publish|draft|caption)\b/iu.test(clause)))
     }
     if (['how to buy', 'how to claim', 'how to join', 'contact or booking'].includes(key)) {
+      if (key === 'how to buy' && facts.some(s => /\b(?:buy|shop|order|sign up|subscribe|register|get started|download)\b[^.!?\n]{0,48}\b(?:link in (?:our |the )?bio|on (?:our |the )?site|on (?:the )?app store|through|via|from|at)\b/iu.test(s))) return false
       if (facts.some(s => /(?:https?:\/\/|www\.)\S+|\b(?:book|buy|claim|order|register|join|reserve)\b[^.!?\n]{0,32}\b(?:website|online|in person)\b|\b(?:DM|direct message|WhatsApp|call|phone|tel)\b[^\n]{0,28}(?:\d[\d ().+-]{6,}\d|(?:to )?(?:order|book|register|join))\b/iu.test(s))) return false
       if (data.type === 'event' && data.evidence.where && facts.some(s => s.includes(data.evidence.where)) &&
         facts.some(s => /\b(?:walk[- ]ins? welcome|open to (?:all|the public)|free entry)\b/iu.test(s))) return false
@@ -136,7 +138,7 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
     'Choose one post type. Return only this JSON structure: {"type":"selected type","evidence":{"field":"verbatim quote or empty string"},"questions":{"field":"short question or empty string"}}.',
     'For the selected type, return EVERY key in both evidence and questions. Do not return keys for the other types.',
     'For a present fact, put a short verbatim quote in evidence and an empty string in questions. For a missing one, put an empty string in evidence and one short question in questions.',
-    'Only use the brief, additional words or saved facts as evidence.',
+    'Use the brief, additional words, existing caption or saved facts as evidence for whether details are present.',
     'Determine what the owner wants to communicate. Promotion of a discount is a sale. A tutorial is education. A new recurring class, cohort or batch being offered for enrollment is a program. An ordinary one-off event, or a session whose planned attendance is already set, is an event. A clock time alone never answers a program start date. A new item for purchase is a launch. Appointment availability, service hours and ways to book are service posts, even when a brief calls them an announcement. Use announcement for other changes to what customers or members can access.',
     'Accept an audience identified by eligibility or scope, including anyone who has access. A bare pronoun such as you is not an audience. For where, quote an actual location, never an admission policy. Accept explicit or relative timing, including changes already in effect, dates and weekdays. For an announcement, timing means when the change applies to the audience. Never ask when the social post itself should be published. A stated window can be enough, including the month or day of the week without a specific day or hour. A single window may give both ends.',
     'Accept a price in any currency or an explicitly free price. Accept a usable phone number, messaging order instruction, booking website, or named shop, market stall or cart where customers can buy in person. A city or neighbourhood is enough to answer where. Never assume a contact channel that was not given.',
@@ -144,13 +146,15 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
     'For every question mirror the language and script of the original owner brief, including mixed-language text. Reply in English to an English brief. A brief written in Latin script calls for a question in Latin script, even when its language is usually written in another script. Ask the owner for the fact itself. The location and saved profile do not determine the answer language.',
     JSON.stringify(types),
   ].join('\n')
+  const caption = [post.outerCaption, ...Object.values(post.platformCaptions || {})].filter((value): value is string => !!value)
   const user = [
     'Original owner brief:', words[0] || '',
     ...(!words.length && post.topic ? ['Planning topic for classification only, not evidence:', post.topic] : []),
     'Additional owner words and alerts:', ...words.slice(1), ...alerts,
+    'Existing caption (details already stated):', ...caption,
     'Saved facts:', ...saved,
   ].join('\n')
-  const sources = [...words, ...alerts, ...saved]
+  const sources = [...words, ...alerts, ...saved, ...caption]
   const ask = interactive && !skip
   const assess = async (instruction: string, specialist: 'required_facts' | 'required_facts_review', fixedType?: Assessment['type']) => {
     const possible = fixedType ? [fixedType] : Object.keys(types)

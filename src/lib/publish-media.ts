@@ -60,7 +60,31 @@ async function pictureCanvas(src: string): Promise<HTMLCanvasElement> {
   return canvas
 }
 
-/** Turn what is on screen into JPEG files in BLANC's storage. Throws if any picture cannot be prepared. */
+async function png(visual: PublishVisual): Promise<Blob> {
+  if ('src' in visual && visual.src.startsWith('data:image/png;base64,')) return fetch(visual.src).then(r => r.blob())
+  const canvas = 'html' in visual ? await artboardCanvas(visual.html, visual.aspect) : await pictureCanvas(visual.src)
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('Could not render an image.')
+  return blob
+}
+
+export async function downloadPostPictures(visuals: PublishVisual[], brand: string, date: string, platform: string) {
+  const { default: JSZip } = await import('jszip')
+  const zip = new JSZip()
+  const slug = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-|-$/g, '')
+  const prefix = [slug(brand) || 'brand', slug(date), slug(platform)].join('_')
+  for (const [index, visual] of visuals.entries()) {
+    zip.file(prefix + '_slide-' + String(index + 1).padStart(2, '0') + '.png', await png(visual))
+  }
+  const url = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = prefix + '.zip'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
+/** Upload the same PNG shown in Studio and included in the ZIP. */
 export async function uploadPublishVisuals(visuals: PublishVisual[], brandId: string): Promise<string[]> {
   const urls: string[] = []
   for (const visual of visuals) {
@@ -68,11 +92,9 @@ export async function uploadPublishVisuals(visuals: PublishVisual[], brandId: st
       urls.push(visual.src)
       continue
     }
-    const canvas = 'html' in visual ? await artboardCanvas(visual.html, visual.aspect) : await pictureCanvas(visual.src)
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92))
-    if (!blob) throw new Error('Could not render an image.')
+    const blob = await png(visual)
     const form = new FormData()
-    form.append('file', new File([blob], 'post.jpg', { type: 'image/jpeg' }))
+    form.append('file', new File([blob], 'post.png', { type: 'image/png' }))
     form.append('brandId', brandId)
     const res = await fetch('/api/media/upload', { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) })
     const json = (await res.json().catch(() => ({}))) as { url?: string }

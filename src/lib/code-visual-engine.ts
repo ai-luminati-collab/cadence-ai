@@ -18,7 +18,7 @@ import { stripLongDashes } from './text-hygiene'
 import { ARTBOARD_DIMENSIONS, sanitizeArtboardHtml, type ArtboardAspect } from './code-visual-utils'
 import type { BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
 
-export { ARTBOARD_DIMENSIONS, sanitizeArtboardHtml, buildHybridPhotoOverlayHtml, type ArtboardAspect } from './code-visual-utils'
+export { ARTBOARD_DIMENSIONS, sanitizeArtboardHtml, type ArtboardAspect } from './code-visual-utils'
 
 export interface BespokeCodeVisualResult {
   html: string

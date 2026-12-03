@@ -224,6 +224,7 @@ export function logPostModels() {
 }
 
 export async function callZdrChat(params: {
+  signal?: AbortSignal
   job?: string
   evidence?: string
   jsonSchema?: Record<string, unknown>
@@ -248,6 +249,7 @@ export async function callZdrChat(params: {
   let lastError: unknown = null
 
   for (const model of modelChain.slice(0, 3)) {
+    params.signal?.throwIfAborted()
     const maxTokens = Math.max(routed?.length === 2 || (cfg.provider === 'scaleway' && momentJudgement) ? 8000 : 0, params.maxTokens ?? 8192)
     const owner = ownerAi.getStore()
     if (automatic || owner) {
@@ -275,7 +277,7 @@ export async function callZdrChat(params: {
           ] : []),
           { role: 'user', content: params.user },
         ],
-      }, automatic?.deadline ? { timeout: Math.max(1000, Math.min(requestTimeout, automatic.deadline - Date.now())) } : undefined)
+      }, { signal: params.signal, ...(params.signal ? { maxRetries: 0 } : {}), ...(automatic?.deadline ? { timeout: Math.max(1000, Math.min(requestTimeout, automatic.deadline - Date.now())) } : {}) })
 
       const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job?.startsWith('required_facts') ? '$&' : '$1-')
       const cleaned = params.job?.startsWith('required_facts') ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))

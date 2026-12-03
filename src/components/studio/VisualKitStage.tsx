@@ -158,6 +158,16 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
               <input type="file" accept="image/*,.svg" className="hidden" onChange={(e) => void handleLogoUpload(e)} />
             </label>
 
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs">Brand font
+                <input value={kit.font || ''} onChange={e => setKit(previous => ({ ...previous, font: e.target.value }))}
+                  placeholder="Font family" className="mt-1 w-full rounded-lg border bg-transparent p-2" />
+              </label>
+              <label className="text-xs">Font file URL
+                <input type="url" value={kit.fontUrl || ''} onChange={e => setKit(previous => ({ ...previous, fontUrl: e.target.value }))}
+                  placeholder="https://…/brand.woff2" className="mt-1 w-full rounded-lg border bg-transparent p-2" />
+              </label>
+            </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium">Product / UI Screenshots (optional)</span>

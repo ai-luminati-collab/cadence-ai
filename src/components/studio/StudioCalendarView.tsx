@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { CalendarPost } from '@/stores/brand'
-import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
+import { calendarPostState, getVerificationStatus } from '@/lib/verification-status'
 
 interface StudioCalendarViewProps {
   brandName: string
@@ -36,6 +36,7 @@ interface StudioCalendarViewProps {
   error: string | null
   onSwitchPhase: (phase: 'approval' | 'production') => void
   onUpdatePostSlot: (postId: string, patch: Partial<CalendarPost>) => void
+  onApproveConcept: (postId: string) => void
   onApproveCalendarAndProduce: () => void
   onRetryFailedSlots?: () => void
   onPreviewSampleDraft: (postId: string) => void
@@ -115,6 +116,7 @@ export function StudioCalendarView({
   error,
   onSwitchPhase,
   onUpdatePostSlot,
+  onApproveConcept,
   onApproveCalendarAndProduce,
   onRetryFailedSlots,
   onPreviewSampleDraft,
@@ -180,8 +182,8 @@ export function StudioCalendarView({
     (p) => (p.stage2Ready || Boolean(p.outerCaption)) && p.productionStatus !== 'failed'
   ).length
   const failedStage2Count = calendarPosts.filter((p) => p.productionStatus === 'failed').length
+  const pictureFailures = calendarPosts.filter(p => p.pictureError || p.pictureStatus === 'making').length
   const queuedStage2Count = Math.max(0, calendarPosts.length - readyStage2Count - failedStage2Count)
-  const hasReelsInCalendar = calendarPosts.some((p) => p.format === 'Reel')
   const reviewedStage1Count = calendarPosts.filter((p) => p.stage1Reviewed).length
   const approvedStage1Count = calendarPosts.filter((p) => p.stage1Approved).length
   const approvedStage2Count = calendarPosts.filter((p) => approvedTaskIds.has(p.id)).length
@@ -248,8 +250,8 @@ export function StudioCalendarView({
           </h1>
           <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
             {calendarPhase === 'approval'
-              ? 'Stage 1: Review only topics, formats, and dates. Click any square for a 2-line concept popup or Chat with BLANC. Once happy, approve to produce all assets.'
-              : 'Stage 2: Click any square to inspect the Visual + Inner Copy (or Carousel Slides / Reel Shoot Sheet) alongside the Outer Caption and approve.'}
+              ? 'Review topics, formats and dates. Approve a post to start making it.'
+              : 'Open a post to review its caption and pictures before approving it.'}
           </p>
         </div>
 
@@ -295,6 +297,13 @@ export function StudioCalendarView({
                 <MessageSquare className="w-3.5 h-3.5" /> Ask BLANC
               </button>
 
+              {calendarPosts.length > 0 && (
+                <button type="button" onClick={onApproveCalendarAndProduce} disabled={isProducingBatch}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}>
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Approve all and send to the designer
+                </button>
+              )}
               {!expandedToMonth && onExpandFullMonth && (
                 <button
                   type="button"
@@ -308,19 +317,7 @@ export function StudioCalendarView({
                 </button>
               )}
 
-              {calendarPhase === 'approval' ? (
-                <button
-                  type="button"
-                  onClick={onApproveCalendarAndProduce}
-                  disabled={isProducingBatch}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                >
-                  {isProducingBatch ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                  {isProducingBatch ? 'Producing Content...' : 'Approve Calendar & Produce Content'}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ) : (
+              {calendarPhase === 'production' && (
                 onboardingMode && onApproveCalendarLaunch && (
                   <button
                     type="button"
@@ -350,15 +347,11 @@ export function StudioCalendarView({
           <div className="inline-flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>
-              <strong>Production running.</strong>{' '}
-              {hasReelsInCalendar
-                ? 'Producing visuals, slides, Reel shoot sheets, and verified captions'
-                : 'Producing visuals, slides, and verified captions'}{' '}
-              ({readyStage2Count}/{calendarPosts.length} ready). Editing a finished post will not stop the batch.
+              Your team is making every post and picture together. This takes a few minutes. You can keep working. Keep this tab open.
             </span>
           </div>
         </div>
-      ) : calendarPhase === 'production' && (failedStage2Count > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
+      ) : calendarPhase === 'production' && (failedStage2Count > 0 || pictureFailures > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
         <div
           className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
           style={{
@@ -380,7 +373,7 @@ export function StudioCalendarView({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
           >
             <RefreshCw className="w-3 h-3" />
-            {failedStage2Count > 0 ? 'Retry Failed Slots Only' : 'Resume Production'}
+            {failedStage2Count > 0 || pictureFailures > 0 ? 'Retry unfinished posts' : 'Resume Production'}
           </button>
         </div>
       ) : null}
@@ -561,13 +554,13 @@ export function StudioCalendarView({
                                 <span
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   style={{ backgroundColor: 'var(--studio-warn-border)' }}
-                                  title={getVerificationLabel(verifStatus!, post.verificationReport?.issues.length || 0)}
+                                  title={calendarPostState(post)}
                                 />
                               ) : calendarPhase === 'production' && isReadyStage2 ? (
                                 <span
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   style={{ backgroundColor: 'var(--studio-ok-border)' }}
-                                  title="Verified"
+                                  title={calendarPostState(post)}
                                 />
                               ) : null}
                             </div>
@@ -602,7 +595,7 @@ export function StudioCalendarView({
               const verifStatus = isReadyStage2 ? getVerificationStatus(post) : null
               const isApproved =
                 calendarPhase === 'approval'
-                  ? Boolean(post.stage1Approved)
+                  ? false
                   : approvedTaskIds.has(post.id) && verifStatus === 'passed'
               const isPublished =
                 post.publishStatus === 'published' ||
@@ -610,6 +603,7 @@ export function StudioCalendarView({
               return (
                 <button
                   key={post.id}
+                  data-post-id={post.id}
                   type="button"
                   onClick={() => handleClickSquare(post)}
                   className="w-full text-left px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:opacity-85"
@@ -633,12 +627,8 @@ export function StudioCalendarView({
                       <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
                         <CheckCircle2 className="w-3.5 h-3.5" /> Approved
                       </span>
-                    ) : calendarPhase === 'production' && isReadyStage2 && verifStatus && verifStatus !== 'passed' ? (
-                      <span style={{ color: 'var(--studio-warn-ink)' }}>
-                        {getVerificationLabel(verifStatus, post.verificationReport?.issues.length || 0)}
-                      </span>
                     ) : (
-                      <span className="opacity-60">{calendarPhase === 'approval' ? 'Review Concept' : post.stage2Ready ? 'Open Asset' : 'Generate'}</span>
+                      <span className="opacity-75">{calendarPhase === 'approval' && !post.stage1Approved ? 'Review concept' : calendarPostState(post)}</span>
                     )}
                     <ArrowRight className="w-3.5 h-3.5 opacity-50" />
                   </div>
@@ -790,14 +780,20 @@ export function StudioCalendarView({
               <button
                 type="button"
                 onClick={() => {
-                  onUpdatePostSlot(stage1ModalPost.id, { stage1Approved: !stage1ModalPost.stage1Approved })
-                  setStage1ModalPostId(null)
+                  onApproveConcept(stage1ModalPost.id)
+                  const index = filteredPosts.findIndex(p => p.id === stage1ModalPost.id)
+                  const next = [...filteredPosts.slice(index + 1), ...filteredPosts.slice(0, index)].find(p => !p.stage1Approved)
+                  if (next) {
+                    onUpdatePostSlot(next.id, { stage1Reviewed: true })
+                    setShowRationale(false)
+                  }
+                  setStage1ModalPostId(next?.id || null)
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                 style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {stage1ModalPost.stage1Approved ? 'Approved' : 'Approve Slot'}
+                Approve and next
               </button>
             </div>
           </div>

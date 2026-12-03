@@ -217,7 +217,7 @@ import {
   findConflictingRule,
 } from '../src/lib/brain-curator.ts'
 import { renderEditorialVisualSvgDataUrl } from '../src/lib/visual-renderer.ts'
-import { sanitizeArtboardHtml, buildHybridPhotoOverlayHtml } from '../src/lib/code-visual-utils.ts'
+import { sanitizeArtboardHtml } from '../src/lib/code-visual-utils.ts'
 import { selectFalEngine, compileAntiSlopVisualPrompt } from '../src/lib/fal-visual-router.ts'
 import { generateStrategyPptxBuffer, generateCustomPresentationPdfBytes } from '../src/lib/pptx-exporter.ts'
 import { convertStrategyDeckToCustomDeck, auditPresentationDeck } from '../src/lib/presentation-agent.ts'
@@ -759,59 +759,44 @@ test('round-3 hardening regressions (AUD-23..AUD-25): zero implicit brand archiv
   assert.match(brainSrc, /loading \? 'Syncing Brand Brain\.\.\.'/, 'BrandBrainWorkspace badge must avoid flashing stale count before DB load finishes')
 })
 
-test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, fal.ai 4-engine router selects optimal engine, Hybrid overlay renders cleanly, calm Verification bar collapsed by default, and P2 nits fixed', () => {
+test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, GPT Image 2 routing, calm Verification bar collapsed by default, and P2 nits fixed', () => {
   // 1. Tier 1 HTML sanitizer blocks scripts, iframes, event handlers, and javascript: URLs while preserving clean artboard markup
   const dirty = '```html\n<div style="width:1080px;height:1350px" onclick="alert(1)"><script>steal()</script><iframe src="https://evil.test"></iframe><a href="javascript:alert(2)">Proof</a><p>Clean metric card</p></div>\n```'
   const clean = sanitizeArtboardHtml(dirty)
   assert.equal(/<script|<iframe|onclick=|javascript:/i.test(clean), false, `Sanitizer failed to strip XSS: ${clean}`)
   assert.match(clean, /Clean metric card/)
 
-  // 2. Tier 2 fal.ai 4-Engine Auto-Router routes accurately by job type & respects manual overrides
+  // 2. The picture engine stays the same across use cases and legacy overrides
   assert.equal(
     selectFalEngine({ industry: 'Mumbai QSR / Grilled Sandwiches', prompt: 'Macro melted cheese pull toastie' }),
-    'flux-2-pro'
+    'gpt-image-2'
   )
   assert.equal(
     selectFalEngine({ industry: 'D2C Skincare', prompt: 'Place dropper bottle on wet slate studio shot', hasReferencePhotos: true }),
-    'nano-banana-2.1'
+    'gpt-image-2'
   )
   assert.equal(
     selectFalEngine({ industry: 'B2B SaaS', prompt: 'Clean flat editorial vector illustration of private VPC' }),
-    'recraft-v3'
+    'gpt-image-2'
   )
   assert.equal(
     selectFalEngine({ industry: 'Luxury Fashion', prompt: 'Surreal conceptual ad magazine cover poster' }),
     'gpt-image-2'
   )
   assert.equal(
-    selectFalEngine({ requestedEngine: 'nano-banana-2.1', industry: 'B2B SaaS', prompt: 'Anything' }),
-    'nano-banana-2.1'
+    selectFalEngine({ requestedEngine: 'gpt-image-2', industry: 'B2B SaaS', prompt: 'Anything' }),
+    'gpt-image-2'
   )
 
   const compiled = compileAntiSlopVisualPrompt({
     brandName: 'Sandwizzaa',
     industry: 'Mumbai QSR',
     subjectPrompt: 'Grilled masala toastie on cast iron',
-    engine: 'flux-2-pro',
+    engine: 'gpt-image-2',
     preferTextFree: true,
   })
   assert.match(compiled, /ZERO embedded text/i)
   assert.match(compiled, /35mm editorial photography/i)
-
-  // 3. Tier 3 Hybrid Photo + Code Overlay builds exact 1080x1350 composite markup
-  const hybrid = buildHybridPhotoOverlayHtml({
-    photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
-    brandName: 'Sandwizzaa',
-    platform: 'Instagram',
-    format: 'Static',
-    headline: 'Hot off the grill.',
-    subcopy: 'Mumbai masala chutney and molten cheddar.',
-    aspect: '4:5',
-  })
-  assert.equal(hybrid.width, 1080)
-  assert.equal(hybrid.height, 1350)
-  assert.match(hybrid.html, /SANDWIZZAA/)
-  assert.match(hybrid.html, /Hot off the grill\./)
 
   // 4. Comparison Split 3-line top headline wrap prevents trailing word clipping ("like")
   const splitSvg = Buffer.from(
@@ -899,7 +884,7 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   // AUD-28: Sequential Stage 2 batch + 75s timeout + mutually exclusive counts + channel-aware copy
   assert.match(studioSrc, /75000/, 'Stage 2 production timeout must be bumped to 75000ms')
   assert.match(calSrc, /const readyStage2Count/, 'StudioCalendarView must compute mutually exclusive ready/failed/queued counts')
-  assert.match(calSrc, /const hasReelsInCalendar/, 'StudioCalendarView batch copy must be channel-aware for Reels')
+  assert.match(calSrc, /Keep this tab open/, 'StudioCalendarView explains that the queue runs in the open tab')
   assert.match(calSrc, /cell\.posts\.length > 1/, 'Calendar date cells must omit stray count badge when only 1 post is scheduled')
 
   // AUD-29: Concise default CTA + deck-bound platform formats
@@ -940,14 +925,14 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
   assert.match(studioSrc, /const returningFromOAuth/, 'Studio must stay in live stage when returning from Meta/LinkedIn OAuth')
 
   // AUD-35: fal.ai routes reference-backed jobs to real /edit endpoints + Stage 2 includes styleScreenshots + visible thumbnail strip
-  assert.match(falSrc, /google\/nano-banana-2\.1\/edit/, 'fal-visual-router must call google/nano-banana-2.1/edit for reference images')
-  assert.match(falSrc, /fal-ai\/flux-2-pro\/edit/, 'fal-visual-router must call fal-ai/flux-2-pro/edit for reference images')
+  assert.match(falSrc, /openai\/gpt-image-2\/edit/, 'real references use the GPT Image 2 edit endpoint')
+  assert.doesNotMatch(falSrc, /nano-banana|flux-2-pro|recraft-v3/)
   assert.equal(
     selectFalEngine({ industry: 'B2B SaaS & Tech', prompt: 'Clean modern launch visual', hasReferencePhotos: true }),
-    'nano-banana-2.1',
-    'Auto router must pick reference-capable nano-banana-2 when reference images are attached'
+    'gpt-image-2',
+    'GPT Image 2 supports reference images'
   )
-  assert.match(stage2Src, /visualKit\?\.styleScreenshots/, 'Stage2ProductionModal must attach visualKit.styleScreenshots to fal.ai')
+  assert.match(stage2Src, /makePostPicture/, 'Stage 2 shares picture generation with the calendar')
 
   // AUD-36: BLANC agent supports replace_all calendar rebuild + guards create_presentation + Chat Drawer renders PresentationPreviewCard
   assert.match(agentSrc, /act === 'replace_all'/, 'blanc-agent must support replace_all calendar rebuilds for launch sequences')
@@ -1001,17 +986,6 @@ test('round-6 CMO & P0 trust-breaker regressions (AUD-39..AUD-45): XML tool_call
   assert.equal(headlineOccurrences, 1, 'Comparison Split must NEVER duplicate the top headline inside the left column')
   assert.equal(/INSTAGRAM · STATIC/i.test(splitSvg), false, 'Comparison Split footer must NOT stamp INSTAGRAM · STATIC')
 
-  const hybrid = buildHybridPhotoOverlayHtml({
-    photoUrl: 'data:image/png;base64,iVBORw0KGgo=',
-    brandName: 'Sandwizzaa',
-    platform: 'Instagram',
-    format: 'Static',
-    pillar: 'Fresh Off The Grill [STATIC]',
-    headline: 'Molten cheddar on toasted masala bread.',
-    subcopy: 'Grilled fresh to order.',
-    aspect: '4:5',
-  })
-  assert.equal(/INSTAGRAM · STATIC|\[STATIC\]/i.test(hybrid.html), false, 'Hybrid Photo Overlay must NEVER stamp INSTAGRAM · STATIC or bracketed tags')
 
   const root = process.cwd()
   const agentSrc = fs.readFileSync(path.join(root, 'src/lib/blanc-agent.ts'), 'utf8')

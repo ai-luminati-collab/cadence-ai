@@ -96,7 +96,7 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
     video: () => reel,
     prepareText: (text, platform) => publishCaption(admin, String(rawBody.brandId).trim(), linkedOffer, checkedPost!.id, platform, text, catalog),
     onSentText: text => { sentText = text },
-    prepareMedia: urls => !newChannel && linkedOffer && !reel ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    prepareMedia: urls => !newChannel && !reel && (linkedOffer || channel === 'instagram') ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
     sendChannel: admin && newChannel ? (ledgerId, text) => deliverChannel(admin, checkedBrand!, checkedPost!, channel, {
       ledgerId, text, aiMade, approval,
       queued: () => queueYouTube(admin, checkedBrand!.id, checkedPost!, actor, approval!),
