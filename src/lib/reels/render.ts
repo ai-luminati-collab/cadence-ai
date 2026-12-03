@@ -1,3 +1,4 @@
+import opentype from 'opentype.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -182,6 +183,24 @@ export async function makeTemplate(dir: string, photos: Buffer[], motion?: Buffe
 
 const font = join(process.cwd(), 'src/lib/reels/fonts/NotoSans.ttf')
 
+// Captions are drawn here as images and overlaid, because the Linux ffmpeg build used on servers has no drawtext filter.
+// Text becomes vector paths from the bundled font, so no system fonts are needed and output stays deterministic.
+let captionFont: opentype.Font | undefined
+async function captionImage(lines: string[], fontsize: number) {
+  captionFont ??= opentype.parse(new Uint8Array(await readFile(font)).buffer)
+  const pad = 19
+  const scale = fontsize / captionFont.unitsPerEm
+  const ascent = Math.round(captionFont.ascender * scale)
+  const descent = Math.round(-captionFont.descender * scale)
+  const lineHeight = ascent + descent + 7
+  const widths = lines.map(line => Math.ceil(captionFont!.getAdvanceWidth(line, fontsize)))
+  const width = Math.max(1, ...widths) + pad * 2
+  const height = lineHeight * lines.length - 7 + pad * 2
+  const paths = lines.map((line, index) => captionFont!.getPath(line, pad, pad + ascent + index * lineHeight, fontsize).toPathData(2)).join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#000" fill-opacity="0.72"/><path d="${paths}" fill="#fff"/></svg>`
+  return sharp(Buffer.from(svg)).png().toBuffer()
+}
+
 export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
   layers: { hook: string; subtitles: ReelCue[]; cards: ReelCue[] }, music?: Buffer, brandColor?: string) {
   const original = await inspectVideo(dir, file)
@@ -191,8 +210,7 @@ export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
     ...layers.cards.map(cue => ({ ...cue, lane: 'card' })),
     ...layers.subtitles.map(cue => ({ ...cue, lane: 'caption' })),
   ].filter(cue => cue.text.trim() && cue.start < duration)
-  await writeFile(join(dir, 'font.ttf'), await readFile(font))
-  const filters: string[] = []
+  const overlays: Array<{ file: string; y: string; start: number; end: number }> = []
   for (const [index, cue] of text.entries()) {
     const maxLine = cue.lane === 'hook' ? 22 : cue.lane === 'card' ? 33 : 27
     const lines = cue.text.trim().split('\n').flatMap(line => {
@@ -207,19 +225,29 @@ export async function finishReel(dir: string, file: string, coverPhoto: Buffer,
       }
       return [...wrapped, rest.join('')]
     })
-    const name = `caption-${index}.txt`
-    await writeFile(join(dir, name), lines.join('\n'))
-    const y = cue.lane === 'hook' ? '215' : cue.lane === 'card' ? 'min(1320,1575-text_h)' : 'min(1450,1575-text_h)'
     const baseSize = cue.lane === 'hook' ? 64 : cue.lane === 'card' ? 42 : 50
     const widest = Math.max(1, ...lines.map(line => Array.from(line).length))
     const fontsize = Math.min(baseSize, Math.floor(820 / widest), Math.max(12, Math.floor(260 / lines.length) - 7))
-    filters.push(`drawtext=fontfile=font.ttf:textfile=${name}:expansion=none:fontsize=${fontsize}:fontcolor=white:line_spacing=7:box=1:boxcolor=black@0.72:boxborderw=19:x=(1020-text_w)/2:y='${y}':enable='gte(t,${cue.start.toFixed(3)})*lt(t,${cue.end.toFixed(3)})'`)
+    const name = `caption-${index}.png`
+    await writeFile(join(dir, name), await captionImage(lines, fontsize))
+    // Same placement as the earlier drawtext layout, with the 19px box padding included in the image.
+    const y = cue.lane === 'hook' ? '196' : cue.lane === 'card' ? 'min(1301,1594-h)' : 'min(1431,1594-h)'
+    overlays.push({ file: name, y, start: cue.start, end: cue.end })
   }
   if (music) await writeFile(join(dir, 'music'), music)
-  await ff(dir, [...input(file), ...(music ? ['-stream_loop', '-1', ...input('music'),
-    '-filter_complex', '[1:a:0]volume=0.10[music];[0:a:0][music]amix=inputs=2:duration=first:normalize=0[a]',
-    '-map', '[a]'] : ['-map', '0:a:0']),
-    '-map', '0:v:0', ...(filters.length ? ['-vf', filters.join(',')] : []), '-t', String(duration),
+  const imageStart = music ? 2 : 1
+  const graph: string[] = []
+  let last = '0:v:0'
+  overlays.forEach((item, index) => {
+    const out = `v${index}`
+    graph.push(`[${last}][${imageStart + index}:v]overlay=x=(1020-w)/2:y='${item.y}':eof_action=repeat:enable='gte(t,${item.start.toFixed(3)})*lt(t,${item.end.toFixed(3)})'[${out}]`)
+    last = out
+  })
+  if (music) graph.push('[1:a:0]volume=0.10[music];[0:a:0][music]amix=inputs=2:duration=first:normalize=0[a]')
+  await ff(dir, [...input(file), ...(music ? ['-stream_loop', '-1', ...input('music')] : []),
+    ...overlays.flatMap(item => input(item.file)),
+    ...(graph.length ? ['-filter_complex', graph.join(';')] : []),
+    '-map', overlays.length ? `[${last}]` : '0:v:0', '-map', music ? '[a]' : '0:a:0', '-t', String(duration),
     ...video, ...audio, '-movflags', '+faststart', '-map_metadata', '-1', '-map_chapters', '-1', 'reel.mp4'], renderBudgetMs)
   const info = await inspectVideo(dir, 'reel.mp4')
   const bytes = await readFile(join(dir, 'reel.mp4'))
