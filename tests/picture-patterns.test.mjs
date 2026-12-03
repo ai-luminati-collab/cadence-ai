@@ -162,3 +162,29 @@ test('product scenes get art direction while the product rules still win', async
   assert.match(prompts[0], /Art direction: Kind of picture|Art direction: A woman in her thirties/)
   assert.match(prompts[0], /Preserve the product pixel-for-pixel/)
 })
+
+const { captionOptionsRequest, parseCaptionOptions } = await import('../src/lib/caption-options.ts')
+
+test('other caption versions keep the facts and change the angle', () => {
+  const request = captionOptionsRequest({ brandName: 'Any brand', industry: 'bakery', tone: ['warm'], platform: 'Instagram', format: 'Static',
+    topic: 'Sourdough on Saturdays', caption: 'Fresh sourdough every Saturday from 8am. Come early.', rules: ['Never use emojis'] })
+  assert.match(request, /Think first/)
+  assert.match(request, /clearly different angle/)
+  assert.match(request, /Add no new claims, prices or results/)
+  assert.match(request, /Never use emojis/)
+  const current = 'Fresh sourdough every Saturday from 8am. Come early.'
+  const parsed = parseCaptionOptions(JSON.stringify({ thinking: 'x', options: [current, 'Saturday, 8am. The sourdough goes fast, so come early.',
+    'short', 'Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.', 'Fourth one that is long enough too.'] }), current)
+  assert.deepEqual(parsed, ['Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.'])
+  assert.deepEqual(parseCaptionOptions('nope', current), [])
+})
+
+test('the post screen is one picture, one caption, other versions and one edit box; BLANC does the checks', () => {
+  const modal = fsTest.readFileSync(new URL('../src/components/studio/Stage2ProductionModal.tsx', import.meta.url), 'utf8')
+  for (const gone of ['Code Artboard', 'AI Photo (fal.ai)', 'Real Photo / Hybrid', 'Run check', 'Run Check To Approve', 'Attach Reference', 'Inner Copy'])
+    assert.equal(modal.includes(gone), false, `${gone} should be gone`)
+  assert.match(modal, /startOnce\(`produce:\$\{post\.id\}`\)/, 'makes the post when opened')
+  assert.match(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'makes the picture by itself')
+  assert.match(modal, /fixes < 2 && startOnce\(`fix:/, 'fixes what the check finds, at most twice')
+  assert.match(modal, /PICTURE_WORDS\.test\(instruction\)/, 'the edit box can change the picture too')
+})

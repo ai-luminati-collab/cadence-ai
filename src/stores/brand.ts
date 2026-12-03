@@ -327,6 +327,8 @@ export interface CalendarPost {
   carouselSlides?: import('@/lib/specialist-agents').CarouselSlideItem[]
   reelShootSheet?: import('@/lib/specialist-agents').ReelShootSheet
   outerCaption?: string
+  /** Other versions of the caption the owner can swap in with one click. */
+  captionOptions?: string[]
   platformCaptions?: Record<string, string>
   qcScore?: number
   qcPassed?: boolean

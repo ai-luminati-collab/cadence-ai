@@ -17,21 +17,13 @@ import {
   ExternalLink,
   Plus,
   Film,
-  Image as ImageIcon,
-  MessageSquare,
-  ShieldCheck,
-  AlertTriangle,
   Upload,
   FileText,
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  Wand2,
 } from 'lucide-react'
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
 import { classifyDeliverableMode } from '@/lib/qc-gate'
 import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
-import { FAL_ENGINE_CATALOG, isScreenProductBrand, type FalEngineId } from '@/lib/fal-visual-router'
+import { isScreenProductBrand, type FalEngineId } from '@/lib/fal-visual-router'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import {
@@ -42,21 +34,20 @@ import {
   unknownConfirmationMessage,
 } from '@/lib/publish-contract'
 import {
-  getVerificationLabel,
   getVerificationStatus,
   hasActionableVerificationIssues,
   markVerificationStale,
 } from '@/lib/verification-status'
+import { computePostTextFingerprint } from '@/lib/verification-status'
 import { getVisibleCaption } from '@/lib/post-copy'
 import type { PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
-import { ItemFeedback } from './ItemFeedback'
 import { ReelEditor } from '@/components/studio/ReelEditor'
 import { ChannelPostOptions } from './PublishingChannels'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { isChannel } from '@/lib/channels/catalog'
 import { PublishSchedule } from '@/components/studio/PublishSchedule'
-import { generateBespokeCodeVisualAction, generateFalVisualAction } from '@/actions/agencySuite'
+import { generateCaptionOptionsAction, generateFalVisualAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
 import type { CarouselSlideItem } from '@/lib/specialist-agents'
@@ -99,12 +90,18 @@ interface Stage2ProductionModalProps {
   onVerifyClaimIntoBank?: (claim: string) => void
 }
 
-const LAYOUT_OPTIONS: Array<{ id: EditorialLayout; label: string }> = [
-  { id: 'editorial_proof', label: 'Editorial Proof' },
-  { id: 'comparison_split', label: 'Comparison Split' },
-  { id: 'carousel_cover', label: 'Carousel Cover' },
-  { id: 'metric_receipt', label: 'Metric Receipt' },
-]
+// What the owner's edit box is about: the picture, the words, or both.
+const PICTURE_WORDS = /\b(picture|image|photo|visual|background|colou?rs?|scene|graphic|lighting|brighter|darker)\b/i
+const COPY_WORDS = /\b(caption|copy|text|headline|hook|line|words?|hashtags?|cta|tone|shorter|longer|rewrite)\b/i
+
+// Work BLANC starts on its own, at most once per post (or per text) in this browser session, so nothing repeats or loops.
+const autoStarted = new Set<string>()
+function startOnce(key: string): boolean {
+  if (autoStarted.has(key)) return false
+  autoStarted.add(key)
+  return true
+}
+const autoFixCount = new Map<string, number>()
 
 export function Stage2ProductionModal({
   brandId,
@@ -113,7 +110,6 @@ export function Stage2ProductionModal({
   visualDirective = '',
   post,
   visualKit,
-  claimBank = [],
   approved,
   isProducing,
   isVerifying = false,
@@ -133,7 +129,6 @@ export function Stage2ProductionModal({
   onSyncChannelDraft,
   onSchedule,
   onCancelSchedule,
-  onChatWithBlanc,
   onAddSavedReelRef,
   onVerifyClaimIntoBank,
 }: Stage2ProductionModalProps) {
@@ -149,7 +144,6 @@ export function Stage2ProductionModal({
       hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
     })
   const isTextOnly = deliverableMode === 'text_only'
-  const isPhotoRequired = deliverableMode === 'photo_required' && !post.uploadedPhotoUrl && !post.generatedImageUrl
   const prefersLightTheme = /white space|clean white|clinical|bright|neutral|minimal light|daylight/i.test(
     `${visualDirective} ${visualKit?.externalBrief || ''}`
   )
@@ -158,13 +152,11 @@ export function Stage2ProductionModal({
   const [activePlatformTab, setActivePlatformTab] = useState(platforms[0] || post.platform)
   const [blancEditPrompt, setBlancEditPrompt] = useState('')
   const [autoFixing, setAutoFixing] = useState(false)
-  const [autoFixNotice, setAutoFixNotice] = useState<string | null>(null)
-  const [showVerificationDetails, setShowVerificationDetails] = useState(true)
+  const [optionsLoading, setOptionsLoading] = useState(false)
   const [pendingFutureConfirm, setPendingFutureConfirm] = useState(false)
   const [newReelUrl, setNewReelUrl] = useState('')
   const [newReelNote, setNewReelNote] = useState('')
   const [addingReelRef, setAddingReelRef] = useState(false)
-  const [showTypePlaceholder, setShowTypePlaceholder] = useState(false)
 
   const verifStatus = getVerificationStatus(post)
   const activePlatformKey = normalizePublishPlatformKey(activePlatformTab)
@@ -174,7 +166,7 @@ export function Stage2ProductionModal({
     (post.reel.mode === 'template' && !post.reel.aiMade || post.reel.approvedAt)))
   const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
   const activePlatformLabel = displayPlatformName(activePlatformTab)
-  const issueCount = post.verificationReport?.issues.length || 0
+  const firstIssue = post.verificationReport?.issues?.[0]
   const hasActionableIssues = hasActionableVerificationIssues(post.verificationReport)
 
   // Close Stage 2 modal on Escape key (matching standard keyboard UX)
@@ -188,34 +180,20 @@ export function Stage2ProductionModal({
 
   // Reset local transient UI state when switching to a different post or platform tab
   useEffect(() => {
-    setShowVerificationDetails(false)
-    setAutoFixNotice(null)
     setPendingFutureConfirm(false)
   }, [post.id, activePlatformTab])
 
-  // Phase 2: 3-Tier Visual Studio state (Code Artboard | AI Photo fal.ai | Real Photo / Hybrid)
-  const [visualTierTab, setVisualTierTab] = useState<'code' | 'fal' | 'photo'>(() =>
-    post.codeArtboardHtml ? 'code' : post.generatedImageUrl ? 'fal' : isPhotoRequired || post.uploadedPhotoUrl ? 'photo' : 'code'
-  )
-  const [codeAspect, setCodeAspect] = useState<ArtboardAspect>(
-    post.codeArtboardAspect || (post.platform.toLowerCase().includes('x') ? '16:9' : '4:5')
-  )
-  const [codeEditPrompt, setCodeEditPrompt] = useState('')
-  const [codeGenerating, setCodeGenerating] = useState(false)
-  const [codeError, setCodeError] = useState<string | null>(null)
-
-  const [falEngine, setFalEngine] = useState<FalEngineId>('auto')
-  const [falPrompt, setFalPrompt] = useState(post.assetBrief || post.topic || '')
-  const [falTextFree, setFalTextFree] = useState(true)
+  const codeAspect: ArtboardAspect = post.codeArtboardAspect || (post.platform.toLowerCase().includes('x') ? '16:9' : '4:5')
+  const aspectRatioCss = codeAspect.replace(':', ' / ')
+  const falEngine = 'auto' as FalEngineId
+  const falPrompt = post.assetBrief || post.topic || ''
+  const finalPhoto = post.generatedImageUrl || post.uploadedPhotoUrl
   const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
   const offer = offerOnPost(readOffers(info), post)
-  const offerSceneKey = `${brandId || ''}:${post.id}:${offer?.id || ''}`
-  const [sceneCandidate, setSceneCandidate] = useState<{ key: string; scene: OfferScene } | null>(null)
-  const [scenePlacement, setScenePlacement] = useState<'worn' | 'held' | 'in use' | 'in a setting'>('in a setting')
+  const scenePlacement = 'in a setting'
   const [rejectionText, setRejectionText] = useState<string | null>(null)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
-  const [extraFalRefs, setExtraFalRefs] = useState<Array<{ id: string; name: string; dataUrl: string }>>([])
 
   const screenBrand = isScreenProductBrand(industry)
   const attachedFalRefs = useMemo(() => {
@@ -225,11 +203,6 @@ export function Stage2ProductionModal({
       Boolean(u && (/^https?:\/\//i.test(u) || /^data:image\/(png|jpe?g|webp);base64,/i.test(u)))
     if (isRaster(post.uploadedPhotoUrl)) {
       list.push({ id: 'post_photo', label: 'Post Photo', url: post.uploadedPhotoUrl!, kind: 'keep' })
-    }
-    for (const ref of extraFalRefs) {
-      if (isRaster(ref.dataUrl)) {
-        list.push({ id: ref.id, label: ref.name, url: ref.dataUrl, kind: 'style' })
-      }
     }
     for (const shot of visualKit?.styleScreenshots || []) {
       if (isRaster(shot.dataUrl)) {
@@ -243,79 +216,18 @@ export function Stage2ProductionModal({
       }
     }
     return list.slice(0, 6)
-  }, [post.uploadedPhotoUrl, extraFalRefs, visualKit, screenBrand])
-
-  const handleAddFalReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).slice(0, 4)
-    if (files.length === 0) return
-    const uploaded = await Promise.all(
-      files.map(async (file, idx) => ({
-        id: `fal_ref_${Date.now()}_${idx}`,
-        name: file.name,
-        dataUrl: await compressAndUploadBrandImage(file, brandId, 1280),
-      }))
-    )
-    setExtraFalRefs((prev) => [...prev, ...uploaded].slice(0, 4))
-  }
+  }, [post.uploadedPhotoUrl, visualKit, screenBrand])
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
-    onUpdatePost({ uploadedPhotoUrl: uploadedUrl, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
-    setVisualTierTab('photo')
+    onUpdatePost({ uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, hybridOverlayEnabled: false, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
   }
 
-  const handleGenerateCodeArtboard = async (editInstruction?: string) => {
-    if (codeGenerating) return
-    setCodeGenerating(true)
-    setCodeError(null)
-    try {
-      const res = await withClientTimeout(
-        generateBespokeCodeVisualAction({
-          brandId,
-          brandName,
-          industry,
-          platform: post.platform,
-          format: post.format,
-          pillar: post.pillar,
-          topic: post.topic,
-          headline: post.innerCopyHeadline || post.topic,
-          subcopy: post.innerCopySubcopy || post.conceptSummary || '',
-          caption: post.outerCaption || '',
-          aspect: codeAspect,
-          visualKit,
-          claimBank,
-          existingHtml: editInstruction ? post.codeArtboardHtml : undefined,
-          editInstruction,
-        }),
-        90000,
-        'The design took too long. Please retry.'
-      )
-      if (!res.success || !res.data) {
-        setCodeError(res.error || 'Could not generate bespoke code artboard right now.')
-        return
-      }
-      onUpdatePost(
-        {
-          codeArtboardHtml: res.data.html,
-          codeArtboardAspect: res.data.aspect,
-          codeArtboardDesignType: res.data.designType,
-        },
-        editInstruction ? `Edited bespoke code artboard (${editInstruction.slice(0, 50)})` : `Generated ${res.data.designType} code artboard`
-      )
-      setCodeEditPrompt('')
-      setVisualTierTab('code')
-    } catch {
-      setCodeError('Could not reach BLANC Design-to-Code specialist. Please retry.')
-    } finally {
-      setCodeGenerating(false)
-    }
-  }
-
-  async function requestScene(action: 'generate' | 'approve', sceneId?: string) {
+  async function requestScene(action: 'generate' | 'approve', sceneId?: string, prompt?: string) {
     const response = await fetch('/api/offers/scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brandId, postId: post.id, action, sceneId, prompt: (falPrompt || post.topic).slice(0, 600), placement: scenePlacement,
+      body: JSON.stringify({ brandId, postId: post.id, action, sceneId, prompt: (prompt || falPrompt || post.topic).slice(0, 600), placement: scenePlacement,
         model: falEngine === 'gpt-image-2' || falEngine === 'nano-banana-2.1' ? falEngine : undefined }) })
     const result = await response.json() as { scene?: OfferScene; error?: string }
     if (!response.ok || !result.scene) throw new Error(result.error || 'The scene could not be checked.')
@@ -325,26 +237,20 @@ export function Stage2ProductionModal({
     await syncBrandsFromServer()
     onUpdatePost({ generatedImageUrl: scene.url, generatedImageModel: scene.model, offerSceneId: scene.id, aiMadeVisual: scene.aiMade,
       hybridOverlayEnabled: false }, scene.aiMade ? 'Applied an approved AI scene' : 'Applied the real photo layout')
-    setSceneCandidate(null)
-    setVisualTierTab('fal')
-  }
-  async function approveScene(sceneId: string) {
-    setFalGenerating(true)
-    setFalError(null)
-    try { await applyScene(await requestScene('approve', sceneId)) }
-    catch (err) { setFalError(err instanceof Error ? err.message : 'The scene could not be saved.') }
-    finally { setFalGenerating(false) }
   }
 
-  const handleGenerateFalVisual = async () => {
+
+  /** Makes the post's picture. `direction` is what the owner asked for in the edit box. */
+  const handleGenerateFalVisual = async (direction?: string) => {
     if (falGenerating) return
     setFalGenerating(true)
     setFalError(null)
+    const subject = `${falPrompt}${direction ? `\nThe owner asked for: ${direction}` : ''}`
     try {
       if (offer && brandId) {
-        const scene = await requestScene('generate')
-        if (scene.approvedAt) await applyScene(scene)
-        else setSceneCandidate({ key: offerSceneKey, scene })
+        // The product check runs on the server; a scene that passes is used without asking the owner.
+        const scene = await requestScene('generate', undefined, subject)
+        await applyScene(scene.approvedAt ? scene : await requestScene('approve', scene.id))
         return
       }
       const res = await withClientTimeout(
@@ -352,16 +258,16 @@ export function Stage2ProductionModal({
           brandId,
           brandName,
           industry,
-          subjectPrompt: falPrompt.trim() || post.assetBrief || post.topic,
+          subjectPrompt: subject,
           requestedEngine: falEngine,
           aspect: codeAspect,
           visualKit,
           referenceImageUrls: attachedFalRefs.filter(ref => ref.kind === 'keep').map(ref => ref.url),
           styleReferenceUrls: attachedFalRefs.filter(ref => ref.kind === 'style').map(ref => ref.url),
-          post: { platform: post.platform, format: post.format, topic: falPrompt.trim() || post.assetBrief || post.topic,
+          post: { platform: post.platform, format: post.format, topic: falPrompt,
             caption: post.outerCaption, headline: post.innerCopyHeadline, concept: post.conceptSummary, pillar: post.pillar },
           hasProductPhotos: attachedFalRefs.some(ref => ref.id.startsWith('prod_') && ref.kind === 'keep'),
-          preferTextFree: falTextFree,
+          preferTextFree: true,
         }),
         110000,
         'The picture took too long. Please retry.'
@@ -374,10 +280,10 @@ export function Stage2ProductionModal({
         {
           generatedImageUrl: res.data.imageUrl,
           generatedImageModel: res.data.engineLabel,
+          hybridOverlayEnabled: false,
         },
         `Generated visual via ${res.data.engineLabel}`
       )
-      setVisualTierTab('fal')
     } catch (err) {
       setFalError(err instanceof Error ? err.message : 'Could not reach fal.ai right now. Please retry.')
     } finally {
@@ -399,7 +305,6 @@ export function Stage2ProductionModal({
     ]
   }, [post.carouselSlides, isCarousel, post.innerCopyHeadline, post.topic, post.innerCopySubcopy, post.conceptSummary])
 
-  const currentSlide = slides[activeSlideIdx] || slides[0]
 
   const renderSlide = useCallback(
     (idx: number) => {
@@ -430,7 +335,7 @@ export function Stage2ProductionModal({
   /** Exactly the pictures this screen shows, in order. The first is the open tab's visual. */
   const publishVisuals = (): PublishVisual[] => {
     if (isReel || isTextOnly) return []
-    const photo = visualTierTab === 'photo' ? post.uploadedPhotoUrl : visualTierTab === 'fal' ? post.generatedImageUrl : undefined
+    const photo = finalPhoto
     if (offer && photo && /^https:\/\//i.test(photo)) return [{ src: photo, useOriginal: true }]
     const first: PublishVisual = photo
       ? post.hybridOverlayEnabled
@@ -442,7 +347,7 @@ export function Stage2ProductionModal({
             aspect: codeAspect,
           }
         : { src: photo }
-      : visualTierTab === 'code' && post.codeArtboardHtml
+      : post.codeArtboardHtml
         ? { html: post.codeArtboardHtml, aspect: post.codeArtboardAspect || codeAspect }
         : { src: renderSlide(0) }
     const rest = isCarousel ? slides.slice(1).map((_, i): PublishVisual => ({ src: renderSlide(i + 1) })) : []
@@ -451,11 +356,89 @@ export function Stage2ProductionModal({
   const imageCount = isReel || isTextOnly ? 0 : isCarousel ? Math.max(1, slides.length) : 1
 
   const activeCaption = getVisibleCaption(post, activePlatformTab)
+  const produced = Boolean(post.stage2Ready || activeCaption)
+  const textKey = `${post.id}:${computePostTextFingerprint(post)}`
+  const checkingNow = isVerifying || autoFixing || (isProducing && produced) ||
+    ((verifStatus === 'stale' || verifStatus === 'unavailable') && !autoStarted.has(`check:${textKey}`))
 
-  const handleCaptionChange = (nextVal: string) => {
+  // 1. Opening a post that is not made yet makes it.
+  useEffect(() => {
+    if (produced || isProducing || post.pendingQuestions?.length || post.productionStatus === 'producing' || post.productionStatus === 'failed') return
+    if (startOnce(`produce:${post.id}`)) void onProduce()
+  }, [produced, isProducing, post.pendingQuestions, post.productionStatus, post.id, onProduce])
+
+  // 2. A made post gets its picture without anyone asking.
+  useEffect(() => {
+    if (!produced || isReel || isTextOnly || finalPhoto || post.codeArtboardHtml || falGenerating || isProducing) return
+    if (startOnce(`picture:${post.id}`)) void handleGenerateFalVisual()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per post; the handler reads the latest post itself
+  }, [produced, isReel, isTextOnly, finalPhoto, post.codeArtboardHtml, falGenerating, isProducing, post.id])
+
+  // 3. BLANC checks the post itself, and fixes what the check finds (twice at most), once the text stops changing.
+  useEffect(() => {
+    if (!produced || isProducing || isVerifying || autoFixing || verifStatus === 'passed') return
+    const timer = setTimeout(() => {
+      if ((verifStatus === 'stale' || verifStatus === 'unavailable') && startOnce(`check:${textKey}`)) {
+        void onVerifyPost()
+        return
+      }
+      const fixes = autoFixCount.get(post.id) || 0
+      if (verifStatus === 'blocked' && hasActionableIssues && fixes < 2 && startOnce(`fix:${textKey}`)) {
+        autoFixCount.set(post.id, fixes + 1)
+        void autoFix()
+      }
+    }, 1500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the text; autoFix reads the latest report
+  }, [produced, isProducing, isVerifying, autoFixing, verifStatus, textKey, hasActionableIssues, post.id])
+
+  // 4. A few other versions of the caption, ready to swap in with one click.
+  useEffect(() => {
+    if (!brandId || !produced || !activeCaption || isProducing || post.captionOptions?.length) return
+    const timer = setTimeout(() => {
+      if (!startOnce(`options:${post.id}:${activeCaption.length}:${activeCaption.slice(0, 40)}`)) return
+      setOptionsLoading(true)
+      generateCaptionOptionsAction({ brandId, brandName, industry, tone: info?.tone, platform: activePlatformTab, format: post.format,
+        topic: post.topic, caption: activeCaption })
+        .then(res => { if (res.success && res.options?.length) onUpdatePost({ captionOptions: res.options }) })
+        .catch(() => undefined)
+        .finally(() => setOptionsLoading(false))
+    }, 1500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when there are no options for this caption yet
+  }, [brandId, produced, activeCaption, isProducing, post.captionOptions?.length, post.id])
+
+  async function autoFix() {
+    setAutoFixing(true)
+    try {
+      const blockerSummary = (post.verificationReport?.issues || [])
+        .filter((i) => i.phrase)
+        .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
+        .join('; ')
+      await onProduce(
+        `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
+      )
+    } catch {
+      // The status line under the caption tells the owner if it is still not fixed.
+    } finally {
+      setAutoFixing(false)
+    }
+  }
+
+  /** Swaps in another version; the current caption becomes one of the options, so nothing is lost. */
+  function pickCaptionOption(idx: number) {
+    const options = [...(post.captionOptions || [])]
+    const chosen = options[idx]
+    if (!chosen) return
+    options[idx] = activeCaption
+    handleCaptionChange(chosen, { captionOptions: options })
+  }
+
+  const handleCaptionChange = (nextVal: string, extra: Partial<CalendarPost> = {}) => {
     const nextMap = { ...(post.platformCaptions || {}), [activePlatformTab]: nextVal }
     onUpdatePost(
       {
+        ...extra,
         outerCaption: activePlatformTab === post.platform ? nextVal : post.outerCaption || nextVal,
         platformCaptions: nextMap,
         qcPassed: false,
@@ -465,33 +448,23 @@ export function Stage2ProductionModal({
     )
   }
 
-  const handleSlideFieldChange = (field: 'headline' | 'body', value: string) => {
-    const nextSlides = slides.map((s, i) => (i === activeSlideIdx ? { ...s, [field]: value } : s))
-    onUpdatePost(
-      {
-        carouselSlides: nextSlides,
-        ...(activeSlideIdx === 0 && field === 'headline' ? { innerCopyHeadline: value } : {}),
-        ...(activeSlideIdx === 0 && field === 'body' ? { innerCopySubcopy: value } : {}),
-        qcPassed: false,
-        verificationReport: markVerificationStale(post.verificationReport),
-      },
-      `Edited Slide ${activeSlideIdx + 1} ${field}`
-    )
-  }
+
 
   const handleRunBlancEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!blancEditPrompt.trim() || isProducing) return
-    const instruction = blancEditPrompt
+    const instruction = blancEditPrompt.trim()
     setBlancEditPrompt('')
+    // One box steers everything: picture requests remake the picture, everything else rewrites the copy.
+    const aboutPicture = !isReel && !isTextOnly && PICTURE_WORDS.test(instruction)
+    if (aboutPicture) {
+      await handleGenerateFalVisual(instruction)
+      if (!COPY_WORDS.test(instruction)) return
+    }
+    onUpdatePost({ captionOptions: [] })
     await onProduce(instruction, true)
   }
 
-  const handleRunVerificationCheck = async () => {
-    if (isProducing || isVerifying || autoFixing) return
-    setAutoFixNotice(null)
-    await onVerifyPost()
-  }
 
   const handleSaveReelRef = (e: React.FormEvent) => {
     e.preventDefault()
@@ -553,14 +526,6 @@ export function Stage2ProductionModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onChatWithBlanc(post)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium hover:opacity-85"
-              style={{ borderColor: 'var(--studio-border-strong)' }}
-            >
-              <MessageSquare className="w-3.5 h-3.5" /> Chat with BLANC
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               aria-label="Close production view"
               className="p-2 rounded-xl border hover:opacity-80"
@@ -571,12 +536,11 @@ export function Stage2ProductionModal({
           </div>
         </div>
 
-        {/* Clean 2-Column Production Body: Left = Asset + Inner Copy | Right = Outer Caption + Edit + Approve */}
+        {/* Left: the one final picture. Right: caption, other versions, edit box, approve. */}
         <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* LEFT COLUMN: Visual / Carousel Slides / Reel Shoot Sheet */}
           <div className="lg:col-span-6 space-y-4">
-            {brandId && (post.stage2Ready || activeCaption) && <ItemFeedback key={post.id} brandId={brandId} kind="draft" subject={post.id} />}
-            {brandId && supportsRenderedReel && <ReelEditor key={brandId + post.id} brandId={brandId} post={post}
+            {brandId && isReel && supportsRenderedReel && <ReelEditor key={brandId + post.id} brandId={brandId} post={post}
               linkedOffer={!!post.offerSelection} blocked={Object.values(post.publishResults || {}).some(entry => entry.status !== 'failed') ||
                 post.publishStatus === 'published' || post.publishStatus === 'tracking'} onChange={onUpdatePost} />}
             {isReel ? (
@@ -757,584 +721,86 @@ export function Stage2ProductionModal({
                   </div>
                 )}
               </div>
-            ) : isPhotoRequired && !showTypePlaceholder ? (
-              /* HONEST PHOTO-REQUIRED CONCEPT (Food, Skincare packaging, Hospitality properties) */
+            ) : (
+              /* ONE FINAL PICTURE: the AI makes it; the owner only steers it from the box on the right */
               <div
-                className="rounded-2xl border p-5 space-y-4"
+                className="rounded-2xl border p-4 space-y-3"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--studio-warn-ink)' }}>
-                    <ImageIcon className="w-4 h-4" /> Real Brand Photo Required ({post.format})
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowTypePlaceholder(true)}
-                    className="text-[11px] underline opacity-75 hover:opacity-100"
-                  >
-                    Preview Type-Only Placeholder
-                  </button>
-                </div>
-                <div
-                  className="rounded-xl border border-dashed p-5 space-y-3"
-                  style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)' }}
-                >
-                  <div className="text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-warn-ink)' }}>
-                    Shot / Asset Brief (Do Not Publish a Generic Text Card)
-                  </div>
-                  <p className="text-xs leading-relaxed">
-                    {post.assetBrief ||
-                      `Upload an authentic real photograph for ${brandName} (${post.topic}) so this ${post.platform} post showcases real product or venue craft.`}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <label
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                    >
-                      <Upload className="w-3.5 h-3.5" /> Upload Real Photo
-                      <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowTypePlaceholder(true)
-                        setVisualTierTab('fal')
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
-                      style={{ borderColor: 'var(--studio-border-strong)' }}
-                    >
-                      <Wand2 className="w-3.5 h-3.5" /> AI Photo (fal.ai)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onProduce()}
-                      disabled={isProducing}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-medium"
-                      style={{ borderColor: 'var(--studio-border-strong)' }}
-                    >
-                      {isProducing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                      Refresh Brief
-                    </button>
-                  </div>
-                </div>
-                {isCarousel && slides.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
-                    <div className="text-[11px] font-mono uppercase" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Slide Copy Sequence ({slides.length} slides)
+                <div className="relative rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                  {activeSlideIdx > 0 ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={renderedVisualUrl} alt={post.topic} className="w-full h-auto block" />
+                  ) : finalPhoto ? (
+                    post.hybridOverlayEnabled ? (
+                      <CodeArtboardPreview
+                        html={buildHybridPhotoOverlayHtml({
+                          photoUrl: finalPhoto, brandName, platform: post.platform, format: post.format, pillar: post.pillar,
+                          headline: post.innerCopyHeadline || post.topic, subcopy: post.innerCopySubcopy || '', aspect: codeAspect,
+                          logoDataUrl: visualKit?.logoDataUrl,
+                        }).html}
+                        aspect={codeAspect}
+                        title={post.topic}
+                        showCodeToggle={false}
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={finalPhoto} alt={post.topic} className="w-full h-auto block" />
+                    )
+                  ) : post.codeArtboardHtml ? (
+                    <CodeArtboardPreview html={post.codeArtboardHtml} aspect={post.codeArtboardAspect || codeAspect} title={post.topic} showCodeToggle={false} />
+                  ) : falGenerating || isProducing ? (
+                    <div className="flex flex-col items-center justify-center gap-2 text-xs" style={{ aspectRatio: aspectRatioCss, color: 'var(--studio-ink-muted)' }}>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      {isProducing ? 'BLANC is writing the post...' : 'BLANC is making the picture...'}
                     </div>
-                    {slides.map((s) => (
-                      <div key={s.slideNum} className="rounded-lg border p-2.5 text-xs space-y-0.5" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
-                        <div className="font-semibold">Slide {s.slideNum}: {s.headline}</div>
-                        <div className="opacity-80">{s.body}</div>
-                      </div>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={renderedVisualUrl} alt={post.topic} className="w-full h-auto block" />
+                  )}
+                  {falGenerating && activeSlideIdx === 0 && (finalPhoto || post.codeArtboardHtml) && (
+                    <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs bg-black/55 text-white">
+                      <Loader2 className="w-4 h-4 animate-spin" /> Making a new picture...
+                    </div>
+                  )}
+                </div>
+
+                {isCarousel && slides.length > 1 && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {slides.map((s, idx) => (
+                      <button
+                        key={s.slideNum}
+                        type="button"
+                        aria-label={`Slide ${idx + 1}`}
+                        onClick={() => setActiveSlideIdx(idx)}
+                        className="w-7 h-7 rounded-full border text-[11px] font-mono"
+                        style={
+                          activeSlideIdx === idx
+                            ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
+                            : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
+                        }
+                      >
+                        {idx + 1}
+                      </button>
                     ))}
                   </div>
                 )}
-              </div>
-            ) : (
-              /* 3-TIER VISUAL STUDIO: Code Artboard | AI Photo (fal.ai) | Real Photo / Hybrid */
-              <div
-                className="rounded-2xl border p-4 space-y-4"
-                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-              >
-                {/* Clean 3-Tier Visual Mode Switcher */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    className="inline-flex rounded-xl border p-0.5 text-[11px]"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                  <button
+                    type="button"
+                    disabled={falGenerating || isProducing}
+                    onClick={() => void handleGenerateFalVisual()}
+                    className="inline-flex items-center gap-1 underline disabled:opacity-50"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setVisualTierTab('code')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
-                      style={
-                        visualTierTab === 'code'
-                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
-                          : { color: 'var(--studio-ink-muted)' }
-                      }
-                    >
-                      <Code2 className="w-3 h-3" /> Code Artboard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisualTierTab('fal')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
-                      style={
-                        visualTierTab === 'fal'
-                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
-                          : { color: 'var(--studio-ink-muted)' }
-                      }
-                    >
-                      <Wand2 className="w-3 h-3" /> AI Photo (fal.ai)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisualTierTab('photo')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium"
-                      style={
-                        visualTierTab === 'photo'
-                          ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
-                          : { color: 'var(--studio-ink-muted)' }
-                      }
-                    >
-                      <Upload className="w-3 h-3" /> Real Photo / Hybrid
-                    </button>
-                  </div>
-
-                  <select
-                    value={codeAspect}
-                    onChange={(e) => setCodeAspect(e.target.value as ArtboardAspect)}
-                    className="rounded-lg border px-2 py-1 text-[11px] font-mono"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                    aria-label="Aspect ratio"
-                  >
-                    <option value="4:5">4:5 (1080x1350)</option>
-                    <option value="1:1">1:1 (1080x1080)</option>
-                    <option value="16:9">16:9 (1200x675)</option>
-                    <option value="9:16">9:16 (1080x1920)</option>
-                  </select>
+                    <RefreshCw className="w-3 h-3" /> New picture
+                  </button>
+                  <label className="inline-flex items-center gap-1 underline cursor-pointer">
+                    <Upload className="w-3 h-3" /> Use my own photo
+                    <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                  </label>
                 </div>
-
-                {/* TIER 1: BESPOKE CODE-RENDERED GRAPHICS + INSTANT EDITORIAL TEMPLATES */}
-                {visualTierTab === 'code' && (
-                  <div className="space-y-3.5">
-                    {showTypePlaceholder && isPhotoRequired && (
-                      <div
-                        className="rounded-lg border px-3 py-2 text-[11px] flex items-center justify-between gap-2"
-                        style={{
-                          borderColor: 'var(--studio-warn-border)',
-                          backgroundColor: 'var(--studio-warn-bg)',
-                          color: 'var(--studio-warn-ink)',
-                        }}
-                      >
-                        <span>Type-Only Draft Placeholder (real photo recommended before publishing)</span>
-                        <button type="button" onClick={() => setShowTypePlaceholder(false)} className="underline">
-                          Back to Photo Brief
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={codeGenerating}
-                        onClick={() => void handleGenerateCodeArtboard()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                      >
-                        {codeGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Code2 className="w-3.5 h-3.5" />}
-                        {codeGenerating
-                          ? 'Coding Graphic...'
-                          : post.codeArtboardHtml
-                            ? 'Regenerate Graphic'
-                            : 'Generate Custom Graphic'}
-                      </button>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {post.codeArtboardHtml && (
-                          <button
-                            type="button"
-                            onClick={() => onUpdatePost({ codeArtboardHtml: undefined })}
-                            className="text-[11px] underline opacity-80 hover:opacity-100 whitespace-nowrap"
-                          >
-                            Simple Card
-                          </button>
-                        )}
-                        <select
-                          value={layout}
-                          onChange={(e) => onUpdatePost({ visualLayout: e.target.value as EditorialLayout, codeArtboardHtml: undefined })}
-                          className="rounded-lg border px-2 py-1 text-[11px]"
-                          style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                          aria-label="Simple card layout"
-                        >
-                          {LAYOUT_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>{opt.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {codeError && (
-                      <div
-                        className="rounded-xl border px-3 py-2 text-xs"
-                        style={{
-                          borderColor: 'var(--studio-warn-border)',
-                          backgroundColor: 'var(--studio-warn-bg)',
-                          color: 'var(--studio-warn-ink)',
-                        }}
-                      >
-                        {codeError}
-                      </div>
-                    )}
-
-                    {post.codeArtboardHtml ? (
-                      <div className="space-y-3">
-                        <CodeArtboardPreview
-                          html={post.codeArtboardHtml}
-                          aspect={post.codeArtboardAspect || codeAspect}
-                          title={post.topic}
-                          designType={post.codeArtboardDesignType}
-                        />
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault()
-                            if (codeEditPrompt.trim()) void handleGenerateCodeArtboard(codeEditPrompt.trim())
-                          }}
-                          className="flex items-center gap-2"
-                        >
-                          <input
-                            type="text"
-                            value={codeEditPrompt}
-                            onChange={(e) => setCodeEditPrompt(e.target.value)}
-                            placeholder="Edit code layout (e.g. make a 3-column table, light cream bg, larger metric)..."
-                            className="flex-1 rounded-xl border px-3 py-1.5 text-xs focus:outline-none"
-                            style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                          />
-                          <button
-                            type="submit"
-                            disabled={codeGenerating || !codeEditPrompt.trim()}
-                            className="px-3 py-1.5 rounded-xl border text-xs font-medium disabled:opacity-45"
-                            style={{ borderColor: 'var(--studio-border-strong)' }}
-                          >
-                            Update Code
-                          </button>
-                        </form>
-                      </div>
-                    ) : (
-                      <>
-                        {isCarousel && slides.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {slides.map((s, idx) => (
-                              <button
-                                key={s.slideNum}
-                                type="button"
-                                onClick={() => setActiveSlideIdx(idx)}
-                                className="px-3 py-1 rounded-lg border text-[11px] font-mono font-medium"
-                                style={
-                                  activeSlideIdx === idx
-                                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)', borderColor: 'var(--studio-accent)' }
-                                    : { backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }
-                                }
-                              >
-                                Slide {idx + 1}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={renderedVisualUrl} alt={post.topic} className="w-full h-auto block" />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* TIER 2: FAL.AI 4-ENGINE VISUAL ROUTER */}
-                {visualTierTab === 'fal' && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        value={falEngine}
-                        onChange={(e) => setFalEngine(e.target.value as FalEngineId)}
-                        className="rounded-xl border px-3 py-2 text-xs"
-                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                      >
-                        <option value="auto">Auto (Creative Director Router)</option>
-                        {Object.values(FAL_ENGINE_CATALOG).map((eng) => (
-                          <option key={eng.id} value={eng.id}>
-                            {eng.label}
-                          </option>
-                        ))}
-                      </select>
-                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
-                        <input
-                          type="checkbox"
-                          checked={falTextFree}
-                          onChange={(e) => setFalTextFree(e.target.checked)}
-                        />
-                        <span>Text-free (for Hybrid Overlay)</span>
-                      </label>
-                    </div>
-
-                    <textarea
-                      rows={2}
-                      value={falPrompt}
-                      onChange={(e) => setFalPrompt(e.target.value)}
-                      placeholder="Describe the exact scene, subject, lighting, or product shot..."
-                      className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
-                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                    />
-
-                    {/* Live Reference Images Strip (Sent directly to fal.ai /edit multi-reference endpoints) */}
-                    <div
-                      className="rounded-xl border p-3 space-y-2"
-                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span className="font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                          References ({attachedFalRefs.length}/6): photos are kept exact, style pictures are learned from, never copied
-                        </span>
-                        <label className="inline-flex items-center gap-1 underline cursor-pointer text-[11px] font-medium">
-                          <Upload className="w-3 h-3" /> + Attach Reference
-                          <input
-                            type="file"
-                            multiple
-                            accept="image/png,image/jpeg,image/webp"
-                            onChange={handleAddFalReferenceFiles}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
-                      {attachedFalRefs.length > 0 ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {attachedFalRefs.map((ref) => (
-                            <div
-                              key={ref.id}
-                              className="relative group flex items-center gap-1.5 pr-2 rounded-lg border overflow-hidden text-[10px]"
-                              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
-                            >
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={ref.url} alt={ref.label} className="w-9 h-9 object-cover shrink-0" />
-                              <span className="max-w-[96px] truncate">{ref.label}</span>
-                              {ref.id.startsWith('fal_ref_') && (
-                                <button
-                                  type="button"
-                                  onClick={() => setExtraFalRefs((prev) => prev.filter((x) => x.id !== ref.id))}
-                                  className="opacity-60 hover:opacity-100"
-                                  aria-label={`Remove ${ref.label}`}
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                          No references yet. Add product photos and style pictures in Visual Kit, or click &quot;+ Attach Reference&quot;. BLANC learns the look from style pictures and keeps product photos exact.
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={falGenerating}
-                        onClick={() => void handleGenerateFalVisual()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                      >
-                        {falGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-                        {falGenerating
-                          ? 'Rendering on fal.ai...'
-                          : attachedFalRefs.length > 0
-                            ? `Generate With ${attachedFalRefs.length} Reference${attachedFalRefs.length === 1 ? '' : 's'}`
-                            : 'Generate Visual on fal.ai'}
-                      </button>
-                    </div>
-
-                    {falError && (
-                      <div
-                        className="rounded-xl border px-3 py-2.5 text-xs leading-relaxed"
-                        style={{
-                          borderColor: 'var(--studio-warn-border)',
-                          backgroundColor: 'var(--studio-warn-bg)',
-                          color: 'var(--studio-warn-ink)',
-                        }}
-                      >
-                        {falError}
-                      </div>
-                    )}
-
-                    {offer && <label className="block text-xs">Scene placement <select className="bg-transparent underline" value={scenePlacement}
-                      onChange={event => setScenePlacement(event.target.value as typeof scenePlacement)}>{['worn', 'held', 'in use', 'in a setting'].map(value => <option key={value}>{value}</option>)}</select></label>}
-                    {sceneCandidate?.key === offerSceneKey && <div className="space-y-2">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- Checked scene is stored on the brand media host. */}
-                      <img alt="AI-made scene that passed the product check" src={sceneCandidate.scene.url} className="max-h-72 w-full object-contain" />
-                      <button className="mr-3 text-xs underline" disabled={falGenerating} type="button" onClick={() => void approveScene(sceneCandidate.scene.id)}>Approve and save AI scene</button>
-                      <button className="text-xs underline" type="button" onClick={() => setSceneCandidate(null)}>Keep the real photo</button>
-                    </div>}
-                    {post.generatedImageUrl && (
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                          <span>{post.generatedImageModel || 'fal.ai Visual'}{post.aiMadeVisual && ' · AI-made'}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdatePost({ hybridOverlayEnabled: !post.hybridOverlayEnabled })
-                            }}
-                            className="underline text-emerald-400"
-                          >
-                            {post.hybridOverlayEnabled ? 'Show Clean Photo' : 'Add Pixel-Exact Code Overlay (Hybrid)'}
-                          </button>
-                        </div>
-                        {post.hybridOverlayEnabled ? (
-                          <CodeArtboardPreview
-                            html={
-                              buildHybridPhotoOverlayHtml({
-                                photoUrl: post.generatedImageUrl,
-                                brandName,
-                                platform: post.platform,
-                                format: post.format,
-                                pillar: post.pillar,
-                                headline: post.innerCopyHeadline || post.topic,
-                                subcopy: post.innerCopySubcopy || '',
-                                aspect: codeAspect,
-                                logoDataUrl: visualKit?.logoDataUrl,
-                              }).html
-                            }
-                            aspect={codeAspect}
-                            title={`${post.topic}-hybrid`}
-                            designType="Hybrid Photo + Code"
-                            showCodeToggle={false}
-                          />
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={post.generatedImageUrl}
-                            alt={post.topic}
-                            className="w-full max-h-[420px] object-cover rounded-xl border border-white/15"
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* TIER 3: REAL BRAND PHOTO + PIXEL-EXACT HYBRID CODE OVERLAY */}
-                {visualTierTab === 'photo' && (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                      >
-                        <Upload className="w-3.5 h-3.5" /> {post.uploadedPhotoUrl ? 'Replace Brand Photo' : 'Upload Real Brand Photo'}
-                        <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-                      </label>
-                      {post.uploadedPhotoUrl && (
-                        <div className="flex items-center gap-3 text-[11px] font-mono">
-                          <button
-                            type="button"
-                            onClick={() => onUpdatePost({ hybridOverlayEnabled: !post.hybridOverlayEnabled })}
-                            className="underline text-emerald-400"
-                          >
-                            {post.hybridOverlayEnabled ? 'Clean Photo Only' : 'Add Pixel-Exact Code Overlay'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdatePost({ uploadedPhotoUrl: undefined, hybridOverlayEnabled: false })}
-                            className="underline opacity-70"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {post.uploadedPhotoUrl ? (
-                      post.hybridOverlayEnabled ? (
-                        <CodeArtboardPreview
-                          html={
-                            buildHybridPhotoOverlayHtml({
-                              photoUrl: post.uploadedPhotoUrl,
-                              brandName,
-                              platform: post.platform,
-                              format: post.format,
-                              pillar: post.pillar,
-                              headline: post.innerCopyHeadline || post.topic,
-                              subcopy: post.innerCopySubcopy || '',
-                              aspect: codeAspect,
-                              logoDataUrl: visualKit?.logoDataUrl,
-                            }).html
-                          }
-                          aspect={codeAspect}
-                          title={`${post.topic}-hybrid`}
-                          designType="Hybrid Real Photo + Code"
-                          showCodeToggle={false}
-                        />
-                      ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={post.uploadedPhotoUrl}
-                          alt={post.topic}
-                          className="w-full max-h-[380px] object-cover rounded-xl border border-white/15"
-                        />
-                      )
-                    ) : (
-                      <div className="rounded-xl border border-dashed p-5 text-xs space-y-1.5" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}>
-                        <div className="font-semibold" style={{ color: 'var(--studio-ink)' }}>Shot Brief</div>
-                        <p className="leading-relaxed">
-                          {post.assetBrief || `Upload an authentic photo for ${brandName} (${post.topic}), then toggle Hybrid Code Overlay for pixel-exact typography on top.`}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Inline Inner Copy Editor (Text ON the graphic / Hybrid overlay) */}
-                <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
-                  <div className="flex items-center justify-between">
-                    <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {isCarousel ? `Slide ${activeSlideIdx + 1} Inner Copy (On Image)` : 'Inner Copy (Text On Image)'}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void onProduce()
-                      }}
-                      disabled={isProducing}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium"
-                      style={{ borderColor: 'var(--studio-border-strong)' }}
-                    >
-                      {isProducing ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <RefreshCw className="w-2.5 h-2.5" />}
-                      Refresh Copy
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={isCarousel ? currentSlide?.headline || '' : post.innerCopyHeadline || post.topic}
-                    onChange={(e) => {
-                      if (isCarousel) {
-                        handleSlideFieldChange('headline', e.target.value)
-                      } else {
-                        onUpdatePost(
-                          {
-                            innerCopyHeadline: e.target.value,
-                            qcPassed: false,
-                            verificationReport: markVerificationStale(post.verificationReport),
-                          },
-                          'Edited inner copy headline'
-                        )
-                      }
-                    }}
-                    placeholder="Short bold headline on graphic (max 11 words)"
-                    className="w-full rounded-xl border px-3 py-2 text-xs font-semibold"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                  />
-                  <textarea
-                    rows={2}
-                    value={isCarousel ? currentSlide?.body || '' : post.innerCopySubcopy || ''}
-                    onChange={(e) => {
-                      if (isCarousel) {
-                        handleSlideFieldChange('body', e.target.value)
-                      } else {
-                        onUpdatePost(
-                          {
-                            innerCopySubcopy: e.target.value,
-                            qcPassed: false,
-                            verificationReport: markVerificationStale(post.verificationReport),
-                          },
-                          'Edited inner copy subcopy'
-                        )
-                      }
-                    }}
-                    placeholder="Short supporting line on graphic (max 20 words)"
-                    className="w-full rounded-xl border px-3 py-2 text-xs"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                  />
-                </div>
+                {falError && <p className="text-xs" style={{ color: 'var(--studio-warn-ink)' }}>{falError}</p>}
               </div>
             )}
           </div>
@@ -1342,43 +808,13 @@ export function Stage2ProductionModal({
           {/* RIGHT COLUMN: ONLY Outer Caption + Edit with BLANC + Approve/Publish */}
           <div className="lg:col-span-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
-              {/* Outer Caption Box */}
               <div
                 className="rounded-2xl border p-5 space-y-3"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">Outer Copy (Caption)</span>
-                    {(post.stage2Ready || Boolean(activeCaption) || Boolean(post.verificationReport)) && (
-                      <span
-                        data-testid="verification-status-badge"
-                        data-verification-status={verifStatus}
-                        className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border"
-                        style={
-                          verifStatus === 'passed'
-                            ? {
-                                borderColor: 'var(--studio-ok-border)',
-                                backgroundColor: 'var(--studio-ok-bg)',
-                                color: 'var(--studio-ok-ink)',
-                              }
-                            : {
-                                borderColor: 'var(--studio-warn-border)',
-                                backgroundColor: 'var(--studio-warn-bg)',
-                                color: 'var(--studio-warn-ink)',
-                              }
-                        }
-                      >
-                        {verifStatus === 'passed' ? (
-                          <ShieldCheck className="w-3 h-3" />
-                        ) : (
-                          <AlertTriangle className="w-3 h-3" />
-                        )}
-                        {getVerificationLabel(verifStatus, issueCount)}
-                      </span>
-                    )}
-                  </div>
-
+                  <span className="text-xs font-semibold">Caption</span>
+                  <span data-testid="verification-status-badge" data-verification-status={verifStatus} className="sr-only">{verifStatus}</span>
                   {platforms.length > 1 && (
                     <div className="inline-flex rounded-lg border p-0.5" style={{ borderColor: 'var(--studio-border)' }}>
                       {platforms.map((pl) => (
@@ -1400,161 +836,72 @@ export function Stage2ProductionModal({
                   )}
                 </div>
 
-                {!post.stage2Ready && !activeCaption ? (
+                {!produced ? (
                   <div className="py-10 text-center space-y-3">
-                    <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                      This post has not been produced yet. Generate its Visual, Inner Copy, and Caption in one click.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void onProduce()}
-                      disabled={isProducing}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                    >
-                      {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      {isProducing ? 'Producing Post...' : 'Produce Visual & Caption Now'}
-                    </button>
+                    {isProducing ? (
+                      <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is writing the post...
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void onProduce()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold"
+                        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> Make this post
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <textarea
                     rows={10}
                     value={activeCaption}
                     onChange={(e) => handleCaptionChange(e.target.value)}
-                    placeholder="Write or refine your outer caption (Line 1 is your opening hook; hashtags go cleanly at the end)..."
                     className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                   />
                 )}
+
+                {produced && activeCaption && (optionsLoading || (post.captionOptions?.length || 0) > 0) && (
+                  <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                    <div className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+                      {optionsLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                      {optionsLoading ? 'Writing other versions...' : 'Other versions. Click one to use it.'}
+                    </div>
+                    {(post.captionOptions || []).map((option, idx) => (
+                      <button
+                        key={`${idx}:${option.slice(0, 24)}`}
+                        type="button"
+                        onClick={() => pickCaptionOption(idx)}
+                        className="block w-full text-left rounded-xl border px-3 py-2 text-xs leading-relaxed hover:opacity-85"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+                      >
+                        <span className="line-clamp-3 whitespace-pre-wrap">{option}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Calm, Scannable 1-Row Verification Bar (Always truthful to getVerificationStatus) */}
-              {(post.stage2Ready || Boolean(activeCaption) || Boolean(post.verificationReport)) && verifStatus !== 'passed' && (
-                <div
-                  className="rounded-2xl border px-4 py-3 space-y-2.5"
-                  style={{
-                    backgroundColor: 'var(--studio-surface)',
-                    borderColor: 'var(--studio-warn-border)',
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--studio-warn-ink)' }} />
-                      <span className="font-medium">
-                        {getVerificationLabel(verifStatus, issueCount)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {verifStatus === 'blocked' && hasActionableIssues && (
-                        <button
-                          type="button"
-                          disabled={isProducing || isVerifying || autoFixing}
-                          onClick={async () => {
-                            setAutoFixing(true)
-                            setAutoFixNotice(null)
-                            try {
-                              const blockerSummary = (post.verificationReport?.issues || [])
-                                .filter((i) => i.phrase)
-                                .map((i) => `[${i.category}] "${i.phrase}" -> ${i.suggestedFix}`)
-                                .join('; ')
-                              await onProduce(
-                                `AUTO_FIX_VERIFICATION: Remove and rewrite every flagged verification issue cleanly without inventing any new numbers or claims: ${blockerSummary}`
-                              )
-                            } catch {
-                              setAutoFixNotice('Auto-fix could not complete right now. Please retry.')
-                            } finally {
-                              setAutoFixing(false)
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                        >
-                          {isProducing || autoFixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                          {isProducing || autoFixing ? 'Auto-fixing...' : 'Auto-fix'}
-                        </button>
+              {produced && verifStatus !== 'passed' && (
+                <div className="text-xs space-y-1.5" style={{ color: 'var(--studio-ink-muted)' }}>
+                  {checkingNow ? (
+                    <p className="inline-flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> BLANC is checking the post before it can go out.</p>
+                  ) : verifStatus === 'blocked' && firstIssue ? (
+                    <p>
+                      BLANC could not fix this on its own: {explainIssue(firstIssue)} Tell it what to change below.
+                      {onVerifyClaimIntoBank && firstIssue.category === 'unsupported_claim' && firstIssue.phrase && (
+                        <button type="button" className="ml-1.5 underline" style={{ color: 'var(--studio-ok-ink)' }}
+                          onClick={() => onVerifyClaimIntoBank(firstIssue.phrase)}>It is true</button>
                       )}
-
-                      <button
-                        type="button"
-                        disabled={isProducing || isVerifying || autoFixing}
-                        onClick={() => void handleRunVerificationCheck()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                        style={
-                          verifStatus === 'blocked' && hasActionableIssues
-                            ? { border: '1px solid var(--studio-border-strong)', color: 'var(--studio-ink)' }
-                            : { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
-                        }
-                      >
-                        {isVerifying ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
-                        {isVerifying ? 'Checking...' : 'Run check'}
-                      </button>
-
-                      {issueCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowVerificationDetails((v) => !v)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] hover:opacity-85"
-                          style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
-                        >
-                          {showVerificationDetails ? 'Hide' : `Details (${issueCount})`}
-                          {showVerificationDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {autoFixNotice && (
-                    <div className="text-[11px] font-mono" style={{ color: 'var(--studio-warn-ink)' }}>
-                      {autoFixNotice}
-                    </div>
-                  )}
-
-                  {showVerificationDetails && post.verificationReport && post.verificationReport.issues.length > 0 && (
-                    <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--studio-border)' }}>
-                      {post.verificationReport.issues.map((iss, idx) => (
-                        <div
-                          key={idx}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs"
-                          style={{ backgroundColor: 'var(--studio-bg)' }}
-                        >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center gap-2">
-                              {iss.phrase && <span className="font-medium truncate">&ldquo;{iss.phrase}&rdquo;</span>}
-                              <span
-                                className="text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0"
-                                style={{
-                                  borderColor: 'var(--studio-warn-border)',
-                                  color: 'var(--studio-warn-ink)',
-                                }}
-                              >
-                                {iss.category === 'unsupported_claim'
-                                  ? 'Unverified'
-                                  : iss.category === 'guardrail_violation'
-                                    ? 'Guardrail'
-                                    : iss.category === 'regulated_risk'
-                                      ? 'Compliance'
-                                      : 'Check'}
-                              </span>
-                            </div>
-                            <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                              {explainIssue(iss)}
-                            </div>
-                          </div>
-                          {onVerifyClaimIntoBank && iss.category === 'unsupported_claim' && iss.phrase && (
-                            <button
-                              type="button"
-                              onClick={() => onVerifyClaimIntoBank(iss.phrase)}
-                              className="text-[11px] font-medium hover:underline shrink-0"
-                              style={{ color: 'var(--studio-ok-ink)' }}
-                            >
-                              Mark true
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                    </p>
+                  ) : verifStatus !== 'blocked' ? (
+                    <p>
+                      The check could not run.
+                      <button type="button" className="ml-1.5 underline" onClick={() => void onVerifyPost()}>Try again</button>
+                    </p>
+                  ) : null}
                 </div>
               )}
 
@@ -1580,29 +927,27 @@ export function Stage2ProductionModal({
               ) : post.needsDetails ? <p>{post.automaticMissingFacts?.length ? 'Missing: ' + post.automaticMissingFacts.join(', ') : 'Needs details'}</p> : null}
               <form
                 onSubmit={handleRunBlancEdit}
-                className="rounded-2xl border p-4 space-y-2.5"
+                className="rounded-2xl border p-4 space-y-2"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  <span>Edit This Post With BLANC (Feeds Self-Learning)</span>
-                </div>
+                <div className="text-xs font-semibold">Tell BLANC what to change</div>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={blancEditPrompt}
                     onChange={(e) => setBlancEditPrompt(e.target.value)}
-                    placeholder="e.g. Sharpen the opening hook, tighten caption to 4 lines, or enforce a brand rule..."
+                    placeholder="e.g. shorter caption, a warmer picture, a softer first line"
                     className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                   />
                   <button
                     type="submit"
-                    disabled={isProducing || !blancEditPrompt.trim()}
+                    disabled={isProducing || falGenerating || !blancEditPrompt.trim()}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
                   >
-                    {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    Apply
+                    {isProducing || falGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    Send
                   </button>
                 </div>
                 {learningNotice && (
@@ -1785,7 +1130,7 @@ export function Stage2ProductionModal({
                   {approved && canApproveOrPublish
                     ? 'Approved for Publishing'
                     : !canApproveOrPublish
-                      ? 'Run Check To Approve'
+                      ? checkingNow ? 'Checking...' : 'Approve'
                       : 'Approve This Post'}
                 </button>
 

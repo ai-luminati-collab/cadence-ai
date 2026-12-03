@@ -832,11 +832,11 @@ test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, f
   const root = process.cwd()
   const stage2Src = fs.readFileSync(path.join(root, 'src/components/studio/Stage2ProductionModal.tsx'), 'utf8')
   const studioSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
-  assert.match(stage2Src, /useState\(false\).*\n.*newReelUrl|showVerificationDetails, setShowVerificationDetails\] = useState\(false\)/, 'Verification details must start collapsed')
   assert.equal(/Adversarial Verification Gate/.test(stage2Src), false, 'Noisy all-caps Verification Gate box header should be replaced by calm 1-row bar')
-  assert.match(stage2Src, /Code Artboard/, 'Stage 2 modal must expose Tier 1 Code Artboard tab')
-  assert.match(stage2Src, /AI Photo \(fal\.ai\)/, 'Stage 2 modal must expose Tier 2 fal.ai tab')
-  assert.match(stage2Src, /Real Photo \/ Hybrid/, 'Stage 2 modal must expose Tier 3 Real Photo / Hybrid tab')
+  // One picture, one caption, other versions, one edit box: no picture tabs, no check bar for the owner to run
+  assert.equal(/Code Artboard|AI Photo \(fal\.ai\)|Real Photo \/ Hybrid|Run check/.test(stage2Src), false, 'Stage 2 modal must not show picture tabs or a manual check')
+  assert.match(stage2Src, /Other versions\. Click one to use it\./, 'Stage 2 modal must offer other caption versions')
+  assert.match(stage2Src, /Tell BLANC what to change/, 'Stage 2 modal must have one edit box')
   assert.match(studioSrc, /<a\s+href="\/dashboard"/, 'Studio <- Brands link must use native anchor href so Guided Setup never drops navigation')
 })
 
@@ -892,7 +892,7 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   assert.match(approvalsSrc, /Open To Fix/, 'TodayApprovalsView must render Open To Fix CTA for unverified posts')
   assert.match(approvalsSrc, /line-clamp-2/, 'TodayApprovalsView must cleanly clamp detail snippets')
   assert.match(stage2Src, /markVerificationStale/, 'Stage2ProductionModal must persist stale verification state on manual edits')
-  assert.match(stage2Src, /getVerificationLabel/, 'Stage2ProductionModal must render canonical verification status labels')
+  assert.match(stage2Src, /startOnce\(`check:\$\{textKey\}`\)/, 'Stage2ProductionModal must run the check itself')
   assert.match(stage2Src, /e\.key === 'Escape'/, 'Stage2ProductionModal must close on Escape key')
   assert.match(calSrc, /e\.key === 'Escape'/, 'StudioCalendarView Stage 1 popup must close on Escape key')
 
@@ -948,7 +948,6 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
     'Auto router must pick reference-capable nano-banana-2 when reference images are attached'
   )
   assert.match(stage2Src, /visualKit\?\.styleScreenshots/, 'Stage2ProductionModal must attach visualKit.styleScreenshots to fal.ai')
-  assert.match(stage2Src, /References \(\{attachedFalRefs\.length\}\/6\)/, 'Stage2ProductionModal must render live reference thumbnail strip in fal.ai tab')
 
   // AUD-36: BLANC agent supports replace_all calendar rebuild + guards create_presentation + Chat Drawer renders PresentationPreviewCard
   assert.match(agentSrc, /act === 'replace_all'/, 'blanc-agent must support replace_all calendar rebuilds for launch sequences')

@@ -314,7 +314,7 @@ export async function generateFalVisual(params: {
     return {
       ok: false,
       needsApiKey: true,
-      error: `FAL_KEY is not configured yet. Routed to ${spec.label} (${resolvedEndpoint}). Add FAL_KEY in Vercel / .env.local to render live fal.ai visuals, or use Code Artboard / Upload Real Photo right now.`,
+      error: 'Pictures are not switched on yet: FAL_KEY is missing. You can use your own photo meanwhile.',
     }
   }
 

@@ -317,18 +317,19 @@ try {
       const s = await state()
       assert.equal(s.pub, 'Publish to Instagram'); assert.equal(s.pubOff, false)
     },
-    '21 slide edit stays stale': async () => {
+    '21 edits are checked automatically': async () => {
       await openPost(1)
       assert.equal((await state()).badge, 'passed')
-      await click('Slide 2', MODAL)
-      await typeInto(`document.querySelector('input[placeholder*="Short bold headline"]')`, 'Numbers checked EDITED')
-      await sleep(250); await closePost(); await openPost(1)
+      await shot('21_post_screen')
+      await typeInto(`${MODAL}.querySelector('textarea')`, 'Every line in Gist links back to its source. EDITED')
+      await sleep(250)
       const s = await state()
       assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true); assert.equal(s.approveOff, true)
-      await shot('21_stale')
-      await click('Run check', MODAL)
-      await cdp.until(`${el('verification-status-badge')}?.dataset.verificationStatus === 'passed'`, 'real re-check passes', 30000)
-      assert.equal((await readBrand()).calendar[0].carouselSlides[1].headline, 'Numbers checked EDITED', 're-check must not rewrite text')
+      // Nobody presses a check button: BLANC checks the edited text by itself
+      await cdp.until(`${el('verification-status-badge')}?.dataset.verificationStatus === 'passed'`, 'automatic re-check passes', 30000)
+      assert.equal((await state()).approveOff, false)
+      assert.match((await readBrand()).calendar[0].outerCaption, /EDITED$/, 're-check must not rewrite text')
+      await shot('21_checked')
     },
     '22 brand switch mid-publish': async () => {
       let answered = false
@@ -359,7 +360,7 @@ try {
       await sendChat('MOVE post two please')
       assert.equal(answered, false, 'chat must start from a snapshot taken before the publish finished')
       await goCalendar(); await openPost(3)
-      await typeInto(`${MODAL}.querySelector('textarea[placeholder^="Write or refine"]')`, 'Founder wrote this during chat.')
+      await typeInto(`${MODAL}.querySelector('textarea')`, 'Founder wrote this during chat.')
       while (!answered) await sleep(100)
       await sleep(800)
       let b = await readBrand()

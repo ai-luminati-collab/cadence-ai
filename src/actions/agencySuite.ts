@@ -44,6 +44,7 @@ import {
   type FalVisualGenerationResult,
 } from '@/lib/fal-visual-router'
 import { readStylePatterns } from '@/lib/style-patterns'
+import { writeCaptionOptions } from '@/lib/caption-options'
 import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
 import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
@@ -2055,6 +2056,34 @@ async function generateFalVisualActionImpl(params: {
       }
     }
     return { success: true, data: res.data }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
+}
+
+/** Three other versions of a caption, same facts, different angle. One click in the post screen swaps them in. */
+export async function generateCaptionOptionsAction(params: Parameters<typeof generateCaptionOptionsActionImpl>[0]) {
+  return withOwnerAi(params.brandId, () => generateCaptionOptionsActionImpl(params))
+}
+
+async function generateCaptionOptionsActionImpl(params: {
+  brandId: string
+  brandName: string
+  industry: string
+  tone?: string[]
+  platform: string
+  format: string
+  topic: string
+  caption: string
+}): Promise<{ success: boolean; options?: string[]; error?: string }> {
+  await guardAI()
+  try {
+    const beliefs = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const rules = beliefs.ok ? beliefs.data.map(belief => belief.statement) : []
+    const { brandId: _brandId, ...input } = params
+    void _brandId
+    const options = await writeCaptionOptions({ ...input, rules })
+    return { success: true, options }
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }
