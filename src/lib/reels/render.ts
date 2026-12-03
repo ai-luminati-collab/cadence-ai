@@ -1,4 +1,4 @@
-import opentype from 'opentype.js'
+import * as opentype from 'opentype.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
