@@ -14,6 +14,7 @@ import type { ReelAsset } from '@/lib/reels/types'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { channelEnabled, CHANNEL_NAMES, isChannel, type Channel } from '@/lib/channels/catalog'
 import { nextYouTubeQuotaWindow } from '@/lib/channels/youtube'
+import { resolvePublishArtwork } from '@/lib/post-artwork'
 import { sha256 } from './secret-box'
 
 export interface DueRow {
@@ -84,7 +85,9 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     return stop('Render, verify and review the reel in Studio before scheduling.')
   const checked = reel ? { ...post, reel } : post
   const copy = getPublishText(checked, row.platform)
-  const hold = await recheckOffer(brand, { ...checked, offerAvailableAt: undefined }, copy, reel?.sourceUrls || row.image_urls, {
+  const artwork = resolvePublishArtwork({ ...brand, id: row.brand_id }, checked, row.platform, row.image_urls)
+  if (!artwork.ok) return stop(artwork.error)
+  const hold = await recheckOffer(brand, { ...checked, offerAvailableAt: undefined }, copy, reel?.sourceUrls || artwork.sourceUrls, {
     now, autopilot: Boolean(row.autopilot_type), source: deps.readOffer ? offer => deps.readOffer!(row.brand_id, offer) : undefined,
   })
   if (hold) {
@@ -96,7 +99,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   const offer = offerOnPost(catalog, post)
   let sentText: string | undefined
   if (newChannel && !row.channel_approval) return stop('Review this draft and approve its channel settings before scheduling.')
-  const aiMade = () => Boolean(reel?.aiMade || hasAiOfferMedia(brand, post, row.image_urls) || newChannel && post.aiMadeVisual)
+  const aiMade = () => Boolean(reel?.aiMade || hasAiOfferMedia(brand, post, artwork.sourceUrls) || newChannel && post.aiMadeVisual)
   const { body } = await executePublishRequest(
     { brandId: row.brand_id, postId: row.post_id, platform: row.platform, caption: getPublishText(post, row.platform), imageUrls: row.image_urls },
     { ...deps.publish, aiMade,
@@ -106,7 +109,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
       video: () => reel || undefined,
       prepareText: deps.prepareText ? (text, platform) => deps.prepareText!(row.brand_id, offer, row.post_id, platform, text, catalog) : undefined,
       onSentText: text => { sentText = text },
-      prepareMedia: !newChannel && !reel && deps.prepareOfferMedia && (offer || row.platform.toLowerCase() === 'instagram') ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
+      prepareMedia: !newChannel && !reel && deps.prepareOfferMedia && (channel === 'instagram' || offer && !artwork.artwork) ? urls => deps.prepareOfferMedia!(row.brand_id, urls) : undefined,
       authenticate: async () => ({ userId: row.created_by }) }
   )
   if ('error' in body) return stop(body.error)

@@ -21,7 +21,8 @@ import {
   Download,
 } from 'lucide-react'
 import { composePostPictures } from '@/lib/post-compositor'
-import { imageProfile } from '@/lib/image-profile'
+import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
+import type { FinishedPictures } from '@/lib/post-artwork'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
 import { missingFactQuestion } from '@/lib/required-fact-copy'
@@ -51,7 +52,6 @@ import { PublishSchedule } from '@/components/studio/PublishSchedule'
 import { generateCaptionOptionsAction } from '@/actions/agencySuite'
 import { CodeArtboardPreview } from '@/components/studio/CodeArtboardPreview'
 import type { CalendarPost, BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
-import type { CarouselSlideItem } from '@/lib/specialist-agents'
 
 export interface PublishNoticeBanner {
   tone: 'published' | 'warn' | 'failed'
@@ -206,44 +206,73 @@ export function Stage2ProductionModal({
     }
   }
 
-  const slides: CarouselSlideItem[] = useMemo(() => {
-    if (isCarousel && post.carouselSlides?.length) return offer ? post.carouselSlides.slice(0, 1) : post.carouselSlides
-    return [{ slideNum: 1, headline: post.innerCopyHeadline || post.topic,
-      body: post.innerCopySubcopy || post.conceptSummary || '', visualNote: '' }]
-  }, [post.carouselSlides, offer, isCarousel, post.innerCopyHeadline, post.topic, post.innerCopySubcopy, post.conceptSummary])
-  // Keep the original approved product media for offers. Their publish check recognizes these exact URLs.
-  const originalOfferPhoto = offer && finalPhoto && /^https:\/\//i.test(finalPhoto) ? finalPhoto : undefined
-  const legacy = !finalPhoto && post.codeArtboardHtml ? post.codeArtboardHtml : undefined
-  const design = useMemo(() => ({
-    aspect: codeAspect, slides: originalOfferPhoto ? slides.slice(1) : slides,
-    photo: finalPhoto, profile: imageProfile(info || {}, visualKit), fontUrl: visualKit?.fontUrl,
-    brandName, placement: post.picturePlacement, cta: post.cta,
-  }), [codeAspect, slides, originalOfferPhoto, finalPhoto, info, visualKit, brandName, post.picturePlacement, post.cta])
-  const [rendered, setRendered] = useState<{ design: typeof design; urls: string[] }>()
-  const [renderError, setRenderError] = useState(false)
+  const needsStored = Boolean(brandId && needsSavedArtwork({ brandInfo: info || null }, post))
+  const legacy = !needsStored && !finalPhoto && post.codeArtboardHtml ? post.codeArtboardHtml : undefined
+  const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, post), [
+    info, visualKit, post,
+  ])
+  const slides = design.slides
+  const designBinding = pictureInputs({ brandInfo: info || null, visualKit }, post)
+  const canRender = !isTextOnly && !isReel && !legacy && (!needsStored || Boolean(finalPhoto && (post.stage2Ready || post.outerCaption)))
+  const [rendered, setRendered] = useState<{ binding: string; urls: string[] }>()
+  const [renderError, setRenderError] = useState<{ binding: string; message: string }>()
+  const [renderAttempt, setRenderAttempt] = useState(0)
+  const postId = post.id
   useEffect(() => {
-    if (isTextOnly || isReel || legacy) return
-    let active = true
-    composePostPictures(design).then(urls => {
-      if (active) { setRendered({ design, urls }); setRenderError(false) }
-    }).catch(() => { if (active) setRenderError(true) })
-    return () => { active = false }
-  }, [design, isTextOnly, isReel, legacy])
+    if (!canRender) return
+    const controller = new AbortController()
+    async function render() {
+      if (!needsStored || !brandId) {
+        // Read the immutable input captured by this effect so a caption-only change does not restart the work.
+        const [, snapshot] = JSON.parse(designBinding) as [string, typeof design]
+        return composePostPictures(snapshot)
+      }
+      const key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(designBinding))),
+        byte => byte.toString(16).padStart(2, '0')).join('')
+      if (controller.signal.aborted) return []
+      await flushBrandSync(useBrandStore.getState().brands)
+      if (controller.signal.aborted) return []
+      const response = await fetch('/api/studio/pictures', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, postId }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+      })
+      const result = await response.json() as FinishedPictures & { error?: string }
+      if (!response.ok || !result.urls?.length) throw new Error(result.error || 'Could not prepare the pictures.')
+      if (result.key !== key) throw new Error('The draft changed while the pictures were being made. Try again.')
+      const store = useBrandStore.getState()
+      const brand = store.brands[brandId]
+      const live = brand?.calendar?.find(item => item.id === postId)
+      if (live && !controller.signal.aborted && pictureInputs(brand, live) === designBinding) {
+        store.updateCalendarPostForBrand(brandId, postId, { finishedPictures: result })
+      }
+      return result.urls
+    }
+    render().then(urls => {
+      if (!controller.signal.aborted) { setRendered({ binding: designBinding, urls }); setRenderError(undefined) }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setRenderError({ binding: designBinding,
+        message: error instanceof Error ? error.message : 'Could not prepare the pictures.' })
+    })
+    return () => controller.abort()
+  }, [canRender, needsStored, brandId, postId, designBinding, renderAttempt])
 
-  const pictures = rendered?.design === design ? rendered.urls : []
-  const sources = originalOfferPhoto ? [originalOfferPhoto, ...pictures] : pictures
-  const publishVisuals = (): PublishVisual[] => {
+  const sources = rendered?.binding === designBinding ? rendered.urls : []
+  const failure = renderError?.binding === designBinding ? renderError.message : undefined
+  const downloadVisuals = (): PublishVisual[] => {
     if (isReel || isTextOnly) return []
-    if (originalOfferPhoto) return [{ src: originalOfferPhoto, useOriginal: true }]
     if (legacy) return [{ html: legacy, aspect: codeAspect }]
-    return pictures.map(src => ({ src }))
+    return sources.map(src => ({ src, useOriginal: needsStored }))
+  }
+  const publishVisuals = (): PublishVisual[] => {
+    const visuals = downloadVisuals()
+    return channelArtworkUrls(sources, activePlatformKey).length < sources.length ? visuals.slice(0, 1) : visuals
   }
   const imageCount = publishVisuals().length
   const canApproveOrPublish = copyCanApprove && !(post.pictureError && !finalPhoto) && !post.needsDetails && !post.pendingQuestions?.length && post.pictureStatus !== 'making' && !falGenerating && (isTextOnly || isReel || imageCount > 0)
 
   async function downloadPictures() {
     setDownloading(true)
-    try { await downloadPostPictures(publishVisuals(), brandName, post.date, activePlatformKey) }
+    try { await downloadPostPictures(downloadVisuals(), brandName, post.date, activePlatformKey) }
     catch { setFalError('Could not download the pictures. Try again.') }
     finally { setDownloading(false) }
   }
@@ -612,8 +641,9 @@ export function Stage2ProductionModal({
                     <img data-testid="post-picture" src={sources[activeSlideIdx]} alt={slides[activeSlideIdx]?.headline || post.topic} className="w-full h-auto block" />
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-2 text-xs" style={{ aspectRatio: codeAspect.replace(':', ' / '), color: 'var(--studio-ink-muted)' }}>
-                      {!renderError && <Loader2 className="w-5 h-5 animate-spin" />}
-                      {renderError ? 'Could not prepare the picture.' : isProducing && !produced ? 'BLANC is writing the post…' : 'BLANC is making the picture…'}
+                      {!failure && <Loader2 className="w-5 h-5 animate-spin" />}
+                      {failure || ( isProducing && !produced ? 'BLANC is writing the post…' : 'BLANC is making the picture…')}
+                      {failure && <button type="button" className="underline" onClick={() => { setRenderError(undefined); setRenderAttempt(n => n + 1) }}>Try again</button>}
                     </div>
                   )}
                   {falGenerating && activeSlideIdx === 0 && (finalPhoto || post.codeArtboardHtml) && (
@@ -625,9 +655,9 @@ export function Stage2ProductionModal({
 
                 {isCarousel && slides.length > 1 && (
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {slides.map((s, idx) => (
+                    {slides.map((_, idx) => (
                       <button
-                        key={s.slideNum}
+                        key={idx}
                         type="button"
                         aria-label={`Slide ${idx + 1}`}
                         onClick={() => setActiveSlideIdx(idx)}
@@ -807,7 +837,7 @@ export function Stage2ProductionModal({
 
             {/* Bottom Action Bar: Approve + Per-Platform Publish */}
             <div className="space-y-2.5">
-              {newChannel && brandId && onSyncChannelDraft && <ChannelPostOptions key={post.id + ':' + activePlatformKey}
+              {newChannel && (isReel || isTextOnly || imageCount > 0) && brandId && onSyncChannelDraft && <ChannelPostOptions key={post.id + ':' + activePlatformKey}
                 brandId={brandId} postId={post.id} channel={activePlatformKey} sync={onSyncChannelDraft} />}
               {publishNotice && (newChannel || !(activePublishEntry?.status === 'unknown' && publishNotice.tone === 'warn')) && (
                 <div
@@ -940,8 +970,10 @@ export function Stage2ProductionModal({
               <p className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
                 {isReel
                   ? post.reel ? `Publishes to ${activePlatformLabel} with the checked video.` : 'Render and check the reel before publishing.'
-                  : imageCount === 0
+                  : isTextOnly
                     ? `Publishes to ${activePlatformLabel} as text.`
+                    : imageCount === 0 ? 'Your pictures are being prepared.'
+                    : imageCount < sources.length ? `${activePlatformLabel} uses the cover picture. The download includes every slide.`
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
               </p>
 

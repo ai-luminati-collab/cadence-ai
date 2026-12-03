@@ -30,7 +30,7 @@ class NoIpv4Address extends Error {
   constructor() { super(unreadableSite) }
 }
 
-async function publicResource(url: URL, image = false, resolve = lookup): Promise<{ status: number; bytes: Buffer; redirect?: string }> {
+async function publicResource(url: URL, image: boolean | 'artwork' = false, resolve = lookup): Promise<{ status: number; bytes: Buffer; redirect?: string }> {
   if (url.protocol !== 'https:' || url.port || url.username || url.password || isIP(url.hostname)) throw new Error('Invalid public URL.')
   const addresses = await resolve(url.hostname, { family: 4, all: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOTFOUND' || error.code === 'ENODATA') throw new NoIpv4Address()
@@ -42,14 +42,14 @@ async function publicResource(url: URL, image = false, resolve = lookup): Promis
     const request = https.get(url, { agent: false, family: 4, lookup: (_, options, callback) => {
       if (options.all) callback(null, addresses)
       else callback(null, addresses[0].address, 4)
-    }, headers: { 'User-Agent': 'BLANCOfferReader/1.0', Accept: image ? 'image/png, image/jpeg, image/webp' : 'text/html, application/xml, text/plain' }, signal: AbortSignal.timeout(6000) }, response => {
+    }, headers: { 'User-Agent': 'BLANCOfferReader/1.0', Accept: image === 'artwork' ? 'image/*, font/*, application/octet-stream, text/css' : image ? 'image/png, image/jpeg, image/webp' : 'text/html, application/xml, text/plain' }, signal: AbortSignal.timeout(6000) }, response => {
       const status = response.statusCode || 500
       if (status !== 200) {
         response.resume()
         resolve({ status, bytes: Buffer.alloc(0), redirect: response.headers.location })
         return
       }
-      if (image && !/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers['content-type'] || '')) {
+      if (image === true && !/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers['content-type'] || '')) {
         response.resume()
         reject(new Error('The photo is not a supported raster image.'))
         return
@@ -76,6 +76,13 @@ async function publicPage(url: URL, resolve?: typeof lookup) {
 export async function readOfferPhoto(url: string) {
   const result = await publicResource(new URL(url), true)
   if (result.status !== 200 || !result.bytes.length) throw new Error('Could not read the offer photo.')
+  return result.bytes
+}
+
+/** The same bounded, DNS-pinned requests used for offer photos. File types are validated by the decoders. */
+export async function readPublicArtworkAsset(url: string) {
+  const result = await publicResource(new URL(url), 'artwork')
+  if (result.status !== 200 || !result.bytes.length) throw new Error('Could not read the picture or font.')
   return result.bytes
 }
 

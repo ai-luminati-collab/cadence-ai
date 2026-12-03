@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { mergeCalendarPublishResult, type PublishResult } from '@/lib/publish-contract'
 import { updateBrandDocument } from '@/lib/server/brand-document'
+import { deliveredArtwork } from '@/lib/post-artwork'
 import { prepareOfferMedia } from '@/lib/offers/publish'
 import { addAgentItems } from '@/lib/agents/state'
 import { CHANNEL_NAMES, channelEnabled, visibilityNotice, type Channel } from './catalog'
@@ -39,7 +40,10 @@ export async function deliverChannel(admin: SupabaseClient, brand: BrandData, po
   try {
     const approval = await channelPostSettings(admin, brand, post, channel)
     if (input.approval && approval.key !== input.approval) throw new ChannelError('Publishing options changed. Review and schedule this post again.')
-    const images = approval.content.images.length ? await prepareOfferMedia(brand.id, approval.content.images, channel === 'pinterest' ? 'pin' : undefined) : []
+    const composed = deliveredArtwork(brand, post, channel, approval.content.images)
+    const images = approval.content.images.length && (!composed || channel === 'tiktok')
+      ? await prepareOfferMedia(brand.id, approval.content.images, channel === 'pinterest' ? 'pin' : undefined)
+      : approval.content.images
     access = await channelAccess(admin, brand.id, channel)
     if (access.row.grant_id !== approval.grantId || !access.row.chosen.includes(approval.content.target)) {
       throw new ChannelError('The channel destination changed. Review and approve this post again.')

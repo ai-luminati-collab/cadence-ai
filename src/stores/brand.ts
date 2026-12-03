@@ -320,6 +320,7 @@ export interface CalendarPost {
   codeArtboardHtml?: string // Phase 2 Tier 1: Bespoke custom-coded HTML/CSS/SVG artboard
   codeArtboardAspect?: '4:5' | '1:1' | '16:9' | '9:16'
   codeArtboardDesignType?: string
+  finishedPictures?: import('@/lib/post-artwork').FinishedPictures
   pictureStatus?: 'making' | 'ready'
   pictureError?: string
   picturePlacement?: import('@/lib/image-profile').Placement

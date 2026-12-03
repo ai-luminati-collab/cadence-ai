@@ -1814,7 +1814,7 @@ function StudioInner() {
     try {
       let imageUrls: string[]
       try {
-        imageUrls = isChannel(normalizePublishPlatformKey(platform)) ? [] : await uploadPublishVisuals(visuals, targetBrandId)
+        imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
       } catch {
         if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setStage2PublishNotice({ tone: 'failed', message: 'Could not prepare the images. Nothing was sent. Please retry.' })
@@ -1874,7 +1874,7 @@ function StudioInner() {
     try {
       // The server checks and schedules the SAVED post, so save first
       await withClientTimeout(flushBrandSync(useBrandStore.getState().brands), PUBLISH_SAVE_TIMEOUT_MS, 'Saving timed out.')
-      const imageUrls = isChannel(normalizePublishPlatformKey(platform)) ? [] : await uploadPublishVisuals(visuals, targetBrandId)
+      const imageUrls = await uploadPublishVisuals(visuals, targetBrandId)
       const res = await fetch('/api/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

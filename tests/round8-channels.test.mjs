@@ -424,3 +424,80 @@ test('Google reviews build their own trust through manual unedited approvals and
     assert.equal((await claim()).rows[0].ok, true)
   } finally { await db.close() }
 })
+
+test('offer artwork is bound to the selected product and exact slide order', async () => {
+  const { attestArtwork, checkedArtwork, resolvePublishArtwork } = await import('../src/lib/post-artwork.ts')
+  const post = { id: 'art', topic: 'Handmade cup', date: '2026-12-03', platform: 'LinkedIn', format: 'Carousel',
+    offerSelection: { offerId: offer.id, photoId: 'photo-a' }, uploadedPhotoUrl: image,
+    carouselSlides: [{ headline: 'Handmade cup', body: 'Made for everyday use.' }, { headline: 'Find yours', body: 'See the collection.' }] }
+  const brand = { id: brandId, brandInfo: { name: 'Example', industry: 'Ceramics', offers: [offer] } }
+  const urls = [1, 2].map(n => prefix + 'studio-artwork/art/' + n + '.png')
+  post.finishedPictures = attestArtwork(brand, post, urls)
+  assert.deepEqual(checkedArtwork(brand, post)?.urls, urls)
+  const delivery = resolvePublishArtwork(brand, post, 'LinkedIn', urls, true)
+  assert.deepEqual(delivery.sourceUrls, [image])
+  assert.equal(await recheckOffer(brand, post, 'Handmade cup', delivery.sourceUrls, { now: +now }), null)
+  assert.equal(resolvePublishArtwork(brand, post, 'LinkedIn', urls.toReversed(), true).ok, false)
+  assert.equal(resolvePublishArtwork(brand, post, 'LinkedIn', [image], true).ok, false)
+  assert.equal(checkedArtwork({ ...brand, id: 'another-brand' }, post), undefined)
+  assert.equal(checkedArtwork(brand, { ...post, id: 'another-post' }), undefined)
+  assert.equal(checkedArtwork(brand, { ...post, carouselSlides: [{ headline: 'Different copy' }] }), undefined)
+  assert.equal(checkedArtwork(brand, { ...post, finishedPictures: { ...post.finishedPictures, urls: urls.toReversed() } }), undefined)
+  assert.equal(checkedArtwork({ ...brand, brandInfo: { ...brand.brandInfo, offers: [{ ...offer, photos: [] }] } }, post), undefined)
+  assert.throws(() => attestArtwork(brand, { ...post, uploadedPhotoUrl: prefix + 'unrelated.jpg' }, urls), /belongs to this offer/)
+
+  const edited = { ...post, outerCaption: 'Handmade cup', innerCopyHeadline: 'This headline changed', carouselSlides: [{ headline: 'This headline changed' }] }
+  edited.verificationReport = { status: 'passed', passed: true, modelUsed: 'fixture', checkedTextHash: computePostTextFingerprint(edited), issues: [] }
+  let outcome
+  await runScheduledPost({ id: 'art-schedule', brand_id: brand.id, post_id: post.id, platform: 'LinkedIn',
+    run_at: now.toISOString(), text_hash: scheduleHash(edited, 'LinkedIn'), image_urls: urls, created_by: 'owner' }, {
+    readBrand: async () => ({ ...brand, calendar: [edited] }),
+    now: () => +now, mayPublish: async () => true,
+    finishRow: async (_, patch) => { outcome = patch },
+    publish: { claim: async () => assert.fail('stale pictures cannot claim a publish') },
+  })
+  assert.match(outcome.note, /picture changed/)
+})
+
+test('saved-media channel approval reviews the finished art and preserves channel media limits', async () => {
+  const { attestArtwork } = await import('../src/lib/post-artwork.ts')
+  const { savedChannelImages } = await import('../src/lib/channels/post.ts')
+  const urls = [1, 2].map(n => prefix + 'studio-artwork/art/' + n + '.png')
+  const brand = { id: brandId, brandInfo: { name: 'Example', industry: 'Ceramics', offers: [offer] } }
+  const post = { id: 'pin-art', date: '2026-12-03', topic: 'Handmade cup', platform: 'Pinterest',
+    platforms: ['Pinterest', 'TikTok'], format: 'Carousel', innerCopyHeadline: 'Handmade cup',
+    carouselSlides: [{ headline: 'The handmade cup' }, { headline: 'Visit the collection' }],
+    offerSelection: { offerId: offer.id, photoId: 'photo-a' }, uploadedPhotoUrl: image, outerCaption: 'Handmade cup' }
+  const oldApproval = channelFingerprint(brand, post, 'pinterest')
+  post.finishedPictures = attestArtwork(brand, post, urls)
+  assert.notEqual(channelFingerprint(brand, post, 'pinterest'), oldApproval)
+  assert.deepEqual(savedChannelImages(post, brand, 'tiktok'), urls)
+  const connection = { channel: 'pinterest', chosen: ['700'] }
+  const settings = { title: 'Handmade cup', target: '700', kind: 'standard' }
+  assert.deepEqual(checkChannelSettings(brand, post, connection, settings).content.images, [urls[0]])
+  assert.deepEqual(savedChannelImages({ ...post, innerCopyHeadline: 'New headline',
+    carouselSlides: [{ headline: 'New headline' }] }, brand, 'pinterest'), [])
+})
+
+test('server compositor renders offer carousel PNGs with embedded photo and logo', async () => {
+  const { renderSavedPostPictures } = await import('../src/lib/server/post-artwork-renderer.ts')
+  const { default: sharp } = await import('sharp')
+  const logo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="#f1a22d"/></svg>')
+  const photo = await sharp({ create: { width: 160, height: 160, channels: 3, background: '#355c9e' } }).jpeg().toBuffer()
+  const pixels = await renderSavedPostPictures({
+    aspect: '4:5', slides: [{ headline: 'A studio-made cup' }, { headline: 'Follow the clay' }, { headline: 'Find it in the shop' }],
+    palette: { background: '#201609', accent: '#e0ad55', ink: '#f9efd5' }, font: 'Arial', brandName: 'Made by Example',
+    photo: image, logo: 'data:image/svg+xml;base64,' + logo.toString('base64'), keepPhotoIntact: true,
+  }, async url => {
+    assert.equal(url, image, 'no real network requests')
+    return photo
+  })
+  assert.equal(pixels.length, 3)
+  assert.equal(new Set(pixels.map(buffer => buffer.toString('base64'))).size, 3)
+  for (const bytes of pixels) {
+    const { width, height, format } = await sharp(bytes).metadata()
+    assert.deepEqual([width, height, format], [1080, 1350, 'png'])
+    const { data } = await sharp(bytes).extract({ left: 115, top: 1280, width: 1, height: 1 }).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    assert.deepEqual([...data], [241, 162, 45], 'the exact logo color is embedded')
+  }
+})

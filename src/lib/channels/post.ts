@@ -8,6 +8,8 @@ import { offerOnPost, offerCopyIssues } from '@/lib/offers/checks'
 import { readOffers } from '@/lib/offers/catalog'
 import { checkShouldPost } from '@/lib/qc-gate'
 import { targetFor } from '@/lib/sales/links'
+import { checkedArtwork } from '@/lib/post-artwork'
+import { channelArtworkUrls } from '@/lib/post-design'
 import { sha256 } from '@/lib/server/secret-box'
 import { CHANNEL_NAMES, channelEnabled, visibilityNotice, type Channel } from './catalog'
 import { readChannelConnection, reconnectMessage, type ChannelConnection } from './connections'
@@ -27,8 +29,12 @@ const settingsSchema = {
   pinterest: z.object({ target, kind: z.enum(['standard','product']), title: z.string().trim().min(1).max(100) }),
 }
 
-export function savedChannelImages(post: CalendarPost) {
+export function savedChannelImages(post: CalendarPost, brand?: BrandData, channel?: Channel) {
   if (post.format === 'Reel') return []
+  if (post.finishedPictures && brand) {
+    const artifact = checkedArtwork(brand, post)
+    return artifact ? channelArtworkUrls(artifact.urls, channel) : []
+  }
   const image = post.generatedImageUrl || post.uploadedPhotoUrl
   return image?.startsWith('https://') ? [image] : []
 }
@@ -41,7 +47,7 @@ export function checkedTitleChoices(post: CalendarPost, channel: Channel) {
 
 export function channelFingerprint(brand: BrandData, post: CalendarPost, channel: Channel) {
   const offer = offerOnPost(readOffers(brand.brandInfo), post)
-  return sha256(JSON.stringify([computePostTextFingerprint(post), getPublishText(post, channel), savedChannelImages(post),
+  return sha256(JSON.stringify([computePostTextFingerprint(post), getPublishText(post, channel), savedChannelImages(post, brand, channel),
     post.reel?.id, offer?.id, offer?.name, offer?.price, offer?.priceConfirmedAt, offer?.confirmedAt,
     targetFor(offer, 'listing'), targetFor(offer, 'booking'), offer?.claimsAllowed, offer?.window, offer?.noTracking]))
 }
@@ -65,7 +71,7 @@ export function checkChannelSettings(brand: BrandData, post: CalendarPost, row: 
     throw new ChannelError(privateNotice + ' Approve the private setting before publishing.')
   }
   if (post.format === 'Reel' && channel === 'google_business_profile' || channel === 'youtube' && post.format !== 'Reel' ||
-      post.format !== 'Reel' && !savedChannelImages(post).length) {
+      post.format !== 'Reel' && !savedChannelImages(post, brand, channel).length) {
     throw new ChannelError(channel === 'youtube' ? 'Use a checked vertical reel for YouTube Shorts.' : 'Choose a checked photo or supported reel before publishing.')
   }
   const offer = offerOnPost(readOffers(brand.brandInfo), post)
@@ -74,7 +80,7 @@ export function checkChannelSettings(brand: BrandData, post: CalendarPost, row: 
     if (issue) throw new ChannelError(issue)
   }
   const content: ChannelContent = { channel, target: picked, postId: post.id, text: getPublishText(post, channel),
-    title: settings.title || '', images: savedChannelImages(post), video: post.reel, aiMade: false, offer, variantId: post.offerSelection?.variantId, settings }
+    title: settings.title || '', images: savedChannelImages(post, brand, channel), video: post.reel, aiMade: false, offer, variantId: post.offerSelection?.variantId, settings }
   if (channel === 'google_business_profile') {
     const payload = businessPostPayload(content)
     if ('offer' in payload && payload.offer && offer) {

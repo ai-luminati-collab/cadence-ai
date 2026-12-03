@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { createCanvas, GlobalFonts, loadImage, type Image } from '@napi-rs/canvas'
+import sharp from 'sharp'
+import { ARTBOARD_DIMENSIONS } from '@/lib/code-visual-utils'
+import { drawPostPicture, type DrawingContext } from '@/lib/draw-post-picture'
+import { sha256 } from '@/lib/server/secret-box'
+import type { PostDesign } from '@/lib/post-design'
+import { readPublicArtworkAsset } from '@/lib/offers/website'
+
+const fontFile = path.join(process.cwd(), 'src/lib/reels/fonts/NotoSans.ttf')
+const supportedFonts = /^(?:OTTO|ttcf|wOFF|wOF2|\x00\x01\x00\x00)/
+const fontData = /^data:(?:font\/[\w.-]+|application\/(?:font-[\w.-]+|octet-stream));base64,([^,]+)$/i
+const imageData = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,([^,]+)$/i
+const fallback = 'BLANC Noto Sans'
+const fallbackFont = () => {
+  if (!GlobalFonts.has(fallback)) GlobalFonts.register(readFileSync(fontFile), fallback)
+  return '"' + fallback + '"'
+}
+
+async function imageAsset(url: string, logo: boolean, readAsset: typeof readPublicArtworkAsset) {
+  const data = url.match(imageData)
+  const bytes = data && data[1].length < 10_000_000 ? Buffer.from(data[1], 'base64') : await readAsset(url)
+  const image = sharp(bytes, { limitInputPixels: 24_000_000, failOn: 'warning' })
+  const meta = await image.metadata()
+  if (meta.format === 'svg') {
+    if (!logo || bytes.length > 750_000) throw new Error('Choose a supported picture.')
+    const svg = bytes.toString('utf8')
+    const links = Array.from(svg.matchAll(/(?:href|src)\s*=\s*["']([^"']+)["']/gi), match => match[1].trim())
+    const paintSources = Array.from(svg.matchAll(/url\(\s*([^)]*)\)/gi), match => match[1].trim().replace(/^["']|["']$/g, ''))
+    if (/<!DOCTYPE|<!ENTITY|<\s*(?:script|foreignObject)\b|@import/i.test(svg)
+      || links.some(link => !link.startsWith('#') && !link.match(imageData))
+      || paintSources.some(link => !link.startsWith('#'))) {
+      throw new Error('Choose a logo with its artwork embedded in the file.')
+    }
+  }
+  if (!['svg', 'png', 'jpeg', 'webp'].includes(meta.format || '')) throw new Error('Choose a supported picture.')
+  return loadImage(await image.rotate().resize(2200, 2200, { fit: 'inside', withoutEnlargement: true }).png().toBuffer())
+}
+
+async function fontFiles(design: PostDesign, readAsset: typeof readPublicArtworkAsset) {
+  const name = design.font.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 80) || 'Arial'
+  if (design.fontUrl) {
+    const data = design.fontUrl.match(fontData)
+    const bytes = data && data[1].length < 4_000_000 ? Buffer.from(data[1], 'base64') : await readAsset(design.fontUrl)
+    if (bytes.length > 3_000_000 || !supportedFonts.test(bytes.subarray(0, 4).toString('latin1'))) throw new Error('The saved font file could not be loaded.')
+    return { name, files: [bytes], required: true }
+  }
+  if (GlobalFonts.has(name) || /^(?:Arial|Helvetica|sans-serif|serif|monospace)$/i.test(name)) return { name, files: [] }
+  try {
+    const css = await readAsset('https://fonts.googleapis.com/css2?family=' + encodeURIComponent(name) + ':wght@400;700&display=swap')
+    const urls = [...new Set(Array.from(css.toString('utf8').matchAll(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/g), match => match[1]))]
+    const files = await Promise.all(urls.slice(-2).map(url => readAsset(url)))
+    return { name, files: files.filter(bytes => supportedFonts.test(bytes.subarray(0, 4).toString('latin1'))) }
+  } catch { return { name, files: [] } }
+}
+
+export async function renderSavedPostPictures(design: PostDesign, readAsset = readPublicArtworkAsset) {
+  if (!design.slides.length || design.slides.length > 20) throw new Error('Use between 1 and 20 pictures.')
+  const [photo, logo, font] = await Promise.all([
+    design.photo ? imageAsset(design.photo, false, readAsset) : undefined,
+    design.logo ? imageAsset(design.logo, true, readAsset) : undefined,
+    fontFiles(design, readAsset),
+  ])
+  const alias = font.files.length ? 'BLANC ' + sha256(font.files.map(file => sha256(file.toString('base64'))).join(':')).slice(0, 24) : font.name
+  const keys = font.files.flatMap(file => {
+    const registered = GlobalFonts.register(file, alias)
+    return registered ? [registered] : []
+  })
+  try {
+    if (font.required && !keys.length) throw new Error('The saved font file could not be loaded.')
+    const { width, height } = ARTBOARD_DIMENSIONS[design.aspect]
+    return design.slides.map((_, index) => {
+      const canvas = createCanvas(width, height)
+      // The shared drawing code uses the subset of Canvas 2D implemented in both runtimes.
+      const ctx = canvas.getContext('2d') as unknown as DrawingContext<Image>
+      drawPostPicture(ctx, design, index, { photo, logo, family: '"' + alias + '", ' + fallbackFont() })
+      return canvas.toBuffer('image/png')
+    })
+  } finally {
+    if (keys.length) GlobalFonts.removeBatch(keys)
+  }
+}

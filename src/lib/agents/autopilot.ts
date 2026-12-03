@@ -55,7 +55,7 @@ export async function runAutopilot(brand: BrandData, now: Date, admin: SupabaseC
     const image = post.offerSelection ? post.generatedImageUrl || post.uploadedPhotoUrl : post.generatedImageUrl
     const reel = post.format === 'Reel' ? await checkedReelForPublish(admin, brand, post) : null
     if (post.format === 'Reel' && !reel?.approvedAt) continue
-    const imageUrls = newChannel ? savedChannelImages(post) : !reel && image?.startsWith('https://') ? [image] : []
+    const imageUrls = newChannel ? savedChannelImages(post, brand, platform) : !reel && image?.startsWith('https://') ? [image] : []
     if (!reel && (platform === 'instagram' || post.format === 'Static') && !imageUrls.length) continue
     const risk = await runSpecialistJson<{ safe?: boolean }>({
       specialist: 'verification_auditor', temperature: 0, maxTokens: 500,

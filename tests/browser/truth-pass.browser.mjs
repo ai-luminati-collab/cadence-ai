@@ -15,6 +15,10 @@ import path from 'node:path'
 import JSZip from 'jszip'
 
 const { computePostTextFingerprint } = await import('../../src/lib/verification-status.ts')
+const { currentArtworkKey } = await import('../../src/lib/post-artwork.ts')
+const { postDesign } = await import('../../src/lib/post-design.ts')
+const { renderSavedPostPictures } = await import('../../src/lib/server/post-artwork-renderer.ts')
+const { newOffer } = await import('../../src/lib/offers/catalog.ts')
 const { spawnPostTasksFromCalendar, approveTask } = await import('../../src/lib/task-lifecycle.ts')
 
 const BASE = process.env.BASE_URL || 'http://localhost:3106'
@@ -138,6 +142,18 @@ function seed(withMomentMenu = false, scenario = '') {
     alpha.calendar[2] = post(3, { format: 'Text', uploadedPhotoUrl: undefined, captionOptions: ['Another way to introduce the same point.'],
       outerCaption: 'Good coffee is a daily ritual. Find the one small thing that makes yours better.', platformCaptions: { LinkedIn: 'Good coffee is a daily ritual. Find the one small thing that makes yours better.' } })
   }
+  if (scenario === 'artwork') {
+    const url = 'https://store.example/coffee.jpg'
+    const offer = { ...newOffer('offer-fixture', 'Marlow coffee', 'product'), confirmedAt: new Date().toISOString(),
+      link: 'https://store.example/marlow', photos: [{ id: 'marlow-photo', url, role: 'main', grade: 'use_as_is', ownPhoto: true }] }
+    alpha.brandInfo = { ...alpha.brandInfo, name: 'Marlow Coffee', industry: 'Coffee', offers: [offer] }
+    alpha.visualKit = { font: 'Arial', palette: ['#24180f', '#dfac6a', '#fff4e3'],
+      logoDataUrl: logo, directionMode: 'prompt', productShots: [], styleScreenshots: [] }
+    const text = 'Fresh coffee for better mornings. Save this for your next brew.'
+    alpha.calendar[0] = post(1, { uploadedPhotoUrl: url, offerSelection: { offerId: offer.id, photoId: offer.photos[0].id },
+      carouselSlides: marlowSlides, innerCopyHeadline: marlowSlides[0].headline, outerCaption: text,
+      platformCaptions: { LinkedIn: text, Pinterest: text }, platforms: ['LinkedIn', 'Pinterest'] })
+  }
   if (scenario === 'queue') {
     alpha.calendarPhase = 'approval'
     alpha.agencyTasks = []
@@ -204,9 +220,9 @@ try {
   for (const d of ['Page', 'Runtime']) await cdp.send(`${d}.enable`)
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
 
-  const net = { bodies: [], reply: null, failActions: false, uploads: 0, failUpload: false, scheduled: [], meta: null, chosen: null, momentItems: [], momentRequests: [], rejectMoment: false }
+  const net = { artwork: null, artworkRequests: 0, bodies: [], reply: null, failActions: false, uploads: 0, failUpload: false, scheduled: [], meta: null, chosen: null, momentItems: [], momentRequests: [], rejectMoment: false }
   const ok = (platform = 'LinkedIn') => ({ http: 200, body: { status: 'published', platform, externalId: 'urn:1', url: 'https://www.linkedin.com/feed/update/urn1', message: `Published to ${platform}.` } })
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${BASE}/*`, requestStage: 'Request' }] })
+  await cdp.send('Fetch.enable', { patterns: [`${BASE}/*`, 'https://store.example/studio-artwork/*'].map(urlPattern => ({ urlPattern, requestStage: 'Request' })) })
   cdp.on.set('Fetch.requestPaused', async (p) => {
     const go = () => cdp.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {})
     if (p.request.url.includes('/api/publish')) {
@@ -219,6 +235,22 @@ try {
     }
     const answer = (body, code = 200) => cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: code, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {})
     const u = p.request.url
+    if (net.artwork && u.includes('/api/studio/pictures')) {
+      net.artworkRequests++
+      return answer(net.artwork.record)
+    }
+    if (net.artwork && (u.startsWith('https://store.example/studio-artwork/') || u.includes('/api/proxy-image'))) {
+      const src = u.includes('/api/proxy-image') ? new URL(u).searchParams.get('url') : u
+      const picture = net.artwork.images.get(src)
+      if (picture) return cdp.send('Fetch.fulfillRequest', {
+        requestId: p.requestId, responseCode: 200, body: picture.toString('base64'),
+        responseHeaders: [{ name: 'content-type', value: 'image/png' }, { name: 'access-control-allow-origin', value: '*' }],
+      }).catch(() => {})
+    }
+    if (net.artwork && u.includes('/api/channels?')) {
+      return answer({ connected: true, approved: true, verified: true, targets: [], titles: [], terms: [],
+        image: net.artwork.record.urls[0], text: 'Fresh coffee for better mornings.', preview: 'f'.repeat(64) })
+    }
     if (u.includes('/api/agent-fyi')) {
       if (p.request.method === 'POST') {
         net.momentRequests.push(JSON.parse(p.request.postData || '{}'))
@@ -264,12 +296,23 @@ try {
     }
   }
   const reset = async (withMomentMenu, scenario) => {
+    net.artwork = null; net.artworkRequests = 0
+    const initial = seed(withMomentMenu, scenario)
+    if (scenario === 'artwork') {
+      const brand = initial.state.brands.brand_a
+      const draft = brand.calendar[0]
+      const pictureBytes = fs.readFileSync(path.join(process.cwd(), 'public/sample/marlow/cover.jpg'))
+      const images = await renderSavedPostPictures(postDesign(brand, draft), async () => pictureBytes)
+      const urls = images.map((_, index) => `https://store.example/studio-artwork/${index + 1}.png`)
+      net.artwork = { record: { key: currentArtworkKey(brand, draft), urls, source: draft.uploadedPhotoUrl, proof: 'local-fixture' },
+        images: new Map(urls.map((url, index) => [url, images[index]])) }
+    }
     net.bodies = []; net.reply = async () => ok(); net.failActions = false; net.uploads = 0; net.failUpload = false; net.scheduled = []; net.meta = null; net.chosen = null; net.momentItems = []; net.momentRequests = []; net.rejectMoment = false; llmDelay.ms = 0; llmDelay.draft = 0
     await cdp.send('Page.navigate', { url: `${BASE}/login` })
     await cdp.until(`document.readyState === 'complete'`, 'login page', 60000)
     await cdp.eval(`
       await new Promise((r) => { const q = indexedDB.deleteDatabase('keyval-store'); q.onsuccess = q.onerror = q.onblocked = () => r() })
-      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(seed(withMomentMenu, scenario)))})`)
+      localStorage.clear(); localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(initial))})`)
     await open()
   }
   const click = async (text, scope = 'document') => {
@@ -319,6 +362,37 @@ try {
   const chatDone = async (n = 45000) => { const end = Date.now() + n; while (Date.now() < end) { const b = await readBrand(); if (b.chat.some((c) => c.startsWith('Done.'))) return b; await sleep(200) } throw new Error('chat did not finish') }
 
   const tests = {
+    'R offer and saved channel send the finished file': async () => {
+      await openPost(1)
+      const picture = el('post-picture')
+      const artwork = net.artwork.record
+      assert.equal(await cdp.eval(`return ${picture}.src`), artwork.urls[0])
+      assert.equal(net.artworkRequests, 1)
+      await cdp.eval(`
+        const create = URL.createObjectURL.bind(URL)
+        URL.createObjectURL = blob => { if (blob instanceof Blob) window.lastDownload = blob; return create(blob) }`)
+      await click('Download all images', MODAL)
+      await cdp.until('window.lastDownload', 'offer ZIP available')
+      const data = await cdp.eval(`return (await new Promise(r => { const reader = new FileReader(); reader.onload = () => r(reader.result); reader.readAsDataURL(window.lastDownload); })).split(',')[1]`)
+      const zip = await JSZip.loadAsync(Buffer.from(data, 'base64'))
+      assert.equal(Object.keys(zip.files).length, 5)
+      for (const [index, name] of Object.keys(zip.files).entries()) {
+        assert.deepEqual(await zip.file(name).async('nodebuffer'), net.artwork.images.get(artwork.urls[index]))
+      }
+      await click('Publish to LinkedIn', MODAL)
+      await cdp.until(`${el('publish-notice')}?.dataset.noticeTone === 'published'`, 'offer published in fake')
+      assert.deepEqual(net.bodies[0].imageUrls, artwork.urls)
+      assert.equal(net.uploads, 0, 'the approved stored artwork never needs another upload')
+      await click('Pinterest', MODAL)
+      await click('Review Pinterest publishing options', MODAL)
+      await cdp.until(`${MODAL}.innerText.includes('Publishing options approved.')`, 'saved channel reviewed')
+      await cdp.until(`${MODAL}.innerText.includes('Pinterest uses the cover picture')`, 'cover-only delivery is described')
+      net.reply = async () => ok('Pinterest')
+      await click('Publish to Pinterest', MODAL)
+      await cdp.until(`document.body.innerText.includes('Published to Pinterest')`, 'Pinterest published in fake')
+      assert.deepEqual(net.bodies[1].imageUrls, [artwork.urls[0]])
+      await shot('offer-finished-artwork')
+    },
     'N finished pictures and text layout': async () => {
       await openPost(1)
       const picture = el('post-picture')
@@ -659,7 +733,7 @@ try {
     for (const [name, fn] of Object.entries(tests)) {
       if (only && !name.startsWith(only)) continue
       try {
-        await reset(name.startsWith('M Moments'), name.startsWith('N ') ? 'design' : name.startsWith('Q ') ? 'queue' : '')
+        await reset(name.startsWith('M Moments'), name.startsWith('N ') ? 'design' : name.startsWith('Q ') ? 'queue' : name.startsWith('R ') ? 'artwork' : '')
         await fn()
         const seen = await cdp.eval(`return ${THEME}`)
         assert.equal(seen, theme, 'theme changed during the test')

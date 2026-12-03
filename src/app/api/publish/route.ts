@@ -1,3 +1,4 @@
+import { sameArtworkUrls } from '@/lib/post-design'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
@@ -11,6 +12,7 @@ import { hasAiOfferMedia, offerOnPost, recheckOffer } from '@/lib/offers/checks'
 import { publishCaption } from '@/lib/sales/redirects'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { readLiveOffer } from '@/lib/offers/shopify'
+import { resolvePublishArtwork } from '@/lib/post-artwork'
 import { noteOfferHold, prepareOfferMedia } from '@/lib/offers/publish'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { brandMayRun } from '@/lib/billing/entitlements'
@@ -39,6 +41,7 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
   let catalog: Offer[] = []
   let linkedOffer: Offer | undefined
   let sentText: string | undefined
+  let composed = false
   let checkedBrand: BrandData | undefined
   let approval: string | undefined
   let actor: string | null = null
@@ -70,8 +73,14 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
         if (!reel) return 'Render, verify and review the reel in Studio before publishing.'
       }
       const checked = { ...post, ...(reel ? { reel } : {}), offerAvailableAt: rawBody?.confirmedOfferAvailable === true ? new Date().toISOString() : undefined }
-      const media = newChannel ? savedChannelImages(checked) : imageUrls
-      const hold = await recheckOffer(doc, checked, text, reel?.sourceUrls || media, { source: offer => readLiveOffer(brandId, offer) })
+      const brand = { ...doc, id: brandId }
+      const approvedMedia = newChannel ? savedChannelImages(checked, brand, channel) : []
+      if (newChannel && imageUrls.length && !sameArtworkUrls(imageUrls, approvedMedia)) return 'Review the current pictures in the channel settings before publishing.'
+      const media = newChannel ? approvedMedia : imageUrls
+      const resolution = resolvePublishArtwork(brand, checked, platform, media, Boolean(!reel && checked.finishedPictures))
+      if (!resolution.ok) return resolution.error
+      composed = Boolean(resolution.artwork)
+      const hold = await recheckOffer(brand, checked, text, reel?.sourceUrls || resolution.sourceUrls, { source: offer => readLiveOffer(brandId, offer) })
       if (hold) {
         await updateBrandDocument(brandId, live => noteOfferHold(live, post, hold))
         return hold
@@ -86,7 +95,7 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
       }
       checkedBrand = { ...doc, id: brandId }
       checkedPost = checked
-      aiMade = reel?.aiMade || hasAiOfferMedia(doc, post, media) || (newChannel && post.aiMadeVisual === true)
+      aiMade = reel?.aiMade || hasAiOfferMedia(brand, post, resolution.sourceUrls) || (newChannel && post.aiMadeVisual === true)
       catalog = readOffers(doc.brandInfo)
       linkedOffer = offerOnPost(catalog, post)
       return null
@@ -96,7 +105,7 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
     video: () => reel,
     prepareText: (text, platform) => publishCaption(admin, String(rawBody.brandId).trim(), linkedOffer, checkedPost!.id, platform, text, catalog),
     onSentText: text => { sentText = text },
-    prepareMedia: urls => !newChannel && !reel && (linkedOffer || channel === 'instagram') ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
+    prepareMedia: urls => !newChannel && !reel && (channel === 'instagram' || linkedOffer && !composed) ? prepareOfferMedia(String(rawBody.brandId).trim(), urls) : Promise.resolve(urls),
     sendChannel: admin && newChannel ? (ledgerId, text) => deliverChannel(admin, checkedBrand!, checkedPost!, channel, {
       ledgerId, text, aiMade, approval,
       queued: () => queueYouTube(admin, checkedBrand!.id, checkedPost!, actor, approval!),

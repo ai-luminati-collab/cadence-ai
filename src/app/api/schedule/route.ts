@@ -1,3 +1,4 @@
+import { sameArtworkUrls } from '@/lib/post-design'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
@@ -11,6 +12,7 @@ import { checkRunAt } from '@/lib/schedule-contract'
 import { getAdmin, isMissingTable, SETUP_NEEDED } from '@/lib/server/admin'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getConnection } from '@/lib/server/connections'
+import { resolvePublishArtwork } from '@/lib/post-artwork'
 import { scheduleHash } from '@/lib/server/scheduler'
 import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules'
 import { checkedReelForPublish } from '@/lib/reels/records'
@@ -62,13 +64,20 @@ export const POST = withApiTelemetry("api/schedule", async function POST(req: Ne
   const runAt = new Date(String(body.runAt)).toISOString()
   if (connection?.expiresAt && connection.expiresAt <= runAt) return fail(409, 'The account connection ends before that time. Connect it again first.')
 
-  const imageUrls = newChannel ? savedChannelImages(post) : (Array.isArray(body.imageUrls) ? body.imageUrls : []).filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
+  const submitted = (Array.isArray(body.imageUrls) ? body.imageUrls : [])
+    .filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)
+  const savedBrand = { ...brand, id: brandId }
+  const approvedMedia = newChannel ? savedChannelImages(post, savedBrand, platform) : []
+  if (newChannel && submitted.length && !sameArtworkUrls(submitted, approvedMedia)) return fail(409, 'Review the current pictures in the channel settings before scheduling.')
+  const imageUrls = newChannel ? approvedMedia : submitted
+  const artwork = resolvePublishArtwork(savedBrand, post, platform, imageUrls, Boolean(post.format !== 'Reel' && post.finishedPictures))
+  if (!artwork.ok) return fail(409, artwork.error)
   if (post.format === 'Reel' && (imageUrls.length || !await checkedReelForPublish(admin, { ...brand, id: brandId }, post)))
     return fail(409, 'Render, verify and review the reel in Studio before scheduling.')
   if (post.format !== 'Reel' && platform === 'instagram' && imageUrls.length === 0) return fail(400, 'Instagram needs at least one image.')
   let channelApproval: string | undefined
   if (newChannel) {
-    try { channelApproval = (await channelPostSettings(admin, { ...brand, id: brandId }, post, platform)).key }
+    try { channelApproval = (await channelPostSettings(admin, savedBrand, post, platform)).key }
     catch (error) { return fail(409, error instanceof ChannelError ? error.message : 'Could not check channel publishing approval.') }
   }
   const { data, error } = await admin

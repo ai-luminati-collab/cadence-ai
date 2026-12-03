@@ -69,7 +69,7 @@ export const GET = withApiTelemetry("api/channels", async function GET(req: Requ
     return respond({ connected: !!saved?.vault && !!saved.chosen.length, notice, creator, approved: !!approval,
       settings: approval?.settings, targets: saved?.targets.filter(target => saved.chosen.includes(target.id)) || [],
       preview: channelFingerprint(brand, post, channel), listing: targetFor(offer, 'listing'), booking: targetFor(offer, 'booking'),
-      terms: offer?.claimsAllowed || [], titles: checkedTitleChoices(post, channel), text: getPublishText(post, channel), image: savedChannelImages(post)[0],
+      terms: offer?.claimsAllowed || [], titles: checkedTitleChoices(post, channel), text: getPublishText(post, channel), image: savedChannelImages(post, { ...brand, id: brandId }, channel)[0],
       video: post.reel?.url, duration: post.reel?.duration, commercial: Boolean(offer?.confirmedAt), verified: getVerificationStatus(post) === 'passed',
       delivery: latest?.note ? { note: latest.note, processing, status: ledger?.status, externalId: ledger?.external_id, url: ledger?.url } : null,
       queued: pending.data })

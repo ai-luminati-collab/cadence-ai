@@ -62,6 +62,13 @@ async function pictureCanvas(src: string): Promise<HTMLCanvasElement> {
 
 async function png(visual: PublishVisual): Promise<Blob> {
   if ('src' in visual && visual.src.startsWith('data:image/png;base64,')) return fetch(visual.src).then(r => r.blob())
+  if ('src' in visual && visual.useOriginal && /^https:\/\//i.test(visual.src)) {
+    const response = await fetch(proxied(visual.src), { signal: AbortSignal.timeout(20_000) })
+    const blob = await response.blob()
+    if (!response.ok || blob.type !== 'image/png') throw new Error('Could not download the finished PNG.')
+    return blob
+  }
+
   const canvas = 'html' in visual ? await artboardCanvas(visual.html, visual.aspect) : await pictureCanvas(visual.src)
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('Could not render an image.')

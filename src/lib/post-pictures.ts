@@ -5,20 +5,11 @@ import { generateFalVisualAction } from '@/actions/agencySuite'
 import { imageProfile } from './image-profile'
 import { isScreenProductBrand } from './fal-visual-router'
 import { withClientTimeout } from './client-timeout'
-import { classifyDeliverableMode } from './qc-gate'
+import { postPictureAspect } from './post-design'
+export { postPictureAspect, usesPostPicture } from './post-design'
 import { readOffers, type OfferScene } from './offers/catalog'
 import { offerOnPost } from './offers/checks'
 import type { BrandInfo, BrandVisualKit, CalendarPost } from '@/stores/brand'
-
-export function usesPostPicture(post: CalendarPost, industry?: string) {
-  return post.format !== 'Reel' && (post.deliverableMode || classifyDeliverableMode({
-    platform: post.platform, format: post.format, industry, hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
-  })) !== 'text_only'
-}
-
-export function postPictureAspect(post: CalendarPost) {
-  return post.codeArtboardAspect || (/^pinterest/i.test(post.platform) ? '9:16' : /^(x|twitter)$/i.test(post.platform) ? '16:9' : '4:5')
-}
 
 export async function makePostPicture(input: { brandId?: string; info: Partial<BrandInfo>; visualKit?: BrandVisualKit;
   post: CalendarPost; direction?: string; background?: boolean; sync?: () => Promise<unknown> }): Promise<Partial<CalendarPost>> {

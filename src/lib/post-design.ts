@@ -1,0 +1,71 @@
+import type { BrandData, CalendarPost } from '@/stores/brand'
+import type { ArtboardAspect } from './code-visual-utils'
+import { imageProfile, type Placement } from './image-profile'
+import { offerOnPost } from './offers/checks'
+import { readOffers } from './offers/catalog'
+import { normalizePublishPlatformKey } from './publish-contract'
+import { isChannel } from './channels/catalog'
+import { classifyDeliverableMode } from './qc-gate'
+
+type Slide = { headline: string; body?: string }
+export interface PostDesign {
+  aspect: ArtboardAspect
+  slides: Slide[]
+  photo?: string
+  palette: ReturnType<typeof imageProfile>['palette']
+  font: string
+  fontUrl?: string
+  logo?: string
+  brandName: string
+  placement?: Placement
+  cta?: string
+  keepPhotoIntact?: boolean
+}
+
+export function usesPostPicture(post: CalendarPost, industry?: string) {
+  return post.format !== 'Reel' && (post.deliverableMode || classifyDeliverableMode({
+    platform: post.platform, format: post.format, industry, hasUploadedPhoto: Boolean(post.uploadedPhotoUrl),
+  })) !== 'text_only'
+}
+
+export function postPictureAspect(post: CalendarPost) {
+  return post.codeArtboardAspect || (/^pinterest/i.test(post.platform) ? '9:16' : /^(x|twitter)$/i.test(post.platform) ? '16:9' : '4:5')
+}
+
+/** These channels already review and bind the exact stored media before sending. */
+export function needsSavedArtwork(brand: Pick<BrandData, 'brandInfo'>, post: CalendarPost) {
+  return usesPostPicture(post, brand.brandInfo?.industry) && Boolean(
+    post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)
+      || [post.platform, ...post.platforms || []].some(platform => isChannel(normalizePublishPlatformKey(platform))),
+  )
+}
+
+/** Only include fields that change the pixels, so a caption-only edit can reuse the PNGs. */
+export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, post: CalendarPost): PostDesign {
+  const info = brand.brandInfo || {}
+  const kit = brand.visualKit
+  const profile = imageProfile(info, kit)
+  const caption = post.outerCaption || Object.values(post.platformCaptions || {})[0] || ''
+  const slides = post.format === 'Carousel' && post.carouselSlides?.length
+    ? post.carouselSlides.map(({ headline, body }) => ({ headline, body }))
+    : [{ headline: post.innerCopyHeadline || caption.split('\n').find(Boolean) || post.topic, body: post.innerCopySubcopy || '' }]
+  return {
+    aspect: postPictureAspect(post), slides, photo: post.generatedImageUrl || post.uploadedPhotoUrl,
+    palette: profile.palette, font: profile.font, fontUrl: kit?.fontUrl, logo: profile.logos[0],
+    brandName: brand.brandInfo?.name || '', placement: post.picturePlacement
+      ? { layout: post.picturePlacement.layout, textSpace: post.picturePlacement.textSpace } : undefined,
+    cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: Boolean(post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)),
+  }
+}
+
+export function pictureInputs(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, post: CalendarPost) {
+  return JSON.stringify(['post-artwork-v1', postDesign(brand, post)])
+}
+
+export function channelArtworkUrls(urls: string[], platform?: string) {
+  const key = normalizePublishPlatformKey(platform)
+  return key === 'pinterest' || key === 'google_business_profile' ? urls.slice(0, 1) : urls
+}
+
+export const sameArtworkUrls = (one: readonly string[], two: readonly string[]) =>
+  one.length === two.length && one.every((url, index) => url === two[index])

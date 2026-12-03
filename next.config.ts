@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
       bodySizeLimit: '10mb',
     },
   },
-  serverExternalPackages: ['openai', '@anthropic-ai/sdk'],
+  serverExternalPackages: ['openai', '@anthropic-ai/sdk', '@napi-rs/canvas'],
   // Knowledge-base markdown is read with fs at runtime; without explicit
   // tracing Vercel won't bundle it into serverless functions and every
   // AI prompt silently loses its knowledge injection.
@@ -19,6 +19,7 @@ const nextConfig: NextConfig = {
       './node_modules/ffmpeg-static/ffmpeg',
       './node_modules/ffprobe-static/bin/linux/x64/ffprobe',
     ],
+    '/api/studio/pictures': ['./src/lib/reels/fonts/NotoSans.ttf'],
     '/**': [
       './src/knowledge-base/**/*.md',
       './src/core/knowledge/**/*.md',
