@@ -47,7 +47,7 @@ import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
-import { ANTI_SLOP_CONSTITUTION, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
+import { ANTI_SLOP_CONSTITUTION, AUDIENCE_REACH_RULE, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { runBlancAgent, type AgentProposedRule, type AgentToolStep } from '@/lib/blanc-agent'
 import {
   draftCommunityReplySpecialist,
@@ -745,6 +745,7 @@ async function generateTwoWeekSprintCalendarActionImpl(
 
     const prompt = `You are the Planner inside BLANC's agency team building a deeply thought-through 2-Week Social Sprint (exactly 8 posts) for "${brandInfo.name}" (${brandInfo.industry}).
 ${ANTI_SLOP_CONSTITUTION}
+${AUDIENCE_REACH_RULE}
 
 STRATEGY NORTH STAR: ${strategy.oneLineStrategy || ''}
 TARGET ICPS: ${icpGuide || strategy.targetAudience}
@@ -763,7 +764,7 @@ DEPTH RULES (NO SURFACE-LEVEL TITLES):
 - Every post MUST include:
   1. "bucketName": exact name of the selected Content Bucket it belongs to.
   2. "topic": sharp, plain-English concept title (specific scenario, zero generic advice).
-  3. "psychTrigger": name the exact Target ICP and the concrete daily moment/friction this post addresses.
+  3. "psychTrigger": the problem the Target ICPs share and the concrete daily moment it bites. Internal planning note: which ICPs feel it goes last, and never into the post itself.
   4. "usageStory": a fleshed-out, step-by-step execution brief (opening hook line + what exact screen recording / visual proof / slide-by-slide flow Copywriter and Art Director should build so it feels genuinely deep and save-worthy).
 
 Return ONLY raw JSON:
@@ -776,7 +777,7 @@ Return ONLY raw JSON:
       "pillar": "Selected Pillar name",
       "bucketName": "Selected Content Bucket name",
       "topic": "Concrete post concept title",
-      "psychTrigger": "ICP: [Segment] | Friction: [Specific daily situation]",
+      "psychTrigger": "Problem: [Shared problem] | Moment: [Specific daily situation] | Felt by: [ICPs]",
       "usageStory": "Hook: [Plain opening line] | Proof/Flow: [Exact slide-by-slide or 15s screen-recording sequence and artifact to show]"
     }
   ]
@@ -885,6 +886,7 @@ async function generateStudioPostDraftActionImpl(params: {
 
     const basePrompt = `You are the Copywriter and Art Director inside BLANC's team drafting a complete, publish-ready ${params.post.platform} ${params.post.format} post for "${params.brandInfo.name}" (${params.brandInfo.industry}).
 ${NO_DASH_SYSTEM_RULE}
+${AUDIENCE_REACH_RULE}
 
 POST BRIEF:
 - Topic: ${params.post.topic}
@@ -1223,6 +1225,7 @@ async function generateFullMonthCalendarActionImpl(
 
     const prompt = `You are the Planner inside BLANC's team building a deeply thought-through FULL-MONTH Social Calendar (exactly 14 posts) for "${brandInfo.name}" (${brandInfo.industry}).
 ${ANTI_SLOP_CONSTITUTION}
+${AUDIENCE_REACH_RULE}
 
 NORTH STAR: ${strategy.oneLineStrategy || ''}
 SELECTED CONTENT PILLARS & BUCKETS:
@@ -1234,7 +1237,7 @@ ${brainPrompt}
 
 DEPTH RULES:
 - Every slot must feel genuinely strategic, specific, and non-repetitive across the month.
-- Map each post to a real selected Pillar, Content Bucket, Target ICP friction, and concrete step-by-step execution flow (Hook + exact proof/screen-recording/carousel breakdown).
+- Map each post to a real selected Pillar, Content Bucket, the problem the Target ICPs share, and concrete step-by-step execution flow (Hook + exact proof/screen-recording/carousel breakdown).
 
 Return ONLY raw JSON (zero long dashes, zero AI slop):
 {
@@ -1246,7 +1249,7 @@ Return ONLY raw JSON (zero long dashes, zero AI slop):
       "pillar": "Selected Pillar name",
       "bucketName": "Exact Selected Content Bucket name",
       "topic": "Specific, plain-English post concept",
-      "psychTrigger": "ICP: [Segment] | Friction: [Real daily situation]",
+      "psychTrigger": "Problem: [Shared problem] | Moment: [Real daily situation] | Felt by: [ICPs]",
       "usageStory": "Hook: [Plain opening line] | Flow: [Concrete slide-by-slide or screen-recording sequence]"
     }
   ]

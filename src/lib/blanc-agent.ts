@@ -28,7 +28,7 @@ import {
   resolveZdrModel,
   stripReasoningTags,
 } from './zdr-provider'
-import { ANTI_SLOP_CONSTITUTION, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
+import { ANTI_SLOP_CONSTITUTION, AUDIENCE_REACH_RULE, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import {
   normalizeCustomPresentationDeck,
   PRESENTATION_DIRECTOR_SKILL_PROMPT,
@@ -482,6 +482,7 @@ export async function runBlancAgent(input: BlancAgentInput): Promise<BlancAgentR
   const systemPrompt = `You are BLANC, an autonomous Creative Director Agent operating inside the BLANC Marketing OS for "${input.brandInfo.name}" (${input.brandInfo.industry}).
 TODAY'S DATE: ${todayIso}. NEVER refer to 2024 as the current year.
 ${ANTI_SLOP_CONSTITUTION}
+${AUDIENCE_REACH_RULE}
 
 YOUR OPERATING MODE (REAL AGENT, NOT A PASSIVE CHATBOT):
 - For any post draft, use draft_and_qc_post. Never draft in your reply or a calendar update.

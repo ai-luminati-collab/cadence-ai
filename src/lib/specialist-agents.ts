@@ -38,7 +38,7 @@ import { contactCopyCleaner } from './contact-copy'
 import { offerFacts, readOffers } from './offers/catalog'
 import { hasOfferClaims, offerOnPost, offerWriterContext, pickOfferQuestion, postOfferText, unlinkedOfferHold } from './offers/checks'
 import { runPostVerificationAudit } from './post-audit'
-import { sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
+import { AUDIENCE_REACH_RULE, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
   BrandInfo,
   CalendarPost,
@@ -684,6 +684,7 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - NEVER put a long execution brief or paragraph onto an image ("innerCopyHeadline" <= 11 words, "innerCopySubcopy" <= 20 words).
 - ONE unified "outerCaption" (Line 1 IS the hook; never output labels like "Opening Hook:" or "Caption:").
 - ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER end with generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
+${AUDIENCE_REACH_RULE}
 - ZERO em-dashes, zero en-dashes, zero AI slop buzzwords.
 - Return ONLY raw valid JSON.`
 

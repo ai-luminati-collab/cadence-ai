@@ -20,6 +20,14 @@ export const ANTI_SLOP_CONSTITUTION = `ANTI-AI-SLOP WRITING RULES (STRICT):
 4. Keep presentation slide copy tight and scannable (2 to 3 crisp sentences max per narrative block, never a 150-word wall of text).
 5. ZERO em-dashes or en-dashes anywhere.`
 
+// Posts are public. The ICP list decides which problem a post solves; it is not copy.
+export const AUDIENCE_REACH_RULE = `AUDIENCE REACH (posts are public: everyone in the feed sees them, not only the target segments):
+- The target ICPs tell you which problem to pick. They are not words to put in the post.
+- Write about the problem the ICPs share, in words anyone with that problem recognises (for example "client files that cannot leave your own servers", not "hospitals").
+- Never name a sector, job title or type of organisation in the hook, the cover slide, the image text or the first caption line.
+- In the body, a sector may appear only as one of two or more examples ("a clinic, a law firm or a bank"), never as the only reader.
+- Never say or imply that a sector or named organisation uses the brand unless a saved fact says so.`
+
 export function hasLongDash(text: string): boolean {
   return /[\u2014\u2013]/.test(text)
 }

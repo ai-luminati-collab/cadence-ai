@@ -2,6 +2,7 @@
 
 import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
+import { AUDIENCE_REACH_RULE } from '@/lib/text-hygiene'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: any): string {
   if (!msg || typeof msg !== 'string') return 'An unexpected error occurred.';
@@ -471,6 +472,8 @@ The dates, platforms, and formats are LOCKED. Only provide the creative content.
 ${sharedContext}
 
 QUALITY: No AI smog. No em dashes. Cultural native tone. Specific to THIS brand.
+
+${AUDIENCE_REACH_RULE}
 
 TRUTH RULES (a fact checker blocks every post that breaks one, and the owner gets stuck):
 - Build each concept only from the brand facts, products, Offer cards and owner's facts above, plus things the owner can simply film or photograph themselves.

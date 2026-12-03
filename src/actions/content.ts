@@ -1,6 +1,7 @@
 'use server'
 
 import { guardAI } from '@/lib/auth/session'
+import { AUDIENCE_REACH_RULE } from '@/lib/text-hygiene'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: any): string {
   if (!msg || typeof msg !== 'string') return 'An unexpected error occurred.';
@@ -79,6 +80,8 @@ export async function generatePostContent(
     Industry: ${brandInfo.industry}
     Persona: ${strategy.persona} (STRICT ADHERENCE REQUIRED)
     Target: ${strategy.targetAudience}
+
+    ${AUDIENCE_REACH_RULE}
 
     Post Brief:
     Platform: ${post.platform}
