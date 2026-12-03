@@ -12,7 +12,7 @@ type FeedbackKind = typeof feedbackKinds[number]
 
 export function cleanFeedbackNote(note: string) {
   return scrubInboxText(note.normalize('NFKC'))
-    .replace(/https?:\/\/\S+|\b(?:bearer\s+\S+|(?:api[_ -]?key|token|password|secret)\s*[:=]\s*\S+)/giu, '[private detail]').trim()
+    .replace(/https?:\/\/\S+|\b(?:bearer\s+\S+|(?:api[_ -]?key|token|password|secret)\s*[:=]\s*\S+)/giu, '[private detail]').trim().slice(0, 500)
 }
 
 const themes = [

@@ -273,6 +273,7 @@ export function Stage2ProductionModal({
     try {
       const res = await withClientTimeout(
         generateBespokeCodeVisualAction({
+          brandId,
           brandName,
           industry,
           platform: post.platform,
@@ -349,6 +350,7 @@ export function Stage2ProductionModal({
       const refs = attachedFalRefs.map((r) => r.url)
       const res = await withClientTimeout(
         generateFalVisualAction({
+          brandId,
           brandName,
           industry,
           subjectPrompt: falPrompt.trim() || post.assetBrief || post.topic,

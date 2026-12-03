@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 import Anthropic from '@anthropic-ai/sdk'
 import { requireParseJSON, withRetry } from '@/lib/ai-resilience'
@@ -43,10 +44,6 @@ function getErrorMessage(error: unknown): string {
     if (typeof message === 'string') return message
   }
   return String(error)
-}
-
-function shortErrorMessage(error: unknown): string {
-  return getErrorMessage(error).substring(0, 100)
 }
 
 const STRATEGY_STRUCTURED_MODEL = 'claude-opus-4-8'
@@ -378,13 +375,13 @@ export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefre
         console.log('🧠 Marketing Strategy via structured Claude Opus...')
         const structured = await withRetry(() => askClaudeStructured(prompt, MARKETING_STRATEGY_SCHEMA))
         res = { success: true, data: structured }
-      } catch (structuredErr: unknown) {
-        console.warn('⚠️ Structured Claude failed, trying premium chain:', shortErrorMessage(structuredErr))
+      } catch {
+        safeLog('failed')
         try {
           console.log('🧠 Marketing Strategy via Claude Opus (Premium)...')
           res = await withRetry(() => askExpertAgentPremium(prompt))
-        } catch (claudeErr: unknown) {
-          console.warn('⚠️ Claude failed, falling back to GPT:', shortErrorMessage(claudeErr))
+        } catch {
+          safeLog('failed')
           res = await withRetry(() => askExpertAgent(prompt, false, ''))
         }
       }
@@ -395,7 +392,7 @@ export async function generateMarketingStrategy(brandDetails: BrandInfo, isRefre
     if (!res.success) throw new Error("Agent failed execution.");
     return { success: true, data: normalizeStrategy(parseAIJsonText(res.data, 'marketing strategy')) };
   } catch (error: unknown) {
-    console.error("Marketing Strategy Failed:", error);
+    safeLog('failed');
     return { success: false, error: sanitizeActionError(getErrorMessage(error)) || "Failed to generate strategy" };
   }
 }
@@ -529,13 +526,13 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
         console.log('🧠 Social Strategy via structured Claude Opus...')
         const structured = await withRetry(() => askClaudeStructured(prompt, SOCIAL_STRATEGY_SCHEMA))
         res = { success: true, data: structured }
-      } catch (structuredErr: unknown) {
-        console.warn('⚠️ Structured Claude failed, trying premium chain:', shortErrorMessage(structuredErr))
+      } catch {
+        safeLog('failed')
         try {
           console.log('🧠 Social Strategy via Claude Opus (Premium)...')
           res = await withRetry(() => askExpertAgentPremium(prompt))
-        } catch (claudeErr: unknown) {
-          console.warn('⚠️ Claude failed, falling back to GPT:', shortErrorMessage(claudeErr))
+        } catch {
+          safeLog('failed')
           res = await withRetry(() => askExpertAgent(prompt, false, ''))
         }
       }
@@ -546,7 +543,7 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
     if (!res.success) throw new Error("Agent failed execution.");
     return { success: true, data: normalizeSocialStrategy(parseAIJsonText(res.data, 'social strategy')) };
   } catch (error: unknown) {
-    console.error("Social Strategy Failed:", error);
+    safeLog('failed');
     return { success: false, error: sanitizeActionError(getErrorMessage(error)) || "Failed to generate social strategy" };
   }
 }

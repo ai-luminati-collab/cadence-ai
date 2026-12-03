@@ -9,6 +9,7 @@ const EXTS = ['.ts', '.tsx', '.js', '/index.ts']
 // Lets Node's TypeScript runner resolve extensionless relative imports and '@/...' aliases
 module.registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (['next/headers', 'next/server', 'next/script'].includes(specifier)) return nextResolve(specifier + '.js', context)
     const base = specifier.startsWith('@/')
       ? path.join(repoRoot, 'src', specifier.slice(2))
       : /^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file://')

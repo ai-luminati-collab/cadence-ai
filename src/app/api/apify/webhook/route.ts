@@ -91,7 +91,7 @@ export const POST = withApiTelemetry("api/apify/webhook", async function POST(re
         avatar_url: profileData.avatarUrl,
         last_scraped_at: now,
         created_at: now,
-      }).catch(err => {
+      }).catch(() => {
         // Profile might already exist — that's fine, BQ doesn't have upsert
         safeLog('failed')
       })

@@ -1,5 +1,7 @@
 'use client'
 
+import { BillingMessage } from './BillingMessage'
+
 import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import { CHANNEL_NAMES, type Channel, type ChannelTarget } from '@/lib/channels/catalog'
@@ -52,10 +54,10 @@ export function ChannelConnections({ brandId }: { brandId: string }) {
   }
   const callback = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('channelConnection') || ''
   const callbackNote = callbackNotes[callback] || (callback.endsWith('/studio?tab=billing') ? callback : '')
-  if (!data?.channels.length) return callbackNote ? <p role="status">{callbackNote}</p> : null
+  if (!data?.channels.length) return callbackNote ? <p role="status"><BillingMessage text={callbackNote} /></p> : null
   return <section className="space-y-3 text-sm">
     <h2 className="text-base font-semibold">Publishing channels</h2>
-    {(message || callbackNote) && <p role="status">{message || callbackNote}</p>}
+    {(message || callbackNote) && <p role="status"><BillingMessage text={message || callbackNote} /></p>}
     <div className="grid gap-3 md:grid-cols-2">
       {data.channels.map(account => <div className={box} key={account.channel}>
         <h3 className="font-semibold">{CHANNEL_NAMES[account.channel]}</h3>

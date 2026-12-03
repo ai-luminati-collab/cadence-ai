@@ -25,6 +25,8 @@ const same = (a: string, b: string) => {
 }
 export const paddleCheckoutProof = (workspaceId: string, secret: string) =>
   createHmac('sha256', secret).update('blanc-paddle-checkout:' + workspaceId).digest('hex')
+export const validPaddleProof = (workspaceId: string, proof: string | undefined, secret: string | undefined) =>
+  Boolean(secret && proof && same(proof, paddleCheckoutProof(workspaceId, secret)))
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -67,8 +69,6 @@ export function paddleEvent(body: { event_id?: string; event_type?: string; occu
   const workspaceId = data?.custom_data?.workspace_id
   const subscriptionId = body.event_type?.startsWith('transaction.') ? data?.subscription_id : data?.id
   if (!body.event_id || !subscriptionId || !workspaceId || !uuid.test(workspaceId)) return null
-  const key = process.env.PADDLE_API_KEY
-  if (key && !same(data?.custom_data?.checkout_proof || '', paddleCheckoutProof(workspaceId, key))) return null
   if (body.event_type === 'transaction.payment_failed') {
     return { provider: 'paddle', eventId: body.event_id, workspaceId, subscriptionId, status: 'past_due', paymentFailed: true,
       occurredAt: body.occurred_at || new Date().toISOString() }

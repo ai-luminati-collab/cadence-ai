@@ -684,6 +684,7 @@ export function BrandBrainWorkspace({
 
       {importOpen && (
         <BrandMemoryImportModal
+          brandId={brandId}
           brandName={brandName}
           industry={industry}
           onClose={() => setImportOpen(false)}

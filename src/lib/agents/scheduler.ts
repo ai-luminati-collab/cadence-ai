@@ -2,6 +2,7 @@ import { automationPaused } from '@/lib/monitoring/automation'
 import { monitorEvent } from '@/lib/monitoring/telemetry'
 import { runBoostLearning } from '@/lib/boosts/learning'
 import { readSalesActivity, weeklySalesItems } from '@/lib/sales/results'
+import { brandPlanGate } from '@/lib/billing/limits'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import { boostsEnabled } from '@/lib/boosts/rules'
 import { runWebsiteOfferReview } from '@/lib/offers/website'
@@ -82,7 +83,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
       if (!brand.brandInfo) continue
       // Read-only billing state: no automatic work, nothing deleted.
-      if (await automationPaused(admin, brand.id) || !(await brandMayRun(admin, brand.id)).ok || (await workspaceAiFor(admin, brand.id))?.blocked) continue
+      if (await automationPaused(admin, brand.id) || !(await brandMayRun(admin, brand.id)).ok || (await workspaceAiFor(admin, brand.id).catch(() => ({ blocked: true })))?.blocked) continue
       let current = brand
       if (shopifyEnabled() && Date.now() - started < timeoutMs - 20_000) {
         const shop = await admin.from('offer_shopify_connections').select('synced_at').eq('brand_id', brand.id).maybeSingle()
@@ -96,7 +97,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
         if (Date.now() - started > timeoutMs) return { enabled: true, ran }
         const window = agentWindow(job, now)
         if (!window) continue
-        if (job.run === runBoostLearning && !boostsEnabled()) continue
+        if (job.run === runBoostLearning && (!boostsEnabled() || await brandPlanGate(admin, brand.id, 'boosts'))) continue
         if (job.run === runWebsiteOfferReview && !current.brandInfo?.offerWebsite) continue
         if (job.run === runOwnerEditLearning && !current.ownerDraftEdits?.length) continue
         if (job.run === runMomentMenu && momentMenuWaitingForSweep(current, now)) continue

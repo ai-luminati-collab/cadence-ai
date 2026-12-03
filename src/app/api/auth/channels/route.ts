@@ -1,5 +1,5 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
-import { brandPlanGate } from '@/lib/billing/limits'
+import { withBrandLimit } from '@/lib/billing/limits'
 import { randomBytes } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -56,9 +56,9 @@ export const GET = withApiTelemetry("api/auth/channels", async function GET(req:
       const tokens = await requestTokens(state.channel, { code: params.get('code')!, callback, verifier: state.verifier })
       const targets = await targetsFor(state.channel, tokens.access)
       if (!targets.length) return redirect(state.brandId, 'no_destination')
-      const limit = await brandPlanGate(admin, state.brandId, 'channels', [state.channel])
-      if (limit) return redirect(state.brandId, limit)
-      await saveChannelConnection(admin, state.brandId, state.channel, tokens, targets)
+      const saved = await withBrandLimit(admin, state.brandId, 'channels',
+        () => saveChannelConnection(admin, state.brandId, state.channel, tokens, targets), [state.channel])
+      if (!saved.ok) return redirect(state.brandId, saved.error)
       return redirect(state.brandId, 'connected')
     } catch {
       return redirect(state.brandId, 'unavailable')

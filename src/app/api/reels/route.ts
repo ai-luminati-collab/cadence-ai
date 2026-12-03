@@ -1,6 +1,6 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { workspaceAiFor } from '@/lib/billing/ai-usage'
-import { brandPlanGate } from '@/lib/billing/limits'
+import { withBrandLimit } from '@/lib/billing/limits'
 import { after, type NextRequest } from 'next/server'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -116,16 +116,18 @@ export const POST = withApiTelemetry("api/reels", async function POST(req: NextR
   }))) return fail('Upload the original clips for this draft first.')
   try { reelMusic(musicId) } catch { return fail('Choose a library track with a commercial-use licence record.') }
 
-  const limit = await brandPlanGate(admin, brandId, 'reelsPerMonth')
-  if (limit) return fail(limit, 409)
   const budget = await workspaceAiFor(admin, brandId).catch(() => ({ blocked: 'Your workspace’s AI budget could not be checked.' }))
   if (budget?.blocked) return fail(budget.blocked, 409)
-  const stale = new Date(Date.now() - 6 * 60_000).toISOString()
-  await admin.from('reel_jobs').update({ status: 'failed', note: 'Rendering was interrupted. Start a new render.' }).eq('brand_id', brandId)
-    .eq('post_id', postId).eq('status', 'running').lt('started_at', stale)
-  const create = await admin.from('reel_jobs').insert({ brand_id: brandId, post_id: postId,
-    request: { mode, clipPaths: mode === 'owner' ? clipPaths : [], endCard, musicId, motionFrom: mode === 'motion' ? motionFrom : undefined, model, draftHash,
-      offerId: post.offerSelection?.offerId, variantId: post.offerSelection?.variantId } }).select(reelJobColumns).single()
+  const enqueued = await withBrandLimit(admin, brandId, 'reelsPerMonth', async () => {
+    const stale = new Date(Date.now() - 6 * 60_000).toISOString()
+    await admin.from('reel_jobs').update({ status: 'failed', note: 'Rendering was interrupted. Start a new render.' }).eq('brand_id', brandId)
+      .eq('post_id', postId).eq('status', 'running').lt('started_at', stale)
+    return admin.from('reel_jobs').insert({ brand_id: brandId, post_id: postId,
+      request: { mode, clipPaths: mode === 'owner' ? clipPaths : [], endCard, musicId, motionFrom: mode === 'motion' ? motionFrom : undefined, model, draftHash,
+        offerId: post.offerSelection?.offerId, variantId: post.offerSelection?.variantId } }).select(reelJobColumns).single()
+  })
+  if (!enqueued.ok) return fail(enqueued.error, 409)
+  const create = enqueued.value
   if (create.error || !create.data) return fail(create.error?.code === '23505' ? 'This draft already has a reel rendering.' : 'Reel storage is unavailable.',
     create.error?.code === '23505' ? 409 : 503)
   const job = create.data as ReelJob

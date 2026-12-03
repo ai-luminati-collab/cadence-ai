@@ -1,5 +1,7 @@
 'use client'
 
+import { BillingMessage } from './BillingMessage'
+
 import { ItemFeedback } from './ItemFeedback'
 
 import { useCallback, useEffect, useState } from 'react'
@@ -111,7 +113,7 @@ export function InboxView({ brandId }: { brandId: string }) {
       </select>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={needsMe} onChange={event => setNeedsMe(event.target.checked)} /> Needs me</label>
     </div>
-    {error && <p role="alert" className={panel}>{error}</p>}
+    {error && <p role="alert" className={panel}><BillingMessage text={error} /></p>}
     {notice && <p role="status" className={muted}>{notice}</p>}
     {!page && !error && <p className={muted}>Loading inbox…</p>}
     {page && !page.items.length && <p className={muted}>{platform || type || needsMe ? 'No items match these filters.' : 'No conversations yet.'}</p>}

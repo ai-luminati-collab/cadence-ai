@@ -1,5 +1,7 @@
 'use client'
 
+import { BillingMessage } from './BillingMessage'
+
 import { useEffect, useState, type FormEvent } from 'react'
 import { boostObjectives, currencyFactor, type BoostInsights, type BoostQuote } from '@/lib/boosts/rules'
 
@@ -94,7 +96,7 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
   const audienceName = q && new Intl.DisplayNames(['en'], { type: 'region' }).of(q.audience.country)
   return <section className="mx-auto w-full max-w-3xl space-y-5 p-5" aria-label="Boosts">
     <h1 className="text-xl font-semibold">Boosts</h1>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert"><BillingMessage text={error} /></p>}
     {status && <p role="status">{status}</p>}
     {data && !data.connected && <p>Connect the brand’s Meta Page under Connectors.</p>}
     {data?.connected && !data.adsAvailable && <p>Meta ad accounts are unavailable. Check the connection’s ads permissions.</p>}

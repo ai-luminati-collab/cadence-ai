@@ -758,8 +758,7 @@ Return ONLY raw JSON: {"passed": boolean, "issues": [{"severity":"blocker"|"warn
         suggestedFix: i.suggestedFix,
       })),
     }
-  } catch (err) {
-    console.warn('Vision QC skipped due to API error:', err instanceof Error ? err.message : err)
+  } catch {
     return { checked: false, issues: [] }
   }
 }

@@ -1,5 +1,6 @@
 import { readOffers } from '@/lib/offers/catalog'
 import { outgoingCaption } from '@/lib/sales/redirects'
+import { workspaceAiFor } from '@/lib/billing/ai-usage'
 import { automationPaused } from '@/lib/monitoring/automation'
 import { brandPlanGate } from '@/lib/billing/limits'
 import { brandMayRun } from '@/lib/billing/entitlements'
@@ -72,6 +73,8 @@ export async function submitInboxReply(admin: SupabaseClient, row: InboxMessage,
   if (!billing.ok) return inboxProblem(billing.reason)
   if (automatic) {
     if (await automationPaused(admin, row.brand_id)) return inboxProblem('Automation is paused for this brand.')
+    const budget = await workspaceAiFor(admin, row.brand_id).catch(() => ({ blocked: 'The AI budget could not be checked.' }))
+    if (budget?.blocked) return inboxProblem(budget.blocked)
     const limit = await brandPlanGate(admin, row.brand_id, 'inboxAutoSend')
     if (limit) return inboxProblem(limit)
     if (input.action !== 'reply' || !draft || !canAutoReplyType(row.type) ||

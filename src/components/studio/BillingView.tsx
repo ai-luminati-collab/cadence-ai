@@ -13,7 +13,7 @@ type PaddleSdk = {
   Initialize(options: { token: string; eventCallback(event: { name: string }): void }): void
   Checkout: { open(options: Pick<PaddleCheckout, 'items' | 'customData'> & { settings: { displayMode: 'overlay' } }): void }
 }
-type BillingWindow = Window & { Paddle?: PaddleSdk; blancPaddleInitialized?: boolean }
+type BillingWindow = Window & { Paddle?: PaddleSdk; blancPaddleInitialized?: boolean; blancPaddleCompleted?: () => void }
 export type BillingStatus = { enabled: boolean; access?: 'full' | 'grace' | 'read_only'; reason?: string; endsAt?: string
   status?: string; plan?: { id: string; name: string }; canManage?: boolean; gstin?: string | null; plans?: Card[]
   subscription?: { cancelPending: boolean; provider: Choice['provider'] } | null }
@@ -53,13 +53,15 @@ export function BillingView({ brandId, status, refresh }: { brandId: string; sta
       return
     }
     try {
+      app.blancPaddleCompleted = () => {
+        setMessage('Checkout complete. Billing will update after Paddle confirms payment.')
+        refresh()
+        window.setTimeout(refresh, 1500)
+      }
       if (!app.blancPaddleInitialized) {
         if (checkout.environment === 'sandbox') sdk.Environment.set('sandbox')
         sdk.Initialize({ token: checkout.clientToken, eventCallback: event => {
-          if (event.name === 'checkout.completed') {
-            setMessage('Checkout complete. Billing will update after Paddle confirms payment.')
-            refresh()
-          }
+          if (event.name === 'checkout.completed') app.blancPaddleCompleted?.()
         } })
         app.blancPaddleInitialized = true
       }

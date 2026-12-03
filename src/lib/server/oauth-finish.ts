@@ -1,4 +1,4 @@
-import { brandPlanGate } from '@/lib/billing/limits'
+import { withBrandLimit } from '@/lib/billing/limits'
 import { billingEnabled } from '@/lib/billing/plans'
 import { getAdmin } from './admin'
 import { NextResponse, type NextRequest } from 'next/server'
@@ -27,14 +27,7 @@ export async function finishOAuth(p: {
   const access = await checkBrandAccess(p.brandId, 'publish')
   if (!access.ok) return done(p.errorUrl(access.error))
 
-  if (billingEnabled()) {
-    const admin = getAdmin()
-    if (!admin) return done(p.errorUrl('Billing is unavailable.'))
-    const channels = p.provider === 'linkedin' ? ['linkedin'] : p.account.igUserId ? ['facebook', 'instagram'] : ['facebook']
-    const limit = await brandPlanGate(admin, p.brandId, 'channels', channels, p.provider === 'meta' ? ['facebook', 'instagram'] : channels)
-    if (limit) return done(p.errorUrl(limit))
-  }
-  const saved = await saveConnection({
+  const save = () => saveConnection({
     brandId: p.brandId,
     provider: p.provider,
     accessToken: p.accessToken,
@@ -43,6 +36,13 @@ export async function finishOAuth(p: {
     expiresAt: p.expiresInSeconds ? new Date(Date.now() + p.expiresInSeconds * 1000).toISOString() : null,
     userId: access.userId,
   })
+  const admin = billingEnabled() ? getAdmin() : null
+  if (billingEnabled() && !admin) return done(p.errorUrl('Billing is unavailable.'))
+  const channels = p.provider === 'linkedin' ? ['linkedin'] : p.account.igUserId ? ['facebook', 'instagram'] : ['facebook']
+  const result = admin ? await withBrandLimit(admin, p.brandId, 'channels', save,
+    channels, p.provider === 'meta' ? ['facebook', 'instagram'] : channels) : { ok: true as const, value: await save() }
+  if (!result.ok) return done(p.errorUrl(result.error))
+  const saved = result.value
   if (saved.ok) {
     const res = done(p.successUrl)
     deleteBrandOAuthCookie(res, p.provider, p.brandId)
@@ -99,8 +99,10 @@ export async function chooseAccount(req: NextRequest): Promise<NextResponse> {
     const connection = await getConnection(brandId, 'meta')
     const picked = connection?.options?.find(option => option.pageId === pageId)
     if (picked) {
-      const limit = await brandPlanGate(admin, brandId, 'channels', picked.igUserId ? ['facebook', 'instagram'] : ['facebook'], ['facebook', 'instagram'])
-      if (limit) return NextResponse.json({ error: limit }, { status: 409 })
+      const result = await withBrandLimit(admin, brandId, 'channels', () => chooseMetaAccount(brandId, picked.pageId),
+        picked.igUserId ? ['facebook', 'instagram'] : ['facebook'], ['facebook', 'instagram'])
+      return result.ok ? NextResponse.json({ ok: result.value }, { status: result.value ? 200 : 400 })
+        : NextResponse.json({ error: result.error }, { status: 409 })
     }
   }
   const ok = Boolean(pageId) && (await chooseMetaAccount(brandId, String(pageId)))

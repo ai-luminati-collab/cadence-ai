@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { billingEnabled, type PlanLimits } from './plans'
 import { withinLimit, workspaceEntitlement } from './entitlements'
@@ -83,8 +84,40 @@ export async function workspacePlanGate(db: SupabaseClient | null, workspaceId: 
 export async function brandPlanGate(db: SupabaseClient, brandId: string, key: Limit, channels: string[] = [], replaced = channels) {
   if (!billingEnabled()) return null
   const brand = await db.from('brands').select('workspace_id').eq('id', brandId).maybeSingle()
-  return workspacePlanGate(db, brand.data?.workspace_id ?? '', key, {
-    existingChannel: channels.length ? { brandId, channels: replaced } : undefined,
-    additional: Math.max(0, channels.length - 1),
-  })
+  return workspacePlanGate(db, brand.data?.workspace_id ?? '', key, channelOptions(brandId, channels, replaced))
+}
+
+type Capacity = 'brands' | 'channels' | 'reelsPerMonth' | 'seats'
+type Options = Parameters<typeof workspacePlanGate>[3]
+type Limited<T> = { ok: true; value: T } | { ok: false; error: string }
+
+/** Serialize capacity reads with the corresponding mutation for a workspace. */
+export async function withWorkspaceLimit<T>(db: SupabaseClient | null, workspaceId: string, key: Capacity,
+  options: Options, mutate: () => Promise<T>): Promise<Limited<T>> {
+  if (!billingEnabled()) return { ok: true, value: await mutate() }
+  if (!db) return { ok: false, error: 'Billing could not be checked. ' + billingLink }
+  const lease = randomUUID()
+  const slot = 'capacity:' + workspaceId + ':' + key
+  const claimed = await db.rpc('claim_monitor_lease', { p_key: slot, p_lease: lease, p_seconds: 300 })
+  if (claimed.error) return { ok: false, error: 'Billing could not be checked. ' + billingLink }
+  if (!claimed.data) return { ok: false, error: 'Another change is in progress for this workspace. Try again in a moment.' }
+  try {
+    const error = await workspacePlanGate(db, workspaceId, key, options)
+    return error ? { ok: false, error } : { ok: true, value: await mutate() }
+  } finally {
+    await db.from('monitor_leases').delete().eq('key', slot).eq('lease_id', lease)
+  }
+}
+
+const channelOptions = (brandId: string, channels: string[], replaced: string[]) => ({
+  existingChannel: channels.length ? { brandId, channels: replaced } : undefined,
+  additional: Math.max(0, channels.length - 1),
+})
+
+export async function withBrandLimit<T>(db: SupabaseClient, brandId: string, key: 'channels' | 'reelsPerMonth',
+  mutate: () => Promise<T>, channels: string[] = [], replaced = channels): Promise<Limited<T>> {
+  if (!billingEnabled()) return { ok: true, value: await mutate() }
+  const brand = await db.from('brands').select('workspace_id').eq('id', brandId).maybeSingle()
+  if (!brand.data?.workspace_id || brand.error) return { ok: false, error: 'Billing could not be checked. ' + billingLink }
+  return withWorkspaceLimit(db, brand.data.workspace_id, key, channelOptions(brandId, channels, replaced), mutate)
 }

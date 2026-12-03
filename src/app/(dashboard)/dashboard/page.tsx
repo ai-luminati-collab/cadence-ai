@@ -169,6 +169,9 @@ export default function DashboardPage() {
             </span>
           )}
 
+          {userEmail && <Link href="/account" className="rounded-xl border px-3 py-1.5 text-xs"
+            style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>Account</Link>}
+
           <Link
             href="/docs"
             className="inline-flex items-center px-3 py-1.5 rounded-xl border text-xs font-mono hover:opacity-85"

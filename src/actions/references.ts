@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
@@ -61,7 +62,7 @@ export async function findVisualReferences(
       searchQuery
     }
   } catch (error: any) {
-    console.error('Reference search failed:', error?.message || error)
+    safeLog('failed')
     return { success: false, error: `Reference search failed: ${error?.message || 'Unknown error'}` }
   }
 }
@@ -212,9 +213,9 @@ Return ONLY the JSON array, no other text.`
       sourcePlatform: (ref.sourcePlatform || ref.source_platform || 'other').toLowerCase(),
       description: ref.description || ''
     })).filter(ref => ref.sourceUrl) // Only keep refs with valid URLs
-  } catch (parseError) {
-    console.error('Failed to parse reference results:', parseError)
-    console.log('Raw output:', outputText.slice(0, 500))
+  } catch {
+    safeLog('failed')
+    safeLog('failed')
 
     // Fallback: try to extract URLs from the text response
     const urls = outputText.match(/https?:\/\/[^\s"'<>]+/g) || []
@@ -250,8 +251,8 @@ export async function findReferencesForCalendar(
       if (result.success && result.references) {
         results[post.id] = result.references
       }
-    } catch (e) {
-      console.warn(`Reference search failed for post ${post.id}:`, e)
+    } catch {
+      safeLog('failed')
     }
 
     onProgress?.(i + 1, posts.length)

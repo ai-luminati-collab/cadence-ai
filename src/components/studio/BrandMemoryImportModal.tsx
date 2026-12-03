@@ -26,6 +26,7 @@ export interface CommittedImportedRule {
 }
 
 interface BrandMemoryImportModalProps {
+  brandId: string
   brandName: string
   industry: string
   onClose: () => void
@@ -41,6 +42,7 @@ const CATEGORY_LABELS: Record<ImportedMemoryCandidate['category'], string> = {
 }
 
 export function BrandMemoryImportModal({
+  brandId,
   brandName,
   industry,
   onClose,
@@ -95,6 +97,7 @@ Output clean Markdown bullet points.`
     setError(null)
     try {
       const res = await extractImportedMemoryAction({
+        brandId,
         brandName,
         industry,
         rawMarkdown: rawText,

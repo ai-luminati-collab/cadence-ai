@@ -1,3 +1,4 @@
+import { safeLog } from '@/lib/monitoring/telemetry'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import fs from 'fs'
@@ -39,7 +40,7 @@ function sanitizeAIError(err: any): string {
     : err?.message || err?.error?.message || String(err)
 
   // Log the full error server-side for debugging
-  console.error('🔴 Raw AI Error (sanitized before client):', rawMsg)
+  safeLog('failed')
 
   for (const { pattern, message } of USER_FRIENDLY_ERRORS) {
     if (pattern.test(rawMsg)) return message
@@ -146,8 +147,8 @@ function getKnowledgeBaseContext() {
       const checked = fs.existsSync(checkedPath) ? `--- File: 00-checked-craft-rules.md ---\n${fs.readFileSync(checkedPath, 'utf-8')}\n` : ''
       cachedKnowledgeBase = [checked, ...fileContents].join('\n')
       return cachedKnowledgeBase
-   } catch (e) {
-      console.error("Failed to read knowledge base files:", e)
+   } catch {
+      safeLog('failed')
       return ""
    }
 }
@@ -222,8 +223,8 @@ async function getLiveAlgorithmState(): Promise<string> {
       algoStateFetchedAt = Date.now()
       console.log(`📡 Live Algorithm State loaded (${formatted.length} chars, updated ${lastUpdated})`)
       return formatted
-   } catch (e) {
-      console.error('Failed to fetch live algorithm state:', e)
+   } catch {
+      safeLog('failed')
       cachedAlgoState = ''
       algoStateFetchedAt = Date.now()
       return ''
@@ -282,7 +283,7 @@ ${liveAlgoState}
         })
         return { success: true, data: res.text }
      } catch (e: any) {
-        console.warn(`⚠️ Primary ZDR (${zdr.provider}) failed, checking OpenAI secondary:`, e?.message || e)
+        safeLog('failed')
         if (!process.env.OPENAI_API_KEY) {
            throw new Error(sanitizeAIError(e))
         }
@@ -380,7 +381,7 @@ CRITICAL: Return ONLY the final improved output. Same JSON format. No commentary
      }
 
   } catch (e: any) {
-     console.error("Agentic Pipeline Failed:", e)
+     safeLog('failed')
      throw new Error(sanitizeAIError(e))
   }
 }
@@ -449,7 +450,7 @@ ${liveAlgoState}
         if (/403|401|insufficient permissions/i.test(msg)) {
            zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
         }
-        console.warn(`⚠️ Primary open-source (${zdr.provider}) failed, trying opted-in closed fallback:`, msg)
+        safeLog('failed')
         if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
            throw new Error(sanitizeAIError(e))
         }
@@ -472,7 +473,7 @@ ${liveAlgoState}
         const content = resp.choices[0]?.message?.content
         if (content) return { success: true, data: content }
      } catch (e: any) {
-        console.error("OpenAI Secondary Pipeline Failed:", e)
+        safeLog('failed')
         throw new Error(sanitizeAIError(e))
      }
   }
@@ -499,7 +500,7 @@ ${liveAlgoState}
         throw new Error("Premium returned empty output")
      }
   } catch (e: any) {
-     console.error("Premium Pipeline Failed:", e)
+     safeLog('failed')
      throw new Error(sanitizeAIError(e))
   }
 }
@@ -548,7 +549,7 @@ QUALITY STANDARDS:
       if (/403|401|insufficient permissions/i.test(msg)) {
         zdr403CooldownUntil = Date.now() + 10 * 60 * 1000
       }
-      console.warn(`⚠️ Primary open-source (${zdr.provider}) failed in Fast pipeline, falling back:`, msg)
+      safeLog('failed')
     }
   }
 
@@ -570,7 +571,7 @@ QUALITY STANDARDS:
       console.log(`✅ BLANC Opted-In Closed Fallback (Sonnet) complete in ${elapsed}s`)
       if (output) return { success: true, data: output }
     } catch (e: any) {
-      console.warn('⚠️ Closed fallback failed:', e?.message || e)
+      safeLog('failed')
       if (!process.env.OPENAI_API_KEY) {
         throw new Error(sanitizeAIError(e))
       }
@@ -591,7 +592,7 @@ QUALITY STANDARDS:
       const content = resp.choices[0]?.message?.content
       if (content) return { success: true, data: stripLongDashes(content) }
     } catch (e: any) {
-      console.error('OpenAI Fallback Failed:', e)
+      safeLog('failed')
       throw new Error(sanitizeAIError(e))
     }
   }

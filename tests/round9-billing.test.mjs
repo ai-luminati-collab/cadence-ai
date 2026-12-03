@@ -117,7 +117,7 @@ function fakeAdmin(state) {
 test('duplicate webhook deliveries are applied once', async () => {
   const state = { events: new Set(), sub: null, upserts: 0, createdAt: new Date(now - 30 * day).toISOString() }
   const admin = fakeAdmin(state)
-  const event = { provider: 'razorpay', eventId: 'evt_dup', workspaceId: ws, subscriptionId: 'sub_1', status: 'active', occurredAt: new Date(now).toISOString() }
+  const event = { provider: 'razorpay', eventId: 'evt_dup', workspaceId: ws, subscriptionId: 'sub_1', planId: 'starter', status: 'active', occurredAt: new Date(now).toISOString() }
   assert.equal(await applyBillingEvent(admin, event, now), 'applied')
   assert.equal(await applyBillingEvent(admin, event, now), 'duplicate')
   assert.equal(state.upserts, 1)

@@ -7,7 +7,8 @@ export function cronHealth(rows: Cron[], now: number) {
   return Object.entries(cronIntervals).map(([job, minutes]) => {
     const row = rows.find(entry => entry.job === job)
     const watched = row && Date.parse(row.last_run || row.watch_since)
-    return { job, lastRun: row?.last_run ?? null, status: !row ? 'unknown'
+    const scheduled = job !== 'algo-scout' || process.env.BLANC_ALGO_SCOUT_MONITORED === 'true'
+    return { job, lastRun: row?.last_run ?? null, status: !scheduled ? 'unscheduled' : !row ? 'unknown'
       : now - (watched ?? now) > minutes * 120_000 ? 'missed'
       : (row.last_status ?? 0) >= 500 ? 'failed'
       : row.last_run ? 'ok' : 'pending' }
@@ -48,7 +49,7 @@ export async function healthSnapshot(db: SupabaseClient | null, model: () => Pro
   }
   const [state, provider] = await Promise.all([database(), model()])
   const ok = state.database === 'ok' && provider === 'ok' && Object.values(state.queues).every(value => value !== null)
-    && state.cron.every(row => row.status === 'ok' || row.status === 'pending')
+    && state.cron.every(row => ['ok', 'pending', 'unscheduled'].includes(row.status))
   return { status: ok ? 'ok' : 'degraded', ...state, model: provider }
 }
 

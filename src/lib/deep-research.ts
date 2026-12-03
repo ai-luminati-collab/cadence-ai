@@ -1,3 +1,4 @@
+import { safeLog } from '@/lib/monitoring/telemetry'
 import OpenAI from 'openai'
 import { isOpenModelsOnlyMode } from './zdr-provider'
 
@@ -57,7 +58,7 @@ export async function startDeepResearch(query: string): Promise<{
     })
 
     const interactionId = response.id
-    console.log(`✅ Deep Research started. ID: ${interactionId}`)
+    safeLog('failed')
     console.log(`   Status: ${response.status}`)
 
     if (!interactionId) {
@@ -67,7 +68,7 @@ export async function startDeepResearch(query: string): Promise<{
     return { success: true, interactionId }
   } catch (error) {
     const message = formatErrorMessage(error)
-    console.error('Failed to start Deep Research:', message)
+    safeLog('failed')
     return { success: false, error: `Deep Research init failed: ${message}` }
   }
 }
@@ -96,7 +97,7 @@ export async function checkDeepResearchStatus(interactionId: string): Promise<{
 
     if (response.status && TERMINAL_FAILURE_STATUSES.includes(response.status)) {
       const errorMsg = response.error?.message || `Research ended with status: ${response.status}`
-      console.error(`❌ Deep Research failed: ${errorMsg}`)
+      safeLog('failed')
       return { status: 'failed', error: errorMsg }
     }
 
@@ -105,7 +106,7 @@ export async function checkDeepResearchStatus(interactionId: string): Promise<{
     return { status: 'in_progress' }
   } catch (error) {
     const message = formatErrorMessage(error)
-    console.error('Status check error:', message)
+    safeLog('failed')
     if (/\b(400|401|403|404)\b|invalid|not found|permission|auth/i.test(message)) {
       return { status: 'failed', error: `Deep Research status check failed: ${message}` }
     }

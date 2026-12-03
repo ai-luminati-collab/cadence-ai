@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: any): string {
@@ -363,7 +364,7 @@ export async function generateContentCalendar(
     console.log(`✅ Calendar complete: ${allPosts.length} posts`)
     return { success: true, data: allPosts }
   } catch (error: any) {
-    console.error("AI Calendar Generation Failed:", error)
+    safeLog('failed')
     return { success: false, error: sanitizeActionError(error.message) || "Failed to generate Calendar" }
   }
 }

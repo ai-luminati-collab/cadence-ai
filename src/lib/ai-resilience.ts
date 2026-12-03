@@ -1,3 +1,4 @@
+import { safeLog } from '@/lib/monitoring/telemetry'
 /**
  * Resilient JSON Parser — central utility for AI output handling.
  *
@@ -71,7 +72,7 @@ export function safeParseJSON<T = any>(raw: string): T | null {
     return (objects.length === 1 ? objects[0] : objects) as T
   }
 
-  console.error('⚠️ safeParseJSON: All extraction strategies failed for input of length', text.length)
+  safeLog('failed')
   return null
 }
 
@@ -138,7 +139,7 @@ export async function withRetry<T>(
       if (attempt < maxRetries && retryOn(err)) {
         // Exponential backoff with jitter: 1s, 2s, 4s (roughly)
         const delay = baseDelayMs * Math.pow(2, attempt) + Math.random() * 500
-        console.warn(`⚡ Retry ${attempt + 1}/${maxRetries} after ${Math.round(delay)}ms — ${err?.message?.slice(0, 80)}`)
+        safeLog('failed')
         await new Promise(r => setTimeout(r, delay))
         continue
       }

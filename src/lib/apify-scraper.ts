@@ -1,3 +1,4 @@
+import { safeLog } from '@/lib/monitoring/telemetry'
 /**
  * Apify Website Scraper — Cloudflare/Bot-Protection Bypass
  *
@@ -57,7 +58,7 @@ export async function extractWebsiteContentWithApify(url: string): Promise<strin
     )
 
     if (!response.ok) {
-      console.error(`Apify API error: ${response.status} ${response.statusText}`)
+      safeLog('failed')
       return null
     }
 
@@ -84,7 +85,7 @@ export async function extractWebsiteContentWithApify(url: string): Promise<strin
     if (error.name === 'TimeoutError') {
       console.error(`Apify scrape timed out for ${finalUrl}`)
     } else {
-      console.error(`Apify scrape failed for ${finalUrl}:`, error.message)
+      safeLog('failed')
     }
     return null
   }
@@ -128,8 +129,8 @@ export async function scrapeInstagramPost(url: string): Promise<{
         comments: items[0].commentsCount
       }
     }
-  } catch (err) {
-    console.warn(`Instagram scrape failed for ${url}:`, err)
+  } catch {
+    safeLog('failed')
   }
   return null
 }

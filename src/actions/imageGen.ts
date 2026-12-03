@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: unknown): string {
@@ -61,7 +62,7 @@ async function fetchImageAsBase64(url: string): Promise<string | null> {
     const b64 = Buffer.from(buffer).toString('base64')
     return `data:${contentType};base64,${b64}`
   } catch {
-    console.warn(`⚠️ Could not fetch visual reference: ${url}`)
+    safeLog('failed')
     return null
   }
 }

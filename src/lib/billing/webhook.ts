@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { applyBillingEvent } from './entitlements'
 import { billingEnabled } from './plans'
-import { paddleEvent, razorpayEvent, verifyPaddle, verifyRazorpay, type Provider } from './providers'
+import { paddleEvent, razorpayEvent, verifyPaddle, verifyRazorpay, validPaddleProof, type Provider } from './providers'
 
 const empty = (status: number) => new Response(null, { status, headers: { 'Cache-Control': 'no-store' } })
 
@@ -22,6 +22,16 @@ export async function handleBillingWebhook(provider: Provider, req: Request, adm
   if (!event) return empty(200)
   if (!admin) return empty(503)
   try {
+    if (provider === 'paddle') {
+      const data = (body as Parameters<typeof paddleEvent>[0]).data
+      if (!validPaddleProof(event.workspaceId, data?.custom_data?.checkout_proof, process.env.PADDLE_API_KEY)) {
+        // A key rotation must not break updates to an already-bound subscription.
+        const known = await admin.from('workspace_subscriptions').select('workspace_id')
+          .eq('workspace_id', event.workspaceId).eq('provider', 'paddle').eq('subscription_id', event.subscriptionId).maybeSingle()
+        if (known.error) return empty(503)
+        if (!known.data) return empty(200)
+      }
+    }
     await applyBillingEvent(admin, event, now)
     return empty(200)
   } catch {

@@ -33,7 +33,7 @@ export interface DueRow {
 export interface SchedulerDeps {
   readBrand: (brandId: string) => Promise<BrandData | null>
   updateBrand: (brandId: string, change: (doc: BrandData) => BrandData | null) => Promise<boolean>
-  mayPublish: (row: DueRow) => Promise<boolean>
+  mayPublish: (row: DueRow) => Promise<boolean | string>
   autopilotAuthorized?: (row: DueRow) => Promise<boolean>
   publish: Pick<PublishServiceDeps, 'readBrandCookie' | 'claim' | 'finish' | 'fetchImpl'>
   sendChannel?: (row: DueRow, brand: BrandData, post: CalendarPost, channel: Channel, input: { ledgerId: string | null; text: string; aiMade: boolean }) => Promise<PublishResult>
@@ -73,7 +73,8 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   }
   if (scheduleHash(post, row.platform) !== row.text_hash) return stop('The text changed after it was scheduled. Check it and schedule again.')
   if (getVerificationStatus(post) !== 'passed') return stop('The post needs a fresh check before it can go out.')
-  if (!(await deps.mayPublish(row))) return stop('The person who scheduled this may no longer publish for this brand.')
+  const permission = await deps.mayPublish(row)
+  if (permission !== true) return stop(permission || 'The person who scheduled this may no longer publish for this brand.')
 
   const channel = normalizePublishPlatformKey(row.platform)
   const newChannel = isChannel(channel)

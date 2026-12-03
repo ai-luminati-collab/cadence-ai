@@ -1,5 +1,5 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
-import { brandPlanGate } from '@/lib/billing/limits'
+import { brandPlanGate, withBrandLimit } from '@/lib/billing/limits'
 import { channelEnabled } from '@/lib/channels/catalog'
 import { after } from 'next/server'
 import { z } from 'zod'
@@ -125,9 +125,10 @@ export const POST = withApiTelemetry("api/inbox", async function POST(req: Reque
         return result.data === true ? reply({ ok: true }) : fail('Auto-send requires 10 unedited approvals for this reply type.', 409)
       }
       case 'connect-whatsapp': {
-        const limit = await brandPlanGate(admin, body.brandId, 'channels', ['whatsapp'])
-        if (limit) return fail(limit, 409)
-        return await connectInboxWhatsApp(admin, body.brandId, body.phoneId, body.wabaId, body.token) ? reply({ ok: true })
+        const connected = await withBrandLimit(admin, body.brandId, 'channels',
+          () => connectInboxWhatsApp(admin, body.brandId, body.phoneId, body.wabaId, body.token), ['whatsapp'])
+        if (!connected.ok) return fail(connected.error, 409)
+        return connected.value ? reply({ ok: true })
           : fail('Could not verify this WhatsApp phone, business account, or token.', 422)
       }
       case 'skip':

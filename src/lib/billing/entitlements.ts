@@ -50,7 +50,9 @@ export function entitlementFor(row: SubscriptionRow | null, workspaceCreatedAt: 
 /** Applies one provider event to the stored row. Older events never overwrite newer state. */
 export function nextSubscription(row: SubscriptionRow | null, event: BillingEvent, now = Date.now()): SubscriptionRow | null {
   if (row?.subscription_id && time(event.occurredAt) < time(row.last_event_at)) return null
-  const base: SubscriptionRow = row && row.subscription_id === event.subscriptionId ? row : {
+  const existing = row?.subscription_id === event.subscriptionId && row.provider === event.provider
+  if (!existing && (!event.planId || !event.status || (row?.subscription_id && row.status !== 'canceled'))) return null
+  const base: SubscriptionRow = existing ? row : {
     workspace_id: event.workspaceId, provider: event.provider, subscription_id: event.subscriptionId, plan_id: null,
     status: 'trialing', current_period_end: null, cancel_at_period_end: false, grace_until: null, last_event_at: event.occurredAt,
   }

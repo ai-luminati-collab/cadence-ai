@@ -68,7 +68,7 @@ Return your findings as a detailed raw report. Include specific numbers, dates, 
 
     // Fallback: try to get any text from the response
     return JSON.stringify(response.output || 'No results found')
-  } catch (error: any) {
+  } catch {
     safeLog('failed')
     // If web search tool is not available, fall back to Tavily
     return await searchWebViaTavily(queries)

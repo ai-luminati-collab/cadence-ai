@@ -1,3 +1,4 @@
+import { sendBillingNotices } from '@/lib/billing/notices'
 import { sendDeletionConfirmations } from '@/lib/support/data-rights'
 import { weeklyFeedbackDigest } from '@/lib/support/feedback'
 import { randomUUID } from 'node:crypto'
@@ -14,6 +15,7 @@ export const runMonitoring = withWorkerTelemetry('monitoring', async (db: Supaba
     runIntegrationChecks(db, now),
     weeklyFeedbackDigest(db, now),
     sendDeletionConfirmations(db),
+    sendBillingNotices(db, now),
     db.from('monitor_events').delete().lt('created_at', new Date(+now - 30 * 86_400_000).toISOString()),
     db.from('monitor_leases').delete().lt('next_attempt_at', new Date(+now - 30 * 86_400_000).toISOString()),
   ])

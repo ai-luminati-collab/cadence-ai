@@ -16,6 +16,8 @@
  * - Specialists NEVER mutate Brand Brain memory directly (write-gated through BLANC).
  */
 
+import { reserveTextCall } from './billing/ai-usage'
+import { monitorEvent } from './monitoring/telemetry'
 import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
 import {
@@ -239,6 +241,7 @@ export async function runSpecialistToolLoop(params: {
   let finalText = ''
 
   for (let step = 0; step < maxSteps; step++) {
+    await reserveTextCall(cfg.provider, model, Buffer.byteLength(JSON.stringify([messages, params.tools])), params.maxTokens ?? 2600)
     let completion
     try {
       completion = await client.chat.completions.create({
@@ -249,7 +252,9 @@ export async function runSpecialistToolLoop(params: {
         temperature: 0.45,
         max_tokens: params.maxTokens ?? 2600,
       })
+      await monitorEvent('model_ok', cfg.provider)
     } catch (err) {
+      await monitorEvent('model_error', cfg.provider)
       const msg = err instanceof Error ? err.message : String(err)
       if (/403|401|insufficient permissions|unauthorized/i.test(msg)) {
         return {

@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 /**
  * Workspaces, team, brand state, change log and undo.
  *
@@ -10,7 +11,8 @@
 
 import { requireUser, AuthError } from '@/lib/auth/session'
 import { billingEnabled } from '@/lib/billing/plans'
-import { workspacePlanGate } from '@/lib/billing/limits'
+import { brandMayRun } from '@/lib/billing/entitlements'
+import { billingLink, withWorkspaceLimit } from '@/lib/billing/limits'
 import { getAdmin } from '@/lib/server/admin'
 import type { BrandData } from '@/stores/brand'
 
@@ -57,6 +59,14 @@ const fail = (e: unknown): { ok: false; error: string } => ({
 
 // High-churn bookkeeping keys: logged as "changed" but their values aren't
 // copied into the log, and undo leaves them alone.
+async function brandWriteProblem(brandId: string) {
+  if (!billingEnabled()) return null
+  const db = getAdmin()
+  if (!db) return 'Billing could not be checked. ' + billingLink
+  const status = await brandMayRun(db, brandId)
+  return status.ok ? null : status.reason + ' ' + billingLink
+}
+
 const NOISY_KEYS = new Set(['generationEvents', 'editEvents', 'dismissedPatterns'])
 
 const stable = (v: unknown) => JSON.stringify(v ?? null)
@@ -152,18 +162,15 @@ export async function inviteMember(
     if (billingEnabled()) {
       const permission = await supabase.rpc('ws_can', { ws: workspaceId, need: 'admin' })
       if (permission.data !== true) return fail(new Error('Only workspace admins can invite teammates.'))
-      const problem = await workspacePlanGate(getAdmin(), workspaceId, 'seats', { existingSeat: clean })
-      if (problem) return fail(new Error(problem))
     }
-    const { data, error } = await supabase
-      .from('workspace_invites')
-      .upsert({
+    const added = await withWorkspaceLimit(billingEnabled() ? getAdmin() : null, workspaceId, 'seats', { existingSeat: clean },
+      async () => supabase.from('workspace_invites').upsert({
         workspace_id: workspaceId, email: clean, role,
         can_edit_brain: !!switches.canEditBrain, can_publish: !!switches.canPublish,
         invited_by: user.id, accepted_at: null,
-      }, { onConflict: 'workspace_id,email' })
-      .select('id')
-      .single()
+      }, { onConflict: 'workspace_id,email' }).select('id').single())
+    if (!added.ok) return fail(new Error(added.error))
+    const { data, error } = added.value
     if (error) throw error
     await logChange(supabase, {
       workspace_id: workspaceId, actor_user_id: user.id, entity_type: 'invite', entity_id: data.id,
@@ -304,18 +311,19 @@ export async function createBrandRecord(
       if (permission.data !== true) return fail(new Error('You need edit access to create a brand.'))
       const existing = await supabase.from('brands').select('id').eq('id', brandId).maybeSingle()
       if (existing.data) return { ok: false, error: 'This brand already exists.', conflict: true }
-      const problem = await workspacePlanGate(getAdmin(), ws, 'brands')
-      if (problem) return fail(new Error(problem))
     }
-    const { error: brandError } = await supabase.from('brands')
-      .insert({ id: brandId, workspace_id: ws, name: brandName(data), created_by: user.id })
-    if (brandError) {
-      if (brandError.code === '23505') return { ok: false, error: 'This brand already exists.', conflict: true }
-      throw brandError
+    const db = billingEnabled() ? getAdmin() : null
+    const created = await withWorkspaceLimit(db, ws, 'brands', undefined, async () => {
+      if (db) return db.rpc('create_billed_brand', { p_brand: brandId, p_workspace: ws, p_name: brandName(data), p_actor: user.id, p_data: data })
+      const row = await supabase.from('brands').insert({ id: brandId, workspace_id: ws, name: brandName(data), created_by: user.id })
+      if (row.error) return row
+      return supabase.from('brand_documents').insert({ brand_id: brandId, data, version: 1, updated_by: user.id })
+    })
+    if (!created.ok) return fail(new Error(created.error))
+    if (created.value.error) {
+      if (created.value.error.code === '23505') return { ok: false, error: 'This brand already exists.', conflict: true }
+      throw created.value.error
     }
-    const { error: docError } = await supabase.from('brand_documents')
-      .insert({ brand_id: brandId, data, version: 1, updated_by: user.id })
-    if (docError) throw docError
 
     await logChange(supabase, {
       workspace_id: ws, brand_id: brandId, actor_user_id: user.id,
@@ -356,6 +364,9 @@ export async function saveBrandState(
     const after = (data || {}) as Record<string, unknown>
     const changedKeys = diffKeys(before, after)
     if (changedKeys.length === 0) return { ok: true, data: { version: current.version, changedKeys, changeId: null } }
+
+    const billing = await brandWriteProblem(brandId)
+    if (billing) return { ok: false, error: billing }
 
     const nextVersion = current.version + 1
     const { data: rows, error } = await supabase.from('brand_documents')
@@ -408,6 +419,8 @@ export async function patchBrandDocumentFields(
       .eq('brand_id', brandId)
       .maybeSingle()
     if (readError || !current) return { ok: false, error: 'Brand document not found.' }
+    const billing = await brandWriteProblem(brandId)
+    if (billing) return { ok: false, error: billing }
     const merged = {
       ...((current.data as Record<string, unknown>) || {}),
       ...patch,
@@ -545,7 +558,7 @@ async function logChange(
   const { data, error } = await supabase.from('change_log')
     .insert({ actor_kind: 'user', reversible: true, ...entry }).select('id').single()
   if (error) {
-    console.error('Change log write failed:', error.message)
+    safeLog('failed')
     return null
   }
   return data.id

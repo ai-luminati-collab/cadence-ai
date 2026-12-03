@@ -1,3 +1,4 @@
+import { identifyMonitorBrand } from '@/lib/monitoring/telemetry'
 import { AuthError, requireUser } from '@/lib/auth/session'
 
 export type BrandNeed = 'read' | 'edit' | 'brain' | 'publish' | 'admin'
@@ -20,6 +21,7 @@ export async function checkBrandAccess(brandId: string, need: BrandNeed): Promis
     const { data: brand } = await supabase.from('brands').select('workspace_id').eq('id', brandId).maybeSingle()
     if (!brand) return { ok: false, status: 403, error: NEED_TEXT.read }
     const { data: allowed } = await supabase.rpc('ws_can', { ws: brand.workspace_id, need })
+    if (allowed === true) identifyMonitorBrand(brandId)
     return allowed === true
       ? { ok: true, userId: user.id, workspaceId: brand.workspace_id as string }
       : { ok: false, status: 403, error: NEED_TEXT[need] }

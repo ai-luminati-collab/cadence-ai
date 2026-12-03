@@ -1950,7 +1950,12 @@ async function draftCommunityReplyActionImpl(params: {
  * Extracts atomic Yes/No memory candidates + MCQ/Short/Long clarifying questions
  * from uploaded/pasted ChatGPT, Claude, or Markdown brand context.
  */
-export async function extractImportedMemoryAction(params: {
+export async function extractImportedMemoryAction(params: Parameters<typeof extractImportedMemoryActionImpl>[0]) {
+  return withOwnerAi(params.brandId ?? '', () => extractImportedMemoryActionImpl(params))
+}
+
+async function extractImportedMemoryActionImpl(params: {
+  brandId?: string
   brandName: string
   industry: string
   rawMarkdown: string
@@ -1973,7 +1978,12 @@ export async function extractImportedMemoryAction(params: {
  * Generates or surgically edits pixel-exact HTML + inline CSS + inline SVG artboards
  * (1080x1350, 1080x1080, 1200x675, 1080x1920) on Scaleway open-source LLM ($0 fal.ai spend).
  */
-export async function generateBespokeCodeVisualAction(params: {
+export async function generateBespokeCodeVisualAction(params: Parameters<typeof generateBespokeCodeVisualActionImpl>[0]) {
+  return withOwnerAi(params.brandId ?? '', () => generateBespokeCodeVisualActionImpl(params))
+}
+
+async function generateBespokeCodeVisualActionImpl(params: {
+  brandId?: string
   brandName: string
   industry: string
   platform: string
@@ -2005,7 +2015,12 @@ export async function generateBespokeCodeVisualAction(params: {
  * (Nano Banana 2.1 or GPT Image 2), conceptual ads (GPT Image 2), and flat editorial illustrations (recraft-v3)
  * through a single FAL_KEY with reference-photo anchoring.
  */
-export async function generateFalVisualAction(params: {
+export async function generateFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
+  return withOwnerAi(params.brandId ?? '', () => generateFalVisualActionImpl(params))
+}
+
+async function generateFalVisualActionImpl(params: {
+  brandId?: string
   brandName: string
   industry: string
   subjectPrompt: string

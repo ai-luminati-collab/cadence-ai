@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { addAgentItems } from '@/lib/agents/state'
-import { dailyAgentBudget } from '@/lib/agents/ai-budget'
+import { agentBudget, dailyAgentBudget, modelReservation, reserveAutomaticModelCall } from '@/lib/agents/ai-budget'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { aiBudgetLevel, workspaceEntitlement } from './entitlements'
@@ -12,7 +12,7 @@ export const monthlyBudgetMessage = 'Your workspace’s monthly AI budget has be
 const unavailable = 'Your workspace’s AI budget could not be checked. Please try again.'
 export const ownerAi = new AsyncLocalStorage<{ reserve: (cost: number) => Promise<void> }>()
 
-export async function workspaceAiFor(db: SupabaseClient, brandId: string) {
+export async function workspaceAiFor(db: SupabaseClient, brandId: string, saveNotice = updateBrandDocument) {
   if (!billingEnabled()) return null
   const brand = await db.from('brands').select('workspace_id').eq('id', brandId).maybeSingle()
   if (!brand.data?.workspace_id) throw new Error(unavailable)
@@ -27,7 +27,7 @@ export async function workspaceAiFor(db: SupabaseClient, brandId: string) {
     if (!spent || aiBudgetLevel(spent, entitlement.plan.limits) === 'ok') return
     const target = await db.from('brands').select('id').eq('workspace_id', workspaceId).is('archived_at', null)
       .order('created_at').order('id').limit(1).maybeSingle()
-    if (target.data) await updateBrandDocument(target.data.id, live => addAgentItems(live, [{
+    if (target.data) await saveNotice(target.data.id, live => addAgentItems(live, [{
       id: 'workspace-ai:' + month, agent: 'safety', summary: "BLANC used 80% of this month's AI budget", createdAt: new Date().toISOString(),
     }]))
   }
@@ -48,6 +48,11 @@ export async function workspaceAiFor(db: SupabaseClient, brandId: string) {
   }
 }
 
+export async function reserveTextCall(provider: string, model: string, textBytes: number, maxTokens: number) {
+  if (agentBudget.getStore()) await reserveAutomaticModelCall(provider, model, textBytes, maxTokens)
+  else await ownerAi.getStore()?.reserve(modelReservation(model, textBytes, maxTokens))
+}
+
 export async function reserveJobAi(db: SupabaseClient, brandId: string, runId: string, cost: number) {
   const budget = await workspaceAiFor(db, brandId)
   if (budget?.blocked) throw new Error(budget.blocked)
@@ -58,10 +63,11 @@ export async function reserveJobAi(db: SupabaseClient, brandId: string, runId: s
 }
 
 export async function withOwnerAi<T>(brandId: string, task: () => Promise<T>): Promise<T | { success: false; error: string }> {
-  if (!billingEnabled()) return task()
+  if (agentBudget.getStore() || ownerAi.getStore() || !billingEnabled()) return task()
+  const { getSystemContext } = await import('@/lib/auth/system-context')
   const { checkBrandAccess } = await import('@/lib/server/brand-access')
-  const access = await checkBrandAccess(brandId, 'edit')
-  if (!access.ok || !access.userId) return { success: false, error: 'Sign in with edit access to this brand.' }
+  const access = !getSystemContext() && await checkBrandAccess(brandId, 'edit')
+  if (access && (!access.ok || !access.userId)) return { success: false, error: 'Sign in with edit access to this brand.' }
   const db = getAdmin()
   if (!db) return { success: false, error: unavailable }
   let issue: string | undefined

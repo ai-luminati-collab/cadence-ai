@@ -15,7 +15,8 @@ import {
   ArrowLeft,
 } from 'lucide-react'
 import { useBrandStore, type BrandInfo } from '@/stores/brand'
-import { flushBrandSync } from '@/lib/sync/brandSync'
+import { BillingMessage } from '@/components/studio/BillingMessage'
+import { flushBrandSync, getSyncStatus } from '@/lib/sync/brandSync'
 import {
   startBrandDeepResearch,
   pollDeepResearch,
@@ -249,10 +250,11 @@ export default function GuidedOnboardingV2Page() {
       setCreatedBrandId(brandId)
       setDossier(cleanResearch)
       setProgressStage(4)
-      setStep('review')
-
-      // Persist immediately so navigating away never loses the brand
+      // Persist immediately so navigating away never loses the brand.
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+      const syncError = getSyncStatus().lastError
+      if (syncError?.endsWith('/studio?tab=billing')) throw new Error(syncError)
+      setStep('review')
     } catch (err) {
       setError(stripLongDashes(err instanceof Error ? err.message : 'Research failed.'))
       setStep('drop')
@@ -485,7 +487,7 @@ export default function GuidedOnboardingV2Page() {
                 className="p-3.5 rounded-xl border text-xs font-medium"
                 style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', color: '#991B1B' }}
               >
-                {error}
+                <BillingMessage text={error} />
               </div>
             )}
 

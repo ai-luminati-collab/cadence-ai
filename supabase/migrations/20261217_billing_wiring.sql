@@ -81,3 +81,15 @@ end;
 $$;
 revoke all on function public.commit_billing_event(text,text,uuid,timestamptz,jsonb) from public, anon, authenticated;
 grant execute on function public.commit_billing_event(text,text,uuid,timestamptz,jsonb) to service_role;
+
+create function public.create_billed_brand(p_brand text, p_workspace uuid, p_name text, p_actor uuid, p_data jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from workspace_members where workspace_id = p_workspace and user_id = p_actor
+    and role in ('admin', 'marketer')) then raise exception 'Brand edit permission required'; end if;
+  insert into brands (id, workspace_id, name, created_by) values (p_brand, p_workspace, p_name, p_actor);
+  insert into brand_documents (brand_id, data, version, updated_by) values (p_brand, p_data, 1, p_actor);
+end;
+$$;
+revoke all on function public.create_billed_brand(text,uuid,text,uuid,jsonb) from public, anon, authenticated;
+grant execute on function public.create_billed_brand(text,uuid,text,uuid,jsonb) to service_role;

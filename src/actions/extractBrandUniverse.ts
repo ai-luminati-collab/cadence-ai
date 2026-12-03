@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 import OpenAI from 'openai'
 import { BrandInfo, Strategy, BrandUniverse, BrandAsset } from '@/stores/brand'
@@ -26,7 +27,7 @@ async function resolveViaApify(url: string): Promise<string | null> {
     const isInstagram = url.includes('instagram.com');
     
     if (isInstagram) {
-      console.log(`Using Apify Instagram Scraper for ${url}`);
+      safeLog('failed');
       const res = await fetch(`https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items?token=${APIFY_TOKEN}&timeout=60`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -43,7 +44,7 @@ async function resolveViaApify(url: string): Promise<string | null> {
         return items[0].displayUrl || items[0].thumbnailUrl || items[0].imageUrl || null;
       }
     } else {
-      console.log(`Using Apify Cheerio Scraper as fallback for ${url}`);
+      safeLog('failed');
       // Fallback to Cheerio scraper for Pinterest/others to bypass simple blocks
       const res = await fetch(`https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?token=${APIFY_TOKEN}&timeout=30`, {
         method: 'POST',
@@ -61,8 +62,8 @@ async function resolveViaApify(url: string): Promise<string | null> {
         return directUrl;
       }
     }
-  } catch (err) {
-    console.warn(`Apify fallback failed for ${url}:`, err);
+  } catch {
+    safeLog('failed');
   }
   return null;
 }
@@ -97,12 +98,12 @@ async function resolveDirectImageUrl(url: string): Promise<string> {
                            
       if (ogImageMatch && ogImageMatch[1]) {
         let directUrl = ogImageMatch[1].replace(/&amp;/g, '&');
-        console.log(`Resolved ${url} -> ${directUrl}`);
+        safeLog('failed');
         return directUrl;
       }
     }
-  } catch (error) {
-    console.warn(`Standard fetch failed for ${url}`, error);
+  } catch {
+    safeLog('failed');
   }
   
   // If standard fetch failed, try Apify as a final fallback
@@ -244,7 +245,7 @@ CRITICAL RULES:
 
     return { success: true, data: parsed }
   } catch (error: any) {
-    console.error('Brand Universe extraction failed:', error)
+    safeLog('failed')
     return { success: false, error: sanitizeActionError(error.message) || 'Failed to extract Brand Universe' }
   }
 }

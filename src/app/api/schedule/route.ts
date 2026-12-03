@@ -1,3 +1,4 @@
+import { brandMayRun } from '@/lib/billing/entitlements'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { channelEnabled, CHANNEL_NAMES, isChannel } from '@/lib/channels/catalog'
@@ -34,6 +35,8 @@ export const POST = withApiTelemetry("api/schedule", async function POST(req: Ne
   if (!access.ok) return fail(access.status, access.error)
   const admin = getAdmin()
   if (!admin) return fail(503, SETUP_NEEDED)
+  const billing = await brandMayRun(admin, brandId)
+  if (!billing.ok) return fail(409, billing.reason)
   if (!process.env.CRON_SECRET) return fail(503, 'Scheduling is not set up yet: add CRON_SECRET in Vercel.')
 
   const when = checkRunAt(String(body.runAt || ''))

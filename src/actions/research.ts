@@ -1,5 +1,6 @@
 'use server'
 
+import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: any): string {
@@ -186,8 +187,8 @@ Make EVERY field specific to "${brandName}" — reference their actual products,
       try {
         console.log('🧠 Synthesizing via Claude Opus (Premium Brain Boss)...')
         res = await withRetry(() => askExpertAgentPremium(prompt, ''))
-      } catch (claudeErr: any) {
-        console.warn('⚠️ Claude synthesis failed, falling back to GPT:', claudeErr?.message?.substring(0, 100))
+      } catch {
+        safeLog('failed')
         res = await withRetry(() => askExpertAgent(prompt, false, ''))
       }
     } else {
@@ -205,7 +206,7 @@ Make EVERY field specific to "${brandName}" — reference their actual products,
     }
     return { success: true, data: requireParseJSON(resultText) }
   } catch (error: any) {
-    console.error("Research synthesis failed:", error)
+    safeLog('failed')
     return { success: false, error: sanitizeActionError(error.message) || "Failed to synthesize research" }
   }
 }
@@ -342,8 +343,8 @@ Be specific, not generic. Output must be 100% valid JSON.`
       try {
         console.log('🧠 Quick Research via Claude Opus (Premium)...')
         res = await withRetry(() => askExpertAgentPremium(prompt, ''))
-      } catch (claudeErr: any) {
-        console.warn('⚠️ Claude failed, falling back to GPT pipeline:', claudeErr?.message?.substring(0, 100))
+      } catch {
+        safeLog('failed')
         res = await withRetry(() => askExpertAgent(prompt, false, ''))
       }
     } else {
@@ -388,7 +389,7 @@ Be specific, not generic. Output must be 100% valid JSON.`
     }
     return { success: true, data: parsed }
   } catch (error: any) {
-    console.error("Brand Research Failed:", error)
+    safeLog('failed')
     return { success: false, error: sanitizeActionError(error.message) || "Failed to research brand" }
   }
 }

@@ -7,7 +7,7 @@ create table public.monitor_crons (
   last_status integer
 );
 insert into public.monitor_crons (job) values ('agents'), ('publish-due'), ('reels'),
-  ('run-routines'), ('morning-ping'), ('refresh-metrics');
+  ('run-routines'), ('morning-ping'), ('refresh-metrics'), ('algo-scout');
 
 create table public.monitor_events (
   id uuid primary key default gen_random_uuid(),

@@ -20,6 +20,7 @@ const input = z.discriminatedUnion('action', [
 async function workspaceFor(brandId: string, need: 'read' | 'admin') {
   const access = await checkBrandAccess(brandId, need)
   if (!access.ok) return fail(access.error, access.status)
+  if (!access.userId) return fail('Sign in to view billing.', 401)
   const admin = getAdmin()
   if (!admin) return fail('Billing is unavailable.', 503)
   const brand = await admin.from('brands').select('workspace_id').eq('id', brandId).maybeSingle()
@@ -36,14 +37,14 @@ export const GET = withApiTelemetry("api/billing", async function GET(req: Reque
   if (!entitlement) return fail('Billing could not be checked.', 503)
   const manager = await checkBrandAccess(brandId, 'admin')
   const canManage = manager.ok && Boolean(manager.userId)
-  const subscription = canManage ? await found.admin.from('workspace_subscriptions')
-    .select('gstin,provider,status,subscription_id,cancel_at_period_end').eq('workspace_id', found.workspaceId).maybeSingle() : null
-  if (subscription?.error) return fail('Billing could not be checked.', 503)
-  const row = subscription?.data
+  const subscription = await found.admin.from('workspace_subscriptions')
+    .select('gstin,provider,status,subscription_id,cancel_at_period_end').eq('workspace_id', found.workspaceId).maybeSingle()
+  if (subscription.error) return fail('Billing could not be checked.', 503)
+  const row = subscription.data
   return reply({ enabled: true, access: entitlement.access, reason: entitlement.reason, endsAt: entitlement.endsAt,
     plan: { id: entitlement.plan.id, name: entitlement.plan.name }, canManage,
     status: row?.subscription_id ? row.status : entitlement.access === 'full' ? 'trialing' : entitlement.access,
-    gstin: row?.gstin, subscription: row?.subscription_id ? { provider: row.provider, cancelPending: row.cancel_at_period_end } : null,
+    gstin: canManage ? row?.gstin : undefined, subscription: canManage && row?.subscription_id ? { provider: row.provider, cancelPending: row.cancel_at_period_end } : null,
     plans: canManage ? planConfig().plans.map(plan => ({ id: plan.id, name: plan.name, limits: plan.limits, price: priceLabel(plan),
       choices: plan.prices.flatMap(entry => (['razorpay', 'paddle'] as const).filter(provider =>
         provider === 'razorpay' ? entry.razorpayPlanId : entry.paddlePriceId)
@@ -52,6 +53,7 @@ export const GET = withApiTelemetry("api/billing", async function GET(req: Reque
 })
 
 export const POST = withApiTelemetry("api/billing", async function POST(req: Request) {
+  if (req.headers.get('origin') && req.headers.get('origin') !== new URL(req.url).origin) return fail('Open Studio to change billing.', 403)
   if (!billingEnabled()) return fail('Billing is turned off.', 404)
   const parsed = input.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return fail('Check the billing request.', 400)

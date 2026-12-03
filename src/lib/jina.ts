@@ -1,3 +1,4 @@
+import { safeLog } from '@/lib/monitoring/telemetry'
 export async function extractWebsiteContent(url: string): Promise<string | null> {
   if (!url) return null;
   
@@ -49,8 +50,8 @@ export async function extractWebsiteContent(url: string): Promise<string | null>
 
     const data = await response.json();
     return data.data?.content || data.content || null;
-  } catch (error) {
-    console.error(`Failed to extract website content from ${finalUrl}:`, error);
+  } catch {
+    safeLog('failed');
     return null;
   }
 }

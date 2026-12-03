@@ -129,6 +129,7 @@ import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
 import { SupportView } from '@/components/studio/SupportView'
+import { BillingMessage } from '@/components/studio/BillingMessage'
 import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
@@ -2806,6 +2807,7 @@ function StudioInner() {
           </div>
         )}
         <main className="flex-1 overflow-y-auto">
+          {syncSnap.lastError?.endsWith('/studio?tab=billing') && <p role="alert" className="px-4 py-2 text-sm"><BillingMessage text={syncSnap.lastError} /></p>}
           {/* LIVE WAR-ROOM BRIEFING OVERLAY */}
           {briefingPhase ? (
             <TeamBriefingStage

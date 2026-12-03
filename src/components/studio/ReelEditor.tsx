@@ -1,5 +1,7 @@
 'use client'
 
+import { BillingMessage } from './BillingMessage'
+
 import { ItemFeedback } from './ItemFeedback'
 
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
@@ -223,7 +225,7 @@ export function ReelEditor({ brandId, post, linkedOffer, blocked, onChange }: Pr
           </li>)}
         </ul>
       </details>}
-      <div role="status" className="text-xs">{notice || job?.note || (pending ? 'Rendering and checking the reel…' : '')}</div>
+      <div role="status" className="text-xs"><BillingMessage text={notice || job?.note || (pending ? 'Rendering and checking the reel…' : '')} /></div>
     </section>
   )
 }
