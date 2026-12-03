@@ -948,7 +948,7 @@ test('round-5 founder live-test regressions (AUD-34..AUD-38): OAuth brandId pres
     'Auto router must pick reference-capable nano-banana-2 when reference images are attached'
   )
   assert.match(stage2Src, /visualKit\?\.styleScreenshots/, 'Stage2ProductionModal must attach visualKit.styleScreenshots to fal.ai')
-  assert.match(stage2Src, /Reference Images \(/, 'Stage2ProductionModal must render live reference thumbnail strip in fal.ai tab')
+  assert.match(stage2Src, /References \(\{attachedFalRefs\.length\}\/6\)/, 'Stage2ProductionModal must render live reference thumbnail strip in fal.ai tab')
 
   // AUD-36: BLANC agent supports replace_all calendar rebuild + guards create_presentation + Chat Drawer renders PresentationPreviewCard
   assert.match(agentSrc, /act === 'replace_all'/, 'blanc-agent must support replace_all calendar rebuilds for launch sequences')

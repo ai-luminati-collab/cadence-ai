@@ -188,7 +188,7 @@ export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
   return chain[0] || SCALEWAY_FALLBACK_MODELS[0]
 }
 
-const postJobs = ['copy_narrative', 'visual_reel_director', 'verification_auditor', 'required_facts_review',
+const postJobs = ['copy_narrative', 'visual_reel_director', 'art_director', 'verification_auditor', 'required_facts_review',
   'autonomous_plan', 'moments_scorer', 'moment_reference', 'required_facts', 'moment_safety', 'owner_edit', 'inbox_triage', 'inbox_reply'] as const
 
 export function postModels(job?: string, provider = getZdrConfig()?.provider): string[] | undefined {
@@ -197,7 +197,7 @@ export function postModels(job?: string, provider = getZdrConfig()?.provider): s
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
   const thinking = process.env.BLANC_THINKING_MODEL?.trim() || (provider === 'scaleway' ? 'glm-5.3' : writer)
-  const chain = job === 'copy_narrative' || job === 'visual_reel_director' ? [writer, fallback]
+  const chain = job === 'copy_narrative' || job === 'visual_reel_director' || job === 'art_director' ? [writer, fallback]
     : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
     : job === 'moments_scorer' || job === 'moment_reference' ? [thinking]
     : job === 'required_facts' || job === 'moment_safety' || job === 'owner_edit' || job === 'inbox_triage' || job === 'inbox_reply' ? [fast] : undefined
@@ -280,7 +280,7 @@ export async function callZdrChat(params: {
       const raw = (response.choices[0]?.message?.content || '').replace(/(\d)[\u2013\u2014](?=\d)/g, params.job?.startsWith('required_facts') ? '$&' : '$1-')
       const cleaned = params.job?.startsWith('required_facts') ? stripReasoningTags(raw) : stripLongDashes(stripReasoningTags(raw))
       if (cleaned && (!routed || (response.choices[0]?.finish_reason !== 'length' && !/<think>/i.test(cleaned)))) {
-        if (routed?.length === 2) {
+        if (params.job === 'copy_narrative' || params.job === 'visual_reel_director') {
           const draft = JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1))
           if (!draft.outerCaption?.trim()) throw new Error('Incomplete post.')
         }

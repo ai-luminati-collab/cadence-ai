@@ -13,6 +13,7 @@
  */
 
 import { runSpecialistJson } from './agent-runtime'
+import { DESIGN_JUDGEMENT, designSkill } from './art-director'
 import { stripLongDashes } from './text-hygiene'
 import { ARTBOARD_DIMENSIONS, sanitizeArtboardHtml, type ArtboardAspect } from './code-visual-utils'
 import type { BrandVisualKit, VerifiedClaimItem } from '@/stores/brand'
@@ -79,12 +80,18 @@ export async function generateBespokeCodeArtboard(params: {
     .map((c) => `- ${c.claim}`)
     .join('\n')
 
+  const GRAPHIC_SKILLS = [designSkill('05'), designSkill('03')].filter(Boolean).join('\n\n---\n\n')
   const systemPrompt = `You are BLANC's Principal Design-to-Code Art Director.
 Your job is to write BESPOKE, pixel-precise, agency-grade HTML + inline CSS + inline SVG for an informative, non-human social graphic sized strictly to ${width}px x ${height}px.
+
+HOW TO WORK:
+${DESIGN_JUDGEMENT}
+Start from the content: what is the one idea, and what kind of graphic makes it land fastest for this brand's audience? Only then design.
 
 STRICT VISUAL CRAFT RULES:
 1. Root element MUST be a single <div> with exact inline dimensions:
    style="width:${width}px;height:${height}px;box-sizing:border-box;overflow:hidden;position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:64px;background:${tokens.bg};color:${tokens.ink};font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;"
+   Inside the root, DESIGN the background from the brand palette (a soft gradient between brand colours, a large accent shape bleeding off the edge, an oversized numeral or quotation mark, a subtle grain or paper texture via inline SVG). Pick what suits this post. Never a plain flat card with centred text.
 2. Choose the BEST custom layout for the content (do NOT output a boring plain quote box if the topic deserves a structured diagram, 2-column comparison matrix, 3-step architecture flow, clean UI card, checklist grid, or inline SVG bar/step chart!):
    - Architecture / Workflow -> clean connected node cards with crisp SVG arrows
    - Comparison / Before vs After -> balanced 2-column matrix with sharp typography and clear contrast
@@ -100,8 +107,12 @@ STRICT VISUAL CRAFT RULES:
    - NEVER invent unverified numbers, percentages, or fake customer stats not present in the post or Verified Claim Bank.
    - Use ONLY inline CSS styles and clean inline <svg> icons/charts/connectors.
 
+DESIGN SKILLS (judgement, not a checklist):
+${GRAPHIC_SKILLS}
+
 Return ONLY raw JSON:
 {
+  "thinking": "2 to 4 sentences: the one idea, who sees it, why this layout and background suit this post",
   "designType": "e.g. Architecture Diagram | Comparison Matrix | Spec Breakdown | Process Flow | Editorial Grid",
   "summary": "1 concise sentence explaining the visual hierarchy chosen",
   "html": "<div style=\\"...\\">...</div>"
@@ -124,6 +135,7 @@ Return ONLY raw JSON:
 ${verifiedFacts || '(No external numeric stats supplied; use qualitative clarity and real product structure only)'}`
 
   const res = await runSpecialistJson<{
+    thinking?: string
     designType?: string
     summary?: string
     html?: string
@@ -132,7 +144,7 @@ ${verifiedFacts || '(No external numeric stats supplied; use qualitative clarity
     system: systemPrompt,
     user: userPrompt,
     temperature: 0.35,
-    maxTokens: 3200,
+    maxTokens: 4200,
   })
 
   if (!res.ok) {

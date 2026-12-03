@@ -43,6 +43,8 @@ import {
   type FalEngineId,
   type FalVisualGenerationResult,
 } from '@/lib/fal-visual-router'
+import { readStylePatterns } from '@/lib/style-patterns'
+import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
 import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
@@ -882,7 +884,7 @@ async function generateStudioPostDraftActionImpl(params: {
     })
     const cartridge = detectSectorCartridge(params.brandInfo.industry, params.strategy?.oneLineStrategy || params.brandInfo.usp)
     const sectorPrompt = buildSectorContextPrompt(cartridge)
-    const visualPlaybook = getVisualArtDirectionPlaybook().slice(0, 1400)
+    const visualPlaybook = `${getVisualArtDirectionPlaybook().slice(0, 1400)}\n\n${DESIGN_JUDGEMENT}\n\n${designSkill('01')}`
 
     const basePrompt = `You are the Copywriter and Art Director inside BLANC's team drafting a complete, publish-ready ${params.post.platform} ${params.post.format} post for "${params.brandInfo.name}" (${params.brandInfo.industry}).
 ${NO_DASH_SYSTEM_RULE}
@@ -991,7 +993,7 @@ async function chatWithNiksImpl(
     const sectorPrompt = buildSectorContextPrompt(cartridge)
     const compiledOS = buildBrandOSContext(strategy?.compiledBrandOS)
     const visualPlaybook = input.activeTaskStage === 'visual' || input.activeTaskStage === 'copy'
-      ? getVisualArtDirectionPlaybook().slice(0, 2000)
+      ? `${getVisualArtDirectionPlaybook().slice(0, 2000)}\n\n${DESIGN_JUDGEMENT}\n\n${designSkill('01')}`
       : ''
     const indiaPlaybook = getIndiaCulturalPlaybook().slice(0, 1600)
 
@@ -2031,12 +2033,20 @@ async function generateFalVisualActionImpl(params: {
   aspect?: ArtboardAspect
   visualKit?: import('@/stores/brand').BrandVisualKit | null
   referenceImageUrls?: string[]
+  /** Style references: read for patterns, never sent to the image model. */
+  styleReferenceUrls?: string[]
+  /** The post, so the art director can plan one scene before the picture is made. */
+  post?: ScenePost
   hasProductPhotos?: boolean
   preferTextFree?: boolean
 }): Promise<{ success: boolean; data?: FalVisualGenerationResult; error?: string; needsApiKey?: boolean }> {
   await guardAI()
   try {
-    const res = await generateFalVisual(params)
+    const { styleReferenceUrls, post, ...rest } = params
+    const stylePatterns = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
+    const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
+      stylePatterns, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+    const res = await generateFalVisual({ ...rest, stylePatterns, scene })
     if (!res.ok) {
       return {
         success: false,

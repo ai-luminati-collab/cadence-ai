@@ -28,16 +28,23 @@ function sanitizeActionError(msg: unknown): string {
 
 
 import OpenAI from 'openai'
-import { generateFalVisual } from '@/lib/fal-visual-router'
+import { generateFalVisual, isScreenProductBrand, sceneBriefText } from '@/lib/fal-visual-router'
+import { directScene } from '@/lib/art-director'
+import { readStylePatterns } from '@/lib/style-patterns'
 import { CalendarPost, ContentDraft, BrandInfo, Strategy, BrandAsset, PostReference, FeedAesthetic, VisualGuardrail } from '@/stores/brand'
 
 export type ImageModel = 'gpt-image-2' | 'gpt-image-mini' | 'nano-banana-2.1'
 const DEFAULT_MODEL: ImageModel = 'gpt-image-2'
 
-async function generateImage(prompt: string, model: ImageModel, referenceImages: string[] | undefined, brandInfo: BrandInfo): Promise<string> {
-  if (model !== 'gpt-image-mini' || referenceImages?.length) {
+/** keep = real product photos the picture must show exactly. style = looks to learn from; read for patterns, never sent as pictures. */
+type RefSet = { keep: string[]; style: string[] }
+
+async function generateImage(prompt: string, model: ImageModel, refs: RefSet, brandInfo: BrandInfo): Promise<string> {
+  if (model !== 'gpt-image-mini' || refs.keep.length || refs.style.length) {
+    const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
     const result = await generateFalVisual({ brandName: brandInfo.name, industry: brandInfo.industry, subjectPrompt: prompt, aspect: '1:1',
-      requestedEngine: model === 'nano-banana-2.1' ? model : 'gpt-image-2', referenceImageUrls: referenceImages })
+      requestedEngine: model === 'nano-banana-2.1' ? model : 'gpt-image-2', referenceImageUrls: refs.keep, stylePatterns,
+      hasProductPhotos: refs.keep.length > 0 })
     if (!result.ok) throw new Error(result.error)
     return result.data.imageUrl
   }
@@ -76,8 +83,9 @@ async function collectReferenceImages(
   tenureRefs?: BrandAsset[],
   postRefs?: PostReference[],
   approvedVisualRef?: string | null, // URL of the approved Pinterest/Instagram moodboard
-): Promise<string[]> {
+): Promise<RefSet> {
   const refs: string[] = []
+  const keep: string[] = []
 
   // Priority 0: Approved visual reference from AI search (most specific — user explicitly approved this)
   if (approvedVisualRef) {
@@ -112,23 +120,28 @@ async function collectReferenceImages(
     }
   }
 
-  if (refs.length < 3 && brandInfo.productImages?.length) {
+  // Product photos are kept exact in the picture, so they go to the model as images.
+  // An app's product images are screenshots: they only lend their look, never get pasted in.
+  if (brandInfo.productImages?.length) {
+    const screenBrand = isScreenProductBrand(brandInfo.industry)
     for (const img of brandInfo.productImages) {
       if ((img.type === 'image' || img.type === 'webp') && img.url.startsWith('data:')) {
-        refs.push(img.url)
+        (screenBrand ? refs : keep).push(img.url)
       }
     }
   }
 
-  if (refs.length < 3 && brandInfo.brandLogos?.length) {
-    for (const logo of brandInfo.brandLogos) {
-      if ((logo.type === 'image' || logo.type === 'webp') && logo.url.startsWith('data:')) {
-        refs.push(logo.url)
-      }
-    }
-  }
+  // Logos are never drawn by the AI; they are placed on top of the finished picture.
+  return { keep: keep.slice(0, 3), style: refs.slice(0, 6) }
+}
 
-  return refs.slice(0, 3) // Max 3 reference images
+/** Asks the art director for one shootable scene and adds it to a built prompt. The prompt is unchanged if no scene comes back. */
+async function withScene(prompt: string, post: CalendarPost, draft: ContentDraft, brandInfo: BrandInfo, refs: RefSet, headline: string): Promise<string> {
+  const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
+  const scene = await directScene({ brandName: brandInfo.name, industry: brandInfo.industry, aspect: '1:1', stylePatterns, productPhoto: refs.keep.length > 0,
+    post: { platform: post.platform, format: post.format, topic: post.topic, caption: draft.caption, headline, pillar: post.pillar } })
+  const text = scene ? sceneBriefText(scene) : ''
+  return text ? `${prompt}\n\nThe scene to show (from the art director): ${text}${scene!.avoid.length ? ` Avoid: ${scene!.avoid.join('; ')}.` : ''}` : prompt
 }
 
 // ──────────────────────────────────────
@@ -176,7 +189,7 @@ export async function generateStaticVisual(
 
     const approvedRef = getApprovedVisualRefUrl(post)
     const refs = await collectReferenceImages(brandInfo, tenureRefs, draft.postReferences, approvedRef)
-    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined, brandInfo)
+    const imageUrl = await generateImage(await withScene(prompt, post, draft, brandInfo, refs, onImageCopy), model, refs, brandInfo)
     return { success: true, imageUrl }
   } catch (error: unknown) {
     return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : undefined) || 'Failed to generate static visual' }
@@ -223,7 +236,7 @@ export async function generateCarouselVisuals(
       postRefs: draft.postReferences,
     })
 
-    const coverUrl = await generateImage(coverPrompt, model, refs.length > 0 ? refs : undefined, brandInfo)
+    const coverUrl = await generateImage(await withScene(coverPrompt, post, draft, brandInfo, refs, coverSlide), model, refs, brandInfo)
     imageUrls.push(coverUrl)
 
     // Generate content slides
@@ -242,7 +255,7 @@ export async function generateCarouselVisuals(
         guardrails: brandInfo.visualGuardrails,
       })
 
-      const slideUrl = await generateImage(slidePrompt, model, refs.length > 0 ? refs : undefined, brandInfo)
+      const slideUrl = await generateImage(slidePrompt, model, refs, brandInfo)
       imageUrls.push(slideUrl)
     }
 
@@ -282,7 +295,7 @@ export async function generateStoryVisual(
 
     const approvedRef = getApprovedVisualRefUrl(post)
     const refs = await collectReferenceImages(brandInfo, tenureRefs, draft.postReferences, approvedRef)
-    const imageUrl = await generateImage(prompt, model, refs.length > 0 ? refs : undefined, brandInfo)
+    const imageUrl = await generateImage(await withScene(prompt, post, draft, brandInfo, refs, storyCopy), model, refs, brandInfo)
     return { success: true, imageUrl }
   } catch (error: unknown) {
     return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : undefined) || 'Failed to generate story visual' }

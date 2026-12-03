@@ -31,7 +31,7 @@ import {
 import { renderEditorialVisualSvgDataUrl, type EditorialLayout } from '@/lib/visual-renderer'
 import { classifyDeliverableMode } from '@/lib/qc-gate'
 import { buildHybridPhotoOverlayHtml, type ArtboardAspect } from '@/lib/code-visual-utils'
-import { FAL_ENGINE_CATALOG, type FalEngineId } from '@/lib/fal-visual-router'
+import { FAL_ENGINE_CATALOG, isScreenProductBrand, type FalEngineId } from '@/lib/fal-visual-router'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import {
@@ -217,33 +217,33 @@ export function Stage2ProductionModal({
   const [falError, setFalError] = useState<string | null>(null)
   const [extraFalRefs, setExtraFalRefs] = useState<Array<{ id: string; name: string; dataUrl: string }>>([])
 
+  const screenBrand = isScreenProductBrand(industry)
   const attachedFalRefs = useMemo(() => {
-    const list: Array<{ id: string; label: string; url: string }> = []
+    // keep = a real photo the picture must show exactly; style = a look to learn from, never copied.
+    const list: Array<{ id: string; label: string; url: string; kind: 'keep' | 'style' }> = []
     const isRaster = (u?: string) =>
       Boolean(u && (/^https?:\/\//i.test(u) || /^data:image\/(png|jpe?g|webp);base64,/i.test(u)))
     if (isRaster(post.uploadedPhotoUrl)) {
-      list.push({ id: 'post_photo', label: 'Post Photo', url: post.uploadedPhotoUrl! })
+      list.push({ id: 'post_photo', label: 'Post Photo', url: post.uploadedPhotoUrl!, kind: 'keep' })
     }
     for (const ref of extraFalRefs) {
       if (isRaster(ref.dataUrl)) {
-        list.push({ id: ref.id, label: ref.name, url: ref.dataUrl })
+        list.push({ id: ref.id, label: ref.name, url: ref.dataUrl, kind: 'style' })
       }
     }
     for (const shot of visualKit?.styleScreenshots || []) {
       if (isRaster(shot.dataUrl)) {
-        list.push({ id: `style_${shot.id}`, label: `Style: ${shot.name}`, url: shot.dataUrl! })
+        list.push({ id: `style_${shot.id}`, label: `Style: ${shot.name}`, url: shot.dataUrl!, kind: 'style' })
       }
     }
     for (const shot of visualKit?.productShots || []) {
       if (isRaster(shot.dataUrl)) {
-        list.push({ id: `prod_${shot.id}`, label: `Product: ${shot.name}`, url: shot.dataUrl! })
+        // An app's "product shots" are screenshots: learn their look, never paste them in.
+        list.push({ id: `prod_${shot.id}`, label: `Product: ${shot.name}`, url: shot.dataUrl!, kind: screenBrand ? 'style' : 'keep' })
       }
     }
-    if (isRaster(visualKit?.logoDataUrl)) {
-      list.push({ id: 'brand_logo', label: 'Brand Logo', url: visualKit!.logoDataUrl! })
-    }
     return list.slice(0, 6)
-  }, [post.uploadedPhotoUrl, extraFalRefs, visualKit])
+  }, [post.uploadedPhotoUrl, extraFalRefs, visualKit, screenBrand])
 
   const handleAddFalReferenceFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, 4)
@@ -289,8 +289,8 @@ export function Stage2ProductionModal({
           existingHtml: editInstruction ? post.codeArtboardHtml : undefined,
           editInstruction,
         }),
-        65000,
-        'Code artboard generation timed out after 65s. Please retry.'
+        90000,
+        'The design took too long. Please retry.'
       )
       if (!res.success || !res.data) {
         setCodeError(res.error || 'Could not generate bespoke code artboard right now.')
@@ -347,7 +347,6 @@ export function Stage2ProductionModal({
         else setSceneCandidate({ key: offerSceneKey, scene })
         return
       }
-      const refs = attachedFalRefs.map((r) => r.url)
       const res = await withClientTimeout(
         generateFalVisualAction({
           brandId,
@@ -357,12 +356,15 @@ export function Stage2ProductionModal({
           requestedEngine: falEngine,
           aspect: codeAspect,
           visualKit,
-          referenceImageUrls: refs,
-          hasProductPhotos: attachedFalRefs.some(ref => ref.id.startsWith('prod_')),
+          referenceImageUrls: attachedFalRefs.filter(ref => ref.kind === 'keep').map(ref => ref.url),
+          styleReferenceUrls: attachedFalRefs.filter(ref => ref.kind === 'style').map(ref => ref.url),
+          post: { platform: post.platform, format: post.format, topic: falPrompt.trim() || post.assetBrief || post.topic,
+            caption: post.outerCaption, headline: post.innerCopyHeadline, concept: post.conceptSummary, pillar: post.pillar },
+          hasProductPhotos: attachedFalRefs.some(ref => ref.id.startsWith('prod_') && ref.kind === 'keep'),
           preferTextFree: falTextFree,
         }),
-        65000,
-        'fal.ai visual generation timed out after 65s. Please retry.'
+        110000,
+        'The picture took too long. Please retry.'
       )
       if (!res.success || !res.data) {
         setFalError(res.error || 'Could not generate fal.ai visual right now.')
@@ -1071,7 +1073,7 @@ export function Stage2ProductionModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <span className="font-mono uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                          Reference Images ({attachedFalRefs.length}/6 active for fal.ai /edit)
+                          References ({attachedFalRefs.length}/6): photos are kept exact, style pictures are learned from, never copied
                         </span>
                         <label className="inline-flex items-center gap-1 underline cursor-pointer text-[11px] font-medium">
                           <Upload className="w-3 h-3" /> + Attach Reference
@@ -1110,7 +1112,7 @@ export function Stage2ProductionModal({
                         </div>
                       ) : (
                         <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                          No raster reference images attached yet. Upload style/product screenshots in Visual Kit or click &quot;+ Attach Reference&quot; above so fal.ai matches your exact brand look.
+                          No references yet. Add product photos and style pictures in Visual Kit, or click &quot;+ Attach Reference&quot;. BLANC learns the look from style pictures and keeps product photos exact.
                         </div>
                       )}
                     </div>
@@ -1130,11 +1132,6 @@ export function Stage2ProductionModal({
                             ? `Generate With ${attachedFalRefs.length} Reference${attachedFalRefs.length === 1 ? '' : 's'}`
                             : 'Generate Visual on fal.ai'}
                       </button>
-                      {attachedFalRefs.length > 0 && (
-                        <span className="text-[11px] font-mono text-emerald-400">
-                          Multi-ref /edit mode active
-                        </span>
-                      )}
                     </div>
 
                     {falError && (

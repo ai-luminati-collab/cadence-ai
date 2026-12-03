@@ -109,6 +109,8 @@ export function selectFalEngine(params: {
   if (/\b(illustration|vector|flat art|isometric|icon|editorial art|line art|minimalist drawing)\b/i.test(combined)) {
     return 'recraft-v3'
   }
+  // App and software brands get a real photographic scene, not a flat illustration of a screen.
+  if (isScreenProductBrand(params.industry)) return 'flux-2-pro'
   if (
     !params.preferTextFreeForHybrid &&
     /\b(poster|billboard|magazine cover|surreal|conceptual ad|typography|headline on image)\b/i.test(combined)
@@ -129,6 +131,50 @@ export function selectFalEngine(params: {
  * Anti-Slop Art Direction Prompt Compiler.
  * Translates a raw marketing concept + BrandVisualKit into a crisp photography / design brief.
  */
+/** App, software and online-service brands: their product is a screen, which AI cannot draw truthfully. */
+export function isScreenProductBrand(industry: string): boolean {
+  return /\b(apps?|saas|software|ai|mac|ios|android|productivity|developer|api)\b/i.test(industry || '')
+}
+
+/** One shootable moment, written by the art director (lib/art-director) before the picture is made. */
+export interface SceneBrief {
+  /** The art director's reasoning; kept for the record, not sent to the image model. */
+  thinking?: string
+  /** The kind of picture chosen for this post. */
+  approach?: string
+  subject: string
+  action: string
+  place: string
+  proofDetail: string
+  composition: string
+  textSpace: string
+  camera: string
+  light: string
+  colour: string
+  mood: string
+  avoid: string[]
+}
+
+const clean = (value: unknown, max = 220) => typeof value === 'string' ? stripLongDashes(value).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, max) : ''
+
+/** Turns a scene brief into ordered photographer's sentences. Empty when the brief is too thin to trust. */
+export function sceneBriefText(scene: SceneBrief): string {
+  const subject = clean(scene.subject), action = clean(scene.action), place = clean(scene.place)
+  if (!subject || !place) return ''
+  const approach = clean(scene.approach, 80)
+  return [
+    approach && `Kind of picture: ${approach}.`,
+    `${subject.charAt(0).toUpperCase()}${subject.slice(1)}${action ? `, ${action}` : ''}, ${place}.`,
+    clean(scene.proofDetail) && `A true-to-life detail: ${clean(scene.proofDetail)}.`,
+    clean(scene.composition) && `Composition: ${clean(scene.composition)}.`,
+    clean(scene.textSpace) && `Keep ${clean(scene.textSpace)} calm and evenly toned, free of objects, for a headline added later.`,
+    clean(scene.camera) && `Camera: ${clean(scene.camera)}.`,
+    clean(scene.light) && `Light: ${clean(scene.light)}.`,
+    clean(scene.colour) && `Colour: ${clean(scene.colour)}.`,
+    clean(scene.mood) && `Mood: ${clean(scene.mood)}.`,
+  ].filter(Boolean).join(' ')
+}
+
 export function compileAntiSlopVisualPrompt(params: {
   brandName: string
   industry: string
@@ -136,6 +182,8 @@ export function compileAntiSlopVisualPrompt(params: {
   engine: ResolvedFalEngineId
   visualKit?: BrandVisualKit | null
   preferTextFree?: boolean
+  stylePatterns?: string
+  scene?: SceneBrief | null
 }): string {
   const paletteHint =
     params.visualKit?.palette && params.visualKit.palette.length > 0
@@ -160,12 +208,29 @@ export function compileAntiSlopVisualPrompt(params: {
     ? 'Strictly ZERO embedded text, letters, watermarks, or logos inside the image so clean overlay typography can be composited on top.'
     : 'Zero watermarks, zero gibberish characters, zero misspelled labels.'
 
+  const patterns = params.stylePatterns
+    ? `Take inspiration from the brand's style patterns (${params.stylePatterns}). Use them as a feel, not a template: the picture must be new.`
+    : ''
+  const realScene = isScreenProductBrand(params.industry)
+    ? 'Show a real moment from life: real people, real places, real objects where this product helps. Do not draw app screens, interfaces, dashboards, phone or laptop screens with readable content.'
+    : ''
+
+  const sceneText = params.scene ? sceneBriefText(params.scene) : ''
+  const avoid = (params.scene?.avoid || []).map(item => clean(item, 80)).filter(Boolean).slice(0, 8)
+  // With a scene, the brand name stays out of the prompt so the model is not tempted to write it into the picture.
+  const opening = sceneText
+    ? `A real photograph for a ${params.industry} brand. ${sceneText}`
+    : `Editorial brand visual for ${params.brandName} (${params.industry}): ${params.subjectPrompt.trim()}.`
+
   return stripLongDashes(
     [
-      `Editorial brand visual for ${params.brandName} (${params.industry}): ${params.subjectPrompt.trim()}.`,
+      opening,
+      realScene,
       paletteHint,
       styleBrief,
+      patterns,
       grammarByEngine[params.engine],
+      avoid.length ? `Also avoid: ${avoid.join('; ')}.` : '',
       textPolicy,
     ]
       .filter(Boolean)
@@ -194,7 +259,12 @@ export async function generateFalVisual(params: {
   requestedEngine?: FalEngineId
   aspect?: '4:5' | '1:1' | '16:9' | '9:16'
   visualKit?: BrandVisualKit | null
+  /** Real photos the picture must keep exactly: the product, or the owner's own post photo. Sent to the model as images. */
   referenceImageUrls?: string[]
+  /** Patterns read from the owner's style references (lib/style-patterns, server only). The references themselves never reach the image model. */
+  stylePatterns?: string
+  /** The art director's scene for this post (lib/art-director, server only). */
+  scene?: SceneBrief | null
   preferTextFree?: boolean
   hasProductPhotos?: boolean
   timeoutMs?: number
@@ -213,7 +283,7 @@ export async function generateFalVisual(params: {
   const engine = selectFalEngine({
     requestedEngine: params.requestedEngine,
     industry: params.industry,
-    prompt: params.subjectPrompt,
+    prompt: [params.subjectPrompt, params.scene?.subject, params.scene?.place].filter(Boolean).join(' '),
     hasReferencePhotos: refs.length > 0,
     hasProductPhotos: params.hasProductPhotos,
     preferTextFreeForHybrid: params.preferTextFree,
@@ -223,6 +293,7 @@ export async function generateFalVisual(params: {
   const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
   const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
 
+  const stylePatterns = params.stylePatterns?.trim() || ''
   const basePrompt = compileAntiSlopVisualPrompt({
     brandName: params.brandName,
     industry: params.industry,
@@ -230,10 +301,12 @@ export async function generateFalVisual(params: {
     engine,
     visualKit: params.visualKit,
     preferTextFree: params.preferTextFree,
+    stylePatterns,
+    scene: params.scene,
   })
   const compiledPrompt = useEditEndpoint
     ? stripLongDashes(
-        `CRITICAL VISUAL REFERENCE MATCH: Study the ${refs.length} attached reference image(s) closely and faithfully preserve their exact aesthetic direction, product/UI craft, composition restraint, lighting, surface texture, and palette. Do NOT invent generic stock imagery that ignores the references. ${basePrompt}`
+        `The ${refs.length} attached photo(s) show the real product. Keep the product exactly as it is: shape, colour, material, label. Build a new scene around it; do not reuse the photo's background, crop or framing. ${basePrompt}`
       )
     : basePrompt
 

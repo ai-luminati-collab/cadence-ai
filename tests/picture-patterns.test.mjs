@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+const { stylePatternBrief, readStylePatterns } = await import('../src/lib/style-patterns.ts')
+const { compileAntiSlopVisualPrompt, generateFalVisual, isScreenProductBrand, selectFalEngine } = await import('../src/lib/fal-visual-router.ts')
+
+test('style reader keeps only the shared patterns, one line', () => {
+  const brief = stylePatternBrief('Here you go: {"background":"soft cream paper","colours":"cream, ink black, one coral accent","energy":"still, calm","setting":"tidy desk","light":"window light from the left","framing":"close crop, lots of space","mood":"quiet focus"}')
+  assert.match(brief, /^background: soft cream paper; colours: cream/)
+  assert.match(brief, /mood: quiet focus$/)
+  assert.equal(stylePatternBrief('{"background":"none","colours":"n/a"}'), '', 'too little to go on gives nothing')
+  assert.equal(stylePatternBrief('not json'), '')
+})
+
+test('style reader skips unusable references without calling a model', async () => {
+  assert.equal(await readStylePatterns(['https://x.test/logo.svg', 'data:image/gif;base64,AAAA']), '')
+})
+
+test('pictures take inspiration from patterns and never copy', () => {
+  const prompt = compileAntiSlopVisualPrompt({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Ending the day with a clear head',
+    engine: 'flux-2-pro', preferTextFree: true, stylePatterns: 'background: soft cream; colours: cream and coral; mood: calm' })
+  assert.match(prompt, /inspiration from the brand's style patterns \(background: soft cream/)
+  assert.match(prompt, /not a template/)
+  assert.match(prompt, /real moment from life/)
+  assert.match(prompt, /Do not draw app screens/)
+  assert.doesNotMatch(prompt, /faithfully preserve|exact aesthetic/i)
+})
+
+test('physical brands are not told to avoid screens', () => {
+  const prompt = compileAntiSlopVisualPrompt({ brandName: 'Ethereal by UG', industry: 'jewellery', subjectPrompt: 'Ring on a hand', engine: 'flux-2-pro' })
+  assert.doesNotMatch(prompt, /app screens/)
+  assert.equal(isScreenProductBrand('jewellery'), false)
+  assert.equal(isScreenProductBrand('SaaS'), true)
+})
+
+test('app brands get a real photographic scene by default', () => {
+  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'Ending the day with a clear head' }), 'flux-2-pro')
+  assert.equal(selectFalEngine({ industry: 'Mac productivity app', prompt: 'flat vector illustration of a clock' }), 'recraft-v3')
+})
+
+test('style references never reach the image model; product photos stay exact', async () => {
+  const saved = { fetch: globalThis.fetch, key: process.env.FAL_KEY }
+  let sent
+  process.env.FAL_KEY = 'test-key'
+  globalThis.fetch = async (url, init) => {
+    sent = { url: String(url), body: JSON.parse(init.body) }
+    return new Response(JSON.stringify({ images: [{ url: 'https://fal.test/out.png' }] }), { status: 200 })
+  }
+  try {
+    const styleOnly = await generateFalVisual({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Clear head', stylePatterns: 'mood: calm; light: soft; colours: cream' })
+    assert.equal(styleOnly.ok, true)
+    assert.equal(sent.body.image_urls, undefined, 'no pictures sent when only style patterns exist')
+    assert.doesNotMatch(sent.url, /\/edit$/)
+
+    await generateFalVisual({ brandName: 'Ethereal by UG', industry: 'jewellery', subjectPrompt: 'Ring at dinner',
+      referenceImageUrls: ['https://shop.test/ring.jpg'], hasProductPhotos: true })
+    assert.deepEqual(sent.body.image_urls, ['https://shop.test/ring.jpg'])
+    assert.match(sent.body.prompt, /Keep the product exactly as it is/)
+    assert.match(sent.body.prompt, /do not reuse the photo's background/)
+  } finally {
+    globalThis.fetch = saved.fetch
+    if (saved.key === undefined) delete process.env.FAL_KEY
+    else process.env.FAL_KEY = saved.key
+  }
+})
+
+const { designSkills, directScene, parseScene, sceneRequest } = await import('../src/lib/art-director.ts')
+const { sceneBriefText } = await import('../src/lib/fal-visual-router.ts')
+
+const gistScene = {
+  subject: 'a woman in her thirties in a grey knit jumper', action: 'leaning back from her laptop and rubbing her eyes',
+  place: 'at a kitchen table late in the evening', proofDetail: 'a cold half-drunk mug of tea next to a printed report',
+  composition: 'subject on the left third, table edge leading in', textSpace: 'the dark wall in the top third',
+  camera: '35mm at eye level, a few steps back, shallow depth of field', light: 'one warm lamp from the right, cool glow from the screen',
+  colour: 'warm cream and deep charcoal with a coral mug as the accent', mood: 'tired, end of a long day',
+  avoid: ['readable screen content', 'stock smile'],
+}
+
+test('art director has all four design skills', () => {
+  const skills = designSkills()
+  for (const title of ['Scene direction', 'Composition and layout', 'Colour and light', 'Camera and craft']) assert.match(skills, new RegExp(`# Skill: ${title}`))
+})
+
+test('the art director is told the brand, the post and the style patterns', () => {
+  const request = sceneRequest({ brandName: 'Gist', industry: 'Mac productivity app', aspect: '4:5', stylePatterns: 'mood: calm',
+    post: { platform: 'LinkedIn', format: 'Carousel', topic: 'The 45 seconds you waste', caption: 'Summarising should not mean leaving the paragraph.' } })
+  assert.match(request, /never its screen/)
+  assert.match(request, /LinkedIn Carousel, 4:5/)
+  assert.match(request, /style patterns \(take the feel, never copy\): mood: calm/)
+  assert.match(sceneRequest({ brandName: 'Ethereal by UG', industry: 'jewellery', productPhoto: true, post: { topic: 'Rings for dinner' } }), /Decide how it best serves this post/)
+})
+
+test('a scene becomes photographer sentences in a fixed order', () => {
+  const text = sceneBriefText(gistScene)
+  assert.match(text, /^A woman in her thirties in a grey knit jumper, leaning back from her laptop and rubbing her eyes, at a kitchen table late in the evening\./)
+  assert.match(text, /A true-to-life detail: a cold half-drunk mug/)
+  assert.match(text, /Keep the dark wall in the top third calm and evenly toned, free of objects, for a headline/)
+  assert.ok(text.indexOf('Camera:') < text.indexOf('Light:') && text.indexOf('Light:') < text.indexOf('Mood:'))
+  assert.equal(sceneBriefText({ ...gistScene, subject: '', place: '' }), '', 'too thin to trust')
+})
+
+test('scene replies are parsed safely', () => {
+  assert.equal(parseScene('no json here'), null)
+  assert.equal(parseScene('{"subject":"","place":""}'), null)
+  assert.deepEqual(parseScene(`Sure: ${JSON.stringify(gistScene)}`)?.avoid, ['readable screen content', 'stock smile'])
+})
+
+test('with a scene, the picture prompt leads with the scene and leaves the brand name out', () => {
+  const prompt = compileAntiSlopVisualPrompt({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'The 45 seconds you waste',
+    engine: 'flux-2-pro', preferTextFree: true, scene: gistScene, stylePatterns: 'mood: calm' })
+  assert.match(prompt, /^A real photograph for a Mac productivity app brand\. A woman in her thirties/)
+  assert.doesNotMatch(prompt, /Gist/)
+  assert.match(prompt, /Also avoid: readable screen content; stock smile\./)
+  assert.match(prompt, /ZERO embedded text/)
+})
+
+test('no scene means the plain prompt is still made', async () => {
+  const saved = process.env.SCALEWAY_API_KEY
+  delete process.env.SCALEWAY_API_KEY
+  try {
+    assert.equal(await directScene({ brandName: 'Gist', industry: 'app', post: { topic: 'x' } }), null)
+  } finally {
+    if (saved !== undefined) process.env.SCALEWAY_API_KEY = saved
+  }
+})
+
+const { DESIGN_JUDGEMENT, designSkill } = await import('../src/lib/art-director.ts')
+const fsTest = await import('node:fs')
+
+test('every design surface thinks first: judgement, not a checklist', () => {
+  assert.match(DESIGN_JUDGEMENT, /not a checklist/)
+  assert.match(DESIGN_JUDGEMENT, /Think first, about THIS brand and THIS post/)
+  assert.match(DESIGN_JUDGEMENT, /should not look like copies of each other/)
+  assert.match(designSkill('05'), /# Skill: Graphic design for slides/)
+  assert.equal(designSkill('99'), '')
+  const slides = fsTest.readFileSync(new URL('../src/lib/code-visual-engine.ts', import.meta.url), 'utf8')
+  assert.match(slides, /\$\{DESIGN_JUDGEMENT\}/)
+  assert.match(slides, /designSkill\('05'\)/)
+  assert.match(slides, /"thinking":/)
+  assert.match(slides, /Never a plain flat card with centred text/)
+  const writer = fsTest.readFileSync(new URL('../src/actions/agencySuite.ts', import.meta.url), 'utf8')
+  assert.equal((writer.match(/\$\{DESIGN_JUDGEMENT\}\\n\\n\$\{designSkill\('01'\)\}/g) || []).length, 2, 'both post writers get the scene skill')
+})
+
+test('the chosen kind of picture leads the scene; the reasoning stays out of the picture prompt', () => {
+  const text = sceneBriefText({ ...gistScene, approach: 'a real moment', thinking: 'Tired professionals feel this at night.' })
+  assert.match(text, /^Kind of picture: a real moment\. A woman in her thirties/)
+  assert.doesNotMatch(text, /Tired professionals/)
+  assert.equal(parseScene(JSON.stringify({ ...gistScene, approach: 'flat lay', thinking: 'why' }))?.approach, 'flat lay')
+})
+
+test('product scenes get art direction while the product rules still win', async () => {
+  const { generateOfferScene } = await import('../src/lib/offers/scenes.ts')
+  const prompts = []
+  const offer = { id: 'o1', name: 'Rose serum', detailListConfirmed: true, detailList: [{ label: 'Size', value: '30 ml', exact: true }],
+    photos: [{ id: 'p1', url: 'https://shop.test/a.jpg', ownPhoto: true }, { id: 'p2', url: 'https://shop.test/b.jpg', ownPhoto: true }], variants: [], scenes: [] }
+  await generateOfferScene({ brandId: 'b', brandName: 'Brand', industry: 'skincare', offer, prompt: 'Bathroom shelf', placement: 'in a setting' }, {
+    direct: async () => gistScene,
+    generate: async (args) => { prompts.push(args.subjectPrompt); return { ok: false, error: 'stop', needsApiKey: true } },
+  }).catch(() => null)
+  assert.ok(prompts.length > 0, 'a picture was requested')
+  assert.match(prompts[0], /Art direction: Kind of picture|Art direction: A woman in her thirties/)
+  assert.match(prompts[0], /Preserve the product pixel-for-pixel/)
+})

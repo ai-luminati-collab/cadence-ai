@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import sharp from 'sharp'
-import { generateFalVisual, selectFalEngine } from '@/lib/fal-visual-router'
+import { generateFalVisual, sceneBriefText, selectFalEngine } from '@/lib/fal-visual-router'
+import { directScene } from '@/lib/art-director'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { approvedOfferScenes, offerDetailSchema, readOffers, referenceKey, sceneRefs, type Offer, type OfferPhoto, type OfferScene } from './catalog'
@@ -102,7 +103,7 @@ async function storeCheckedScene(brandId: string, url: string) {
   return bucket.getPublicUrl(path).data.publicUrl
 }
 
-type SceneDeps = { generate?: typeof generateFalVisual; check?: typeof checkImage; layout?: typeof realPhotoLayout; store?: typeof storeCheckedScene }
+type SceneDeps = { generate?: typeof generateFalVisual; check?: typeof checkImage; layout?: typeof realPhotoLayout; store?: typeof storeCheckedScene; direct?: typeof directScene }
 export async function generateOfferScene(params: { brandId: string; brandName: string; industry: string; offer: Offer; variantId?: string;
   placement: 'worn' | 'held' | 'in use' | 'in a setting'; prompt: string; model?: 'nano-banana-2.1' | 'gpt-image-2' }, deps: SceneDeps = {}) {
   const { offer, variantId, placement } = params
@@ -117,9 +118,13 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
   const engine = params.model || selectFalEngine({ industry: params.industry, prompt: `${params.prompt} ${offer.detailList.some(detail => detail.exact) ? 'label' : ''}`,
     hasReferencePhotos: true, hasProductPhotos: true })
   let issue = ''
+  // The art director thinks about the scene once; the product rules below always win over it.
+  const planned = refs.length >= 2 ? await (deps.direct || directScene)({ brandName: params.brandName, industry: params.industry, productPhoto: true,
+    post: { topic: `${offer.name}, ${placement}. ${params.prompt}`, format: 'Static' } }).catch(() => null) : null
+  const sceneText = planned ? sceneBriefText(planned) : ''
   if (refs.length >= 2) for (let attempt = 0; attempt < 4; attempt++) {
     const result = await (deps.generate || generateFalVisual)({ brandName: params.brandName, industry: params.industry,
-      subjectPrompt: `Show ${offer.name} ${placement}. Scene request: ${params.prompt}. Preserve the product pixel-for-pixel in shape, colors, label, numbers and parts. Use the real references as ground truth. Keep all product details readable. ${JSON.stringify(offer.detailList)} ${issue ? `Fix the previous mismatch: ${issue}` : ''}`,
+      subjectPrompt: `Show ${offer.name} ${placement}. Scene request: ${params.prompt}.${sceneText ? ` Art direction: ${sceneText}` : ''} Preserve the product pixel-for-pixel in shape, colors, label, numbers and parts. Use the real references as ground truth. Keep all product details readable. ${JSON.stringify(offer.detailList)} ${issue ? `Fix the previous mismatch: ${issue}` : ''}`,
       referenceImageUrls: refs.map(photo => photo.url), hasProductPhotos: true, requestedEngine: engine, timeoutMs: 36_000 })
     if (!result.ok) {
       checks.push({ id: `${id}:${attempt}`, model: engine, at: new Date().toISOString(), passed: false, issue: 'Generation was unavailable.' })
