@@ -467,3 +467,16 @@ test('account deletion revokes connected provider grants, cascades owned workspa
   assert.deepEqual(trace, ['cancel renewal', 'revoke', 'cascade', 'delete login', 'notify'])
   assert.deepEqual(state.brand_documents, [{ brand_id: 'other-brand' }])
 })
+
+test('help: the model may only pick an article; answers are always the article text, and doubt means the support gap', async () => {
+  const { findHelp, readHelpArticle, helpGap } = await import('../src/lib/support/help.ts')
+  const articles = readHelpArticle('## How do I cancel my plan?\n<!-- match: cancel plan -->\nOpen Billing and choose Cancel.\n\n## What is read-only mode?\n<!-- match: read only -->\nIf payment fails, BLANC becomes read-only after 7 days.\n')
+  const pick = id => async () => ({ ok: true, data: { id } })
+  assert.equal((await findHelp('cancel plan', articles, async () => assert.fail('exact match needs no model'))).title, 'How do I cancel my plan?')
+  const picked = await findHelp('what happens if my payment fails?', articles, pick(1))
+  assert.deepEqual([picked.found, picked.answer], [true, 'If payment fails, BLANC becomes read-only after 7 days.'])
+  for (const bad of [null, 7, -1, 1.5, '1']) assert.deepEqual(await findHelp('Do you support X?', articles, pick(bad)), { found: false, answer: helpGap }, String(bad))
+  const invented = await findHelp('refund policy?', articles, async () => ({ ok: true, data: { id: null, answer: 'Full refunds within 30 days!' } }))
+  assert.equal(invented.answer, helpGap)
+  assert.deepEqual(await findHelp('anything', articles, async () => { throw new Error('down') }), { found: false, answer: helpGap })
+})

@@ -6,7 +6,7 @@ import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { sendEmail } from '@/lib/monitoring/alerts'
 import { billingEnabled } from '@/lib/billing/plans'
 import { workspaceEntitlement } from '@/lib/billing/entitlements'
-import { answerHelp, helpArticles } from '@/lib/support/help'
+import { findHelp, helpArticles } from '@/lib/support/help'
 import { cleanFeedbackNote, feedbackKinds, feedbackSubject, feedbackTheme, suggestFeedbackRule } from '@/lib/support/feedback'
 import { requireUser } from '@/lib/auth/session'
 
@@ -26,7 +26,7 @@ export const POST = withApiTelemetry('api/support', async function POST(req: Req
   const body = parsed.data
   const access = await checkBrandAccess(body.brandId, 'read')
   if (!access.ok || !access.userId) return reply({ error: 'Sign in with access to this brand.' }, 403)
-  if (body.action === 'help') return reply(answerHelp(body.question, await helpArticles()))
+  if (body.action === 'help') return reply(await findHelp(body.question, await helpArticles()))
   const db = getAdmin()
   if (!db) return reply({ error: 'Support is temporarily unavailable.' }, 503)
   if (body.action === 'contact') {
