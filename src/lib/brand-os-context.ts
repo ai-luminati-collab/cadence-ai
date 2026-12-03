@@ -1,4 +1,4 @@
-import { CompiledBrandOS } from '@/stores/brand'
+import type { CompiledBrandOS } from '@/stores/brand'
 
 /**
  * Build a prompt-injectable context block from the compiled Brand OS.

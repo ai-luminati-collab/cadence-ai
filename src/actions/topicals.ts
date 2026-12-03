@@ -28,7 +28,7 @@ function sanitizeActionError(msg: any): string {
 import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 import { askExpertAgent } from '@/lib/openai-agent'
-import { BrandInfo } from '@/stores/brand'
+import type { BrandInfo } from '@/stores/brand'
 
 export interface TopicalEvent {
   id: string

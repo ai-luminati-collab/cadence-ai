@@ -30,8 +30,9 @@ import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
 import { hasAnyTextAIKey } from '@/lib/zdr-provider'
-import { BrandInfo, Strategy, ContentBucket } from '@/stores/brand'
-import { TopicalEvent } from './topicals'
+import type { BrandInfo, Strategy, ContentBucket } from '@/stores/brand'
+import { buildProductContext } from '@/lib/product-context'
+import type { TopicalEvent } from './topicals'
 import { getAllKnowledgeSummary } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 
@@ -396,6 +397,12 @@ ${brandInfo.coreProducts.map((p, i) => `  ${i+1}. ${p}`).join('\n')}
 Not every post needs a product. Culture/BTS/lifestyle posts are encouraged.`)
   }
 
+  // The same confirmed facts every later step checks against: Offer cards and the owner's own words.
+  const offerFacts = buildProductContext(brandInfo)
+  if (offerFacts) sections.push(offerFacts)
+  const ownerFacts = (brandInfo.confirmedOwnerFacts || []).filter(Boolean).slice(-40)
+  if (ownerFacts.length) sections.push(`OWNER'S CONFIRMED FACTS (the only evidence for claims):\n${ownerFacts.map(f => `  - ${f}`).join('\n')}`)
+
   sections.push(`Content Pillars: ${strategy.coreNarratives}`)
 
   if (strategy.strategicPatterns && strategy.strategicPatterns.length > 0) {
@@ -465,6 +472,12 @@ ${sharedContext}
 
 QUALITY: No AI smog. No em dashes. Cultural native tone. Specific to THIS brand.
 
+TRUTH RULES (a fact checker blocks every post that breaks one, and the owner gets stuck):
+- Build each concept only from the brand facts, products, Offer cards and owner's facts above, plus things the owner can simply film or photograph themselves.
+- Never present anything as having happened unless a fact above says so: no trips, cities, wear tests, durations ("nine days"), customer stories, reviews, results, sales, press, stats or trend claims ("the 2026 shift to...").
+- If a concept needs the owner to do or supply something (film a wear test, share a real customer quote, travel), write the concept as an idea the owner can choose and put exactly what is needed in "assetBrief". Never write it as a fact.
+- No event, place or season unless it is in the facts above or in the locked topicals.
+
 ═══ SLOTS TO FILL (${slots.length} posts) ═══
 ${slotManifest}
 ═══════════════════════════════════
@@ -480,6 +493,7 @@ ${hasBuckets ? '- "bucketId": bucket ID\n- "bucketName": bucket name' : ''}
 - "eventContext": cultural event name if applicable, otherwise ""
 - "psychTrigger": 1-sentence psychological lever analysis
 - "usageStory": 1-sentence brand/product appearance in concept
+- "assetBrief": what the owner must shoot or supply for this post, or "" if nothing
 ${hasPatterns ? '- "strategicPatternId": pattern ID\n- "strategicPatternName": pattern name' : ''}
 ${slots.some(s => s.format === 'Story') ? `
 For Story format ONLY, also include:
