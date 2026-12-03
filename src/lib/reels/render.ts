@@ -29,7 +29,10 @@ async function tool(command: 'ffmpeg' | 'ffprobe', args: string[], dir: string, 
   const remaining = deadline ? deadline - Date.now() : timeout
   try {
     return await exec(executable(command), args, { cwd: dir, timeout: Math.max(1, Math.min(timeout, remaining)), killSignal: 'SIGKILL', maxBuffer: 2_000_000 })
-  } catch {
+  } catch (error) {
+    // Keep the last lines of the tool's own error output for operators. It holds codec and filter messages, never customer text.
+    const detail = String((error as { stderr?: unknown })?.stderr || (error as Error)?.message || '').split('\n').filter(Boolean).slice(-4).join(' | ').slice(0, 600)
+    console.error(`[reels] ${command} failed: ${detail}`)
     throw new Error('BLANC could not process the video or audio file.')
   }
 }
