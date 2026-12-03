@@ -1,4 +1,5 @@
-import * as opentype from 'opentype.js'
+import * as opentypeModule from 'opentype.js'
+import type { Font } from 'opentype.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -185,9 +186,11 @@ const font = join(process.cwd(), 'src/lib/reels/fonts/NotoSans.ttf')
 
 // Captions are drawn here as images and overlaid, because the Linux ffmpeg build used on servers has no drawtext filter.
 // Text becomes vector paths from the bundled font, so no system fonts are needed and output stays deterministic.
-let captionFont: opentype.Font | undefined
+// The bundler sees the ES build (named exports); plain Node sees the CommonJS build (a default export).
+const opentypeApi = ((opentypeModule as unknown as { default?: typeof opentypeModule }).default ?? opentypeModule) as typeof opentypeModule
+let captionFont: Font | undefined
 async function captionImage(lines: string[], fontsize: number) {
-  captionFont ??= opentype.parse(new Uint8Array(await readFile(font)).buffer)
+  captionFont ??= opentypeApi.parse(new Uint8Array(await readFile(font)).buffer)
   const pad = 19
   const scale = fontsize / captionFont.unitsPerEm
   const ascent = Math.round(captionFont.ascender * scale)
