@@ -531,3 +531,60 @@ Written by Claude. Sol's run stopped at its usage limit after `79f894f`, before 
 | Pinterest Developers | An app with scopes `boards:read`, `pins:read`, `pins:write`. Trial access first, then apply for **Standard access**. Env: `PINTEREST_CLIENT_ID`, `PINTEREST_CLIENT_SECRET`. |
 
 Not verified: live delivery on every platform, the exact audit outcomes, and a browser click-through of the new Studio screens.
+
+## Round 9 · Billing, monitoring and support
+
+Round 9B started from `56f2660` on `feat/checked-knowledge`. It preserves Claude’s `95b9f71` complaint acknowledgement and safety fixes, `abe544e` Round 8 handoff, and `56f2660` billing core.
+
+| Part | Commit | What shipped |
+| --- | --- | --- |
+| A · Billing wiring | `8126a8b` | Studio Billing, checkout and cancellation, GSTIN, entitlement and plan gates, and workspace AI reservations |
+| B · Monitoring | `7af6337` | Public health check, cron and queue visibility, operator alerts, channel checks, request IDs, and the operator hub |
+| C · Support | `e720453` | Article-based help, Resend contact, item feedback, brand export, and account deletion |
+| D · Verification | `9618f57` | Fixtures, serialized capacity changes, payment notices, signed Paddle checkout binding, and integration fixes |
+| Handoff | Tip of the bundled branch | This report |
+
+### Billing
+
+- Studio → Billing shows a workspace admin the current plan, status, reason, period end, plan limits, and configured price options. Unconfigured cards show **Pricing to be set**. Signed-in members can see the grace or read-only banner and use Fix billing. Admins can save or clear the optional GSTIN before subscribing.
+- Razorpay opens hosted checkout. Paddle opens a Paddle.js overlay and binds checkout to the workspace with a server-generated proof. Active subscriptions use same-provider plan changes. Cancel is confirmed in Studio and ends access after the current paid period. Subscription events and their idempotency receipts are saved together. BLANC records a seven-day grace period from the first applicable failed-payment event and queues a grace and a read-only email for workspace admins.
+- Brand creation, channel connection, monthly Reel renders and invitations check capacity on the server. The application serializes each workspace’s capacity check and write. Inbox auto-send and Boosts use the plan’s feature permissions. Off-state billing bypasses these checks. Read-only blocks publishing, scheduling, the main Studio document writes and brand automation. Export and voluntary account deletion remain available.
+- Monthly AI usage is the UTC-month total of conservative reservations for the checked text and tool-call paths plus existing Reel reservations. The workspace gets one FYI line on its first active brand at 80%. A full budget stops brand automation and returns the upgrade message for scoped owner-started AI work. Legacy standalone generation and some opted-in provider fallback calls still lack per-call metering.
+
+### Monitoring
+
+- `GET /api/health` is public and returns only aggregate database, model catalog, cron and queue status. A process caches the check for 60 seconds. A degraded response uses HTTP 503. The model probe checks catalog reachability. Cron status distinguishes a recent failure from a missed run. The unscheduled Algorithm Scout endpoint records any run and is excluded from freshness alerts unless explicitly enabled.
+- The monitor runs from the existing publishing and agent cron endpoints. It alerts when the past hour shows at least five failed or uncertain publishes across two or more brands, ten rejected signatures from one provider, a missed cron beyond two intervals, at least 20% model-attempt errors across ten or more samples, or a budget cap. It also alerts on known grant expiry within seven days. Alert leases de-duplicate and rate-limit the messages. Alert text contains system counts or provider names.
+- Daily checks exercise saved OAuth grants, destination access and supported read permissions. A confirmed access problem creates one FYI with a Reconnect link for that episode. Transient provider failures are shown as unavailable in the operator hub and retried. Renewable integrations use the refresh-grant expiry when the provider supplies it.
+- Wrapped API routes, cron and workers emit request IDs and status metadata. The operator hub at `/operator` requires the server-controlled Supabase `app_metadata.blanc_role` value `operator`. It shows brand activity, plan and usage, error totals, integration health, and a brand automation pause. The pause stops new automated actions at the gated entry points. Previously submitted provider actions and safety checks can still settle.
+
+### Support and data rights
+
+- Studio → Help & support answers with an excerpt from `src/knowledge-base/help/` and offers contact when it finds no covered question. The articles cover every Studio publishing channel, Shopify and Slack, approvals, Autopilot, Inbox, Reels, Boosts, billing and data rights.
+- The contact form sends an issue category, brand ID, plan and up to five recent error IDs via Resend. The account email is used for replies. Drafts, replies and Reels accept thumbs up or down and an optional note. The operator digest contains aggregate themes. Eligible repeated feedback can create a proposal in the existing owner rule-review flow.
+- Workspace admins can export a brand as JSON with media links even in read-only mode. Private links are signed for one hour. Exports exclude connection credentials. The account confirmation flow stops renewals for workspaces the user created, attempts supported provider revocations, removes owned brand media, cascades owned workspace records, and deletes the sign-in identity. A confirmation email is sent or queued for retry. Other teams retain their workspaces. The existing 90-day Inbox and sales retention jobs still run.
+- Provider revocation can require a follow-up when a grant is shared, unavailable, or provider-managed. LinkedIn grants require user action in LinkedIn. Existing media with legacy paths outside the brand inventory, browser data on other devices, provider-side copies and deployment backups are outside the tested deletion scope. Test the production deletion and export path on a disposable account before exposing it to customers.
+
+### Owner setup
+
+| Area | Setup |
+| --- | --- |
+| Schema | Apply the pending app prerequisites and then `20261216_billing.sql`, `20261217_billing_wiring.sql`, `20261218_monitoring.sql`, and `20261219_support_and_data_rights.sql` in order in the intended environment. All Round 9 SQL files remain unapplied here. |
+| Plan pricing | `BLANC_BILLING_ENABLED` defaults to `false`. Set `BLANC_PLANS_JSON` with `trialDays` and each plan’s `id`, `name`, limits and prices. The limit keys are `brands`, `channels`, `monthlyAiBudgetEur`, `reelsPerMonth`, `inboxAutoSend`, `boosts`, and `seats`. Prices need a currency, positive amount, billing interval and the matching `razorpayPlanId` or `paddlePriceId`. Verify the provider amounts before enabling billing. |
+| Razorpay | Complete account activation and business KYC. Enable Subscriptions and the account’s supported UPI AutoPay and card mandate options. Create the plans and configure merchant tax and invoice details. GSTIN is stored in BLANC and attached to the new Razorpay subscription’s notes. Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`. Register `POST /api/webhooks/razorpay` on the public app origin for subscription creation or authentication, status, charges, failures, plan updates and cancellation events. [Razorpay Subscriptions](https://razorpay.com/docs/payments/subscriptions), [Razorpay webhooks](https://razorpay.com/docs/webhooks) |
+| Paddle | Complete account, identity and business verification, approve the checkout domain, and set the default payment link. Create products and recurring prices. Set `PADDLE_API_KEY`, `PADDLE_CLIENT_TOKEN`, `PADDLE_WEBHOOK_SECRET` and `PADDLE_ENV`. The latter defaults to `sandbox` and must be `production` for live billing. Register `POST /api/webhooks/paddle` for subscription lifecycle updates and `transaction.payment_failed`. Sandbox and live use their own credentials, prices and destinations. [Paddle go-live checklist](https://developer.paddle.com/build/go-live-checklist/), [Overlay checkout](https://developer.paddle.com/build/checkout/build-overlay-checkout/) |
+| Monitoring | Configure an external uptime pinger for public `GET /api/health`, the existing cron authentication and schedules, and the open-model provider settings. Send alerts to the existing `SLACK_WEBHOOK_URL` or set `BLANC_OPERATOR_EMAIL` for Resend delivery. Set `BLANC_ALGO_SCOUT_MONITORED=true` only if you run that job weekly. Set the operator’s role through server-controlled Supabase Auth app metadata. |
+| Support email | Set `SUPPORT_EMAIL`, `RESEND_API_KEY`, a verified `RESEND_FROM_EMAIL`, and `NEXT_PUBLIC_APP_URL`. The same sender delivers billing and deletion notices. Keep the existing connection encryption key available until pending deletion confirmations clear. A separate WhatsApp app can set `BLANC_INBOX_WHATSAPP_APP_ID` alongside its existing app secret. [Resend email API](https://resend.com/docs/api-reference/emails/send-email) |
+
+### Verification and local delivery
+
+| Check | Result |
+| --- | --- |
+| `npm run -s verify` | TypeScript and the Next.js production build passed. 309 application tests passed, including 16 Round 9B fixtures. The existing isolated database suites passed 65 checks. |
+| Compiled loopback smoke | Public health returned aggregate data and cached the model probe. Signed-out Studio redirected to login. The operator route returned 403. |
+| ESLint | Zero new errors or warnings across `src` and `tests`. The baseline was 217 errors and 60 warnings. The final count is 214 errors and 60 warnings. |
+| Browser | Headless Chrome exited with `SIGABRT` before opening the debugging endpoint. No browser cases started. Billing card rendering and cancellation date were covered in React server-rendering fixtures. |
+
+Provider payment capture, live webhook delivery, payment-method changes and mandate-specific plan changes, real mail delivery, and live integration validation, export and deletion remain unverified. Provider-facing checks in this round used fixtures. The `round9-verify.log`, `round9-lint-delta.log`, `round9-loopback.log`, `round9-browser.log`, and `round9-chrome-probe.log` files are under `trial-output`.
+
+The four parts and this report are committed in `trial-output/sol-local.git` on `feat/checked-knowledge`. The incremental bundle is `trial-output/blanc-round9.bundle` and requires `56f266031a415b97dee554d0e51267b84fc9a0ee`. Verification uses `git bundle verify` and an import into a separately seeded bare repository. The verification log checks the imported commit and tree. The main checkout’s Git ref remains at `56f2660` and its working tree contains the Round 9B changes. All work stayed local.

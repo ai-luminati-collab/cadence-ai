@@ -17,4 +17,3 @@ export async function paddle(path: string, body?: Record<string, unknown>, metho
   if (!res.ok) throw new Error('Paddle refused the request.')
   return res.json()
 }
-
