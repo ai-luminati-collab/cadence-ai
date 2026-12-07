@@ -1,4 +1,4 @@
-import type { Placement } from './image-profile'
+import { getSceneDiagnostics, type Placement } from './image-profile'
 import type { BrandVisualKit } from '@/stores/brand'
 
 const stripLongDashes = (s: string): string =>
@@ -74,9 +74,10 @@ export function sceneBriefText(scene: SceneBrief): string {
   const subject = clean(scene.subject), action = clean(scene.action), place = clean(scene.place)
   if (!subject || !place || !action) return ''
   const approach = clean(scene.approach, 80)
+  const lowerLead = (s: string) => s ? s.charAt(0).toLowerCase() + s.slice(1) : ''
   return [
     approach && `Kind of picture: ${approach}.`,
-    `${subject.charAt(0).toUpperCase()}${subject.slice(1)}${action ? `, ${action}` : ''}, ${place}.`,
+    `${subject.charAt(0).toUpperCase()}${subject.slice(1)}${action ? `, ${lowerLead(action)}` : ''}, ${lowerLead(place)}.`,
     clean(scene.proofDetail) && `A true-to-life detail: ${clean(scene.proofDetail)}.`,
     clean(scene.composition) && `Composition: ${clean(scene.composition)}.`,
     clean(scene.textSpace) && `Keep ${clean(scene.textSpace)} calm and evenly toned, free of objects, for a headline added later.`,
@@ -107,8 +108,40 @@ export function compileAntiSlopVisualPrompt(params: {
 
   const textPolicy = 'Strictly ZERO embedded text, letters, watermarks, or logos. Preserve markings on real products only. Never redraw the brand logo.'
 
-  const patterns = params.stylePatterns
-    ? `Take inspiration from the brand's style patterns (${params.stylePatterns}). Use them as a feel, not a template: the picture must be new.`
+  const stripRawJsonBlobs = (value: string): string => {
+    let out = ''
+    let i = 0
+    while (i < value.length) {
+      if (value[i] === '{') {
+        let depth = 0
+        let j = i
+        let inString = false
+        let escaped = false
+        for (; j < value.length; j++) {
+          const ch = value[j]
+          if (escaped) { escaped = false; continue }
+          if (ch === '\\' && inString) { escaped = true; continue }
+          if (ch === '"') { inString = !inString; continue }
+          if (inString) continue
+          if (ch === '{') depth++
+          else if (ch === '}') {
+            depth--
+            if (depth === 0) break
+          }
+        }
+        const slice = value.slice(i, j + 1)
+        if (depth === 0 && /"(?:palette|font|logos|history|lessons)"/.test(slice)) {
+          i = j + 1
+          continue
+        }
+      }
+      out += value[i++]
+    }
+    return out.replace(/\s+/g, ' ').trim()
+  }
+  const cleanedStylePatterns = stripRawJsonBlobs(params.stylePatterns || '')
+  const patterns = cleanedStylePatterns
+    ? `Take inspiration from the brand's style patterns (${cleanedStylePatterns}). Use them as a feel, not a template: the picture must be new.`
     : ''
   const realScene = isScreenProductBrand(params.industry)
     ? 'Show a real moment from life or objects that make the post idea visible. Include people only when the scene or brand calls for them. Do not draw app screens, interfaces, dashboards, phone or laptop screens with readable content.'
@@ -116,9 +149,12 @@ export function compileAntiSlopVisualPrompt(params: {
 
   const sceneText = params.scene ? sceneBriefText(params.scene) : ''
   const avoid = (params.scene?.avoid || []).map(item => clean(item, 80)).filter(Boolean).slice(0, 8)
+  const nonPhotoApproach = Boolean(
+    params.scene?.approach && /\b(?:illustration|illustrated|graphic|collage|print|risograph|woodcut|paper-?cut|diagram|editorial graphic)\b/i.test(params.scene.approach)
+  )
   // With a scene, the brand name stays out of the prompt so the model is not tempted to write it into the picture.
   const opening = sceneText
-    ? `A real photograph for a ${params.industry} brand. ${sceneText}`
+    ? `${nonPhotoApproach ? 'An editorial visual' : 'A real photograph'} for a ${params.industry} brand. ${sceneText}`
     : `Editorial picture for a ${params.industry || 'brand'} audience: ${params.subjectPrompt.trim()}.`
 
   return stripLongDashes(
@@ -228,42 +264,137 @@ export async function generateFalVisual(params: {
     payload.image_urls = refs
   }
 
+  const startedAt = Date.now()
+  const timeoutBudgetMs = params.timeoutMs || 180_000
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs || 55_000)
+  const timeout = setTimeout(() => controller.abort(), timeoutBudgetMs)
+  const sceneDiag = getSceneDiagnostics(params.scene)
+  const logPicture = (outcome: { ok: boolean; httpStatus?: number; errorReason?: string; queueId?: string }) => {
+    if (process.env.NODE_ENV === 'test') return
+    console.info('[BLANC:picture]', JSON.stringify({
+      ok: outcome.ok,
+      httpStatus: outcome.httpStatus ?? null,
+      errorReason: outcome.errorReason ?? null,
+      queueId: outcome.queueId ?? null,
+      elapsedMs: Date.now() - startedAt,
+      engine,
+      endpoint: resolvedEndpoint,
+      aspect: params.aspect || '4:5',
+      size: `${width}x${height}`,
+      quality: 'high',
+      usedReferenceCount: useEditEndpoint ? refs.length : 0,
+      hasScene: Boolean(params.scene),
+      scene: params.scene ? {
+        layout: params.scene.layout,
+        approach: params.scene.approach || '',
+        thinking: params.scene.thinking || '',
+        copyIdea: params.scene.copyIdea || '',
+        connection: params.scene.connection || '',
+        textSpace: params.scene.textSpace || '',
+        critic: sceneDiag ? {
+          copy: sceneDiag.criticCopy ?? null,
+          brand: sceneDiag.criticBrand ?? null,
+          note: sceneDiag.criticNote || '',
+          rewritten: sceneDiag.rewritten,
+          elapsedMs: sceneDiag.elapsedMs,
+          timedOut: Boolean(sceneDiag.timedOut),
+        } : null,
+      } : null,
+      compiledPrompt,
+    }))
+  }
+
+  const authHeaders: Record<string, string> = {
+    ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
+    'Content-Type': 'application/json',
+  }
+  const extractImageUrl = (body: unknown): string => {
+    const obj = body as {
+      images?: Array<{ url?: string }>
+      image?: { url?: string }
+      data?: { images?: Array<{ url?: string }> }
+    } | null
+    return obj?.images?.[0]?.url || obj?.image?.url || obj?.data?.images?.[0]?.url || ''
+  }
+  const waitPoll = (ms: number) => new Promise<void>((resolve, reject) => {
+    if (controller.signal.aborted) { reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })); return }
+    const onAbort = () => { clearTimeout(t); reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })) }
+    const t = setTimeout(() => { controller.signal.removeEventListener('abort', onAbort); resolve() }, ms)
+    controller.signal.addEventListener('abort', onAbort, { once: true })
+  })
 
   try {
-    const response = await fetch(`${fakeBase || 'https://fal.run'}/${resolvedEndpoint}`, {
+    // Use fal.ai Queue API for live calls so high-quality GPT Image 2 renders (60-135s) never hit synchronous HTTP proxy timeouts.
+    const submitBase = fakeBase || 'https://queue.fal.run'
+    const response = await fetch(`${submitBase}/${resolvedEndpoint}`, {
       method: 'POST',
-      headers: {
-        ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
-        'Content-Type': 'application/json',
-      },
+      headers: authHeaders,
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
 
     if (!response.ok) {
+      const errBody = await response.text().catch(() => '')
+      logPicture({ ok: false, httpStatus: response.status, errorReason: errBody.slice(0, 240) || `HTTP ${response.status}` })
       return {
         ok: false,
         error: `The picture could not be made. Try again.`,
       }
     }
 
-    const json = (await response.json()) as {
-      images?: Array<{ url?: string }>
-      image?: { url?: string }
-      data?: { images?: Array<{ url?: string }> }
+    let json = (await response.json()) as Record<string, unknown>
+    let imageUrl = extractImageUrl(json)
+    const queueId = typeof json?.request_id === 'string' ? json.request_id : undefined
+
+    if (!imageUrl && !fakeBase && typeof json?.status_url === 'string' && typeof json?.response_url === 'string') {
+      const statusUrl = json.status_url
+      const responseUrl = json.response_url
+      if (!/^https:\/\/queue\.fal\.run\//i.test(statusUrl) || !/^https:\/\/queue\.fal\.run\//i.test(responseUrl)) {
+        logPicture({ ok: false, queueId, errorReason: 'Unexpected queue status URL' })
+        return { ok: false, error: 'The picture could not be made. Try again.' }
+      }
+      while (!controller.signal.aborted) {
+        await waitPoll(2500)
+        const statusRes = await fetch(statusUrl, {
+          method: 'GET',
+          headers: { Authorization: `Key ${apiKey}` },
+          signal: controller.signal,
+        })
+        if (!statusRes.ok) {
+          const errBody = await statusRes.text().catch(() => '')
+          logPicture({ ok: false, httpStatus: statusRes.status, queueId, errorReason: `Queue status HTTP ${statusRes.status}: ${errBody.slice(0, 180)}` })
+          return { ok: false, error: 'The picture could not be made. Try again.' }
+        }
+        const statusJson = (await statusRes.json()) as { status?: string; error?: string }
+        const status = String(statusJson?.status || '').toUpperCase()
+        if (status === 'COMPLETED') {
+          const finalRes = await fetch(responseUrl, {
+            method: 'GET',
+            headers: { Authorization: `Key ${apiKey}` },
+            signal: controller.signal,
+          })
+          if (!finalRes.ok) {
+            const errBody = await finalRes.text().catch(() => '')
+            logPicture({ ok: false, httpStatus: finalRes.status, queueId, errorReason: `Queue result HTTP ${finalRes.status}: ${errBody.slice(0, 180)}` })
+            return { ok: false, error: 'The picture could not be made. Try again.' }
+          }
+          json = (await finalRes.json()) as Record<string, unknown>
+          imageUrl = extractImageUrl(json)
+          break
+        }
+        if (status === 'FAILED' || status === 'CANCELLED') {
+          logPicture({ ok: false, queueId, errorReason: `Queue ${status}: ${String(statusJson?.error || '').slice(0, 180)}` })
+          return { ok: false, error: 'The picture could not be made. Try again.' }
+        }
+      }
     }
-    const imageUrl =
-      json?.images?.[0]?.url ||
-      json?.image?.url ||
-      json?.data?.images?.[0]?.url ||
-      ''
 
     if (!imageUrl) {
+      logPicture({ ok: false, queueId, errorReason: 'No image URL in response' })
       return { ok: false, error: `No picture came back. Please retry.` }
     }
 
+    logPicture({ ok: true, httpStatus: 200, queueId })
     return {
       ok: true,
       data: {
@@ -278,7 +409,9 @@ export async function generateFalVisual(params: {
       },
     }
   } catch (err) {
-    const msg = err instanceof Error && err.name === 'AbortError'
+    const isAbort = err instanceof Error && err.name === 'AbortError'
+    logPicture({ ok: false, errorReason: isAbort ? `Timeout after ${timeoutBudgetMs}ms` : (err instanceof Error ? err.message.slice(0, 180) : 'Unknown error') })
+    const msg = isAbort
       ? `The picture took too long. Please retry.`
       : 'The picture could not be made. Try again.'
     return { ok: false, error: msg }

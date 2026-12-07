@@ -230,3 +230,85 @@ test('production queue runs three jobs, deduplicates and starts the next when a 
   for (const n of [4, 5]) release[n]()
   await Promise.all(jobs)
 })
+
+const { getSceneDiagnostics, imageProfile, profileStyleHints } = await import('../src/lib/image-profile.ts')
+
+test('profileStyleHints sends clean visual language to the image model, never raw JSON or default fallback hexes', () => {
+  const unconfigured = imageProfile({ name: 'Gist', industry: 'Mac productivity app' })
+  const hints = profileStyleHints(unconfigured)
+  assert.doesNotMatch(hints, /[{}]/)
+  assert.doesNotMatch(hints, /Arial|logos|history|lessons|#141518|#17212d/i)
+  const configured = imageProfile({ name: 'Marlow', industry: 'Coffee roaster', primaryColorHex: '#2c1e16', secondaryColorHex: '#d48b3c', visualDirective: 'Warm morning light, tactile ceramic' })
+  const configuredHints = profileStyleHints(configured)
+  assert.match(configuredHints, /Warm morning light/)
+  assert.match(configuredHints, /#2c1e16/)
+  assert.doesNotMatch(configuredHints, /[{}]/)
+  const prompt = compileAntiSlopVisualPrompt({
+    brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Clear head', engine: 'gpt-image-2',
+    stylePatterns: '{"palette":{"background":"#17212d"},"font":"Arial","logos":0} mood: quiet editorial',
+  })
+  assert.doesNotMatch(prompt, /"palette"|"font"|"logos"/)
+  assert.match(prompt, /mood: quiet editorial/)
+})
+
+test('non-photographic art director approaches are not contradicted by a real-photograph opening', () => {
+  const prompt = compileAntiSlopVisualPrompt({
+    brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: '50 words max', engine: 'gpt-image-2',
+    scene: { ...gistScene, approach: 'editorial graphic collage with paper cut-out shapes' },
+  })
+  assert.match(prompt, /^An editorial visual for a Mac productivity app brand\./)
+})
+
+test('generateFalVisual polls fal.ai Queue API until COMPLETED and fetches response_url', async () => {
+  const saved = { fetch: globalThis.fetch, key: process.env.FAL_KEY }
+  const calls = []
+  process.env.FAL_KEY = 'test-key'
+  globalThis.fetch = async (url, init) => {
+    const u = String(url)
+    calls.push({ method: init?.method || 'GET', url: u })
+    if (u === 'https://queue.fal.run/openai/gpt-image-2') {
+      return new Response(JSON.stringify({
+        request_id: 'req-123',
+        status_url: 'https://queue.fal.run/openai/gpt-image-2/requests/req-123/status',
+        response_url: 'https://queue.fal.run/openai/gpt-image-2/requests/req-123',
+      }), { status: 200 })
+    }
+    if (u.endsWith('/status')) {
+      return new Response(JSON.stringify({ status: 'COMPLETED' }), { status: 200 })
+    }
+    if (u.endsWith('/requests/req-123')) {
+      return new Response(JSON.stringify({ images: [{ url: 'https://v3.fal.media/files/out.png' }] }), { status: 200 })
+    }
+    return new Response('unexpected', { status: 404 })
+  }
+  try {
+    const res = await generateFalVisual({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Clear head', timeoutMs: 15_000 })
+    assert.equal(res.ok, true)
+    assert.equal(res.data.imageUrl, 'https://v3.fal.media/files/out.png')
+    assert.deepEqual(calls.map(c => c.method), ['POST', 'GET', 'GET'])
+  } finally {
+    globalThis.fetch = saved.fetch
+    if (saved.key === undefined) delete process.env.FAL_KEY
+    else process.env.FAL_KEY = saved.key
+  }
+})
+
+test('directScene keeps a valid non-stock first scene if rewrite fails and records critic diagnostics', async () => {
+  let n = 0
+  const scene = await directScene({
+    brandName: 'Gist', industry: 'Mac productivity app',
+    post: { topic: 'Source-linked summaries', headline: 'Check the source line', caption: 'Stay in the document.' },
+  }, async () => {
+    n++
+    if (n === 1) return { text: JSON.stringify(gistScene) }
+    if (n === 2) return { text: JSON.stringify({ thinking: 'Could be sharper.', copy: 3, brand: 4, note: 'Tighter crop on hands.' }) }
+    throw new Error('upstream timeout')
+  })
+  assert.ok(scene, 'valid first scene must not be discarded when rewrite fails')
+  assert.equal(scene.subject, gistScene.subject)
+  const diag = getSceneDiagnostics(scene)
+  assert.equal(diag?.criticCopy, 3)
+  assert.equal(diag?.criticBrand, 4)
+  assert.equal(diag?.criticNote, 'Tighter crop on hands.')
+  assert.equal(diag?.rewritten, false)
+})

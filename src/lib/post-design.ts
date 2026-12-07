@@ -46,9 +46,13 @@ export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, po
   const kit = brand.visualKit
   const profile = imageProfile(info, kit)
   const caption = post.outerCaption || Object.values(post.platformCaptions || {})[0] || ''
+  const rawFallbackHeadline = (caption.split('\n').find(Boolean) || post.topic || '').trim()
+  const fallbackHeadline = rawFallbackHeadline.length > 110
+    ? (rawFallbackHeadline.match(/^[^.!?]{12,110}[.!?]/)?.[0] || rawFallbackHeadline.slice(0, 108).replace(/\s+\S*$/, '') + '…')
+    : rawFallbackHeadline
   const slides = post.format === 'Carousel' && post.carouselSlides?.length
     ? post.carouselSlides.map(({ headline, body }) => ({ headline, body }))
-    : [{ headline: post.innerCopyHeadline || caption.split('\n').find(Boolean) || post.topic, body: post.innerCopySubcopy || '' }]
+    : [{ headline: post.innerCopyHeadline || fallbackHeadline, body: post.innerCopySubcopy || '' }]
   return {
     aspect: postPictureAspect(post), slides, photo: post.generatedImageUrl || post.uploadedPhotoUrl,
     palette: profile.palette, font: profile.font, fontUrl: kit?.fontUrl, logo: profile.logos[0],
@@ -59,7 +63,7 @@ export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, po
 }
 
 export function pictureInputs(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, post: CalendarPost) {
-  return JSON.stringify(['post-artwork-v1', postDesign(brand, post)])
+  return JSON.stringify(['post-artwork-v2', postDesign(brand, post)])
 }
 
 export function channelArtworkUrls(urls: string[], platform?: string) {

@@ -249,8 +249,8 @@ test('all picture requests use GPT Image 2, even with legacy model overrides', a
     assert.ok((await generateFalVisual({ ...opts, requestedEngine: engine, referenceImageUrls: refs })).ok)
   }
   assert.deepEqual(calls.map(call => call.url), [
-    'https://fal.run/openai/gpt-image-2', 'https://fal.run/openai/gpt-image-2/edit',
-    'https://fal.run/openai/gpt-image-2', 'https://fal.run/openai/gpt-image-2/edit',
+    'https://queue.fal.run/openai/gpt-image-2', 'https://queue.fal.run/openai/gpt-image-2/edit',
+    'https://queue.fal.run/openai/gpt-image-2', 'https://queue.fal.run/openai/gpt-image-2/edit',
   ])
   assert.equal(calls[0].body.image_urls, undefined)
   assert.equal(calls[1].body.image_urls.length, 16)

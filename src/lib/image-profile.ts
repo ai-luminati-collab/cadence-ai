@@ -2,6 +2,21 @@ import type { BrandInfo, BrandVisualKit } from '@/stores/brand'
 
 export type PictureLayout = 'top-left' | 'bottom-band' | 'split' | 'big-number' | 'quote'
 export type Placement = { layout: PictureLayout; textSpace: string }
+export interface SceneDiagnostics {
+  criticCopy?: number
+  criticBrand?: number
+  criticNote?: string
+  rewritten: boolean
+  elapsedMs: number
+  timedOut?: boolean
+}
+const sceneDiagnosticsMap = new WeakMap<object, SceneDiagnostics>()
+export function recordSceneDiagnostics(scene: object, diagnostics: SceneDiagnostics) {
+  sceneDiagnosticsMap.set(scene, diagnostics)
+}
+export function getSceneDiagnostics(scene?: object | null): SceneDiagnostics | undefined {
+  return scene ? sceneDiagnosticsMap.get(scene) : undefined
+}
 export interface ImageProfile {
   palette: { background: string; accent: string; ink: string }
   font: string
@@ -15,6 +30,12 @@ export interface ImageProfile {
   learnedThrough?: string
 }
 
+export const DEFAULT_PALETTE = {
+  background: '#141518',
+  accent: '#d6c8b2',
+  ink: '#f7f5f0',
+} as const
+
 export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | null, patterns = ''): ImageProfile {
   const old = info.imageProfile
   const colours = (kit?.palette?.length ? kit.palette : [info.primaryColorHex, info.secondaryColorHex, ...info.additionalColors || []])
@@ -24,9 +45,9 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
   return {
     ...old,
     palette: {
-      background: colours[0] || old?.palette.background || '#17212d',
-      accent: colours[1] || old?.palette.accent || '#ffc979',
-      ink: colours[2] || old?.palette.ink || '#fffaf1',
+      background: colours[0] || old?.palette.background || DEFAULT_PALETTE.background,
+      accent: colours[1] || old?.palette.accent || DEFAULT_PALETTE.accent,
+      ink: colours[2] || old?.palette.ink || DEFAULT_PALETTE.ink,
     },
     font: kit?.font || info.headingFont || old?.font || 'Arial',
     logos: kit ? (kit.logoDataUrl ? [kit.logoDataUrl] : []) : old?.logos || [],
@@ -38,7 +59,49 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
   }
 }
 
+export function hasCustomPalette(profile?: ImageProfile): boolean {
+  if (!profile?.palette) return false
+  return !(
+    profile.palette.background.toLowerCase() === DEFAULT_PALETTE.background &&
+    profile.palette.accent.toLowerCase() === DEFAULT_PALETTE.accent &&
+    profile.palette.ink.toLowerCase() === DEFAULT_PALETTE.ink
+  ) && !(
+    profile.palette.background.toLowerCase() === '#17212d' &&
+    profile.palette.accent.toLowerCase() === '#ffc979' &&
+    profile.palette.ink.toLowerCase() === '#fffaf1'
+  )
+}
+
+/** Natural-language visual hints safe to send to an image model (never raw JSON, font names, or empty arrays). */
+export function profileStyleHints(profile?: ImageProfile): string {
+  if (!profile) return ''
+  const parts: string[] = []
+  const feel = (profile.feel || '').trim().replace(/\s+/g, ' ').slice(0, 420)
+  if (feel) parts.push(`visual feel: ${feel}`)
+  if (hasCustomPalette(profile)) {
+    parts.push(`brand palette cues: dominant ${profile.palette.background}, accent ${profile.palette.accent}, light tone ${profile.palette.ink}`)
+  }
+  const settings = (profile.settings || '').trim().slice(0, 140)
+  if (settings) parts.push(`setting cues: ${settings}`)
+  const people = (profile.people || '').trim().slice(0, 140)
+  if (people && !/^only when the action needs someone$/i.test(people)) parts.push(`people: ${people}`)
+  const avoid = (profile.avoid || '').trim().slice(0, 180)
+  if (avoid && !/^stock poses, invented packaging and screen text$/i.test(avoid)) parts.push(`avoid: ${avoid}`)
+  return parts.join('; ')
+}
+
 // Describe the files without leaking addresses or putting base64 into the model context.
 export function describeProfile(profile?: ImageProfile) {
-  return profile ? JSON.stringify({ ...profile, logos: profile.logos.length, feel: profile.feel.slice(0, 900) }) : ''
+  if (!profile) return ''
+  return JSON.stringify({
+    ...(hasCustomPalette(profile) ? { palette: profile.palette } : { palette: 'not set yet; choose natural tones that suit this brand and moment' }),
+    font: profile.font,
+    logos: profile.logos.length,
+    feel: profile.feel.slice(0, 900),
+    people: profile.people,
+    settings: profile.settings,
+    avoid: profile.avoid,
+    ...(profile.lessons.length ? { lessons: profile.lessons.slice(-6) } : {}),
+    ...(profile.history.length ? { history: profile.history.slice(-6) } : {}),
+  })
 }

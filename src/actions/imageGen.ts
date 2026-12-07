@@ -27,7 +27,7 @@ function sanitizeActionError(msg: unknown): string {
 }
 
 
-import { describeProfile } from '@/lib/image-profile'
+import { profileStyleHints } from '@/lib/image-profile'
 import { generateFalVisual, isScreenProductBrand, sceneBriefText } from '@/lib/fal-visual-router'
 import { directScene } from '@/lib/art-director'
 import { readStylePatterns } from '@/lib/style-patterns'
@@ -42,7 +42,7 @@ type RefSet = { keep: string[]; style: string[] }
 async function generateImage(prompt: string, model: ImageModel, refs: RefSet, brandInfo: BrandInfo): Promise<string> {
   const stylePatterns = refs.style.length ? await readStylePatterns(refs.style) : ''
   const result = await generateFalVisual({ brandName: brandInfo.name, industry: brandInfo.industry, subjectPrompt: prompt, aspect: '1:1',
-    requestedEngine: model, referenceImageUrls: refs.keep, stylePatterns: [stylePatterns, describeProfile(brandInfo.imageProfile)].filter(Boolean).join(' '),
+    requestedEngine: model, referenceImageUrls: refs.keep, stylePatterns: [stylePatterns, profileStyleHints(brandInfo.imageProfile)].filter(Boolean).join('; '),
     hasProductPhotos: refs.keep.length > 0 })
   if (!result.ok) throw new Error(result.error)
   return result.data.imageUrl

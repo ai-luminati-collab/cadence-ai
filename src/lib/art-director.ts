@@ -1,6 +1,6 @@
 // The art director: turns a post into one shootable scene before any picture is made.
 // It works from BLANC's graphic design skills (src/knowledge-base/design-skills) and the brand's style patterns.
-import { describeProfile, type ImageProfile, type PictureLayout } from './image-profile'
+import { describeProfile, recordSceneDiagnostics, type ImageProfile, type PictureLayout } from './image-profile'
 import fs from 'fs'
 import path from 'path'
 import { callZdrChat } from './zdr-provider'
@@ -121,19 +121,63 @@ export function parseScene(raw: string): SceneBrief | null {
 export async function directScene(params: Parameters<typeof sceneRequest>[0], chat = callZdrChat): Promise<SceneBrief | null> {
   const skills = designSkills()
   if (!skills || !params.post.topic?.trim()) return null
+  const startedAt = Date.now()
   const controller = new AbortController()
+  const state: {
+    best: SceneBrief | null
+    criticCopy?: number
+    criticBrand?: number
+    criticNote?: string
+    rewritten: boolean
+    timedOut: boolean
+  } = { best: null, rewritten: false, timedOut: false }
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SCENE_TIMEOUT_MS) })
+  const late = new Promise<SceneBrief | null>(resolve => {
+    timer = setTimeout(() => {
+      state.timedOut = true
+      controller.abort()
+      resolve(state.best)
+    }, SCENE_TIMEOUT_MS)
+  })
   try {
-    return await Promise.race([late, writeScene(params, skills, chat, controller.signal)])
+    const result = await Promise.race([late, writeScene(params, skills, chat, controller.signal, state)])
+    const elapsedMs = Date.now() - startedAt
+    if (result) {
+      recordSceneDiagnostics(result, {
+        criticCopy: state.criticCopy,
+        criticBrand: state.criticBrand,
+        criticNote: state.criticNote,
+        rewritten: state.rewritten,
+        elapsedMs,
+        timedOut: state.timedOut,
+      })
+    }
+    if (process.env.NODE_ENV !== 'test') {
+      console.info('[BLANC:art-director]', JSON.stringify({
+        platform: params.post.platform || '',
+        format: params.post.format || '',
+        elapsedMs,
+        timedOut: state.timedOut,
+        ok: Boolean(result),
+        rewritten: state.rewritten,
+        layout: result?.layout || null,
+        approach: result?.approach || '',
+        thinking: result?.thinking || '',
+        copyIdea: result?.copyIdea || '',
+        connection: result?.connection || '',
+        textSpace: result?.textSpace || '',
+        critic: state.criticCopy !== undefined ? { copy: state.criticCopy, brand: state.criticBrand, note: state.criticNote || '' } : null,
+      }))
+    }
+    return result
   } finally {
     controller.abort()
     clearTimeout(timer)
   }
 }
 
-// The picture itself needs most of the time budget, so the scene gets a short window.
-const SCENE_TIMEOUT_MS = 25_000
+// Enough room for plan + critic + optional rewrite without throwing away a valid first scene.
+const SCENE_TIMEOUT_MS = 45_000
 
 
 function generic(scene: SceneBrief, post: ScenePost) {
@@ -143,7 +187,20 @@ function generic(scene: SceneBrief, post: ScenePost) {
     .some(pattern => pattern.test(scene.subject + ' ' + scene.action) && !pattern.test(copy))
 }
 
-async function writeScene(params: Parameters<typeof sceneRequest>[0], skills: string, chat: typeof callZdrChat, signal: AbortSignal) {
+async function writeScene(
+  params: Parameters<typeof sceneRequest>[0],
+  skills: string,
+  chat: typeof callZdrChat,
+  signal: AbortSignal,
+  state: {
+    best: SceneBrief | null
+    criticCopy?: number
+    criticBrand?: number
+    criticNote?: string
+    rewritten: boolean
+    timedOut: boolean
+  },
+) {
   const request = sceneRequest(params)
   const plan = async (note = '') => {
     if (signal.aborted) return null
@@ -157,20 +214,30 @@ async function writeScene(params: Parameters<typeof sceneRequest>[0], skills: st
   const first = await plan().catch(() => null)
   if (!first || signal.aborted) return null
   const stock = generic(first, params.post)
+  if (!stock) state.best = first
   let note = stock ? 'Replace the generic subject with visible proof of the headline.' : ''
   try {
     const result = await chat({
       job: 'art_director', signal, temperature: 0, maxTokens: 350,
-      system: 'Think first. Score 1 to 5 separately: does the picture say what the headline says (copy), and is it this brand (brand)? Give one actionable note.',
+      system: 'Think first. Score 1 to 5 separately: does the picture say what the headline says (copy), and is it this brand (brand)? Give one actionable note. Never suggest drawing text, letters, logos, or brand names inside the picture.',
       user: request + '\nProposed scene: ' + JSON.stringify(first),
       jsonSchema: { type: 'object', additionalProperties: false, required: ['thinking', 'copy', 'brand', 'note'],
         properties: { thinking: { type: 'string' }, copy: { type: 'integer', minimum: 1, maximum: 5 },
           brand: { type: 'integer', minimum: 1, maximum: 5 }, note: { type: 'string' } } },
     })
     const score = JSON.parse(result.text)
+    state.criticCopy = Number(score.copy)
+    state.criticBrand = Number(score.brand)
+    state.criticNote = typeof score.note === 'string' ? score.note.trim() : ''
     if (Math.min(score.copy, score.brand) < 4) note += ' ' + (score.note || 'Make the idea and brand more specific.')
   } catch { /* A missing critic must never approve a known stock scene. */ }
   if (!note) return first
+  if (signal.aborted) return state.best
   const revised = await plan('\nPrevious scene: ' + JSON.stringify(first) + '\nRewrite once. Critic: ' + note).catch(() => null)
-  return revised && !generic(revised, params.post) ? revised : null
+  if (revised && !generic(revised, params.post)) {
+    state.rewritten = true
+    state.best = revised
+    return revised
+  }
+  return state.best
 }

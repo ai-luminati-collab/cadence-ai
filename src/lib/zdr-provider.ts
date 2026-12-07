@@ -262,6 +262,8 @@ export async function callZdrChat(params: {
         model,
         ...((params.job === 'required_facts' || params.job === 'moment_safety' || params.job === 'owner_edit' || params.job === 'inbox_triage' || params.job === 'inbox_reply') && cfg.provider === 'scaleway' && model.startsWith('gemma-4')
           ? { reasoning_effort: 'none' as const } : {}),
+        ...((params.job === 'art_director' || params.job === 'caption_options') && cfg.provider === 'scaleway' && /^(?:deepseek-v4|gemma-4)/i.test(model)
+          ? { reasoning_effort: 'none' as const } : {}),
         ...(momentJudgement && cfg.provider === 'scaleway' && /^(?:qwen3\.[568]|deepseek-v4|glm-5\.3)/i.test(model)
           ? { reasoning_effort: 'low' as const } : {}),
         max_tokens: maxTokens,

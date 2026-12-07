@@ -48,9 +48,17 @@ async function fontFiles(design: PostDesign, readAsset: typeof readPublicArtwork
   }
   if (GlobalFonts.has(name) || /^(?:Arial|Helvetica|sans-serif|serif|monospace)$/i.test(name)) return { name, files: [] }
   try {
-    const css = await readAsset('https://fonts.googleapis.com/css2?family=' + encodeURIComponent(name) + ':wght@400;700&display=swap')
-    const urls = [...new Set(Array.from(css.toString('utf8').matchAll(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/g), match => match[1]))]
-    const files = await Promise.all(urls.slice(-2).map(url => readAsset(url)))
+    const css = (await readAsset('https://fonts.googleapis.com/css2?family=' + encodeURIComponent(name) + ':wght@400;700&display=swap')).toString('utf8')
+    const blocks = Array.from(css.matchAll(/@font-face\s*\{[^}]*\}/g), match => match[0])
+    const pickWeight = (weight: string) => {
+      const matching = blocks.filter(block => new RegExp(`font-weight:\\s*${weight}\\b`).test(block))
+      const chosen = matching.at(-1)
+      return chosen?.match(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/)?.[1] || ''
+    }
+    const weighted = [pickWeight('400'), pickWeight('700')].filter(Boolean)
+    const fallbackUrls = [...new Set(Array.from(css.matchAll(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/g), match => match[1]))].slice(-2)
+    const urls = [...new Set(weighted.length ? weighted : fallbackUrls)]
+    const files = await Promise.all(urls.map(url => readAsset(url)))
     return { name, files: files.filter(bytes => supportedFonts.test(bytes.subarray(0, 4).toString('latin1'))) }
   } catch { return { name, files: [] } }
 }

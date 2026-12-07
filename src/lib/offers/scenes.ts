@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import sharp from 'sharp'
-import { describeProfile, type ImageProfile } from '@/lib/image-profile'
+import { profileStyleHints, type ImageProfile } from '@/lib/image-profile'
 import { generateFalVisual, sceneBriefText } from '@/lib/fal-visual-router'
 import { directScene, type ScenePost } from '@/lib/art-director'
 import { getAdmin } from '@/lib/server/admin'
@@ -125,8 +125,8 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
   if (refs.length >= 2) for (let attempt = 0; attempt < 4; attempt++) {
     const result = await (deps.generate || generateFalVisual)({ brandName: params.brandName, industry: params.industry,
       subjectPrompt: `Show ${offer.name} ${placement}. Scene request: ${params.prompt}.${sceneText ? ` Art direction: ${sceneText}` : ''} Preserve the product pixel-for-pixel in shape, colors, label, numbers and parts. Use the real references as ground truth. Keep all product details readable. ${JSON.stringify(offer.detailList)} ${issue ? `Fix the previous mismatch: ${issue}` : ''}`,
-      scene: planned, stylePatterns: describeProfile(params.imageProfile),
-      referenceImageUrls: refs.map(photo => photo.url), hasProductPhotos: true, requestedEngine: engine, timeoutMs: 36_000 })
+      scene: planned, stylePatterns: profileStyleHints(params.imageProfile),
+      referenceImageUrls: refs.map(photo => photo.url), hasProductPhotos: true, requestedEngine: engine, timeoutMs: 165_000 })
     if (!result.ok) {
       checks.push({ id: `${id}:${attempt}`, model: engine, at: new Date().toISOString(), passed: false, issue: 'Generation was unavailable.' })
       if (result.needsApiKey) break

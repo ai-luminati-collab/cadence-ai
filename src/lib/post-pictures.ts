@@ -43,7 +43,7 @@ export async function makePostPicture(input: { brandId?: string; info: Partial<B
     post: { topic: post.topic + (direction ? '\n' + direction : ''), caption: post.outerCaption, headline: post.innerCopyHeadline,
       slides: post.carouselSlides, platform: post.platform, format: post.format, concept: post.conceptSummary, pillar: post.pillar },
     hasProductPhotos: references.length > 0, preferTextFree: true,
-  }), 110_000, 'The picture took too long. Try again.')
+  }), 240_000, 'The picture took too long. Try again.')
   if (!result.success || !result.data) throw new Error(result.error || 'Could not make the picture. Try again.')
   return { generatedImageUrl: result.data.imageUrl, picturePlacement: result.data.placement,
     generatedImageModel: result.data.engineLabel, aiMadeVisual: true }

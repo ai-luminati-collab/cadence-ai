@@ -43,7 +43,7 @@ import {
   type FalEngineId,
   type FalVisualGenerationResult,
 } from '@/lib/fal-visual-router'
-import { describeProfile, imageProfile, type ImageProfile } from '@/lib/image-profile'
+import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { writeCaptionOptions } from '@/lib/caption-options'
 import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
@@ -2044,7 +2044,7 @@ async function generateFalVisualActionImpl(params: {
     const stylePatterns = learned || rest.imageProfile?.feel || ''
     const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
       stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-    const res = await generateFalVisual({ ...rest, stylePatterns: [stylePatterns, describeProfile(rest.imageProfile)].filter(Boolean).join(' '), scene })
+    const res = await generateFalVisual({ ...rest, stylePatterns: [stylePatterns, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; '), scene })
     if (!res.ok) {
       return {
         success: false,
