@@ -6,7 +6,7 @@ import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
 import { readOffers, selectPhoto, selectedPrice } from '@/lib/offers/catalog'
 import { hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
 import { explainIssue } from '@/lib/owner-facts'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   X,
   CheckCircle2,
@@ -180,29 +180,58 @@ export function Stage2ProductionModal({
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
+  const falAbortRef = useRef<AbortController | null>(null)
+  const photoVersionRef = useRef(0)
+
+  useEffect(() => {
+    const id = post.id
+    return () => {
+      if (falAbortRef.current) {
+        falAbortRef.current.abort()
+        falAbortRef.current = null
+        autoStarted.delete(`picture:${id}`)
+        setFalGenerating(false)
+      }
+    }
+  }, [post.id])
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    photoVersionRef.current += 1
+    falAbortRef.current?.abort()
+    falAbortRef.current = null
+    setFalGenerating(false)
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
     onUpdatePost({ uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
   }
 
   const handleGenerateFalVisual = async (direction?: string) => {
     if (falGenerating || isProducing) return
+    falAbortRef.current?.abort()
+    const controller = new AbortController()
+    falAbortRef.current = controller
+    const startVersion = photoVersionRef.current
+    const startPostId = post.id
     setFalGenerating(true)
     setFalError(null)
     try {
       const patch = await withClientTimeout(makePostPicture({
         brandId, info: info || { name: brandName, industry }, visualKit, post, direction,
+        signal: controller.signal,
         sync: () => flushBrandSync(useBrandStore.getState().brands),
       }), 250_000, 'The picture took too long. Try again.')
+      if (controller.signal.aborted || photoVersionRef.current !== startVersion || startPostId !== post.id) return
       if (patch.offerSceneId) await syncBrandsFromServer()
       onUpdatePost({ ...patch, pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
     } catch (err) {
+      if (controller.signal.aborted) return
       setFalError(err instanceof Error ? err.message : 'Could not make the picture. Try again.')
     } finally {
-      setFalGenerating(false)
+      if (falAbortRef.current === controller) {
+        falAbortRef.current = null
+        setFalGenerating(false)
+      }
     }
   }
 

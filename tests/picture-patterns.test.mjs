@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const { stylePatternBrief, readStylePatterns } = await import('../src/lib/style-patterns.ts')
-const { compileAntiSlopVisualPrompt, generateFalVisual, isScreenProductBrand, pollFalVisualJob, selectFalEngine, startFalVisualJob } = await import('../src/lib/fal-visual-router.ts')
+const { compileAntiSlopVisualPrompt, generateFalVisual, isScreenProductBrand, pollFalVisualJob, selectFalEngine, signFalVisualJob, startFalVisualJob, verifyFalVisualJob } = await import('../src/lib/fal-visual-router.ts')
 
 test('style reader keeps only the shared patterns, one line', () => {
   const brief = stylePatternBrief('Here you go: {"background":"soft cream paper","colours":"cream, ink black, one coral accent","energy":"still, calm","setting":"tidy desk","light":"window light from the left","framing":"close crop, lots of space","mood":"quiet focus"}')
@@ -347,9 +347,36 @@ test('startFalVisualJob + pollFalVisualJob complete in short separate requests a
     assert.equal(second.data.imageUrl, 'https://v3b.fal.media/files/final.png')
     const rejected = await pollFalVisualJob({ ...started.job, statusUrl: 'https://evil.example/status' })
     assert.equal(rejected.ok, false)
+
+    const token = signFalVisualJob(started.job, 'brand-1')
+    assert.equal(verifyFalVisualJob(token, 'brand-1')?.requestId, 'req-abc-123')
+    assert.equal(verifyFalVisualJob(token, 'brand-2'), null, 'token bound to another brand must fail')
+    assert.equal(verifyFalVisualJob(token.slice(0, -2) + 'xx', 'brand-1'), null, 'tampered token must fail')
+    const expiredToken = signFalVisualJob({ ...started.job, startedAt: Date.now() - 20 * 60_000 }, 'brand-1')
+    assert.equal(verifyFalVisualJob(expiredToken, 'brand-1'), null, 'expired job token must fail')
   } finally {
     globalThis.fetch = saved.fetch
     if (saved.key === undefined) delete process.env.FAL_KEY
     else process.env.FAL_KEY = saved.key
   }
+})
+
+test('screen-product brand visualDirective UI/brand leaks are scrubbed before hitting the image model', () => {
+  const prompt = compileAntiSlopVisualPrompt({
+    brandName: 'Gist',
+    industry: 'AI Summariser / Desktop Reading Utility',
+    subjectPrompt: 'Source-linked reading',
+    engine: 'gpt-image-2',
+    stylePatterns: 'visual feel: Show the Gist panel in context, hovering beside real text in apps like Mail, Safari, or PDFs. Use clean, minimal UI. Warm daylight on timber.',
+    visualKit: {
+      palette: [],
+      externalBrief: 'Show the Gist dashboard interface clearly. Calm natural grain.',
+      productShots: [],
+      styleScreenshots: [],
+    },
+  })
+  assert.doesNotMatch(prompt, /\bGist\b/i)
+  assert.doesNotMatch(prompt, /panel in context|minimal ui|dashboard interface/i)
+  assert.match(prompt, /Warm daylight on timber/)
+  assert.match(prompt, /Calm natural grain\./)
 })

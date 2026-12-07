@@ -1,5 +1,4 @@
 import { generateFalVisualAction, pollFalVisualAction, produceStage2PostAction, startFalVisualAction } from '@/actions/agencySuite'
-import type { FalVisualQueuedJob } from '@/lib/fal-visual-router'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 
@@ -9,7 +8,7 @@ type RequestBody =
   | { step: 'copy'; input: Parameters<typeof produceStage2PostAction>[0] }
   | { step: 'picture'; input: Parameters<typeof generateFalVisualAction>[0] }
   | { step: 'picture_start'; input: Parameters<typeof startFalVisualAction>[0] }
-  | { step: 'picture_poll'; input: { brandId: string; job: FalVisualQueuedJob } }
+  | { step: 'picture_poll'; input: { brandId: string; jobToken: string } }
 
 export const POST = withApiTelemetry('api/studio/production', async function POST(request: Request) {
   const body = await request.json().catch(() => null) as RequestBody | null
@@ -23,6 +22,9 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
       return Response.json(await startFalVisualAction(body.input))
     }
     if (body.step === 'picture_poll') {
+      if (typeof body.input.jobToken !== 'string' || !body.input.jobToken) {
+        return Response.json({ success: false, error: 'The picture session expired. Please retry.' }, { status: 400 })
+      }
       return Response.json(await pollFalVisualAction(body.input))
     }
     const result = body.step === 'copy'

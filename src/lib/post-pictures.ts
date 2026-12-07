@@ -12,17 +12,18 @@ import { offerOnPost } from './offers/checks'
 import type { BrandInfo, BrandVisualKit, CalendarPost } from '@/stores/brand'
 
 export async function makePostPicture(input: { brandId?: string; info: Partial<BrandInfo>; visualKit?: BrandVisualKit;
-  post: CalendarPost; direction?: string; background?: boolean; sync?: () => Promise<unknown> }): Promise<Partial<CalendarPost>> {
-  const { post, info, visualKit, direction, brandId } = input
+  post: CalendarPost; direction?: string; background?: boolean; signal?: AbortSignal; sync?: () => Promise<unknown> }): Promise<Partial<CalendarPost>> {
+  const { post, info, visualKit, direction, brandId, signal } = input
   const subject = [post.assetBrief || post.topic, direction && 'Owner direction: ' + direction].filter(Boolean).join('\n')
   const profile = imageProfile(info, visualKit)
   if (brandId && offerOnPost(readOffers(info), post)) {
     await input.sync?.()
     const request = async (action: string, sceneId?: string) => {
+      const timeout = AbortSignal.timeout(240_000)
       const response = await fetch('/api/offers/scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ brandId, postId: post.id, action, sceneId, prompt: subject.slice(0, 600), refresh: Boolean(direction) }),
-        signal: AbortSignal.timeout(240_000) })
-      const result = await response.json() as { scene?: OfferScene; error?: string }
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+      const result = await response.json().catch(() => ({})) as { scene?: OfferScene; error?: string }
       if (!response.ok || !result.scene) throw new Error(result.error || 'Could not make the product picture.')
       return result.scene
     }
@@ -36,7 +37,9 @@ export async function makePostPicture(input: { brandId?: string; info: Partial<B
   const product = urls(visualKit?.productShots)
   const references = [post.uploadedPhotoUrl, ...(!screen ? product : [])].filter((value): value is string => !!value)
   const style = [...urls(visualKit?.styleScreenshots), ...(screen ? product : [])]
-  const generate = brandId ? (args: Parameters<typeof generateFalVisualAction>[0]) => runStudioProduction('picture', args) : generateFalVisualAction
+  const generate = brandId
+    ? (args: Parameters<typeof generateFalVisualAction>[0]) => runStudioProduction('picture', args, { signal })
+    : generateFalVisualAction
   const result = await withClientTimeout(generate({
     brandId, brandName: info.name || '', industry: info.industry || '', subjectPrompt: subject,
     aspect: postPictureAspect(post), visualKit, imageProfile: profile, referenceImageUrls: references, styleReferenceUrls: info.imageProfile?.feel ? undefined : style,

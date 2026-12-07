@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { getSceneDiagnostics, type Placement } from './image-profile'
 import type { BrandVisualKit } from '@/stores/brand'
 
@@ -98,13 +99,32 @@ export function compileAntiSlopVisualPrompt(params: {
   stylePatterns?: string
   scene?: SceneBrief | null
 }): string {
+  const screenBrand = isScreenProductBrand(params.industry)
+  const escapedBrand = (params.brandName || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const scrubBrand = (value: string): string =>
+    value && escapedBrand.length >= 2
+      ? value.replace(new RegExp(`\\b${escapedBrand}\\b`, 'gi'), 'the brand')
+      : value
+  const stripScreenDirectives = (value: string): string => {
+    if (!screenBrand || !value) return value
+    return value
+      .split(/(?<=[.!?;])\s+/)
+      .filter(part => !/\b(panel in context|hovering beside|app(?:s)? like|minimal ui|user interface|ui hierarchy|app screen|dashboard|mockup|screenshot|browser window|interface layout|sidebar|toolbar)\b/i.test(part))
+      .join(' ')
+      .replace(/\bvisual feel:\s*(?:;|$)/i, '')
+      .replace(/\s*;\s*;/g, ';')
+      .replace(/^[\s;]+|[\s;]+$/g, '')
+      .trim()
+  }
+
   const paletteHint =
     params.visualKit?.palette && params.visualKit.palette.length > 0
       ? `Color palette anchored to ${params.visualKit.palette.slice(0, 4).join(', ')}.`
       : ''
-  const styleBrief = params.visualKit?.externalBrief
-    ? `Brand art direction: ${stripLongDashes(params.visualKit.externalBrief).slice(0, 220)}.`
+  const rawStyleBrief = params.visualKit?.externalBrief
+    ? stripScreenDirectives(scrubBrand(stripLongDashes(params.visualKit.externalBrief).slice(0, 220))).replace(/[.\s]+$/, '')
     : ''
+  const styleBrief = rawStyleBrief ? `Brand art direction: ${rawStyleBrief}.` : ''
 
   const textPolicy = 'Strictly ZERO embedded text, letters, watermarks, or logos. Preserve markings on real products only. Never redraw the brand logo.'
 
@@ -139,19 +159,16 @@ export function compileAntiSlopVisualPrompt(params: {
     }
     return out.replace(/\s+/g, ' ').trim()
   }
-  const cleanedStylePatterns = stripRawJsonBlobs(params.stylePatterns || '')
+  const cleanedStylePatterns = stripScreenDirectives(scrubBrand(stripRawJsonBlobs(params.stylePatterns || '')))
   const patterns = cleanedStylePatterns
     ? `Take inspiration from the brand's style patterns (${cleanedStylePatterns}). Use them as a feel, not a template: the picture must be new.`
     : ''
-  const realScene = isScreenProductBrand(params.industry)
+  const realScene = screenBrand
     ? 'Show a real moment from life or objects that make the post idea visible. Include people only when the scene or brand calls for them. Do not draw app screens, interfaces, dashboards, phone or laptop screens with readable content.'
     : ''
 
   const rawSceneText = params.scene ? sceneBriefText(params.scene) : ''
-  const escapedBrand = (params.brandName || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const sceneText = rawSceneText && escapedBrand.length >= 2
-    ? rawSceneText.replace(new RegExp(`\\b${escapedBrand}\\b`, 'gi'), 'the brand')
-    : rawSceneText
+  const sceneText = scrubBrand(rawSceneText)
   const avoid = (params.scene?.avoid || []).map(item => clean(item, 80)).filter(Boolean).slice(0, 8)
   const nonPhotoApproach = Boolean(
     params.scene?.approach && /\b(?:illustration|illustrated|graphic|collage|print|risograph|woodcut|paper-?cut|diagram|editorial graphic)\b/i.test(params.scene.approach)
@@ -218,6 +235,52 @@ export type FalVisualPollResult =
 
 const FAL_QUEUE_STATUS_RE = /^https:\/\/queue\.fal\.run\/openai\/gpt-image-2(?:\/edit)?\/requests\/[a-zA-Z0-9-]+\/status$/
 const FAL_QUEUE_RESPONSE_RE = /^https:\/\/queue\.fal\.run\/openai\/gpt-image-2(?:\/edit)?\/requests\/[a-zA-Z0-9-]+$/
+const FAL_JOB_MAX_AGE_MS = 15 * 60 * 1000
+
+function falJobSigningKey(): Buffer {
+  const secret =
+    process.env.CONNECTION_ENC_KEY?.trim() ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.FAL_KEY?.trim() ||
+    process.env.FAL_API_KEY?.trim()
+  if (!secret) throw new Error('No signing key available for picture jobs.')
+  return Buffer.from(crypto.hkdfSync('sha256', secret, 'blanc', 'fal-visual-job-v1', 32))
+}
+
+/** Signs a queued fal.ai job payload bound to brandId so poll requests cannot tamper with job URLs or tenant metadata. */
+export function signFalVisualJob(job: FalVisualQueuedJob, brandId: string): string {
+  const payload = Buffer.from(JSON.stringify(job), 'utf8').toString('base64url')
+  const mac = crypto
+    .createHmac('sha256', falJobSigningKey())
+    .update(`v1:${brandId}:${payload}`)
+    .digest('base64url')
+  return `v1.${payload}.${mac}`
+}
+
+/** Verifies a signed job token for brandId and checks URL allowlists and expiration. */
+export function verifyFalVisualJob(token: string, brandId: string): FalVisualQueuedJob | null {
+  try {
+    if (typeof token !== 'string' || !brandId) return null
+    const parts = token.split('.')
+    if (parts.length !== 3 || parts[0] !== 'v1') return null
+    const [, payload, mac] = parts
+    const expected = crypto
+      .createHmac('sha256', falJobSigningKey())
+      .update(`v1:${brandId}:${payload}`)
+      .digest('base64url')
+    const a = Buffer.from(mac, 'utf8')
+    const b = Buffer.from(expected, 'utf8')
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as FalVisualQueuedJob
+    if (!parsed || typeof parsed.requestId !== 'string') return null
+    if (!FAL_QUEUE_STATUS_RE.test(parsed.statusUrl) || !FAL_QUEUE_RESPONSE_RE.test(parsed.responseUrl)) return null
+    const age = Date.now() - Number(parsed.startedAt || 0)
+    if (!Number.isFinite(age) || age < -60_000 || age > FAL_JOB_MAX_AGE_MS) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
 
 function extractFalImageUrl(body: unknown): string {
   const obj = body as {

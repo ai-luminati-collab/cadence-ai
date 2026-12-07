@@ -38,6 +38,13 @@ test('reference library matcher returns 3 to 5 diverse, industry-relevant exampl
   const formatted = formatReferenceExamples(saas)
   assert.match(formatted, /Why it stops the scroll:/)
   assert.doesNotMatch(formatted, /https?:\/\/|instagram\.com|pinterest\.com|data:image/i)
+  for (const entry of saas) {
+    assert.doesNotMatch(
+      [entry.layoutNotes, entry.setting, entry.scrollStop].join(' '),
+      /\b(phone image|phone screen|app screen|call-to-action|checkmark icon)\b/i,
+      `screen-product brand should not receive UI/phone ad reference ${entry.id}`,
+    )
+  }
 })
 
 test('art director sceneRequest automatically includes 3 to 5 matching library examples', () => {

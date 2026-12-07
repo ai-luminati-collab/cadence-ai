@@ -124,8 +124,16 @@ export function matchReferenceExamples(params: {
     if (industryFamilies.size > 0 && entryFamilies.size > 0 && !familyMatch) {
       score -= 3
     }
-    if (industryFamilies.has('tech') && /\b(phone screen|app screen|smartphone display|mobile ui)\b/i.test(entry.layoutNotes + ' ' + entry.setting)) {
-      score -= 3
+    if (industryFamilies.has('tech')) {
+      const uiHaystack = [entry.layoutNotes, entry.setting, entry.framing, entry.scrollStop, ...entry.tags].join(' ')
+      if (/\b(phone|smartphone|app screen|mobile ui|dashboard|interface|mockup|call-to-action|cta|checkmark|icons?|step-by-step|success message|payment terminal|laptop screen|computer screen|monitor)\b/i.test(uiHaystack)) {
+        score -= 14
+      }
+      if (entry.kind === 'graphic' || entry.kind === 'quote') {
+        score -= 6
+      } else if (entry.kind === 'photo' || entry.kind === 'editorial') {
+        score += 3
+      }
     }
 
     if (styleTokens.size > 0) {
@@ -172,18 +180,18 @@ export function matchReferenceExamples(params: {
   return picked
 }
 
-/** Formats matched reference entries as clean written craft examples for the Art Director (never brand names or URLs). */
+/** Formats matched reference entries as concise written craft examples for the Art Director (never brand names or URLs). */
 export function formatReferenceExamples(entries: ReferenceLibraryEntry[]): string {
   if (!entries.length) return ''
+  const cut = (v: string, max: number) => (v || '').trim().slice(0, max)
   return entries.map((entry, idx) => {
     const parts = [
-      `${idx + 1}. [${entry.kind} | layout: ${entry.layout} | look: ${entry.vibeCluster}]`,
-      entry.framing && `Framing: ${entry.framing}.`,
-      entry.light && `Light: ${entry.light}.`,
-      entry.colours && `Colours: ${entry.colours}.`,
-      entry.mood && `Mood: ${entry.mood}.`,
-      entry.layoutNotes && `Text space: ${entry.layoutNotes}.`,
-      entry.scrollStop && `Why it stops the scroll: ${entry.scrollStop}`,
+      `${idx + 1}. [${entry.kind} | ${entry.layout} | ${entry.vibeCluster}]`,
+      entry.framing && `Framing: ${cut(entry.framing, 90)}.`,
+      entry.light && `Light: ${cut(entry.light, 70)}.`,
+      entry.colours && `Colours: ${cut(entry.colours, 70)}.`,
+      entry.mood && `Mood: ${cut(entry.mood, 50)}.`,
+      entry.scrollStop && `Why it stops the scroll: ${cut(entry.scrollStop, 140)}`,
     ].filter(Boolean)
     return parts.join(' ')
   }).join('\n')

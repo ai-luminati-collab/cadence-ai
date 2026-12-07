@@ -189,8 +189,8 @@ export async function directScene(params: Parameters<typeof sceneRequest>[0], ch
   }
 }
 
-// Enough room for plan (with fast 22s failover) + critic + optional rewrite without throwing away a valid first scene.
-const SCENE_TIMEOUT_MS = 45_000
+// Enough room for plan (28s primary + fast low-reasoning fallback) + critic + optional rewrite without dropping a valid scene.
+const SCENE_TIMEOUT_MS = 50_000
 
 
 function generic(scene: SceneBrief, post: ScenePost) {

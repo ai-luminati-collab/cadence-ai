@@ -41,10 +41,11 @@ import {
 import {
   generateFalVisual,
   pollFalVisualJob,
+  signFalVisualJob,
   startFalVisualJob,
+  verifyFalVisualJob,
   type FalEngineId,
   type FalVisualGenerationResult,
-  type FalVisualQueuedJob,
 } from '@/lib/fal-visual-router'
 import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
 import { readStylePatterns } from '@/lib/style-patterns'
@@ -2065,7 +2066,7 @@ async function generateFalVisualActionImpl(params: {
 export async function startFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
   return withOwnerAi(params.brandId ?? '', async (): Promise<
     | { success: true; status: 'done'; data: FalVisualGenerationResult }
-    | { success: true; status: 'queued'; job: FalVisualQueuedJob }
+    | { success: true; status: 'queued'; jobToken: string }
     | { success: false; error: string; needsApiKey?: boolean }
   > => {
     await guardAI()
@@ -2079,29 +2080,29 @@ export async function startFalVisualAction(params: Parameters<typeof generateFal
       const started = await startFalVisualJob({ ...rest, stylePatterns: combinedHints, scene })
       if (!started.ok) return { success: false, error: started.error, needsApiKey: started.needsApiKey }
       if (started.status === 'done') return { success: true, status: 'done', data: started.data }
-      return { success: true, status: 'queued', job: started.job }
+      return { success: true, status: 'queued', jobToken: signFalVisualJob(started.job, params.brandId ?? '') }
     } catch (err) {
       return { success: false, error: sanitizeError(err) }
     }
   })
 }
 
-export async function pollFalVisualAction(params: { brandId: string; job: FalVisualQueuedJob }) {
-  return withOwnerAi(params.brandId, async (): Promise<
-    | { success: true; status: 'pending' }
-    | { success: true; status: 'done'; data: FalVisualGenerationResult }
-    | { success: false; error: string }
-  > => {
-    await guardAI()
-    try {
-      const polled = await pollFalVisualJob(params.job)
-      if (!polled.ok) return { success: false, error: polled.error }
-      if (polled.status === 'done') return { success: true, status: 'done', data: polled.data }
-      return { success: true, status: 'pending' }
-    } catch (err) {
-      return { success: false, error: sanitizeError(err) }
-    }
-  })
+export async function pollFalVisualAction(params: { brandId: string; jobToken: string }): Promise<
+  | { success: true; status: 'pending' }
+  | { success: true; status: 'done'; data: FalVisualGenerationResult }
+  | { success: false; error: string }
+> {
+  await guardAI()
+  try {
+    const job = verifyFalVisualJob(params.jobToken, params.brandId)
+    if (!job) return { success: false, error: 'The picture session expired. Please retry.' }
+    const polled = await pollFalVisualJob(job)
+    if (!polled.ok) return { success: false, error: polled.error }
+    if (polled.status === 'done') return { success: true, status: 'done', data: polled.data }
+    return { success: true, status: 'pending' }
+  } catch (err) {
+    return { success: false, error: sanitizeError(err) }
+  }
 }
 
 /** Three other versions of a caption, same facts, different angle. One click in the post screen swaps them in. */

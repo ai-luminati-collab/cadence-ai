@@ -118,15 +118,8 @@ function drawLines<Asset extends Picture>(
   width: number,
   leading: number,
   color: string,
-  shadowColor?: string,
 ) {
   ctx.font = weight + ' ' + size + 'px ' + family
-  if (shadowColor) {
-    ctx.save()
-    ctx.fillStyle = shadowColor
-    lines.forEach((line, i) => ctx.fillText(line, x, y + i * size * leading + Math.max(2, Math.round(size * 0.04)), width))
-    ctx.restore()
-  }
   ctx.fillStyle = color
   lines.forEach((line, i) => ctx.fillText(line, x, y + i * size * leading, width))
 }
@@ -144,8 +137,9 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
   const accentInk = readable(background, accent)
   const darkSurface = luminance(background) <= 0.179
   const isWide = w > h
-  const { headline: original, body = '' } = input.slides[index]
-  let headline = original
+  const slide = input.slides[index] || input.slides[0] || { headline: '', body: '' }
+  const { headline: original, body = '' } = slide
+  let headline = original || ''
   ctx.textBaseline = 'top'
   const close = index > 0 && index === input.slides.length - 1
   const cover = Boolean(index === 0 && photo)
@@ -155,12 +149,14 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
   const safeBottom = footerY - pad * 0.45
 
   let x = pad
+  let footerX = pad
   let y = h * (isWide ? .22 : .28)
   let textWidth = w - 2 * pad
   let textHeight = safeBottom - y
-  let overPhoto = false
   let alignBottom = false
   let drawTopHairline = false
+  let bigFigure = ''
+  let figSize = 0
 
   ctx.fillStyle = background
   ctx.fillRect(0, 0, w, h)
@@ -174,13 +170,15 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
     const panelX = split && !right ? w - panelWidth : 0
     const panelY = !split && top ? h - panelHeight - pad : 0
     contain(ctx, photo, panelX, panelY, panelWidth, panelHeight)
-    if (split && right) x = w * .48 + pad
+    if (split && right) {
+      x = w * .48 + pad
+      footerX = x
+    }
     y = split ? h * .22 : top ? pad : h * .55
     textWidth = split ? w * .52 - pad * 1.7 : textWidth
     textHeight = Math.min(safeBottom - y, split ? h * .55 : h * .34)
     drawTopHairline = true
   } else if (cover && photo) {
-    crop(ctx, photo, 0, 0, w, h)
     const right = /\bright\b/i.test(space)
     const top = layout === 'top-left' || layout !== 'bottom-band' && /\b(?:top|upper)\b/i.test(space)
     if (layout === 'split') {
@@ -191,19 +189,23 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
       ctx.fillStyle = hexToRgba(accentInk, 0.28)
       ctx.fillRect(right ? w - panel : panel - 1, 0, 1, h)
       x = right ? w - panel + pad : pad
+      footerX = x
       y = h * .22
       textWidth = panel - 1.75 * pad
       textHeight = Math.min(safeBottom - y, h * .52)
       drawTopHairline = true
     } else {
-      overPhoto = true
-      const scrimSpan = top ? (isWide ? h * .60 : h * .52) : (isWide ? h * .64 : h * .52)
+      crop(ctx, photo, 0, 0, w, h)
+      const isBigNum = layout === 'big-number'
+      const scrimSpan = top
+        ? (isWide ? h * .60 : h * .52)
+        : (isBigNum ? (isWide ? h * .68 : h * .58) : (isWide ? h * .64 : h * .54))
       const fade = top
         ? ctx.createLinearGradient(0, 0, 0, scrimSpan)
         : ctx.createLinearGradient(0, h, 0, h - scrimSpan)
-      fade.addColorStop(0, hexToRgba(background, 0.88))
-      fade.addColorStop(0.42, hexToRgba(background, 0.64))
-      fade.addColorStop(0.76, hexToRgba(background, 0.22))
+      fade.addColorStop(0, hexToRgba(background, 0.92))
+      fade.addColorStop(0.48, hexToRgba(background, 0.72))
+      fade.addColorStop(0.80, hexToRgba(background, 0.26))
       fade.addColorStop(1, hexToRgba(background, 0))
       ctx.fillStyle = fade
       ctx.fillRect(0, top ? 0 : h - scrimSpan, w, scrimSpan)
@@ -211,7 +213,7 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
       if (top) {
         // Gentle footer scrim only in the bottom strip so the logo stays legible without a box.
         const footFade = ctx.createLinearGradient(0, h, 0, h - pad * 2.2)
-        footFade.addColorStop(0, hexToRgba(background, 0.56))
+        footFade.addColorStop(0, hexToRgba(background, 0.62))
         footFade.addColorStop(1, hexToRgba(background, 0))
         ctx.fillStyle = footFade
         ctx.fillRect(0, h - pad * 2.2, w, pad * 2.2)
@@ -221,21 +223,16 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
       } else {
         alignBottom = true
         textWidth = Math.min(w - 2 * pad, w * (isWide ? 0.80 : 0.88))
-        textHeight = h * (isWide ? .44 : .34)
+        textHeight = h * (isWide ? .44 : .36)
         y = safeBottom - textHeight
       }
 
-      if (layout === 'big-number') {
+      if (isBigNum) {
         const figure = headline.match(/^([\d,.]+(?:%|×|\+)?)(?:\s+|$)/u)
         if (figure) {
-          const figSize = Math.round(Math.min(w, h) * .115)
-          ctx.fillStyle = accentInk
-          ctx.font = '700 ' + figSize + 'px ' + family
-          ctx.fillText(figure[1], x, y)
-          y += figSize * 1.05
-          textHeight = Math.max(80, textHeight - figSize * 1.05)
+          bigFigure = figure[1]
+          figSize = Math.round(Math.min(w, h) * .115)
           headline = headline.slice(figure[0].length)
-          alignBottom = false
         }
       }
       if (layout === 'quote') {
@@ -294,12 +291,16 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
   const bodySize = Math.round(Math.min(w, h) * (isWide ? .034 : .032))
   const gap = Math.round(pad * .24)
 
-  const headlineMaxH = textHeight * (supporting ? .66 : .94)
-  const measuredHeadline = measureBlock(ctx, headline, family, 700, headlineStartSize, textWidth, headlineMaxH, 1.08, true)
+  const figBlockH = bigFigure ? Math.round(figSize * 1.05) : 0
+  const remainingHeight = Math.max(80, textHeight - figBlockH)
+  const headlineMaxH = remainingHeight * (supporting ? .66 : .94)
+  const measuredHeadline = headline
+    ? measureBlock(ctx, headline, family, 700, headlineStartSize, textWidth, headlineMaxH, 1.08, true)
+    : { size: headlineStartSize, lines: [], height: 0 }
   const measuredBody = supporting
-    ? measureBlock(ctx, supporting, family, close ? 700 : 400, bodySize, textWidth, Math.max(48, textHeight - measuredHeadline.height - gap), 1.34, true)
+    ? measureBlock(ctx, supporting, family, close ? 700 : 400, bodySize, textWidth, Math.max(48, remainingHeight - measuredHeadline.height - gap), 1.34, true)
     : null
-  const totalBlockH = measuredHeadline.height + (measuredBody ? gap + measuredBody.height : 0)
+  const totalBlockH = figBlockH + measuredHeadline.height + (measuredBody ? gap + measuredBody.height : 0)
 
   if (alignBottom) {
     y = Math.max(pad, safeBottom - totalBlockH)
@@ -310,20 +311,27 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
     ctx.fillRect(x, y - Math.round(pad * .28), Math.round(pad * .52), 2)
   }
 
-  const shadow = overPhoto ? (darkSurface ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.28)') : undefined
-  drawLines(ctx, measuredHeadline.lines, family, 700, measuredHeadline.size, x, y, textWidth, 1.08, textInk, shadow)
+  if (bigFigure) {
+    ctx.fillStyle = accentInk
+    ctx.font = '700 ' + figSize + 'px ' + family
+    ctx.fillText(bigFigure, x, y, textWidth)
+  }
+  const headlineY = y + figBlockH
+  if (measuredHeadline.lines.length) {
+    drawLines(ctx, measuredHeadline.lines, family, 700, measuredHeadline.size, x, headlineY, textWidth, 1.08, textInk)
+  }
   if (measuredBody) {
     const bodyColor = close ? accentInk : hexToRgba(textInk, 0.84)
-    drawLines(ctx, measuredBody.lines, family, close ? 700 : 400, measuredBody.size, x, y + measuredHeadline.height + gap, textWidth, 1.34, bodyColor, shadow)
+    drawLines(ctx, measuredBody.lines, family, close ? 700 : 400, measuredBody.size, x, headlineY + measuredHeadline.height + gap, textWidth, 1.34, bodyColor)
   }
 
-  // Clean logo or refined wordmark anchored in the safe bottom-left margin (no opaque box behind it).
+  // Clean logo or refined wordmark anchored in the safe bottom margin aligned with the text panel (no opaque box behind it).
   if (logo) {
     const ratio = Math.min(pad * 2.27 / logo.width, pad * .47 / logo.height)
-    ctx.drawImage(logo, pad, footerY, logo.width * ratio, logo.height * ratio)
+    ctx.drawImage(logo, footerX, footerY, logo.width * ratio, logo.height * ratio)
   } else if (input.brandName) {
     ctx.fillStyle = hexToRgba(textInk, 0.78)
     ctx.font = '700 ' + Math.round(pad * .25) + 'px ' + family
-    ctx.fillText(input.brandName, pad, footerY + pad * .12, pad * 2.5)
+    ctx.fillText(input.brandName, footerX, footerY + pad * .12, pad * 2.5)
   }
 }
