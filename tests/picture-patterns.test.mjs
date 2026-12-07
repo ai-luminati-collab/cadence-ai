@@ -108,7 +108,7 @@ test('scene replies are parsed safely', () => {
 
 test('with a scene, the picture prompt leads with the scene and leaves the brand name out', () => {
   const prompt = compileAntiSlopVisualPrompt({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'The 45 seconds you waste',
-    engine: 'gpt-image-2', preferTextFree: true, scene: gistScene, stylePatterns: 'mood: calm' })
+    engine: 'gpt-image-2', preferTextFree: true, scene: { ...gistScene, proofDetail: 'a small Gist card beside a cold mug' }, stylePatterns: 'mood: calm' })
   assert.match(prompt, /^A real photograph for a Mac productivity app brand\. A woman in her thirties/)
   assert.doesNotMatch(prompt, /Gist/)
   assert.match(prompt, /Also avoid: readable screen content; stock smile\./)

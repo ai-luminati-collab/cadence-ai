@@ -9,7 +9,7 @@ export async function runStudioProduction<Kind extends Step>(step: Kind, input: 
   const response = await fetch('/api/studio/production', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ step, input }),
-    signal: AbortSignal.timeout(step === 'copy' ? 300_000 : 110_000),
+    signal: AbortSignal.timeout(step === 'copy' ? 300_000 : 260_000),
   })
   return await response.json() as Awaited<ReturnType<ProductionAction<Kind>>>
 }

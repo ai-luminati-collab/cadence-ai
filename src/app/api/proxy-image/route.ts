@@ -49,11 +49,19 @@ export const GET = withApiTelemetry("api/proxy-image", async function GET(req: N
   }
 
   try {
-    const upstream = await fetch(parsed.toString(), {
-      headers: { Accept: 'image/*' },
-      signal: AbortSignal.timeout(15000),
-    })
-    if (!upstream.ok) {
+    let upstream: Response | null = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        upstream = await fetch(parsed.toString(), {
+          headers: { Accept: 'image/*' },
+          signal: AbortSignal.timeout(20000),
+        })
+        if (upstream.ok || upstream.status < 500) break
+      } catch (err) {
+        if (attempt === 1) throw err
+      }
+    }
+    if (!upstream || !upstream.ok) {
       return NextResponse.json({ error: 'Failed to fetch image' }, { status: 502 })
     }
     const contentType = upstream.headers.get('content-type') || 'image/png'

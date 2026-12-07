@@ -36,7 +36,7 @@ export async function makePostPicture(input: { brandId?: string; info: Partial<B
   const product = urls(visualKit?.productShots)
   const references = [post.uploadedPhotoUrl, ...(!screen ? product : [])].filter((value): value is string => !!value)
   const style = [...urls(visualKit?.styleScreenshots), ...(screen ? product : [])]
-  const generate = input.background ? (args: Parameters<typeof generateFalVisualAction>[0]) => runStudioProduction('picture', args) : generateFalVisualAction
+  const generate = brandId ? (args: Parameters<typeof generateFalVisualAction>[0]) => runStudioProduction('picture', args) : generateFalVisualAction
   const result = await withClientTimeout(generate({
     brandId, brandName: info.name || '', industry: info.industry || '', subjectPrompt: subject,
     aspect: postPictureAspect(post), visualKit, imageProfile: profile, referenceImageUrls: references, styleReferenceUrls: info.imageProfile?.feel ? undefined : style,

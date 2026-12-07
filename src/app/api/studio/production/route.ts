@@ -15,12 +15,45 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
   }
   const access = await checkBrandAccess(body.input.brandId, 'edit')
   if (!access.ok) return Response.json({ success: false, error: access.error }, { status: access.status })
-  try {
-    const result = body.step === 'copy'
-      ? await produceStage2PostAction({ ...body.input, interactive: false })
-      : await generateFalVisualAction(body.input)
-    return Response.json(result)
-  } catch {
-    return Response.json({ success: false, error: 'Could not finish the post. Try again.' }, { status: 500 })
-  }
+
+  // Stream RFC-8259 leading whitespace heartbeats every 15s so browsers/proxies never drop idle HTTP/2 connections
+  // during long GPT Image 2 high-quality renders, while remaining 100% valid JSON for response.json().
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false
+      const close = () => {
+        if (closed) return
+        closed = true
+        clearInterval(heartbeat)
+        try { controller.close() } catch { /* already closed */ }
+      }
+      const enqueue = (chunk: string) => {
+        if (closed) return
+        try { controller.enqueue(encoder.encode(chunk)) } catch { close() }
+      }
+      enqueue(' ')
+      const heartbeat = setInterval(() => enqueue('\n'), 15_000)
+      const work = body.step === 'copy'
+        ? produceStage2PostAction({ ...body.input, interactive: false })
+        : generateFalVisualAction(body.input)
+      work
+        .then(result => {
+          enqueue(JSON.stringify(result))
+          close()
+        })
+        .catch(() => {
+          enqueue(JSON.stringify({ success: false, error: 'Could not finish the post. Try again.' }))
+          close()
+        })
+    },
+  })
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+    },
+  })
 })

@@ -147,7 +147,11 @@ export function compileAntiSlopVisualPrompt(params: {
     ? 'Show a real moment from life or objects that make the post idea visible. Include people only when the scene or brand calls for them. Do not draw app screens, interfaces, dashboards, phone or laptop screens with readable content.'
     : ''
 
-  const sceneText = params.scene ? sceneBriefText(params.scene) : ''
+  const rawSceneText = params.scene ? sceneBriefText(params.scene) : ''
+  const escapedBrand = (params.brandName || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const sceneText = rawSceneText && escapedBrand.length >= 2
+    ? rawSceneText.replace(new RegExp(`\\b${escapedBrand}\\b`, 'gi'), 'the brand')
+    : rawSceneText
   const avoid = (params.scene?.avoid || []).map(item => clean(item, 80)).filter(Boolean).slice(0, 8)
   const nonPhotoApproach = Boolean(
     params.scene?.approach && /\b(?:illustration|illustrated|graphic|collage|print|risograph|woodcut|paper-?cut|diagram|editorial graphic)\b/i.test(params.scene.approach)

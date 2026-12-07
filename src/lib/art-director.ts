@@ -176,8 +176,8 @@ export async function directScene(params: Parameters<typeof sceneRequest>[0], ch
   }
 }
 
-// Enough room for plan + critic + optional rewrite without throwing away a valid first scene.
-const SCENE_TIMEOUT_MS = 45_000
+// Enough room for plan + critic + optional rewrite without throwing away a valid first scene or dragging past 30s.
+const SCENE_TIMEOUT_MS = 30_000
 
 
 function generic(scene: SceneBrief, post: ScenePost) {
@@ -219,7 +219,7 @@ async function writeScene(
   try {
     const result = await chat({
       job: 'art_director', signal, temperature: 0, maxTokens: 350,
-      system: 'Think first. Score 1 to 5 separately: does the picture say what the headline says (copy), and is it this brand (brand)? Give one actionable note. Never suggest drawing text, letters, logos, or brand names inside the picture.',
+      system: 'Think first. Score 1 to 5 separately: does the picture say what the headline says (copy), and is it this brand (brand)? Give one actionable note. Never suggest drawing text, letters, logos, brand names, UI cards, summary cards, or printed product cards inside the picture.',
       user: request + '\nProposed scene: ' + JSON.stringify(first),
       jsonSchema: { type: 'object', additionalProperties: false, required: ['thinking', 'copy', 'brand', 'note'],
         properties: { thinking: { type: 'string' }, copy: { type: 'integer', minimum: 1, maximum: 5 },
