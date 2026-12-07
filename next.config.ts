@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
     '/api/studio/pictures': ['./src/lib/reels/fonts/NotoSans.ttf'],
     '/**': [
       './src/knowledge-base/**/*.md',
+      './src/knowledge-base/reference-library/*.json',
       './src/core/knowledge/**/*.md',
       './src/lib/**/*.md',
     ],

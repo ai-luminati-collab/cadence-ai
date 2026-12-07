@@ -1,6 +1,7 @@
 // The art director: turns a post into one shootable scene before any picture is made.
 // It works from BLANC's graphic design skills (src/knowledge-base/design-skills) and the brand's style patterns.
 import { describeProfile, recordSceneDiagnostics, type ImageProfile, type PictureLayout } from './image-profile'
+import { formatReferenceExamples, matchReferenceExamples, type ReferenceLibraryEntry } from './reference-library'
 import fs from 'fs'
 import path from 'path'
 import { callZdrChat } from './zdr-provider'
@@ -71,8 +72,19 @@ export function sceneRequest(params: {
   stylePatterns?: string
   palette?: string[]
   productPhoto?: boolean
+  referenceExamples?: ReferenceLibraryEntry[]
 }): string {
   const { post } = params
+  const examples = params.referenceExamples ?? matchReferenceExamples({
+    industry: params.industry,
+    format: post.format,
+    platform: post.platform,
+    feel: params.imageProfile?.feel,
+    stylePatterns: params.stylePatterns,
+    productPhoto: params.productPhoto,
+    limit: 4,
+  })
+  const formattedExamples = formatReferenceExamples(examples)
   return [
     `Brand: ${params.brandName}. What it sells: ${params.industry}.`,
     isScreenProductBrand(params.industry)
@@ -91,6 +103,7 @@ export function sceneRequest(params: {
     'Reject a person at a laptop, handshake or stock smile unless the post is literally about that moment.',
     params.palette?.length ? `Brand colours: ${params.palette.slice(0, 4).join(', ')}` : '',
     params.stylePatterns ? `Brand style patterns (take the feel, never copy): ${params.stylePatterns}` : '',
+    formattedExamples ? `Curated reference examples from BLANC's library (study the craft, framing, light and scroll-stop; never copy any single reference):\n${formattedExamples}` : '',
     'thinking: 2 to 4 sentences on who sees this, what they should feel, what will stop the scroll, and why your approach fits this post.',
     'approach: the kind of picture you chose, in a few words (for example a real moment, product in use, product hero, detail close-up, flat lay, a place or atmosphere, or something better).',
     'Then ONE scene a photographer could shoot in an afternoon, one short phrase per field. avoid: up to 6 things specific to this scene that would make it look fake or off-brand.',
