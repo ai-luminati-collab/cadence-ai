@@ -188,30 +188,80 @@ export interface FalVisualGenerationResult {
   usedReferenceCount: number
 }
 
+export interface FalVisualQueuedJob {
+  requestId: string
+  statusUrl: string
+  responseUrl: string
+  placement?: Placement
+  engine: ResolvedFalEngineId
+  engineLabel: string
+  endpoint: string
+  compiledPrompt: string
+  approxCostUsd: string
+  usedReferenceCount: number
+  aspect: string
+  size: string
+  startedAt: number
+  hasScene: boolean
+  sceneSummary?: Record<string, unknown> | null
+}
+
+export type FalVisualStartResult =
+  | { ok: true; status: 'done'; data: FalVisualGenerationResult }
+  | { ok: true; status: 'queued'; job: FalVisualQueuedJob }
+  | { ok: false; error: string; needsApiKey?: boolean }
+
+export type FalVisualPollResult =
+  | { ok: true; status: 'pending' }
+  | { ok: true; status: 'done'; data: FalVisualGenerationResult }
+  | { ok: false; error: string }
+
+const FAL_QUEUE_STATUS_RE = /^https:\/\/queue\.fal\.run\/openai\/gpt-image-2(?:\/edit)?\/requests\/[a-zA-Z0-9-]+\/status$/
+const FAL_QUEUE_RESPONSE_RE = /^https:\/\/queue\.fal\.run\/openai\/gpt-image-2(?:\/edit)?\/requests\/[a-zA-Z0-9-]+$/
+
+function extractFalImageUrl(body: unknown): string {
+  const obj = body as {
+    images?: Array<{ url?: string }>
+    image?: { url?: string }
+    data?: { images?: Array<{ url?: string }> }
+  } | null
+  return obj?.images?.[0]?.url || obj?.image?.url || obj?.data?.images?.[0]?.url || ''
+}
+
+function logFalPicture(payload: Record<string, unknown>) {
+  if (process.env.NODE_ENV === 'test') return
+  console.info('[BLANC:picture]', JSON.stringify(payload))
+}
+
+function buildSceneSummary(scene?: SceneBrief | null) {
+  if (!scene) return null
+  const sceneDiag = getSceneDiagnostics(scene)
+  return {
+    layout: scene.layout,
+    approach: scene.approach || '',
+    thinking: scene.thinking || '',
+    copyIdea: scene.copyIdea || '',
+    connection: scene.connection || '',
+    textSpace: scene.textSpace || '',
+    critic: sceneDiag ? {
+      copy: sceneDiag.criticCopy ?? null,
+      brand: sceneDiag.criticBrand ?? null,
+      note: sceneDiag.criticNote || '',
+      rewritten: sceneDiag.rewritten,
+      elapsedMs: sceneDiag.elapsedMs,
+      timedOut: Boolean(sceneDiag.timedOut),
+    } : null,
+  }
+}
+
 /**
- * Execute live generation on fal.ai using a single FAL_KEY env var.
- * Fails gracefully with a clear setup hint when FAL_KEY is not configured yet.
+ * Submit a GPT Image 2 job to fal.ai Queue API without holding a long-lived HTTP connection open.
+ * Returns status='done' immediately when a local fake/mock returns images directly, or status='queued'
+ * with short-lived polling coordinates for real fal.ai renders.
  */
-export async function generateFalVisual(params: {
-  brandName: string
-  industry: string
-  subjectPrompt: string
-  requestedEngine?: FalEngineId
-  aspect?: '4:5' | '1:1' | '16:9' | '9:16'
-  visualKit?: BrandVisualKit | null
-  /** Real photos the picture must keep exactly: the product, or the owner's own post photo. Sent to the model as images. */
-  referenceImageUrls?: string[]
-  /** Patterns read from the owner's style references (lib/style-patterns, server only). The references themselves never reach the image model. */
-  stylePatterns?: string
-  /** The art director's scene for this post (lib/art-director, server only). */
-  scene?: SceneBrief | null
-  preferTextFree?: boolean
-  hasProductPhotos?: boolean
-  timeoutMs?: number
-}): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
+export async function startFalVisualJob(params: Parameters<typeof generateFalVisual>[0]): Promise<FalVisualStartResult> {
   const fakeBase = process.env.NODE_ENV === 'development' && process.env.SCALEWAY_BASE_URL === 'http://127.0.0.1:3199/v1' ? 'http://127.0.0.1:3199/images' : ''
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
-  // Only pass raster images (png/jpeg/webp/https) to fal.ai edit endpoints; SVG data URLs are rejected by vision encoders
   let refs = (params.referenceImageUrls || [])
     .filter((u) => {
       if (!u || typeof u !== 'string') return false
@@ -219,7 +269,6 @@ export async function generateFalVisual(params: {
       if (/^data:image\/(png|jpe?g|webp);base64,/i.test(u)) return true
       return false
     })
-
 
   const engine = selectFalEngine({
     requestedEngine: params.requestedEngine,
@@ -233,7 +282,6 @@ export async function generateFalVisual(params: {
   refs = refs.slice(0, 16)
   const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
   const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
-
   const stylePatterns = params.stylePatterns?.trim() || ''
   const basePrompt = compileAntiSlopVisualPrompt({
     brandName: params.brandName,
@@ -259,167 +307,188 @@ export async function generateFalVisual(params: {
     }
   }
 
+  const aspect = params.aspect || '4:5'
   const sizes = { '4:5': [1024, 1280], '1:1': [1024, 1024], '16:9': [1536, 864], '9:16': [864, 1536] }
-  const [width, height] = sizes[params.aspect || '4:5'] || sizes['4:5']
+  const [width, height] = sizes[aspect] || sizes['4:5']
+  const size = `${width}x${height}`
   const payload: Record<string, unknown> = {
     prompt: compiledPrompt, num_images: 1, output_format: 'png', quality: 'high', image_size: { width, height },
   }
-  if (useEditEndpoint) {
-    payload.image_urls = refs
-  }
+  if (useEditEndpoint) payload.image_urls = refs
 
   const startedAt = Date.now()
-  const timeoutBudgetMs = params.timeoutMs || 180_000
+  const sceneSummary = buildSceneSummary(params.scene)
+  const placement = params.scene ? { layout: params.scene.layout, textSpace: params.scene.textSpace } : undefined
+  const engineLabel = useEditEndpoint ? `${spec.label} (${refs.length} ref${refs.length === 1 ? '' : 's'} active)` : spec.label
+  const usedReferenceCount = useEditEndpoint ? refs.length : 0
+
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), timeoutBudgetMs)
-  const sceneDiag = getSceneDiagnostics(params.scene)
-  const logPicture = (outcome: { ok: boolean; httpStatus?: number; errorReason?: string; queueId?: string }) => {
-    if (process.env.NODE_ENV === 'test') return
-    console.info('[BLANC:picture]', JSON.stringify({
-      ok: outcome.ok,
-      httpStatus: outcome.httpStatus ?? null,
-      errorReason: outcome.errorReason ?? null,
-      queueId: outcome.queueId ?? null,
-      elapsedMs: Date.now() - startedAt,
-      engine,
-      endpoint: resolvedEndpoint,
-      aspect: params.aspect || '4:5',
-      size: `${width}x${height}`,
-      quality: 'high',
-      usedReferenceCount: useEditEndpoint ? refs.length : 0,
-      hasScene: Boolean(params.scene),
-      scene: params.scene ? {
-        layout: params.scene.layout,
-        approach: params.scene.approach || '',
-        thinking: params.scene.thinking || '',
-        copyIdea: params.scene.copyIdea || '',
-        connection: params.scene.connection || '',
-        textSpace: params.scene.textSpace || '',
-        critic: sceneDiag ? {
-          copy: sceneDiag.criticCopy ?? null,
-          brand: sceneDiag.criticBrand ?? null,
-          note: sceneDiag.criticNote || '',
-          rewritten: sceneDiag.rewritten,
-          elapsedMs: sceneDiag.elapsedMs,
-          timedOut: Boolean(sceneDiag.timedOut),
-        } : null,
-      } : null,
-      compiledPrompt,
-    }))
-  }
-
-  const authHeaders: Record<string, string> = {
-    ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
-    'Content-Type': 'application/json',
-  }
-  const extractImageUrl = (body: unknown): string => {
-    const obj = body as {
-      images?: Array<{ url?: string }>
-      image?: { url?: string }
-      data?: { images?: Array<{ url?: string }> }
-    } | null
-    return obj?.images?.[0]?.url || obj?.image?.url || obj?.data?.images?.[0]?.url || ''
-  }
-  const waitPoll = (ms: number) => new Promise<void>((resolve, reject) => {
-    if (controller.signal.aborted) { reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })); return }
-    const onAbort = () => { clearTimeout(t); reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })) }
-    const t = setTimeout(() => { controller.signal.removeEventListener('abort', onAbort); resolve() }, ms)
-    controller.signal.addEventListener('abort', onAbort, { once: true })
-  })
-
+  const submitTimeout = setTimeout(() => controller.abort(), Math.min(params.timeoutMs || 30_000, 45_000))
   try {
-    // Use fal.ai Queue API for live calls so high-quality GPT Image 2 renders (60-135s) never hit synchronous HTTP proxy timeouts.
     const submitBase = fakeBase || 'https://queue.fal.run'
     const response = await fetch(`${submitBase}/${resolvedEndpoint}`, {
       method: 'POST',
-      headers: authHeaders,
+      headers: {
+        ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => '')
-      logPicture({ ok: false, httpStatus: response.status, errorReason: errBody.slice(0, 240) || `HTTP ${response.status}` })
+      logFalPicture({ ok: false, httpStatus: response.status, errorReason: errBody.slice(0, 240) || `HTTP ${response.status}`, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
+      return { ok: false, error: 'The picture could not be made. Try again.' }
+    }
+
+    const json = (await response.json()) as Record<string, unknown>
+    const directUrl = extractFalImageUrl(json)
+    if (directUrl) {
+      logFalPicture({ ok: true, httpStatus: 200, errorReason: null, queueId: typeof json?.request_id === 'string' ? json.request_id : null, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
       return {
-        ok: false,
-        error: `The picture could not be made. Try again.`,
+        ok: true,
+        status: 'done',
+        data: { placement, imageUrl: directUrl, engine, engineLabel, endpoint: resolvedEndpoint, compiledPrompt, approxCostUsd: spec.approxCostUsd, usedReferenceCount },
       }
     }
 
-    let json = (await response.json()) as Record<string, unknown>
-    let imageUrl = extractImageUrl(json)
-    const queueId = typeof json?.request_id === 'string' ? json.request_id : undefined
-
-    if (!imageUrl && !fakeBase && typeof json?.status_url === 'string' && typeof json?.response_url === 'string') {
-      const statusUrl = json.status_url
-      const responseUrl = json.response_url
-      if (!/^https:\/\/queue\.fal\.run\//i.test(statusUrl) || !/^https:\/\/queue\.fal\.run\//i.test(responseUrl)) {
-        logPicture({ ok: false, queueId, errorReason: 'Unexpected queue status URL' })
-        return { ok: false, error: 'The picture could not be made. Try again.' }
-      }
-      while (!controller.signal.aborted) {
-        await waitPoll(2500)
-        const statusRes = await fetch(statusUrl, {
-          method: 'GET',
-          headers: { Authorization: `Key ${apiKey}` },
-          signal: controller.signal,
-        })
-        if (!statusRes.ok) {
-          const errBody = await statusRes.text().catch(() => '')
-          logPicture({ ok: false, httpStatus: statusRes.status, queueId, errorReason: `Queue status HTTP ${statusRes.status}: ${errBody.slice(0, 180)}` })
-          return { ok: false, error: 'The picture could not be made. Try again.' }
-        }
-        const statusJson = (await statusRes.json()) as { status?: string; error?: string }
-        const status = String(statusJson?.status || '').toUpperCase()
-        if (status === 'COMPLETED') {
-          const finalRes = await fetch(responseUrl, {
-            method: 'GET',
-            headers: { Authorization: `Key ${apiKey}` },
-            signal: controller.signal,
-          })
-          if (!finalRes.ok) {
-            const errBody = await finalRes.text().catch(() => '')
-            logPicture({ ok: false, httpStatus: finalRes.status, queueId, errorReason: `Queue result HTTP ${finalRes.status}: ${errBody.slice(0, 180)}` })
-            return { ok: false, error: 'The picture could not be made. Try again.' }
-          }
-          json = (await finalRes.json()) as Record<string, unknown>
-          imageUrl = extractImageUrl(json)
-          break
-        }
-        if (status === 'FAILED' || status === 'CANCELLED') {
-          logPicture({ ok: false, queueId, errorReason: `Queue ${status}: ${String(statusJson?.error || '').slice(0, 180)}` })
-          return { ok: false, error: 'The picture could not be made. Try again.' }
-        }
+    const requestId = typeof json?.request_id === 'string' ? json.request_id : ''
+    const statusUrl = typeof json?.status_url === 'string' ? json.status_url : ''
+    const responseUrl = typeof json?.response_url === 'string' ? json.response_url : ''
+    if (!fakeBase && requestId && FAL_QUEUE_STATUS_RE.test(statusUrl) && FAL_QUEUE_RESPONSE_RE.test(responseUrl)) {
+      return {
+        ok: true,
+        status: 'queued',
+        job: {
+          requestId, statusUrl, responseUrl, placement, engine, engineLabel, endpoint: resolvedEndpoint,
+          compiledPrompt, approxCostUsd: spec.approxCostUsd, usedReferenceCount, aspect, size, startedAt,
+          hasScene: Boolean(params.scene), sceneSummary,
+        },
       }
     }
 
-    if (!imageUrl) {
-      logPicture({ ok: false, queueId, errorReason: 'No image URL in response' })
-      return { ok: false, error: `No picture came back. Please retry.` }
-    }
-
-    logPicture({ ok: true, httpStatus: 200, queueId })
-    return {
-      ok: true,
-      data: {
-        placement: params.scene ? { layout: params.scene.layout, textSpace: params.scene.textSpace } : undefined,
-        imageUrl,
-        engine,
-        engineLabel: useEditEndpoint ? `${spec.label} (${refs.length} ref${refs.length === 1 ? '' : 's'} active)` : spec.label,
-        endpoint: resolvedEndpoint,
-        compiledPrompt,
-        approxCostUsd: spec.approxCostUsd,
-        usedReferenceCount: useEditEndpoint ? refs.length : 0,
-      },
-    }
+    logFalPicture({ ok: false, errorReason: 'No image URL or queue handle in response', elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
+    return { ok: false, error: 'No picture came back. Please retry.' }
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError'
-    logPicture({ ok: false, errorReason: isAbort ? `Timeout after ${timeoutBudgetMs}ms` : (err instanceof Error ? err.message.slice(0, 180) : 'Unknown error') })
-    const msg = isAbort
-      ? `The picture took too long. Please retry.`
-      : 'The picture could not be made. Try again.'
-    return { ok: false, error: msg }
+    logFalPicture({ ok: false, errorReason: isAbort ? 'Submit timeout' : (err instanceof Error ? err.message.slice(0, 180) : 'Unknown error'), elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
+    return { ok: false, error: isAbort ? 'The picture took too long. Please retry.' : 'The picture could not be made. Try again.' }
   } finally {
-    clearTimeout(timeout)
+    clearTimeout(submitTimeout)
   }
+}
+
+/** Check a queued fal.ai GPT Image 2 job once (~200ms). Strictly restricted to fal.ai GPT Image 2 queue URLs. */
+export async function pollFalVisualJob(job: FalVisualQueuedJob): Promise<FalVisualPollResult> {
+  const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
+  if (!apiKey) return { ok: false, error: 'Pictures are not switched on yet. You can use your own photo meanwhile.' }
+  if (!FAL_QUEUE_STATUS_RE.test(job.statusUrl) || !FAL_QUEUE_RESPONSE_RE.test(job.responseUrl)) {
+    return { ok: false, error: 'The picture could not be made. Try again.' }
+  }
+  const logMeta = {
+    queueId: job.requestId,
+    elapsedMs: Date.now() - (Number(job.startedAt) || Date.now()),
+    engine: job.engine,
+    endpoint: job.endpoint,
+    aspect: job.aspect,
+    size: job.size,
+    quality: 'high',
+    usedReferenceCount: job.usedReferenceCount,
+    hasScene: job.hasScene,
+    scene: job.sceneSummary ?? null,
+    compiledPrompt: job.compiledPrompt,
+  }
+  try {
+    const statusRes = await fetch(job.statusUrl, {
+      method: 'GET',
+      headers: { Authorization: `Key ${apiKey}` },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!statusRes.ok) {
+      const errBody = await statusRes.text().catch(() => '')
+      logFalPicture({ ...logMeta, ok: false, httpStatus: statusRes.status, errorReason: `Queue status HTTP ${statusRes.status}: ${errBody.slice(0, 180)}` })
+      return { ok: false, error: 'The picture could not be made. Try again.' }
+    }
+    const statusJson = (await statusRes.json()) as { status?: string; error?: string }
+    const status = String(statusJson?.status || '').toUpperCase()
+    if (status === 'COMPLETED') {
+      const finalRes = await fetch(job.responseUrl, {
+        method: 'GET',
+        headers: { Authorization: `Key ${apiKey}` },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!finalRes.ok) {
+        const errBody = await finalRes.text().catch(() => '')
+        logFalPicture({ ...logMeta, ok: false, httpStatus: finalRes.status, errorReason: `Queue result HTTP ${finalRes.status}: ${errBody.slice(0, 180)}` })
+        return { ok: false, error: 'The picture could not be made. Try again.' }
+      }
+      const finalJson = (await finalRes.json()) as Record<string, unknown>
+      const imageUrl = extractFalImageUrl(finalJson)
+      if (!imageUrl) {
+        logFalPicture({ ...logMeta, ok: false, errorReason: 'No image URL in queue result' })
+        return { ok: false, error: 'No picture came back. Please retry.' }
+      }
+      logFalPicture({ ...logMeta, ok: true, httpStatus: 200, errorReason: null })
+      return {
+        ok: true,
+        status: 'done',
+        data: {
+          placement: job.placement,
+          imageUrl,
+          engine: job.engine,
+          engineLabel: job.engineLabel,
+          endpoint: job.endpoint,
+          compiledPrompt: job.compiledPrompt,
+          approxCostUsd: job.approxCostUsd,
+          usedReferenceCount: job.usedReferenceCount,
+        },
+      }
+    }
+    if (status === 'FAILED' || status === 'CANCELLED') {
+      logFalPicture({ ...logMeta, ok: false, errorReason: `Queue ${status}: ${String(statusJson?.error || '').slice(0, 180)}` })
+      return { ok: false, error: 'The picture could not be made. Try again.' }
+    }
+    return { ok: true, status: 'pending' }
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError'
+    if (isAbort) return { ok: true, status: 'pending' }
+    logFalPicture({ ...logMeta, ok: false, errorReason: err instanceof Error ? err.message.slice(0, 180) : 'Poll error' })
+    return { ok: false, error: 'The picture could not be made. Try again.' }
+  }
+}
+
+/**
+ * Execute live generation on fal.ai using a single FAL_KEY env var.
+ * Fails gracefully with a clear setup hint when FAL_KEY is not configured yet.
+ */
+export async function generateFalVisual(params: {
+  brandName: string
+  industry: string
+  subjectPrompt: string
+  requestedEngine?: FalEngineId
+  aspect?: '4:5' | '1:1' | '16:9' | '9:16'
+  visualKit?: BrandVisualKit | null
+  /** Real photos the picture must keep exactly: the product, or the owner's own post photo. Sent to the model as images. */
+  referenceImageUrls?: string[]
+  /** Patterns read from the owner's style references (lib/style-patterns, server only). The references themselves never reach the image model. */
+  stylePatterns?: string
+  /** The art director's scene for this post (lib/art-director, server only). */
+  scene?: SceneBrief | null
+  preferTextFree?: boolean
+  hasProductPhotos?: boolean
+  timeoutMs?: number
+}): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
+  const started = await startFalVisualJob(params)
+  if (!started.ok) return started
+  if (started.status === 'done') return { ok: true, data: started.data }
+
+  const deadline = Date.now() + (params.timeoutMs || 180_000)
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    const polled = await pollFalVisualJob(started.job)
+    if (!polled.ok) return polled
+    if (polled.status === 'done') return { ok: true, data: polled.data }
+  }
+  return { ok: false, error: 'The picture took too long. Please retry.' }
 }

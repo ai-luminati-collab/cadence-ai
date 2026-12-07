@@ -40,8 +40,11 @@ import {
 } from '@/lib/code-visual-engine'
 import {
   generateFalVisual,
+  pollFalVisualJob,
+  startFalVisualJob,
   type FalEngineId,
   type FalVisualGenerationResult,
+  type FalVisualQueuedJob,
 } from '@/lib/fal-visual-router'
 import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
 import { readStylePatterns } from '@/lib/style-patterns'
@@ -2044,7 +2047,8 @@ async function generateFalVisualActionImpl(params: {
     const stylePatterns = learned || rest.imageProfile?.feel || ''
     const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
       stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-    const res = await generateFalVisual({ ...rest, stylePatterns: [stylePatterns, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; '), scene })
+    const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
+    const res = await generateFalVisual({ ...rest, stylePatterns: combinedHints, scene })
     if (!res.ok) {
       return {
         success: false,
@@ -2056,6 +2060,48 @@ async function generateFalVisualActionImpl(params: {
   } catch (err) {
     return { success: false, error: sanitizeError(err) }
   }
+}
+
+export async function startFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
+  return withOwnerAi(params.brandId ?? '', async (): Promise<
+    | { success: true; status: 'done'; data: FalVisualGenerationResult }
+    | { success: true; status: 'queued'; job: FalVisualQueuedJob }
+    | { success: false; error: string; needsApiKey?: boolean }
+  > => {
+    await guardAI()
+    try {
+      const { styleReferenceUrls, post, ...rest } = params
+      const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
+      const stylePatterns = learned || rest.imageProfile?.feel || ''
+      const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
+        stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+      const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
+      const started = await startFalVisualJob({ ...rest, stylePatterns: combinedHints, scene })
+      if (!started.ok) return { success: false, error: started.error, needsApiKey: started.needsApiKey }
+      if (started.status === 'done') return { success: true, status: 'done', data: started.data }
+      return { success: true, status: 'queued', job: started.job }
+    } catch (err) {
+      return { success: false, error: sanitizeError(err) }
+    }
+  })
+}
+
+export async function pollFalVisualAction(params: { brandId: string; job: FalVisualQueuedJob }) {
+  return withOwnerAi(params.brandId, async (): Promise<
+    | { success: true; status: 'pending' }
+    | { success: true; status: 'done'; data: FalVisualGenerationResult }
+    | { success: false; error: string }
+  > => {
+    await guardAI()
+    try {
+      const polled = await pollFalVisualJob(params.job)
+      if (!polled.ok) return { success: false, error: polled.error }
+      if (polled.status === 'done') return { success: true, status: 'done', data: polled.data }
+      return { success: true, status: 'pending' }
+    } catch (err) {
+      return { success: false, error: sanitizeError(err) }
+    }
+  })
 }
 
 /** Three other versions of a caption, same facts, different angle. One click in the post screen swaps them in. */

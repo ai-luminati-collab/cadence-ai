@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const { stylePatternBrief, readStylePatterns } = await import('../src/lib/style-patterns.ts')
-const { compileAntiSlopVisualPrompt, generateFalVisual, isScreenProductBrand, selectFalEngine } = await import('../src/lib/fal-visual-router.ts')
+const { compileAntiSlopVisualPrompt, generateFalVisual, isScreenProductBrand, pollFalVisualJob, selectFalEngine, startFalVisualJob } = await import('../src/lib/fal-visual-router.ts')
 
 test('style reader keeps only the shared patterns, one line', () => {
   const brief = stylePatternBrief('Here you go: {"background":"soft cream paper","colours":"cream, ink black, one coral accent","energy":"still, calm","setting":"tidy desk","light":"window light from the left","framing":"close crop, lots of space","mood":"quiet focus"}')
@@ -311,4 +311,45 @@ test('directScene keeps a valid non-stock first scene if rewrite fails and recor
   assert.equal(diag?.criticBrand, 4)
   assert.equal(diag?.criticNote, 'Tighter crop on hands.')
   assert.equal(diag?.rewritten, false)
+})
+
+test('startFalVisualJob + pollFalVisualJob complete in short separate requests and reject non-fal queue URLs', async () => {
+  const saved = { fetch: globalThis.fetch, key: process.env.FAL_KEY }
+  let polls = 0
+  process.env.FAL_KEY = 'test-key'
+  globalThis.fetch = async (url) => {
+    const u = String(url)
+    if (u === 'https://queue.fal.run/openai/gpt-image-2') {
+      return new Response(JSON.stringify({
+        request_id: 'req-abc-123',
+        status_url: 'https://queue.fal.run/openai/gpt-image-2/requests/req-abc-123/status',
+        response_url: 'https://queue.fal.run/openai/gpt-image-2/requests/req-abc-123',
+      }), { status: 200 })
+    }
+    if (u.endsWith('/status')) {
+      polls++
+      return new Response(JSON.stringify({ status: polls < 2 ? 'IN_PROGRESS' : 'COMPLETED' }), { status: 200 })
+    }
+    if (u.endsWith('/requests/req-abc-123')) {
+      return new Response(JSON.stringify({ images: [{ url: 'https://v3b.fal.media/files/final.png' }] }), { status: 200 })
+    }
+    return new Response('unexpected', { status: 404 })
+  }
+  try {
+    const started = await startFalVisualJob({ brandName: 'Gist', industry: 'Mac productivity app', subjectPrompt: 'Clear head' })
+    assert.equal(started.ok, true)
+    assert.equal(started.status, 'queued')
+    const first = await pollFalVisualJob(started.job)
+    assert.deepEqual(first, { ok: true, status: 'pending' })
+    const second = await pollFalVisualJob(started.job)
+    assert.equal(second.ok, true)
+    assert.equal(second.status, 'done')
+    assert.equal(second.data.imageUrl, 'https://v3b.fal.media/files/final.png')
+    const rejected = await pollFalVisualJob({ ...started.job, statusUrl: 'https://evil.example/status' })
+    assert.equal(rejected.ok, false)
+  } finally {
+    globalThis.fetch = saved.fetch
+    if (saved.key === undefined) delete process.env.FAL_KEY
+    else process.env.FAL_KEY = saved.key
+  }
 })
