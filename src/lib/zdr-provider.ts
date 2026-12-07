@@ -241,9 +241,9 @@ export async function callZdrChat(params: {
   const automatic = agentBudget.getStore()
   const momentScoring = params.job === 'moments_scorer'
   const momentJudgement = momentScoring || params.job === 'moment_reference'
-  const requestTimeout = momentScoring ? 180_000 : automatic ? 45_000 : 75_000
+  const requestTimeout = momentScoring ? 180_000 : params.job === 'art_director' ? 22_000 : automatic ? 45_000 : 75_000
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL,
-    ...(automatic || momentJudgement ? { maxRetries: 0, timeout: requestTimeout } : {}) })
+    ...(automatic || momentJudgement || params.job === 'art_director' ? { maxRetries: 0, timeout: requestTimeout } : {}) })
   const routed = postModels(params.job, cfg.provider)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null

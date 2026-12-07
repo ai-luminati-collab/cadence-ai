@@ -36,23 +36,39 @@ export async function runStudioProduction<Kind extends Step>(step: Kind, input: 
   }
 
   const brandId = (input as { brandId?: string }).brandId || ''
-  const deadline = Date.now() + 220_000
+  const deadline = Date.now() + 240_000
+  let consecutiveNetworkErrors = 0
   while (Date.now() < deadline) {
     await sleep(3000)
-    const pollRes = await fetch('/api/studio/production', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ step: 'picture_poll', input: { brandId, job: started.job } }),
-      signal: AbortSignal.timeout(25_000),
-    })
-    const polled = await pollRes.json() as
-      | { success: true; status: 'pending' }
-      | { success: true; status: 'done'; data: FalVisualGenerationResult }
-      | { success: false; error: string }
-    if (!polled.success) {
-      return polled as Awaited<ReturnType<ProductionAction<Kind>>>
-    }
-    if (polled.status === 'done') {
-      return { success: true, data: polled.data } as Awaited<ReturnType<ProductionAction<Kind>>>
+    try {
+      const pollRes = await fetch('/api/studio/production', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step: 'picture_poll', input: { brandId, job: started.job } }),
+        signal: AbortSignal.timeout(25_000),
+      })
+      if (pollRes.status >= 500) {
+        consecutiveNetworkErrors++
+        if (consecutiveNetworkErrors >= 6) {
+          return { success: false, error: 'The picture could not be made. Try again.' } as Awaited<ReturnType<ProductionAction<Kind>>>
+        }
+        continue
+      }
+      consecutiveNetworkErrors = 0
+      const polled = await pollRes.json() as
+        | { success: true; status: 'pending' }
+        | { success: true; status: 'done'; data: FalVisualGenerationResult }
+        | { success: false; error: string }
+      if (!polled.success) {
+        return polled as Awaited<ReturnType<ProductionAction<Kind>>>
+      }
+      if (polled.status === 'done') {
+        return { success: true, data: polled.data } as Awaited<ReturnType<ProductionAction<Kind>>>
+      }
+    } catch {
+      consecutiveNetworkErrors++
+      if (consecutiveNetworkErrors >= 6) {
+        return { success: false, error: 'The picture took too long. Please retry.' } as Awaited<ReturnType<ProductionAction<Kind>>>
+      }
     }
   }
   return { success: false, error: 'The picture took too long. Please retry.' } as Awaited<ReturnType<ProductionAction<Kind>>>
