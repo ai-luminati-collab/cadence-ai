@@ -128,7 +128,6 @@ import { Stage2ProductionModal, type PublishNoticeBanner } from '@/components/st
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
 import { SchedulesView } from '@/components/studio/SchedulesView'
-import { isChannel } from '@/lib/channels/catalog'
 import { ConnectorsMcpView } from '@/components/studio/ConnectorsMcpView'
 import { ChatMessageBubble } from '@/components/studio/ChatMessageBubble'
 import { StudioPerformanceView } from '@/components/studio/StudioPerformanceView'
