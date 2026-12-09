@@ -10,6 +10,11 @@ import { formatName, postLink, profileLink, type CompetitorPlatform, type Compet
  * header, never in the URL, and is only ever sent to api.apify.com.
  */
 const POSTS = 20
+
+/** APIFY_TOKEN is the account with credit (set 9 Dec 2026); APIFY_API_TOKEN is an older one kept for older code. */
+export function apifyToken(): string | undefined {
+  return (process.env.APIFY_TOKEN || process.env.APIFY_API_TOKEN)?.trim() || undefined
+}
 const ACTORS: Record<CompetitorPlatform, string> = {
   linkedin: 'harvestapi~linkedin-company-posts',
   instagram: 'apify~instagram-post-scraper',
@@ -32,7 +37,10 @@ const isoDate = (value: unknown) => {
   const time = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : NaN
   return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : null
 }
+// Rows are untrusted JSON from outside actors; every field read is checked by count(), first(), web() or postLink().
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>
+const web = (value: unknown) => typeof value === 'string' && /^https:\/\/[^\s]+$/.test(value) ? value : undefined
 
 function fromLinkedIn(row: Row): CompetitorPost | null {
   const link = postLink(String(row.linkedinUrl || ''))
@@ -42,7 +50,8 @@ function fromLinkedIn(row: Row): CompetitorPost | null {
   const likes = count(row.engagement?.likes) ?? count(reactions)
   const format = formatName(row.document ? 'document' : row.postVideo ? 'video' : row.postImages?.length ? 'image' : 'text')
   if (!link || link.platform !== 'linkedin' || !date || !format) return null
-  return { link: link.url, date, format, firstLine: first(row.content), likes, comments: count(row.engagement?.comments) }
+  const picture = row.postImages?.[0]?.url || row.document?.coverPages?.[0]?.imageUrls?.[0]
+  return { link: link.url, date, format, firstLine: first(row.content), likes, comments: count(row.engagement?.comments), picture: web(picture) }
 }
 
 function fromInstagram(row: Row): CompetitorPost | null {
@@ -51,7 +60,7 @@ function fromInstagram(row: Row): CompetitorPost | null {
   const format = formatName(row.productType === 'clips' ? 'reel' : String(row.type || ''))
   if (!link || link.platform !== 'instagram' || !date || !format) return null
   // Instagram reports -1 when a likes count is hidden: that is "unknown", not zero.
-  return { link: link.url, date, format, firstLine: first(row.caption), likes: count(row.likesCount), comments: count(row.commentsCount), views: count(row.videoPlayCount) }
+  return { link: link.url, date, format, firstLine: first(row.caption), likes: count(row.likesCount), comments: count(row.commentsCount), views: count(row.videoPlayCount), picture: web(row.displayUrl) }
 }
 
 function fromFacebook(row: Row): CompetitorPost | null {
@@ -61,7 +70,8 @@ function fromFacebook(row: Row): CompetitorPost | null {
     : row.media?.length ? 'photo' : 'text'
   const format = formatName(kind)
   if (!link || link.platform !== 'facebook' || !date || !format) return null
-  return { link: link.url, date, format, firstLine: first(row.text), likes: count(row.likes), comments: count(row.comments), views: count(row.viewsCount) }
+  const picture = row.media?.[0]?.thumbnail || row.media?.[0]?.photo_image?.uri
+  return { link: link.url, date, format, firstLine: first(row.text), likes: count(row.likes), comments: count(row.comments), views: count(row.viewsCount), picture: web(picture) }
 }
 
 const READERS: Record<CompetitorPlatform, (row: Row) => CompetitorPost | null> = {
@@ -94,6 +104,48 @@ export async function readApifyPosts(
         return [post]
       })
       return { posts }
+    }
+    if (attempt === 2) return null
+    await new Promise(resolve => setTimeout(resolve, 3000))
+  }
+  return null
+}
+
+export type SearchResult = { title: string; url: string; description: string }
+export type SearchPage = { query: string; results: SearchResult[] }
+
+/**
+ * Google results through Apify's Google Search actor: one results page (about 10 results) per query, no AI add-ons.
+ * Input and output from the actor's page, read 9 Dec 2026. About $0.0018 per query. Null means "no data, move on".
+ */
+export async function searchGoogle(
+  token: string | undefined, queries: string[], transport: typeof fetch = fetch,
+): Promise<SearchPage[] | null> {
+  const clean = [...new Set(queries.map(q => q.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 30)
+  if (!token || !clean.length) return null
+  const url = 'https://api.apify.com/v2/actors/apify~google-search-scraper/run-sync-get-dataset-items?timeout=120&maxTotalChargeUsd=0.1&format=json'
+  const input = {
+    queries: clean.join('\n'), maxPagesPerQuery: 1, countryCode: 'us', languageCode: 'en', mobileResults: false,
+    includeUnfilteredResults: false, saveHtml: false, saveHtmlToKeyValueStore: false, maxConcurrency: 10,
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const response = await transport(url, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input), signal: AbortSignal.timeout(130_000),
+    }).catch(() => null)
+    if (response && [401, 402, 403].includes(response.status)) return null
+    if (response?.ok) {
+      const rows = await response.json().catch(() => null)
+      if (!Array.isArray(rows)) return null
+      return rows.flatMap((row: Row) => {
+        const query = typeof row?.searchQuery?.term === 'string' ? row.searchQuery.term : ''
+        if (!query || !Array.isArray(row.organicResults)) return []
+        const results = row.organicResults.flatMap((item: Row) =>
+          typeof item?.url === 'string' && /^https?:\/\//.test(item.url)
+            ? [{ title: String(item.title || '').slice(0, 200), url: item.url, description: String(item.description || '').slice(0, 400) }]
+            : [])
+        return [{ query, results }]
+      })
     }
     if (attempt === 2) return null
     await new Promise(resolve => setTimeout(resolve, 3000))

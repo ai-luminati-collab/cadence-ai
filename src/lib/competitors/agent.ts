@@ -5,7 +5,7 @@ import type { AgentItem } from '@/lib/agents/state'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { approvedCompetitors, postLink, profileLink, type CompetitorPlatform, type CompetitorPost } from './data'
 import { readInstagramBusiness } from './sources'
-import { readApifyPosts } from './apify'
+import { apifyToken, readApifyPosts } from './apify'
 
 /** A second source of posts for any platform (Apify). Never throws; null means "no data, move on". */
 export type MorePosts = (platform: CompetitorPlatform, profile: string) => Promise<{ posts: CompetitorPost[] } | null>
@@ -106,8 +106,7 @@ export async function runCompetitors(brand: BrandData, now: Date) {
   const accounts = approvedCompetitors(brand.brandInfo?.competitorHandles)
   if (!accounts.length) return { summary: 'No competitors approved.' }
   const connection = accounts.some(account => account.handles.instagram) ? await getConnection(brand.id, 'meta') : null
-  // BLANC's other Apify code reads APIFY_API_TOKEN; accept that name first so one variable serves every use.
-  const token = (process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN)?.trim()
+  const token = apifyToken()
   const observed = await gatherApproved(accounts, profile => connection?.igUserId ?
     readInstagramBusiness({ igUserId: connection.igUserId, accessToken: connection.accessToken }, profile) : Promise.resolve(null),
     token ? (platform, address) => readApifyPosts(token, platform, address) : undefined)

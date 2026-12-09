@@ -10,6 +10,7 @@ export interface CompetitorPost {
   comments?: number
   views?: number
   accountMedian?: number
+  picture?: string      // thumbnail URL from the platform; these links expire after some days
 }
 
 declare module '@/stores/brand' {
