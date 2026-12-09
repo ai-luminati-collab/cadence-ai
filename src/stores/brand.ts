@@ -216,6 +216,7 @@ export interface BrandInfo {
   onboarding?: import('@/lib/onboarding-contracts').OnboardingProgress
   tasteAnswers?: import('@/lib/onboarding-contracts').TasteAnswer[]
   onboardingAudit?: import('@/lib/onboarding-contracts').OnboardingAudit
+  onboardingOfferDrafts?: import('@/lib/offers/remember').OnboardingOfferDraft[]
 }
 
 export interface CompetitorHandle {

@@ -1,8 +1,11 @@
 import { offerFacts, readOffers } from './offers/catalog'
 import { isPromotion } from './qc-gate'
 import { runSpecialistJson } from './agent-runtime'
+import { PRICE_QUESTION } from './required-fact-copy'
 import { stripLongDashes } from './text-hygiene'
 import type { BrandInfo, CalendarPost, VerifiedClaimItem } from '@/stores/brand'
+
+export { PRICE_QUESTION }
 
 export const requiredFacts = {
   launch: ['product', 'price', 'when', 'how to buy'],
@@ -18,7 +21,7 @@ export const requiredFacts = {
 const defaultQuestions: Record<string, string> = {
   'how to buy': 'Where should people buy or sign up?',
   program: 'What is the class or program?',
-  price: 'How much does it cost?',
+  price: PRICE_QUESTION,
   'start date': 'What date does it start?',
   'how to join': 'How can someone join?',
   'affected customers': 'Which customers are affected?',

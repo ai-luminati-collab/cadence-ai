@@ -17,6 +17,7 @@ declare module '@/stores/brand' {
     needsDetails?: boolean
     automaticMissingFacts?: string[]
     pendingQuestions?: string[]
+    pendingQuestionFields?: string[]
     ownerFacts?: OwnerFact[]
   }
 }
