@@ -407,9 +407,6 @@ try {
     await clickButton('Remove')
     await cdp.until(`!document.querySelector('[data-testid="logo-preview-pair"]')`, `logo removed (${tag})`)
 
-    // Approve brand kit
-    await clickButton('Approve brand kit')
-    await cdp.until(`document.body.innerText.includes('Brand kit approved')`, `kit approved (${tag})`)
     await shot(`step5_brand_kit_${tag}`, true)
 
     // Reload IN THE MIDDLE OF STEP 5 and verify everything entered AND removed survives!
@@ -425,16 +422,20 @@ try {
       font: document.querySelector('button[aria-label="Choose brand font"]')?.innerText || '',
       hasRemovedHex: document.body.innerText.includes(${JSON.stringify(firstHex)}),
       hasLogoPreview: Boolean(document.querySelector('[data-testid="logo-preview-pair"]')),
-      approved: document.body.innerText.includes('Brand kit approved'),
     }`)
     assert.match(afterReload.font, /Fraunces/, 'Chosen font must survive reload')
     assert.equal(afterReload.hasRemovedHex, false, 'Removed colour must stay removed after reload')
     assert.equal(afterReload.hasLogoPreview, false, 'Removed logo must stay removed after reload')
-    assert.equal(afterReload.approved, true, 'Approval must survive reload')
 
-    // Step 5 -> Step 6 (Taste swipe)
-    await clickButton('Continue')
+    // Step 5 -> Step 6 (Taste swipe): one button approves the kit and moves on
+    await clickButton('Approve and continue')
     await cdp.until(`document.querySelector('[data-testid="step-taste"]')`, `step 6 taste (${tag})`)
+    // The approval is saved: back on step 5 the only button now just says Continue
+    await clickButton('Back')
+    await cdp.until(`document.querySelector('[data-testid="step-brand-kit"]')`, `back to step 5 (${tag})`)
+    await cdp.until(`[...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Continue') && !document.body.innerText.includes('Approve and continue')`, `kit approval kept (${tag})`)
+    await clickButton('Continue')
+    await cdp.until(`document.querySelector('[data-testid="step-taste"]')`, `step 6 taste again (${tag})`)
     await cdp.until(`document.querySelector('[data-testid="taste-active-card"]')`, `first taste card ready (${tag})`)
     await shot(`step6_taste_${tag}`)
 

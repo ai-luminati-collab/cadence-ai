@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Pencil,
-  MessageSquare,
   CheckCircle2,
   X,
   Sparkles,
@@ -75,7 +74,6 @@ export function StrategyDeckPresenter({
   isBuildingCalendar,
   onUpdateDeck,
   onProposedInsight,
-  onDiscussSlide,
   onApproveAndContinue,
   onOpenCalendar,
 }: StrategyDeckPresenterProps) {
@@ -361,31 +359,8 @@ export function StrategyDeckPresenter({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setAiScope('global')
-              setAiPreview(null)
-              setAiError(null)
-              setAiSlideOpen(true)
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
-            title="Propagate a factual or positioning correction across all 6 strategy sections in lockstep"
-          >
-            <Sparkles className="w-3.5 h-3.5" /> Global Correction
-          </button>
 
-          <button
-            type="button"
-            onClick={() => onDiscussSlide(viewMode === 'slides' ? currentSlide.title : 'Full Strategy Document')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> Ask BLANC
-          </button>
-
-          {approved && hasCalendar ? (
+          {approved && hasCalendar && (
             <button
               type="button"
               onClick={onOpenCalendar}
@@ -393,17 +368,6 @@ export function StrategyDeckPresenter({
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >
               Open Calendar <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onApproveAndContinue}
-              disabled={isBuildingCalendar}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {isBuildingCalendar ? 'Saving...' : 'Approve & Set Up Logo + Visual Kit'}
             </button>
           )}
         </div>
@@ -693,7 +657,7 @@ export function StrategyDeckPresenter({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold hover:opacity-85"
                   style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
                 >
-                  <Sparkles className="w-3.5 h-3.5" /> Edit This Slide with AI
+                  <Sparkles className="w-3.5 h-3.5" /> Tell BLANC what to change
                 </button>
                 <button
                   type="button"
@@ -1206,36 +1170,15 @@ export function StrategyDeckPresenter({
                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
                       {approved && hasCalendar
                         ? 'Your strategy is approved and your calendar is ready.'
-                        : 'Approve this presentation to configure your Logo & Visual Direction.'}
+                        : 'Approve this strategy and BLANC plans your month.'}
                     </h2>
                     <p className="text-sm leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
                       {approved && hasCalendar
                         ? 'Open the Calendar Squares view to inspect posts, drop comments, or expand to the full month.'
-                        : 'Before generating a single image, upload your logo once and choose either the IG/Pinterest Reference Hunt prompt or the 8-Part Visual Bible prompt.'}
+                        : 'Your brand kit and taste from setup are already saved, so the calendar comes next. Anything you changed in these slides stays part of the brief.'}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => onDiscussSlide('Full Strategy Presentation')}
-                      className="px-4 py-2.5 rounded-xl border text-xs font-medium"
-                      style={{ borderColor: 'var(--studio-border-strong)' }}
-                    >
-                      Discuss Changes with BLANC
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={onApproveAndContinue}
-                      disabled={isBuildingCalendar}
-                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold hover:opacity-90 disabled:opacity-50"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      Approve Strategy &amp; Open Logo + Visual Kit
-                    </button>
-                  </div>
                 </div>
               )}
             </div>
@@ -1288,7 +1231,7 @@ export function StrategyDeckPresenter({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
                   style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Continue
+                  <CheckCircle2 className="w-3.5 h-3.5" /> {isBuildingCalendar ? 'Planning your month...' : 'Approve and plan my month'}
                 </button>
               )}
             </div>

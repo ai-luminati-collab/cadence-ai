@@ -26,6 +26,7 @@ import {
   runOnboardingAudit as runOnboardingAuditAction,
   scanCompetitors as scanCompetitorsAction,
 } from '@/lib/competitors/actions'
+import { parallelCall } from '@/lib/parallel-call'
 import type { CompetitorScan, FoundPages, Platform } from '@/lib/competitors/scan'
 import type { AuditAccount, AuditPost, OnboardingAudit } from '@/lib/competitors/audit'
 import type { BrandVisualKit } from '@/stores/brand'
@@ -39,6 +40,9 @@ import {
   fakeScanCompetitors,
   type WebsiteKitDraft,
 } from './fakes'
+
+
+const run = <T,>(job: string, ...args: unknown[]) => parallelCall<T>('/api/onboarding/run', job, ...args)
 
 export type { CompetitorScan, FoundPages, Platform }
 export type { AuditAccount, AuditPost, OnboardingAudit }
@@ -60,7 +64,7 @@ export async function scanCompetitors(
   if (isOnboardingFakesEnabled()) {
     return fakeScanCompetitors(brandId, exclude)
   }
-  return scanCompetitorsAction(brandId, exclude)
+  return run<Awaited<ReturnType<typeof scanCompetitorsAction>>>('scanCompetitors', brandId, exclude)
 }
 
 /**
@@ -75,7 +79,7 @@ export async function findPages(
   if (isOnboardingFakesEnabled()) {
     return fakeFindPages(brandId, name, website)
   }
-  return findPagesAction(brandId, name, website)
+  return run<Awaited<ReturnType<typeof findPagesAction>>>('findPages', brandId, name, website)
 }
 
 /**
@@ -88,7 +92,7 @@ export async function runOnboardingAudit(
   if (isOnboardingFakesEnabled()) {
     return fakeRunOnboardingAudit(brandId, context)
   }
-  return runOnboardingAuditAction(brandId)
+  return run<Awaited<ReturnType<typeof runOnboardingAuditAction>>>('runOnboardingAudit', brandId)
 }
 
 /**
@@ -103,7 +107,7 @@ export async function detectWebsiteBrandKit(params: {
   if (isOnboardingFakesEnabled()) {
     return fakeDetectWebsiteBrandKit(params.brandName, params.website)
   }
-  const res = await detectWebsiteBrandKitAction(params)
+  const res = await run<Awaited<ReturnType<typeof detectWebsiteBrandKitAction>>>('detectWebsiteBrandKitAction', params)
   if (res.ok && res.data) return res.data
   return {
     colours: [],
@@ -130,7 +134,7 @@ export async function selectBrandGoogleFont(params: {
       fontUrl: `https://fonts.gstatic.com/fake/${encodeURIComponent(params.family.toLowerCase().replace(/\s+/g, '-'))}.woff2`,
     }
   }
-  return selectGoogleFontAction(params)
+  return run<Awaited<ReturnType<typeof selectGoogleFontAction>>>('selectGoogleFontAction', params)
 }
 
 /**
@@ -153,7 +157,7 @@ export async function getTastePlan(params: {
       fakeUrl: c.url,
     }))
   }
-  return getTasteCardPlanAction(params)
+  return run<Awaited<ReturnType<typeof getTasteCardPlanAction>>>('getTasteCardPlanAction', params)
 }
 
 /**
@@ -200,7 +204,7 @@ export async function makeTasteCard(params: {
     }
   }
 
-  const started = await startTasteCardAction({
+  const started = await run<Awaited<ReturnType<typeof startTasteCardAction>>>('startTasteCardAction', {
     brandId: params.brandId,
     cardId: params.planItem.cardId,
     firstEightAnswers: params.firstEightAnswers,
@@ -236,7 +240,7 @@ export async function makeTasteCard(params: {
         return { ok: false, error: 'Cancelled.' }
       }
       await new Promise((r) => setTimeout(r, 2500))
-      const polled = await pollTasteCardAction({
+      const polled = await run<Awaited<ReturnType<typeof pollTasteCardAction>>>('pollTasteCardAction', {
         brandId: params.brandId,
         cardId: params.planItem.cardId,
         jobToken: started.jobToken,
@@ -296,7 +300,7 @@ export async function runBackgroundResearch(params: {
   params.onProgress?.('Reading your website...')
   let finalResearch: BrandResearch | null = null
 
-  const started = await startBrandDeepResearch(
+  const started = await run<Awaited<ReturnType<typeof startBrandDeepResearch>>>('startBrandDeepResearch', 
     params.brandName.trim() || undefined,
     undefined,
     params.website?.trim() || undefined,
@@ -308,10 +312,10 @@ export async function runBackgroundResearch(params: {
     for (let attempt = 0; attempt < 48; attempt++) {
       if (params.isCancelled?.()) return { ok: false, error: 'Cancelled' }
       await new Promise((r) => setTimeout(r, 5000))
-      const poll = await pollDeepResearch(started.interactionId)
+      const poll = await run<Awaited<ReturnType<typeof pollDeepResearch>>>('pollDeepResearch', started.interactionId)
       if (poll.status === 'completed' && poll.report) {
         params.onProgress?.('Writing up what BLANC found...')
-        const synth = await synthesizeResearchReport(
+        const synth = await run<Awaited<ReturnType<typeof synthesizeResearchReport>>>('synthesizeResearchReport', 
           poll.report,
           params.brandName.trim() || params.website?.trim() || 'Brand',
           'Consumer Brand'
@@ -327,7 +331,7 @@ export async function runBackgroundResearch(params: {
 
   if (!finalResearch) {
     params.onProgress?.('Reading your website...')
-    const quick = await researchBrand(
+    const quick = await run<Awaited<ReturnType<typeof researchBrand>>>('researchBrand', 
       params.brandName.trim() || params.website?.trim() || 'Brand',
       'General',
       params.website?.trim() || undefined,

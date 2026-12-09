@@ -56,7 +56,10 @@ const cleanText = (value: unknown, max: number) => typeof value === 'string' ? v
 export async function scanCompetitors(brandId: string, exclude?: string[]): Promise<CompetitorScan> {
   try {
     const brand = await readBrand(brandId)
-    if (!brand?.brandInfo || !(await maySpend(brandId))) return { status: 'failed', competitors: [] }
+    if (!brand?.brandInfo || !(await maySpend(brandId))) {
+      console.info('[BLANC:competitor-scan]', JSON.stringify({ status: 'failed', why: brand?.brandInfo ? 'plan or credit limit' : 'brand not found' }))
+      return { status: 'failed', competitors: [] }
+    }
     const info = brand.brandInfo
     const skip = (Array.isArray(exclude) ? exclude : []).map(name => cleanText(name, 80)).filter(Boolean).slice(0, 40)
     return await scanFor({

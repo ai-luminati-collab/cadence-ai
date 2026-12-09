@@ -101,6 +101,7 @@ import { addPlannedPosts, nextFreeDate } from '@/lib/brand-merge'
 import { useStudioTheme } from '@/hooks/useStudioTheme'
 import { runStudioProduction } from '@/lib/studio-production-client'
 import { ProductionQueue } from '@/lib/production-queue'
+import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
@@ -914,7 +915,7 @@ function StudioInner() {
     setBriefingError(null)
     try {
       const res = await Promise.race([
-        generatePresentationStrategyAction(targetBrandId, targetBrandInfo, targetResearch),
+        parallelCall<Awaited<ReturnType<typeof generatePresentationStrategyAction>>>('/api/studio/run', 'generatePresentationStrategyAction', targetBrandId, targetBrandInfo, targetResearch),
         new Promise<{ success: false; error: string }>((resolve) =>
           setTimeout(() => resolve({ success: false, error: 'The strategy took longer than 5 minutes. Click Retry to run it again.' }), BRIEFING_WAIT_MS)
         ),
@@ -978,7 +979,7 @@ function StudioInner() {
         uploadedDocs: undefined,
       }
       const res = await Promise.race([
-        generateTwoWeekSprintCalendarAction(targetBrandId, lightBrandInfo, strategyToUse, targetDeck),
+        parallelCall<Awaited<ReturnType<typeof generateTwoWeekSprintCalendarAction>>>('/api/studio/run', 'generateTwoWeekSprintCalendarAction', targetBrandId, lightBrandInfo, strategyToUse, targetDeck),
         new Promise<{ success: false; error: string }>((resolve) =>
           setTimeout(() => resolve({ success: false, error: 'The calendar took longer than 5 minutes. Click Retry to run it again.' }), BRIEFING_WAIT_MS)
         ),
@@ -1279,9 +1280,9 @@ function StudioInner() {
         coreNarratives: targetDeck?.narrativeAngle || '',
       }
       const res = await withClientTimeout(
-        generateFullMonthCalendarAction(targetBrandId, targetBrandInfo, strategyToUse, targetDeck),
-        60000,
-        'Full-month calendar expansion timed out after 60s. Please retry.'
+        parallelCall<Awaited<ReturnType<typeof generateFullMonthCalendarAction>>>('/api/studio/run', 'generateFullMonthCalendarAction', targetBrandId, targetBrandInfo, strategyToUse, targetDeck),
+        BRIEFING_WAIT_MS,
+        'The full month took longer than 5 minutes. Nothing was changed. Please retry.'
       )
       if (!res.success || !res.data?.length) {
         throw new Error(res.error || 'Planner could not build the full month. Nothing was changed. Please retry.')
@@ -1697,7 +1698,7 @@ function StudioInner() {
     try {
       const lightBrandInfo: BrandInfo = { ...targetBrandInfo, uploadedDocs: undefined }
       const res = await withClientTimeout(
-        verifyPostAction({
+        parallelCall<Awaited<ReturnType<typeof verifyPostAction>>>('/api/studio/run', 'verifyPostAction', {
           brandId: targetBrandId,
           brandInfo: lightBrandInfo,
           visualKit: liveBrandStart.visualKit || brand.visualKit || null,
@@ -1706,8 +1707,8 @@ function StudioInner() {
           inhibitedClaims: liveBrandStart.inhibitedClaims || [],
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
         }),
-        45000,
-        'Verification check timed out after 45s. Please try again.'
+        150_000,
+        'The check took too long. Please try again.'
       )
 
       const liveBrandAfter = useBrandStore.getState().brands[targetBrandId]
@@ -2976,8 +2977,13 @@ function StudioInner() {
                   onDiscussSlide={(slide) => openChatWithScope(slide)}
                   onApproveAndContinue={() => {
                     setStrategyApprovedForBrand(brand.id, true)
-                    setOnboardingStageForBrand(brand.id, 'visual_kit')
-                    void flushBrandSync(useBrandStore.getState().brands)
+                    // The logo, colours, font and taste were set in onboarding, so approving goes straight to the
+                    // calendar; the Logo & Visual Kit page stays in the sidebar for anyone who wants to change them.
+                    if (brand.visualKit) void handleSaveVisualKit(brand.visualKit)
+                    else {
+                      setOnboardingStageForBrand(brand.id, 'visual_kit')
+                      void flushBrandSync(useBrandStore.getState().brands)
+                    }
                   }}
                   onOpenCalendar={() => setOnboardingStageForBrand(brand.id, 'calendar')}
                 />

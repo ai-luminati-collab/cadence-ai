@@ -4,6 +4,7 @@ import React from 'react'
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react'
 import type { BrandVisualKit } from '@/stores/brand'
 import { BrandKitEditor } from './BrandKitEditor'
+import { syncVisualKitPalette } from '@/lib/brand-kit'
 
 export interface StepBrandKitProps {
   brandId: string
@@ -53,6 +54,7 @@ export function StepBrandKit({
         variant="onboarding"
         onChange={onChange}
         onApprove={onApprove}
+        hideApprove
       />
 
       <div className="ob-nav-bar">
@@ -60,8 +62,20 @@ export function StepBrandKit({
           <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
         </button>
         <div className="ob-nav-right">
-          <button type="button" onClick={onContinue} className="s-btn">
-            Continue <ArrowRight className="w-4 h-4 ml-1.5" />
+          <button
+            type="button"
+            onClick={() => {
+              // One button: approving the kit is what moving on means, so every writer and designer uses it.
+              if (!kit.approvedAt) {
+                const approved = syncVisualKitPalette({ ...kit, approvedAt: new Date().toISOString() })
+                onChange(approved)
+                onApprove(approved)
+              }
+              onContinue()
+            }}
+            className="s-btn"
+          >
+            {kit.approvedAt ? 'Continue' : 'Approve and continue'} <ArrowRight className="w-4 h-4 ml-1.5" />
           </button>
         </div>
       </div>

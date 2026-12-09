@@ -319,7 +319,7 @@ export default function GuidedOnboardingV2Page() {
           if (!cancelledRef.current) setResearchStatus(label)
         },
         isCancelled: () => cancelledRef.current,
-      })
+      }).catch(() => ({ ok: false as const, error: 'Could not finish reading your website. You can continue and add details yourself.' }))
 
       if (cancelledRef.current) return
       if (!res.ok) {

@@ -186,13 +186,19 @@ function parseJson(text: string | null): unknown {
   }
 }
 
+/** Logs why a scan came back empty (no brand data, no tokens, no search text), so a failed run can be explained. */
+function note(why: string, scan: CompetitorScan): CompetitorScan {
+  console.info('[BLANC:competitor-scan]', JSON.stringify({ status: scan.status, why }))
+  return scan
+}
+
 export async function scanCompetitors(
   brand: BrandForScan, exclude: string[], platforms: Platform[], deps: ScanDeps,
 ): Promise<CompetitorScan> {
   const pages = await deps.search(scanQueries(brand)).catch(() => null)
-  if (!pages) return { status: 'failed', competitors: [] }
+  if (!pages) return note('search failed', { status: 'failed', competitors: [] })
   const results = pages.flatMap(page => page.results).slice(0, 40)
-  if (!results.length) return { status: 'none', competitors: [] }
+  if (!results.length) return note('search found nothing', { status: 'none', competitors: [] })
 
   const evidence = results.map((r, i) => `${i + 1}. ${r.title} | ${r.url} | ${r.description}`).join('\n')
   const skip = [brand.name, ...exclude].filter(Boolean)
@@ -207,7 +213,7 @@ export async function scanCompetitors(
     'Return {"thinking": "...", "competitors": [{"name": "...", "website": "https://... or empty", "why": "one plain sentence a business owner understands"}]} with at most 8, best match first.',
   ).catch(() => null)
   const parsed = parseJson(answer) as { competitors?: Array<{ name?: unknown; website?: unknown; why?: unknown }> } | null
-  if (!parsed || !Array.isArray(parsed.competitors)) return { status: 'failed', competitors: [] }
+  if (!parsed || !Array.isArray(parsed.competitors)) return note(answer ? 'model answer was not JSON' : 'model gave no answer', { status: 'failed', competitors: [] })
 
   const allText = results.map(r => `${r.title} ${r.url} ${r.description}`).join('\n')
   const skipped = skip.map(squash)
@@ -222,7 +228,7 @@ export async function scanCompetitors(
     const why = typeof item.why === 'string' ? item.why.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
     return [{ name, website, why: why || undefined }]
   }).slice(0, 8)
-  if (!picked.length) return { status: 'none', competitors: [] }
+  if (!picked.length) return note(`model named ${parsed.competitors.length}, none found in the results`, { status: 'none', competitors: [] })
 
   const competitors = await findPagesMany(picked, platforms, deps)
   return { status: 'found', competitors }

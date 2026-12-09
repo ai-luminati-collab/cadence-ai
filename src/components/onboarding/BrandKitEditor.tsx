@@ -35,6 +35,8 @@ export interface BrandKitEditorProps {
   variant?: 'onboarding' | 'studio'
   onChange: (nextKit: BrandVisualKit) => void
   onApprove?: (approvedKit: BrandVisualKit) => void
+  /** Onboarding approves from its own single "Approve and continue" button, so the editor hides its own. */
+  hideApprove?: boolean
 }
 
 const loadedPreviewFonts = new Set<string>()
@@ -85,6 +87,7 @@ export function BrandKitEditor({
   variant = 'onboarding',
   onChange,
   onApprove,
+  hideApprove = false,
 }: BrandKitEditorProps) {
   const fontListId = useId()
   const [fontOpen, setFontOpen] = useState(false)
@@ -987,7 +990,7 @@ export function BrandKitEditor({
       </section>
 
       {/* Approve */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+      {!hideApprove && <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
         <span className="text-sm" style={mutedStyle}>
           {kit.approvedAt ? 'Brand kit approved.' : 'Approve your kit so every writer and designer uses it.'}
         </span>
@@ -1012,7 +1015,7 @@ export function BrandKitEditor({
           <Check className="w-4 h-4" />
           <span>{kit.approvedAt ? 'Brand kit approved' : 'Approve brand kit'}</span>
         </button>
-      </div>
+      </div>}
     </div>
   )
 }

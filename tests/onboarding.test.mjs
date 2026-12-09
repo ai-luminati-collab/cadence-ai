@@ -343,5 +343,27 @@ test('an empty Instagram pull says the reason Apify gave, and taste cards come f
   assert.match(taste, /const fromLibrary = await libraryTastePlan\(params\)/)
   assert.match(taste, /if \(planItem\.libraryUrl\) return \{ success: true, status: 'done', url: planItem\.libraryUrl \}/)
   const api = fs.readFileSync('src/components/onboarding/onboarding-api.ts', 'utf8')
-  assert.ok(api.indexOf('if (params.planItem.libraryUrl)') < api.indexOf('await startTasteCardAction('), 'library cards return before any generation')
+  assert.ok(api.indexOf('if (params.planItem.libraryUrl)') < api.indexOf("'startTasteCardAction'"), 'library cards return before any generation')
+})
+
+test('slow onboarding and studio calls run side by side through listed routes, not the one-at-a-time action line', async () => {
+  const fs = await import('node:fs')
+  const api = fs.readFileSync('src/components/onboarding/onboarding-api.ts', 'utf8')
+  for (const job of ['startBrandDeepResearch', 'pollDeepResearch', 'researchBrand', 'scanCompetitors', 'runOnboardingAudit', 'detectWebsiteBrandKitAction', 'startTasteCardAction']) {
+    assert.match(api, new RegExp("run<[^>]+>+\\('" + job + "'"), job + ' goes through the parallel route')
+  }
+  const studio = fs.readFileSync('src/app/(dashboard)/studio/page.tsx', 'utf8')
+  for (const job of ['verifyPostAction', 'generateTwoWeekSprintCalendarAction', 'generatePresentationStrategyAction', 'generateFullMonthCalendarAction']) {
+    assert.match(studio, new RegExp("parallelCall<[^>]+>+\\('/api/studio/run', '" + job + "'"), job + ' goes through the parallel route')
+  }
+  const { runListedJob } = await import('../src/lib/parallel-call.ts')
+  const jobs = { echo: async (a, b) => ({ a, b }) }
+  const call = body => runListedJob(new Request('http://x/api', { method: 'POST', body: JSON.stringify(body) }), jobs)
+  assert.deepEqual(await (await call({ job: 'echo', args: ['x', null] })).json(), { result: { a: 'x' } }, 'null goes back to undefined')
+  assert.equal((await call({ job: 'constructor', args: [] })).status, 400, 'only listed jobs')
+  assert.equal((await call({ job: 'toString', args: [] })).status, 400)
+  assert.equal((await call({ job: 'nope', args: [] })).status, 400)
+  assert.equal((await call({ job: 'echo', args: 'x' })).status, 400)
+  const onboardingRoute = fs.readFileSync('src/app/api/onboarding/run/route.ts', 'utf8')
+  assert.doesNotMatch(onboardingRoute, /agencySuite|publish|billing/i, 'onboarding route lists only onboarding jobs')
 })
