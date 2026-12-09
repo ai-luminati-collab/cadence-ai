@@ -211,6 +211,22 @@
   padding-left: 42px;
 }
 
+.ob-offer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-offer-name {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.ob-offer-type {
+  width: 136px;
+  flex: 0 0 136px;
+}
+
 .ob-textarea {
   width: 100%;
   padding: 12px 16px;
@@ -624,6 +640,19 @@
 
   .ob-two-col {
     grid-template-columns: 1fr;
+  }
+
+  .ob-offer-row {
+    flex-wrap: wrap;
+  }
+
+  .ob-offer-name {
+    flex: 1 1 100%;
+  }
+
+  .ob-offer-type {
+    flex: 1 1 auto;
+    width: auto;
   }
 
   .ob-deck-stage {

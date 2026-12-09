@@ -37,7 +37,7 @@ export function StepPlayback({
           {sentence}
         </h1>
         <p className="ob-lead">
-          Next, add your products and prices so BLANC only writes about what you actually sell.
+          Next, BLANC plans your first month.
         </p>
 
         <div className="flex flex-wrap gap-3 pt-2">

@@ -4,8 +4,22 @@ import React, { useState } from 'react'
 import { ArrowLeft, Check, ExternalLink, Loader2, Pencil, RefreshCw, Sparkles, X } from 'lucide-react'
 import type { BrandResearch } from '@/actions/research'
 import type { AuditAccount, AuditPost, OnboardingAudit } from '@/lib/onboarding-contracts'
+import type { Offer } from '@/lib/offers/catalog'
+import {
+  inferOfferType,
+  mergeImportedIntoDrafts,
+  type OnboardingOfferDraft,
+} from '@/lib/offers/remember'
+import { OfferImportPanel, type OfferImportMethod } from '@/components/offers/OfferImportPanel'
 import { InlineAIEditBox } from '@/components/studio/InlineAIEditBox'
 import { stripLongDashes } from '@/lib/text-hygiene'
+
+const OFFER_TYPES: Array<{ value: Offer['type']; label: string }> = [
+  { value: 'product', label: 'Product' },
+  { value: 'service', label: 'Service' },
+  { value: 'bundle', label: 'Bundle' },
+  { value: 'event', label: 'Event' },
+]
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -32,11 +46,15 @@ export interface StepResearchProps {
   research: BrandResearch | null
   researchStatus: string | null
   researchError: string | null
+  offerDrafts: OnboardingOfferDraft[]
+  shopifyEnabled?: boolean
+  shopDomain?: string
   audit: OnboardingAudit | null
   auditLoading: boolean
   auditProgressText: string | null
   committing: boolean
   onUpdateField: (key: keyof BrandResearch, value: string | string[]) => void
+  onOfferDraftsChange: (next: OnboardingOfferDraft[]) => void
   onRetryResearch: () => void
   onRetryAudit: () => void
   onBack: () => void
@@ -89,11 +107,15 @@ export function StepResearch({
   research,
   researchStatus,
   researchError,
+  offerDrafts,
+  shopifyEnabled = false,
+  shopDomain,
   audit,
   auditLoading,
   auditProgressText,
   committing,
   onUpdateField,
+  onOfferDraftsChange,
   onRetryResearch,
   onRetryAudit,
   onBack,
@@ -102,15 +124,42 @@ export function StepResearch({
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [aiKey, setAiKey] = useState<string | null>(null)
   const [draftVal, setDraftVal] = useState('')
-  const [newOffer, setNewOffer] = useState('')
+  const [newOfferName, setNewOfferName] = useState('')
+  const [newOfferType, setNewOfferType] = useState<Offer['type']>('product')
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNotice, setImportNotice] = useState<string | null>(null)
 
-  const offers = research?.coreProducts || []
+  const importMethods: OfferImportMethod[] = shopifyEnabled ? ['shopify', 'menu', 'sheet'] : ['menu', 'sheet']
 
   const addOffer = () => {
-    const clean = newOffer.trim()
+    const clean = newOfferName.trim()
     if (!clean) return
-    onUpdateField('coreProducts', Array.from(new Set([...offers, clean])))
-    setNewOffer('')
+    const key = clean.toLowerCase()
+    if (offerDrafts.some((o) => o.name.trim().toLowerCase() === key)) {
+      setNewOfferName('')
+      return
+    }
+    const id = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    onOfferDraftsChange([...offerDrafts, { id, name: clean, type: newOfferType }])
+    setNewOfferName('')
+    setNewOfferType(inferOfferType('', research))
+  }
+
+  const updateDraft = (id: string, patch: Partial<OnboardingOfferDraft>) => {
+    onOfferDraftsChange(offerDrafts.map((item) => (item.id === id ? { ...item, ...patch } : item)))
+  }
+
+  const removeDraft = (id: string) => {
+    onOfferDraftsChange(offerDrafts.filter((item) => item.id !== id))
+  }
+
+  const handleImportedOffers = (imported: Offer[]) => {
+    const merged = mergeImportedIntoDrafts(offerDrafts, imported)
+    onOfferDraftsChange(merged)
+    setImportNotice(
+      imported.length === 1 ? 'Added 1 offer from your import.' : `Added ${imported.length} offers from your import.`
+    )
+    setImportOpen(false)
   }
 
   return (
@@ -246,53 +295,127 @@ export function StepResearch({
           })}
 
           {/* Offers / products */}
-          <section className="ob-section">
+          <section className="ob-section" data-testid="step7-offers-box">
             <h2 className="ob-subhead">Offers</h2>
             <p className="text-sm" style={{ color: 'var(--soft)' }}>
-              The real products or services BLANC can talk about. You can add prices right after onboarding.
+              The real products, services, bundles, or events BLANC can talk about.
             </p>
-            <div className="flex flex-wrap gap-2">
-              {offers.map((item) => (
-                <span
-                  key={item}
-                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-sm font-medium"
-                  style={{ backgroundColor: 'var(--paper)', border: '1px solid var(--line)' }}
-                >
-                  <span>{item}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item}`}
-                    onClick={() => onUpdateField('coreProducts', offers.filter((o) => o !== item))}
+
+            {offerDrafts.length > 0 ? (
+              <div className="space-y-2.5" data-testid="step7-offers-list">
+                {offerDrafts.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="ob-offer-row"
+                    data-offer-draft-row={item.id}
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </span>
-              ))}
-              {offers.length === 0 && (
-                <span className="text-sm" style={{ color: 'var(--soft)' }}>
-                  None listed yet.
-                </span>
-              )}
-            </div>
-            <div className="flex gap-2">
+                    <input
+                      type="text"
+                      aria-label={`Offer ${idx + 1} name`}
+                      value={item.name}
+                      onChange={(e) => updateDraft(item.id, { name: e.target.value })}
+                      placeholder="Offer name"
+                      className="ob-input ob-offer-name"
+                    />
+                    <select
+                      aria-label={`Offer ${idx + 1} type`}
+                      value={item.type}
+                      onChange={(e) => updateDraft(item.id, { type: e.target.value as Offer['type'] })}
+                      className="ob-input ob-offer-type"
+                    >
+                      {OFFER_TYPES.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.name || `offer ${idx + 1}`}`}
+                      onClick={() => removeDraft(item.id)}
+                      className="ob-icon-remove"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="text-sm" style={{ color: 'var(--soft)' }}>
+                None listed yet.
+              </span>
+            )}
+
+            <div className="ob-offer-row pt-1">
               <input
                 type="text"
                 aria-label="Add an offer"
-                value={newOffer}
-                onChange={(e) => setNewOffer(e.target.value)}
+                value={newOfferName}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setNewOfferName(val)
+                  setNewOfferType(inferOfferType(val, research))
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
                     addOffer()
                   }
                 }}
-                placeholder="Add a product or service"
-                className="ob-input flex-1"
+                placeholder="Add a product, service, bundle, or event"
+                className="ob-input ob-offer-name"
               />
-              <button type="button" onClick={addOffer} className="s-btn-line ob-btn-sm">
+              <select
+                aria-label="New offer type"
+                value={newOfferType}
+                onChange={(e) => setNewOfferType(e.target.value as Offer['type'])}
+                className="ob-input ob-offer-type"
+              >
+                {OFFER_TYPES.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={addOffer} className="s-btn-line ob-btn-sm shrink-0">
                 Add
               </button>
             </div>
+
+            {importNotice && (
+              <p role="status" className="ob-notice-ok">
+                {importNotice}
+              </p>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <p className="text-sm" style={{ color: 'var(--soft)' }}>
+                Prices and photos come later, only when a post needs them.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportNotice(null)
+                  setImportOpen((open) => !open)
+                }}
+                className="ob-link-btn"
+                data-testid="toggle-offer-import"
+              >
+                Have a shop or price list? Import it
+              </button>
+            </div>
+
+            {importOpen && (
+              <OfferImportPanel
+                brandId={brandId}
+                methods={importMethods}
+                shop={shopDomain}
+                title="Import from a shop or price list"
+                compact
+                onImported={handleImportedOffers}
+                onClose={() => setImportOpen(false)}
+              />
+            )}
           </section>
         </div>
       )}

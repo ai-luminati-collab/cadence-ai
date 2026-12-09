@@ -26,6 +26,12 @@ import {
   syncVisualKitPalette,
   type TasteSummary,
 } from '@/lib/brand-kit'
+import { readOffers, type Offer } from '@/lib/offers/catalog'
+import {
+  buildNewOffersFromOnboardingDrafts,
+  seedOnboardingOfferDrafts,
+  type OnboardingOfferDraft,
+} from '@/lib/offers/remember'
 import type {
   OnboardingAudit,
   TasteAnswer,
@@ -117,9 +123,12 @@ export default function GuidedOnboardingV2Page() {
   const [tasteLoadingMore, setTasteLoadingMore] = useState(false)
   const [tasteBillingError, setTasteBillingError] = useState<string | null>(null)
 
-  // Step 7 audit + commit state
+  // Step 7 audit + offer import + commit state
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditProgressText, setAuditProgressText] = useState<string | null>(null)
+  const [offersMeta, setOffersMeta] = useState<{ shopifyEnabled: boolean; shop?: string }>({
+    shopifyEnabled: false,
+  })
   const [committing, setCommitting] = useState(false)
   const [finishing, setFinishing] = useState(false)
 
@@ -526,6 +535,16 @@ export default function GuidedOnboardingV2Page() {
   useEffect(() => {
     if (step === 7 && brandId) {
       void triggerAudit(brandId, false)
+      const controller = new AbortController()
+      void fetch(`/api/offers?brandId=${encodeURIComponent(brandId)}`, { signal: controller.signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { shopifyEnabled?: boolean; shop?: string } | null) => {
+          if (data && !controller.signal.aborted) {
+            setOffersMeta({ shopifyEnabled: Boolean(data.shopifyEnabled), shop: data.shop })
+          }
+        })
+        .catch(() => {})
+      return () => controller.abort()
     }
   }, [step, brandId, triggerAudit])
 
@@ -703,6 +722,35 @@ export default function GuidedOnboardingV2Page() {
     [brandId, setVisualKitForBrand, setBrandInfoForBrand, runTasteGeneration]
   )
 
+  const offerDrafts: OnboardingOfferDraft[] = useMemo(() => {
+    if (!brandInfo) return []
+    if (brandInfo.onboardingOfferDrafts) return brandInfo.onboardingOfferDrafts
+    const seedNames = brand?.researchData?.coreProducts || brandInfo.coreProducts || []
+    return seedOnboardingOfferDrafts(seedNames, readOffers(brandInfo), brand?.researchData)
+  }, [brandInfo, brand?.researchData])
+
+  const handleOfferDraftsChange = useCallback(
+    (nextDrafts: OnboardingOfferDraft[]) => {
+      if (!brandId) return
+      const live = useBrandStore.getState().brands[brandId]
+      if (!live?.brandInfo) return
+      const keptNames = nextDrafts.map((d) => d.name.trim()).filter(Boolean)
+      setBrandInfoForBrand(brandId, {
+        ...live.brandInfo,
+        onboardingOfferDrafts: nextDrafts,
+        coreProducts: keptNames,
+      })
+      if (live.researchData) {
+        setResearchDataForBrand(brandId, {
+          ...live.researchData,
+          coreProducts: keptNames,
+        })
+      }
+      void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    },
+    [brandId, setBrandInfoForBrand, setResearchDataForBrand]
+  )
+
   const handleUpdateResearchField = useCallback(
     (key: keyof BrandResearch, val: string | string[]) => {
       if (!brandId) return
@@ -731,8 +779,73 @@ export default function GuidedOnboardingV2Page() {
     setCommitting(true)
     setActiveBrand(brandId)
     try {
-      const cleanResearch = sanitizeObjectNoDashes(live.researchData)
+      const existingOffers = readOffers(live.brandInfo)
+      const activeDrafts =
+        live.brandInfo.onboardingOfferDrafts ||
+        seedOnboardingOfferDrafts(
+          live.researchData.coreProducts || live.brandInfo.coreProducts || [],
+          existingOffers,
+          live.researchData
+        )
+      const keptNames = activeDrafts.map((d) => d.name.trim()).filter(Boolean)
+      const cleanResearch = sanitizeObjectNoDashes({
+        ...live.researchData,
+        coreProducts: keptNames,
+      })
       setResearchDataForBrand(brandId, cleanResearch)
+
+      // Turn kept Step 7 offer names into real offers without duplicating or deleting existing saved offers.
+      const newOffers = buildNewOffersFromOnboardingDrafts(activeDrafts, existingOffers)
+      let confirmedNewOffers: Offer[] = newOffers.map((offer) => ({
+        ...offer,
+        confirmedAt: offer.confirmedAt || new Date().toISOString(),
+      }))
+
+      if (newOffers.length > 0) {
+        // Ensure brand document is saved before POST /api/offers reads it.
+        await Promise.race([
+          flushBrandSync(useBrandStore.getState().brands).catch(() => {}),
+          new Promise((r) => setTimeout(r, 3000)),
+        ])
+        const requestId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`
+        const apiResult = await Promise.race([
+          fetch('/api/offers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              brandId,
+              method: 'confirm',
+              offers: newOffers,
+              requestId,
+              initial: false,
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 6000)),
+        ]) as { offers?: Offer[] } | null
+        if (apiResult?.offers?.length) {
+          confirmedNewOffers = apiResult.offers
+        }
+      }
+
+      const latestAfterOffers = useBrandStore.getState().brands[brandId]
+      if (latestAfterOffers?.brandInfo) {
+        const priorOffers = readOffers(latestAfterOffers.brandInfo)
+        const newIds = new Set(confirmedNewOffers.map((o) => o.id))
+        const mergedOffers = [...priorOffers.filter((o) => !newIds.has(o.id)), ...confirmedNewOffers]
+        setBrandInfoForBrand(brandId, {
+          ...latestAfterOffers.brandInfo,
+          coreProducts: keptNames,
+          onboardingOfferDrafts: activeDrafts,
+          ...(mergedOffers.length > 0 || latestAfterOffers.brandInfo.offers
+            ? { offers: mergedOffers }
+            : {}),
+        })
+      }
 
       // Seed Verified Claim Bank from approved research
       const seededClaims: Array<{ claim: string; source: 'founder' | 'scraped' | 'hypothesis'; sourceUrl?: string; approved: boolean }> = []
@@ -831,7 +944,7 @@ export default function GuidedOnboardingV2Page() {
         flushBrandSync(useBrandStore.getState().brands).catch(() => {}),
         new Promise((r) => setTimeout(r, 4000)),
       ])
-      router.push(`/offers?onboarding=1&brandId=${encodeURIComponent(brandId)}`)
+      router.push(`/studio?kickoff=fork&brandId=${encodeURIComponent(brandId)}`)
     } finally {
       setFinishing(false)
     }
@@ -965,11 +1078,15 @@ export default function GuidedOnboardingV2Page() {
             research={brand?.researchData || null}
             researchStatus={researchStatus}
             researchError={researchError}
+            offerDrafts={offerDrafts}
+            shopifyEnabled={offersMeta.shopifyEnabled}
+            shopDomain={offersMeta.shop}
             audit={brandInfo.onboardingAudit || null}
             auditLoading={auditLoading}
             auditProgressText={auditProgressText}
             committing={committing}
             onUpdateField={handleUpdateResearchField}
+            onOfferDraftsChange={handleOfferDraftsChange}
             onRetryResearch={() =>
               void startResearchInBackground(brandId, brandInfo.name, brandInfo.website || '', goal.trim(), deckFiles)
             }

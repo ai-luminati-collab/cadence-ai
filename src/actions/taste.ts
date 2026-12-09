@@ -1,9 +1,10 @@
 'use server'
 
 import { createClient as createAdminClient } from '@supabase/supabase-js'
-import { guardAI } from '@/lib/auth/session'
+import { guardAI, requireUser } from '@/lib/auth/session'
 import { withOwnerAi } from '@/lib/billing/ai-usage'
 import { checkBrandAccess } from '@/lib/server/brand-access'
+import { getAdmin } from '@/lib/server/admin'
 import {
   pollFalVisualJob,
   signFalVisualJob,
@@ -12,7 +13,7 @@ import {
 } from '@/lib/fal-visual-router'
 import { libraryVibeClusters, readReferenceLibrary } from '@/lib/reference-library'
 import { STYLE_PATTERN_FIELDS } from '@/lib/style-patterns'
-import type { BrandVisualKit } from '@/stores/brand'
+import type { BrandData, BrandVisualKit } from '@/stores/brand'
 import type { TasteAnswer } from '@/lib/onboarding-contracts'
 
 const BUCKET = 'brand-media'
@@ -165,15 +166,43 @@ async function storeTasteImageInBrandMedia(
   return sourceUrl
 }
 
+async function readSavedBrandIdentity(brandId: string): Promise<{ brandName: string; industry: string } | null> {
+  if (!brandId || brandId.length > 100) return null
+  try {
+    const { supabase } = await requireUser()
+    const { data } = await supabase.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
+    const doc = data?.data as BrandData | undefined
+    if (doc?.brandInfo) {
+      return {
+        brandName: (doc.brandInfo.name || '').trim().slice(0, 120) || 'Brand',
+        industry: (doc.brandInfo.industry || '').trim().slice(0, 120) || 'Brand',
+      }
+    }
+  } catch {
+    // Fall back to admin lookup in local dev when session cookies are absent
+    if (process.env.NODE_ENV === 'development') {
+      const admin = getAdmin()
+      const { data } = await admin?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle() ?? { data: null }
+      const doc = data?.data as BrandData | undefined
+      if (doc?.brandInfo) {
+        return {
+          brandName: (doc.brandInfo.name || '').trim().slice(0, 120) || 'Brand',
+          industry: (doc.brandInfo.industry || '').trim().slice(0, 120) || 'Brand',
+        }
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Starts a GPT Image 2 job for a single taste card via startFalVisualJob directly,
  * using the same brand access and billing checks as the post production route.
- * Rebuilds the taste plan on the server and ignores any client-supplied prompt.
+ * Reads brandName and industry from the saved brand on the server, rebuilds the taste
+ * plan server-side, and ignores any client-supplied prompt, brandName, or industry.
  */
 export async function startTasteCardAction(params: {
   brandId: string
-  brandName: string
-  industry: string
   cardId: string
   firstEightAnswers?: TasteAnswer[]
   visualKit?: BrandVisualKit | null
@@ -187,9 +216,12 @@ export async function startTasteCardAction(params: {
   const access = await checkBrandAccess(params.brandId, 'edit')
   if (!access.ok) return { success: false, error: access.error }
 
+  const savedIdentity = await readSavedBrandIdentity(params.brandId)
+  if (!savedIdentity) return { success: false, error: 'Brand not found.' }
+
   const plan = await getTasteCardPlanAction({
-    brandName: params.brandName,
-    industry: params.industry,
+    brandName: savedIdentity.brandName,
+    industry: savedIdentity.industry,
     firstEightAnswers: params.firstEightAnswers,
   })
   const planItem = plan.find((item) => item.cardId === params.cardId)
@@ -199,8 +231,8 @@ export async function startTasteCardAction(params: {
 
   return withOwnerAi(params.brandId, async () => {
     const started = await startFalVisualJob({
-      brandName: params.brandName,
-      industry: params.industry || 'Brand',
+      brandName: savedIdentity.brandName,
+      industry: savedIdentity.industry,
       subjectPrompt: planItem.subjectPrompt,
       aspect: '4:5',
       visualKit: params.visualKit,

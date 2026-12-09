@@ -189,8 +189,6 @@ export async function makeTasteCard(params: {
 
   const started = await startTasteCardAction({
     brandId: params.brandId,
-    brandName: params.brandName,
-    industry: params.industry,
     cardId: params.planItem.cardId,
     firstEightAnswers: params.firstEightAnswers,
     visualKit: params.visualKit,
