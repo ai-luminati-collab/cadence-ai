@@ -1,8 +1,8 @@
 // Single adapter for onboarding external / Claude-owned capabilities.
 // When NEXT_PUBLIC_ONBOARDING_FAKES === '1', returns deterministic canned data from ./fakes.ts
 // with zero real picture, Apify, or web-search calls.
-// When Claude's src/lib/competitors/scan.ts and audit.ts land, import their server actions here
-// and nothing in the step components needs to change.
+// Otherwise, calls the real server actions from @/lib/competitors/actions, @/actions/brandKit,
+// @/actions/taste, and @/actions/research.
 
 import {
   pollDeepResearch,
@@ -21,14 +21,15 @@ import {
   startTasteCardAction,
   type TasteCardPlanItem,
 } from '@/actions/taste'
+import {
+  findPages as findPagesAction,
+  runOnboardingAudit as runOnboardingAuditAction,
+  scanCompetitors as scanCompetitorsAction,
+} from '@/lib/competitors/actions'
+import type { CompetitorScan, FoundPages, Platform } from '@/lib/competitors/scan'
+import type { AuditAccount, AuditPost, OnboardingAudit } from '@/lib/competitors/audit'
 import type { BrandVisualKit } from '@/stores/brand'
-import type {
-  CompetitorScan,
-  FoundPages,
-  OnboardingAudit,
-  TasteAnswer,
-  TasteCard,
-} from '@/lib/onboarding-contracts'
+import type { TasteAnswer, TasteCard } from '@/lib/onboarding-contracts'
 import {
   buildFakeTasteCards,
   fakeDetectWebsiteBrandKit,
@@ -39,16 +40,9 @@ import {
   type WebsiteKitDraft,
 } from './fakes'
 
-export type {
-  AuditAccount,
-  AuditPost,
-  CompetitorScan,
-  FoundPages,
-  OnboardingAudit,
-  Platform,
-  TasteAnswer,
-  TasteCard,
-} from '@/lib/onboarding-contracts'
+export type { CompetitorScan, FoundPages, Platform }
+export type { AuditAccount, AuditPost, OnboardingAudit }
+export type { TasteAnswer, TasteCard }
 export type { WebsiteKitDraft } from './fakes'
 
 export function isOnboardingFakesEnabled(): boolean {
@@ -66,8 +60,7 @@ export async function scanCompetitors(
   if (isOnboardingFakesEnabled()) {
     return fakeScanCompetitors(brandId, exclude)
   }
-  // Placeholder until Claude's src/lib/competitors/scan.ts action lands.
-  return { status: 'failed', competitors: [] }
+  return scanCompetitorsAction(brandId, exclude)
 }
 
 /**
@@ -82,8 +75,7 @@ export async function findPages(
   if (isOnboardingFakesEnabled()) {
     return fakeFindPages(brandId, name, website)
   }
-  // Placeholder until Claude's src/lib/competitors/scan.ts action lands.
-  return { name, website, handles: {} }
+  return findPagesAction(brandId, name, website)
 }
 
 /**
@@ -96,8 +88,7 @@ export async function runOnboardingAudit(
   if (isOnboardingFakesEnabled()) {
     return fakeRunOnboardingAudit(brandId, context)
   }
-  // Placeholder until Claude's src/lib/competitors/audit.ts action lands.
-  return { ranAt: new Date().toISOString(), accounts: [] }
+  return runOnboardingAuditAction(brandId)
 }
 
 /**

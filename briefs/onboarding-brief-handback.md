@@ -18,11 +18,11 @@ None of the items below changed what the owner sees unexpectedly:
 ## What was done
 
 ### 1. Store, contracts, and Brand Kit plumbing
-- `src/lib/onboarding-contracts.ts`: Defined the Section 6 contracts (`Platform`, `FoundPages`, `CompetitorScan`, `AuditPost`, `AuditAccount`, `OnboardingAudit`), plus `OnboardingProgress`, `TasteAnswer`, `TasteCard`, `BrandKitColour`, `BrandKitVoice`.
+- `src/lib/onboarding-contracts.ts`: Re-exports the Section 6 competitor/audit types directly from `@/lib/competitors/scan` and `@/lib/competitors/audit`, plus defines `OnboardingProgress`, `TasteAnswer`, `TasteCard`, `BrandKitColour`, and `BrandKitVoice`.
 - `src/stores/brand.ts`: Added `onboarding`, `tasteAnswers`, `onboardingAudit` to `BrandInfo`; added `colours`, `voice`, `rules`, `missing`, `approvedAt` to `BrandVisualKit` (kept all existing fields); added `website`, `why`, `approvedAt` to `CompetitorHandle`; added brand-scoped `setBrandInfoForBrand` and `setResearchDataForBrand`.
 - `src/lib/image-profile.ts`: Updated `imageProfile()` to read role-tagged `kit.colours` (`background`, `accent`, `text`/`headline`) while staying backward-compatible with `kit.palette`.
 - `src/lib/brand-kit.ts`: Added `formatBrandKitForAgent` (full Brand Kit with generous 4,000-char limit and logged summarisation `[BLANC:brand-kit]` when very long), `syncVisualKitPalette`, `summariseTasteAnswers`, `buildPlaybackSentence`, `isOnboardingComplete`, and `resolveBrandPlatforms`.
-- `src/components/onboarding/onboarding-api.ts` & `src/components/onboarding/fakes.ts`: Single adapter for Claude's contracts (`scanCompetitors`, `findPages`, `runOnboardingAudit`) plus website kit detection, font download, taste cards, and background research. Under `NEXT_PUBLIC_ONBOARDING_FAKES=1`, returns deterministic local fakes covering: 6 competitors found + `exclude` filtering + scan failure; `findPages` finding 2 of 3 platforms; audit with 1 normal account, 1 "not enough data" account, and 1 failed platform; 20 local SVG taste cards (never other brands' posts).
+- `src/components/onboarding/onboarding-api.ts` & `src/components/onboarding/fakes.ts`: Single adapter importing `scanCompetitors`, `findPages`, and `runOnboardingAudit` from `@/lib/competitors/actions` (with types from `@/lib/competitors/scan` and `@/lib/competitors/audit`) plus website kit detection, font download, taste cards, and background research. Under `NEXT_PUBLIC_ONBOARDING_FAKES=1`, returns deterministic local fakes covering: 6 competitors found + `exclude` filtering + scan failure; `findPages` finding 2 of 3 platforms; audit with 1 normal account, 1 "not enough data" account, and 1 failed platform; 20 local SVG taste cards (never other brands' posts).
 
 ### 2. Full Brand Kit to every agent, platform fidelity, and popup OAuth
 - `src/lib/fal-visual-router.ts`: Removed the 220-character truncation on `visualKit.externalBrief` (and widened scene field `clean` limit from 220 to 600) and wired `formatBrandKitForAgent`.
@@ -52,7 +52,6 @@ None of the items below changed what the owner sees unexpectedly:
 
 ## What was skipped and why
 
-- **Wiring live imports from `src/lib/competitors/scan.ts` and `src/lib/competitors/audit.ts`:** Per Rule 1 ("Do not change anything in `src/lib/competitors/`") and Section 6, `src/components/onboarding/onboarding-api.ts` isolates `scanCompetitors`, `findPages`, and `runOnboardingAudit` behind one adapter file using `fakes.ts` when `NEXT_PUBLIC_ONBOARDING_FAKES=1`. Once Claude's server action exports are finalized, swapping the 3 non-fake stubs in `onboarding-api.ts` wires live calls with zero UI changes.
 - **Direct X (Twitter) OAuth connect in Step 3:** No X OAuth route exists in `src/app/api/auth/` (Section 3 lists Meta and LinkedIn only). X is tickable, its page link is discovered/editable, and it shows "Direct posting comes later" instead of a broken Connect button.
 - **No npm packages added.** Swipe uses native Pointer Events, Google Fonts metadata is fetched with Node's built-in `fetch`, and browser tests use headless Chrome over CDP.
 

@@ -1,48 +1,18 @@
 // Shared contracts for onboarding (matching Section 5 and Section 6 of briefs/onboarding-brief.md).
-// Kept separate from src/lib/competitors/ (which is owned by another contributor).
+// Competitor scan and audit types come directly from src/lib/competitors/scan and audit.
 
-export type Platform = 'instagram' | 'linkedin' | 'facebook' | 'x'
+export type {
+  CompetitorScan,
+  FoundPages,
+  Platform,
+} from '@/lib/competitors/scan'
 
-export type FoundPages = {
-  name: string
-  website?: string
-  why?: string
-  handles: Partial<Record<Platform, string>>
-}
-
-export type CompetitorScan = {
-  status: 'found' | 'none' | 'failed'
-  competitors: FoundPages[]
-}
-
-export type AuditPost = {
-  link: string
-  date: string
-  format: string
-  firstLine?: string
-  likes?: number
-  comments?: number
-  picture?: string
-}
-
-export type AuditAccount = {
-  side: 'brand' | 'competitor'
-  name: string
-  platform: 'instagram' | 'linkedin' | 'facebook'
-  status: 'read' | 'failed' | 'skipped'
-  postsRead: number
-  usual: number | null
-  enoughData: boolean
-  best: AuditPost[]
-  worst: AuditPost[]
-  tryThis: string[]
-  note?: string
-}
-
-export type OnboardingAudit = {
-  ranAt: string
-  accounts: AuditAccount[]
-}
+export type {
+  AuditAccount,
+  AuditPlatform,
+  AuditPost,
+  OnboardingAudit,
+} from '@/lib/competitors/audit'
 
 export type OnboardingProgress = {
   step: number
