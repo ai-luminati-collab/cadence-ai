@@ -75,9 +75,14 @@ function stableNumber(text: string) {
 async function libraryTastePlan(params: { brandName: string; industry?: string; firstEightAnswers?: TasteAnswer[] }): Promise<TasteCardPlanItem[] | null> {
   const admin = getAdmin()
   const entries = readReferenceLibrary().filter(entry => entry.storagePath)
-  if (!admin || entries.length < 20) return null
+  const why = (reason: string, extra: Record<string, unknown> = {}) => {
+    console.info('[BLANC:taste-library]', JSON.stringify({ usable: false, reason, ...extra }))
+    return null
+  }
+  if (!admin) return why('no admin client')
+  if (entries.length < 20) return why('library too small', { entries: entries.length })
   // Links to the private library are only handed to signed-in owners.
-  try { await requireUser() } catch { return null }
+  try { await requireUser() } catch { return why('not signed in') }
 
   const families = sectorFamilies(params.industry || '')
   const seed = stableNumber((params.brandName || '').toLowerCase())
@@ -118,6 +123,10 @@ async function libraryTastePlan(params: { brandName: string; industry?: string; 
 
   const signed = await admin.storage.from(LIBRARY_BUCKET)
     .createSignedUrls(picks.map(p => p.entry.storagePath as string), LIBRARY_LINK_SECONDS).catch(() => null)
+  const missing = (signed?.data || []).filter(row => !row.signedUrl)
+  if (!signed?.data || missing.length) {
+    why('signed links failed', { error: signed?.error?.message || null, missing: missing.length, firstError: missing[0]?.error || null })
+  }
   const links = new Map((signed?.data || []).flatMap(row => row.path && row.signedUrl ? [[row.path, row.signedUrl] as const] : []))
   const plan = picks.flatMap(({ entry, isContrast }) => {
     const url = links.get(entry.storagePath as string)
@@ -126,7 +135,7 @@ async function libraryTastePlan(params: { brandName: string; industry?: string; 
       subjectPrompt: entry.scrollStop, tags: libraryTags(entry), libraryUrl: url,
     }] : []
   })
-  return plan.length >= 20 ? plan.slice(0, 20) : null
+  return plan.length >= 20 ? plan.slice(0, 20) : why('fewer than 20 pictures linked', { linked: plan.length })
 }
 
 /**

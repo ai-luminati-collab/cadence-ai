@@ -489,22 +489,30 @@ export default function GuidedOnboardingV2Page() {
     }
   }, [brandId, brandInfo, brand?.researchData, step, draftBrandKitInBackground, runTasteGeneration, startResearchInBackground])
 
-  // Run onboarding audit automatically when Step 7 opens
+  // Read posts as soon as competitors are confirmed (leaving step 4), so the audit is ready by step 7.
+  // A run is keyed by the confirmed competitor list: changing the list later reads again.
   const triggerAudit = useCallback(
     async (targetBrandId: string, force = false) => {
       const live = useBrandStore.getState().brands[targetBrandId]
       if (!live?.brandInfo) return
-      if (!force && live.brandInfo.onboardingAudit?.accounts?.length) {
-        auditStartedForRef.current = targetBrandId
+      const approvedComps = (live.brandInfo.competitorHandles || []).filter((c) => Boolean(c.approvedAt))
+      const runKey = targetBrandId + ':' + approvedComps.map((c) => c.name.toLowerCase()).sort().join('|')
+      const saved = live.brandInfo.onboardingAudit
+      const savedNames = new Set((saved?.accounts || []).filter((a) => a.side === 'competitor').map((a) => a.name.toLowerCase()))
+      const savedMatches = Boolean(saved?.accounts?.length) && approvedComps.every((c) => savedNames.has(c.name.toLowerCase()))
+      if (!force && savedMatches) {
+        auditStartedForRef.current = runKey
         return
       }
-      if (!force && auditStartedForRef.current === targetBrandId) return
-      auditStartedForRef.current = targetBrandId
+      if (!force && auditStartedForRef.current === runKey) return
+      auditStartedForRef.current = runKey
 
-      const approvedComps = (live.brandInfo.competitorHandles || []).filter((c) => Boolean(c.approvedAt))
-      const firstCompName = approvedComps[0]?.name || live.brandInfo.name
       setAuditLoading(true)
-      setAuditProgressText(`Reading 20 LinkedIn posts from ${firstCompName}...`)
+      setAuditProgressText(
+        approvedComps.length
+          ? `Reading recent posts from ${live.brandInfo.name} and ${approvedComps.map((c) => c.name).join(', ')}...`
+          : `Reading recent posts from ${live.brandInfo.name}...`
+      )
       try {
         const result: OnboardingAudit = await runOnboardingAudit(targetBrandId, {
           brandName: live.brandInfo.name,
@@ -533,8 +541,11 @@ export default function GuidedOnboardingV2Page() {
   )
 
   useEffect(() => {
+    if (step >= 5 && brandId) void triggerAudit(brandId, false)
+  }, [step, brandId, triggerAudit])
+
+  useEffect(() => {
     if (step === 7 && brandId) {
-      void triggerAudit(brandId, false)
       const controller = new AbortController()
       void fetch(`/api/offers?brandId=${encodeURIComponent(brandId)}`, { signal: controller.signal })
         .then((r) => (r.ok ? r.json() : null))

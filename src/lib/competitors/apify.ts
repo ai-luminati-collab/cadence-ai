@@ -111,6 +111,7 @@ export async function readApifyPosts(
         firstRowFields: rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]).slice(0, 25) : [] }))
       return reason ? { posts, reason } : { posts }
     }
+    console.info('[BLANC:google-search]', JSON.stringify({ attempt, status: response?.status ?? 'no answer', body: response ? (await response.text().catch(() => '')).slice(0, 300) : null }))
     if (attempt === 2) return null
     await new Promise(resolve => setTimeout(resolve, 3000))
   }
@@ -139,10 +140,16 @@ export async function searchGoogle(
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(input), signal: AbortSignal.timeout(130_000),
     }).catch(() => null)
-    if (response && [401, 402, 403].includes(response.status)) return null
+    if (response && [401, 402, 403].includes(response.status)) {
+      console.info('[BLANC:google-search]', JSON.stringify({ status: response.status, body: (await response.text().catch(() => '')).slice(0, 300) }))
+      return null
+    }
     if (response?.ok) {
       const rows = await response.json().catch(() => null)
-      if (!Array.isArray(rows)) return null
+      if (!Array.isArray(rows)) {
+        console.info('[BLANC:google-search]', JSON.stringify({ status: response.status, why: 'answer was not a list' }))
+        return null
+      }
       return rows.flatMap((row: Row) => {
         const query = typeof row?.searchQuery?.term === 'string' ? row.searchQuery.term : ''
         if (!query || !Array.isArray(row.organicResults)) return []
@@ -153,6 +160,7 @@ export async function searchGoogle(
         return [{ query, results }]
       })
     }
+    console.info('[BLANC:google-search]', JSON.stringify({ attempt, status: response?.status ?? 'no answer', body: response ? (await response.text().catch(() => '')).slice(0, 300) : null }))
     if (attempt === 2) return null
     await new Promise(resolve => setTimeout(resolve, 3000))
   }

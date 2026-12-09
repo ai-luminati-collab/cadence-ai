@@ -85,6 +85,14 @@ function tryLine(trait: string): string {
   }[trait] || ''
 }
 
+/** What an account with no readable posts means, in the owner's words. */
+export function emptyNote(base: Pick<AuditAccount, 'side' | 'name' | 'platform'>): string {
+  const platform = PLATFORM_NAME[base.platform]
+  return base.side === 'brand'
+    ? `${base.name} hasn't posted on ${platform} yet, or the account is private. That's fine: your plan starts from zero.`
+    : `${base.name} has no public ${platform} posts BLANC could read.`
+}
+
 export function judgeAccount(
   base: Pick<AuditAccount, 'side' | 'name' | 'platform'>, posts: CompetitorPost[], now: Date,
 ): AuditAccount {
@@ -96,9 +104,21 @@ export function judgeAccount(
     ...base, status: 'read', postsRead: posts.length, usual, enoughData: eligible.length >= ENOUGH,
     best: [], worst: [], tryThis: [],
   }
-  if (!posts.length) return { ...account, note: `No public ${PLATFORM_NAME[base.platform]} posts found.` }
+  if (!posts.length) return { ...account, note: emptyNote(base) }
   if (!account.enoughData) {
-    return { ...account, note: `Only ${eligible.length} posts with likes and comments, not enough to call winners.` }
+    // Too few to call winners, but the owner still sees what there is: best half against the rest.
+    const usable = posts.filter(post => post.likes !== undefined && !GIVEAWAY.test(post.firstLine || ''))
+      .sort((a, b) => interactions(b) - interactions(a) || b.date.localeCompare(a.date))
+    if (usable.length < 2) {
+      return { ...account, note: `Only ${usable.length} post with likes so far, too few to compare.` }
+    }
+    const top = Math.min(SHOW, Math.ceil(usable.length / 2))
+    return {
+      ...account,
+      best: usable.slice(0, top).map(toAuditPost),
+      worst: usable.slice(top).slice(-SHOW).reverse().map(toAuditPost),
+      note: `Only ${usable.length} posts with likes, so this is a first look, not a verdict.`,
+    }
   }
 
   const ranked = [...eligible].sort((a, b) => interactions(b) - interactions(a) || b.date.localeCompare(a.date))
@@ -154,7 +174,7 @@ export async function runAudit(
       const result = await pull(job.platform, job.profile).catch(() => null)
       accounts[index] = result
         ? result.posts.length || !result.reason ? judgeAccount(base, result.posts, now)
-          : { ...judgeAccount(base, [], now), note: `No public ${PLATFORM_NAME[job.platform]} posts found (${result.reason}).` }
+          : judgeAccount(base, [], now)
         : { ...base, status: 'failed', postsRead: 0, usual: null, enoughData: false, best: [], worst: [], tryThis: [],
           note: `Couldn't read ${PLATFORM_NAME[job.platform]} for ${job.name}, moving on.` }
     }

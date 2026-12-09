@@ -84,6 +84,8 @@ export function StepPlatforms({
     linkedin: false,
   })
   const [connectError, setConnectError] = useState<string | null>(null)
+  // Meta is connected but the shared Page has no Instagram professional account linked to it.
+  const [metaWithoutInstagram, setMetaWithoutInstagram] = useState(false)
   const fetchedForBrandRef = useRef<string | null>(null)
   const handlesRef = useRef(platformHandles)
   const platformsRef = useRef(selectedPlatforms)
@@ -111,7 +113,15 @@ export function StepPlatforms({
       meta: Boolean(m?.connected),
       linkedin: Boolean(l?.connected),
     })
-  }, [brandId])
+    // The connected account is the real one: fill the Instagram link from it when the field is still empty.
+    const igUsername = typeof m?.igUsername === 'string' ? m.igUsername.trim() : ''
+    setMetaWithoutInstagram(Boolean(m?.connected) && !igUsername)
+    if (igUsername && !handlesRef.current.instagram?.trim()) {
+      const next = { ...handlesRef.current, instagram: `https://www.instagram.com/${igUsername}/` }
+      handlesRef.current = next
+      onChange(platformsRef.current, next)
+    }
+  }, [brandId, onChange])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -277,7 +287,12 @@ export function StepPlatforms({
                     </p>
                   ) : (
                     <>
-                      {!handleVal && lookupDone && (
+                      {!handleVal && opt.key === 'instagram' && metaWithoutInstagram ? (
+                        <p className="text-sm font-medium" style={{ color: 'var(--soft)' }} data-testid="meta-no-instagram">
+                          Facebook is connected, but no Instagram account came with it. In Instagram, switch to a professional
+                          account and link it to your Facebook Page, then connect again. Or paste your Instagram link here.
+                        </p>
+                      ) : !handleVal && lookupDone && (
                         <p className="text-sm font-medium" style={{ color: 'var(--soft)' }} data-testid={`not-found-${opt.key}`}>
                           Not found. Paste your {opt.label} link if you have one (optional).
                         </p>

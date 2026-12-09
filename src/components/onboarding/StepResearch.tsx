@@ -464,7 +464,7 @@ export function StepResearch({
                 )
               }
 
-              if (!acc.enoughData) {
+              if (!acc.enoughData && !acc.best.length) {
                 return (
                   <div
                     key={`${acc.name}-${acc.platform}-${idx}`}

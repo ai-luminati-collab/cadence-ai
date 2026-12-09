@@ -337,7 +337,7 @@ test('an empty Instagram pull says the reason Apify gave, and taste cards come f
   const audit = await runAudit([{ side: 'brand', name: 'Gist', handles: { instagram: 'https://www.instagram.com/readthegist.app/' } }],
     async () => ({ posts: [], reason: 'Profile is private' }), new Date('2026-12-09T00:00:00Z'))
   assert.equal(audit.accounts[0].postsRead, 0)
-  assert.match(audit.accounts[0].note, /No public Instagram posts found \(Profile is private\)\./)
+  assert.match(audit.accounts[0].note, /Gist hasn't posted on Instagram yet/)
   const fs = await import('node:fs')
   const taste = fs.readFileSync('src/actions/taste.ts', 'utf8')
   assert.match(taste, /const fromLibrary = await libraryTastePlan\(params\)/)

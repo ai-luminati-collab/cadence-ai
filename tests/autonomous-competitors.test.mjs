@@ -203,6 +203,25 @@ test('scan: only brands the search results name, never the brand itself or remov
   assert.equal((await scanCompetitors({ name: 'X1' }, [], ['instagram'], { ...deps, think: async () => '{"competitors":[{"name":"Nobody Here"}]}' })).status, 'none')
 })
 
+test('scan: a common-word brand still gets competitors from its category, but only real websites', async () => {
+  const searched = []
+  const deps = {
+    readWebsite: async url => url.includes('scholarcy') ? 'Scholarcy - summarise research papers' : url.includes('madeup') ? 'Domain for sale' : null,
+    search: async queries => { searched.push(...queries); return null },
+    think: async system => system.includes('know the market') ? JSON.stringify({ category: 'AI summariser apps',
+      searches: ['AI summarizer app with sources'], competitors: [
+        { name: 'Scholarcy', website: 'https://www.scholarcy.com/', why: 'Summarises papers.' },
+        { name: 'MadeUp AI', website: 'https://madeup.example', why: 'invented' },
+        { name: 'No Site', why: 'no website' },
+      ] }) : null,
+  }
+  const scan = await scanCompetitors({ name: 'Gist', website: 'https://readthegist.app', industry: 'AI summaries' }, [], ['instagram'], deps)
+  assert.equal(scan.status, 'found', 'search failing alone no longer empties the scan')
+  assert.deepEqual(scan.competitors.map(c => c.name), ['Scholarcy'])
+  assert.ok(searched.includes('AI summarizer app with sources'), 'category searches go first')
+  assert.ok(searched.includes('readthegist.app alternatives'), 'the website, not the bare common word, names the brand')
+})
+
 const auditNow = new Date('2026-12-09T10:00:00Z')
 const day = n => new Date(auditNow.getTime() - n * 86_400_000).toISOString().slice(0, 10)
 let postAge = 0
@@ -225,8 +244,9 @@ test('audit judges each account against its own usual and only names patterns th
   assert.ok(acc.tryThis.includes('Try opening with a question'))
   const thin = judgeAccount({ side: 'brand', name: 'Me', platform: 'linkedin' }, posts.slice(0, 6), auditNow)
   assert.equal(thin.enoughData, false)
-  assert.deepEqual(thin.best, [])
-  assert.match(thin.note, /not enough to call winners/)
+  assert.ok(thin.best.length > 0, 'a thin account still shows what it has')
+  assert.equal(thin.best.length + thin.worst.length <= 6, true)
+  assert.match(thin.note, /first look/)
 })
 
 test('audit run: failed pulls move on, and nothing starts past the time or pull limit', async () => {

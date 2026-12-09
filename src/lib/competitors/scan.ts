@@ -7,8 +7,9 @@ import type { SearchPage } from './apify'
  * - findPages: the owner types a name (and maybe a website); BLANC finds the pages. First from the links on the
  *   website itself (free), then one Google search per platform still missing. A link is only returned when it has
  *   the shape of a real profile and the result names the brand; anything else is "not found", never a guess.
- * - scanCompetitors: three Google searches about the brand, then BLANC's open model picks competitors that are
- *   actually named in those results. Names that never appear in the results are dropped.
+ * - scanCompetitors: BLANC names the category and the brands it knows there (kept only when their website loads and
+ *   names them), then Google searches built from that category; the model picks competitors actually named in those
+ *   results. Either source alone is enough, so a brand with a common-word name still gets competitors.
  *
  * Everything outside (search, model, website reader) is passed in, so this file is testable without the network.
  */
@@ -166,14 +167,63 @@ export type BrandForScan = {
   summary?: string
 }
 
-export function scanQueries(brand: BrandForScan): string[] {
+export function scanQueries(brand: BrandForScan, extra: string[] = []): string[] {
   const product = brand.products?.find(Boolean)?.slice(0, 60)
   const what = product || brand.industry || ''
-  return [
+  const site = websiteOf(brand.website)?.replace(/^https?:\/\/(?:www\.)?/, '')
+  return [...new Set([
+    ...extra.map(q => q.replace(/\s+/g, ' ').trim()).filter(q => q.length > 3).slice(0, 3),
     `${brand.name} competitors`,
-    `${brand.name} alternatives`,
+    site ? `${site} alternatives` : `${brand.name} alternatives`,
     what ? `best ${what} brands` : `companies like ${brand.name}`,
-  ]
+  ])].slice(0, 6)
+}
+
+const brandLines = (brand: BrandForScan) =>
+  `Brand: ${brand.name}${brand.website ? ` (${brand.website})` : ''}\n` +
+  `What it does: ${[brand.industry, ...(brand.products || []).slice(0, 5), brand.summary].filter(Boolean).join('; ').slice(0, 800)}\n` +
+  `Who it serves: ${(brand.audience || []).slice(0, 4).join('; ') || 'unknown'}`
+
+type Candidate = { name: string; website?: string; why?: string }
+
+function readCandidates(raw: unknown, skip: string[]): Candidate[] {
+  if (!Array.isArray(raw)) return []
+  const skipped = skip.map(squash)
+  const seen = new Set<string>()
+  return raw.flatMap(item => {
+    const name = typeof item?.name === 'string' ? item.name.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    const key = squash(name)
+    if (!name || !key || seen.has(key) || skipped.some(s => s && s === key)) return []
+    seen.add(key)
+    const website = typeof item.website === 'string' ? websiteOf(item.website) : undefined
+    const why = typeof item.why === 'string' ? item.why.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
+    return [{ name, website, why: why || undefined }]
+  })
+}
+
+/**
+ * BLANC's own read of the market: what category the brand is in, how a buyer would search for it, and the brands
+ * it already knows in that space. Each known brand is kept only if its website loads and names it, so a made-up
+ * company never reaches the owner. Runs before the web search, so a brand with a common-word name ("Gist") still
+ * gets competitors from its category.
+ */
+async function knownCompetitors(brand: BrandForScan, skip: string[], deps: ScanDeps) {
+  const answer = await deps.think(
+    'You know the market for software, consumer brands and local businesses. Think first. Name the category this brand ' +
+    'competes in, in the words a buyer would type into Google, and the real brands a buyer would compare it with. Only ' +
+    'name brands you are sure exist, with their real website. Prefer direct competitors of a similar size. Return JSON only.',
+    `${brandLines(brand)}\nNever include: ${skip.join(', ')}\n\n` +
+    'Return {"thinking": "...", "category": "e.g. AI summariser apps", "searches": ["3 Google searches a buyer would type to find tools like this"], ' +
+    '"competitors": [{"name": "...", "website": "https://...", "why": "one plain sentence a business owner understands"}]} with at most 8, best match first.',
+  ).catch(() => null)
+  const parsed = parseJson(answer) as { searches?: unknown; competitors?: unknown } | null
+  const searches = Array.isArray(parsed?.searches) ? parsed.searches.filter((q): q is string => typeof q === 'string').slice(0, 3) : []
+  const candidates = readCandidates(parsed?.competitors, skip).filter(c => c.website).slice(0, 8)
+  const checked = await Promise.all(candidates.map(async candidate => {
+    const page = await deps.readWebsite(candidate.website as string).catch(() => null)
+    return page && namesBrand(candidate.name, page.slice(0, 20_000)) ? candidate : null
+  }))
+  return { searches, verified: checked.filter((c): c is Candidate => Boolean(c)) }
 }
 
 function parseJson(text: string | null): unknown {
@@ -195,41 +245,49 @@ function note(why: string, scan: CompetitorScan): CompetitorScan {
 export async function scanCompetitors(
   brand: BrandForScan, exclude: string[], platforms: Platform[], deps: ScanDeps,
 ): Promise<CompetitorScan> {
-  const pages = await deps.search(scanQueries(brand)).catch(() => null)
-  if (!pages) return note('search failed', { status: 'failed', competitors: [] })
-  const results = pages.flatMap(page => page.results).slice(0, 40)
-  if (!results.length) return note('search found nothing', { status: 'none', competitors: [] })
-
-  const evidence = results.map((r, i) => `${i + 1}. ${r.title} | ${r.url} | ${r.description}`).join('\n')
   const skip = [brand.name, ...exclude].filter(Boolean)
-  const answer = await deps.think(
-    'You find the real competitors of a brand from web search results. Think first. Only name brands that appear in the results. ' +
-    'A competitor sells something a customer of this brand would buy instead. Skip review sites, directories, marketplaces, media, ' +
-    'agencies and list articles themselves (name the brands inside them instead). Return JSON only.',
-    `Brand: ${brand.name}${brand.website ? ` (${brand.website})` : ''}\n` +
-    `What it does: ${[brand.industry, ...(brand.products || []).slice(0, 5), brand.summary].filter(Boolean).join('; ').slice(0, 800)}\n` +
-    `Who it serves: ${(brand.audience || []).slice(0, 4).join('; ') || 'unknown'}\n` +
-    `Never include: ${skip.join(', ')}\n\nSearch results:\n${evidence}\n\n` +
-    'Return {"thinking": "...", "competitors": [{"name": "...", "website": "https://... or empty", "why": "one plain sentence a business owner understands"}]} with at most 8, best match first.',
-  ).catch(() => null)
-  const parsed = parseJson(answer) as { competitors?: Array<{ name?: unknown; website?: unknown; why?: unknown }> } | null
-  if (!parsed || !Array.isArray(parsed.competitors)) return note(answer ? 'model answer was not JSON' : 'model gave no answer', { status: 'failed', competitors: [] })
+  const known = await knownCompetitors(brand, skip, deps)
+  const pages = await deps.search(scanQueries(brand, known.searches)).catch(() => null)
+  const results = (pages || []).flatMap(page => page.results).slice(0, 50)
 
-  const allText = results.map(r => `${r.title} ${r.url} ${r.description}`).join('\n')
-  const skipped = skip.map(squash)
-  const seen = new Set<string>()
-  const picked = parsed.competitors.flatMap(item => {
-    const name = typeof item?.name === 'string' ? item.name.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-    const key = squash(name)
-    if (!name || !key || seen.has(key) || skipped.some(s => s && (s === key))) return []
-    if (!namesBrand(name, allText)) return [] // the model may only name brands the results show
-    seen.add(key)
-    const website = typeof item.website === 'string' ? websiteOf(item.website) : undefined
-    const why = typeof item.why === 'string' ? item.why.replace(/\s+/g, ' ').trim().slice(0, 200) : ''
-    return [{ name, website, why: why || undefined }]
-  }).slice(0, 8)
-  if (!picked.length) return note(`model named ${parsed.competitors.length}, none found in the results`, { status: 'none', competitors: [] })
+  let fromSearch: Candidate[] = []
+  let searchNote = pages ? '' : 'search failed'
+  if (results.length) {
+    const evidence = results.map((r, i) => `${i + 1}. ${r.title} | ${r.url} | ${r.description}`).join('\n')
+    const answer = await deps.think(
+      'You find the real competitors of a brand from web search results. Think first. Only name brands that appear in the results. ' +
+      'A competitor sells something a customer of this brand would buy instead. Skip review sites, directories, marketplaces, media, ' +
+      'agencies and list articles themselves (name the brands inside them instead). Return JSON only.',
+      `${brandLines(brand)}\nNever include: ${skip.join(', ')}\n\nSearch results:\n${evidence}\n\n` +
+      'Return {"thinking": "...", "competitors": [{"name": "...", "website": "https://... or empty", "why": "one plain sentence a business owner understands"}]} with at most 8, best match first.',
+    ).catch(() => null)
+    const parsed = parseJson(answer) as { competitors?: unknown } | null
+    if (!parsed || !Array.isArray(parsed.competitors)) searchNote = answer ? 'model answer was not JSON' : 'model gave no answer'
+    else {
+      const allText = results.map(r => `${r.title} ${r.url} ${r.description}`).join('\n')
+      // The model may only name brands the results show.
+      fromSearch = readCandidates(parsed.competitors, skip).filter(c => namesBrand(c.name, allText))
+      if (!fromSearch.length) searchNote = `model named ${parsed.competitors.length}, none found in the results`
+    }
+  } else if (pages) searchNote = 'search found nothing'
 
+  // Brands found both ways come first, then the rest alternating, so neither source crowds out the other.
+  const searchKeys = new Set(fromSearch.map(c => squash(c.name)))
+  const both = known.verified.filter(c => searchKeys.has(squash(c.name)))
+  const bothKeys = new Set(both.map(c => squash(c.name)))
+  const onlyKnown = known.verified.filter(c => !bothKeys.has(squash(c.name)))
+  const onlySearch = fromSearch.filter(c => !bothKeys.has(squash(c.name)))
+  const merged: Candidate[] = [...both.map(c => ({ ...c, website: c.website || fromSearch.find(s => squash(s.name) === squash(c.name))?.website }))]
+  for (let i = 0; i < Math.max(onlyKnown.length, onlySearch.length); i++) {
+    if (onlySearch[i]) merged.push(onlySearch[i])
+    if (onlyKnown[i]) merged.push(onlyKnown[i])
+  }
+  const picked = merged.slice(0, 8)
+  console.info('[BLANC:competitor-scan]', JSON.stringify({ known: known.verified.length, fromSearch: fromSearch.length, searchNote: searchNote || null }))
+  if (!picked.length) {
+    const failed = !pages || /^model (answer|gave)/.test(searchNote)
+    return note(searchNote || 'nothing found', { status: failed ? 'failed' : 'none', competitors: [] })
+  }
   const competitors = await findPagesMany(picked, platforms, deps)
   return { status: 'found', competitors }
 }
