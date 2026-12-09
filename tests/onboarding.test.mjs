@@ -331,3 +331,17 @@ test('onboarding fakes cover scan (6 found, exclude, fail), findPages (2 of 3), 
   assert.ok(audit.accounts.some((a) => a.status === 'read' && !a.enoughData))
   assert.ok(audit.accounts.some((a) => a.status === 'failed'))
 })
+
+test('an empty Instagram pull says the reason Apify gave, and taste cards come from the real library, not new pictures', async () => {
+  const { runAudit } = await import('../src/lib/competitors/audit.ts')
+  const audit = await runAudit([{ side: 'brand', name: 'Gist', handles: { instagram: 'https://www.instagram.com/readthegist.app/' } }],
+    async () => ({ posts: [], reason: 'Profile is private' }), new Date('2026-12-09T00:00:00Z'))
+  assert.equal(audit.accounts[0].postsRead, 0)
+  assert.match(audit.accounts[0].note, /No public Instagram posts found \(Profile is private\)\./)
+  const fs = await import('node:fs')
+  const taste = fs.readFileSync('src/actions/taste.ts', 'utf8')
+  assert.match(taste, /const fromLibrary = await libraryTastePlan\(params\)/)
+  assert.match(taste, /if \(planItem\.libraryUrl\) return \{ success: true, status: 'done', url: planItem\.libraryUrl \}/)
+  const api = fs.readFileSync('src/components/onboarding/onboarding-api.ts', 'utf8')
+  assert.ok(api.indexOf('if (params.planItem.libraryUrl)') < api.indexOf('await startTasteCardAction('), 'library cards return before any generation')
+})

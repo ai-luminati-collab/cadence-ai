@@ -231,6 +231,35 @@ test('production queue runs three jobs, deduplicates and starts the next when a 
   await Promise.all(jobs)
 })
 
+test('a post the owner opens jumps the line instead of waiting silently behind the batch', async () => {
+  const { ProductionQueue } = await import('../src/lib/production-queue.ts')
+  const queue = new ProductionQueue(1)
+  const started = []
+  const release = {}
+  const make = n => () => new Promise(resolve => { started.push(n); release[n] = resolve })
+  const jobs = ['a', 'b', 'c', 'd'].map(n => queue.add(n, make(n)))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(queue.isWaiting('d'), true)
+  assert.equal(queue.add('d', () => assert.fail('duplicate'), { front: true }), jobs[3], 'same job, not a second one')
+  release.a()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, ['a', 'd'], 'd went before b and c')
+  for (const n of ['d', 'b', 'c']) { release[n]?.(); await new Promise(resolve => setImmediate(resolve)) }
+  release.c?.()
+  await Promise.all(jobs)
+})
+
+test('studio waits as long as the server for strategy and calendar, and shows a waiting post as waiting', async () => {
+  const fs = await import('node:fs')
+  const page = fs.readFileSync('src/app/(dashboard)/studio/page.tsx', 'utf8')
+  assert.doesNotMatch(page, /timed out after 45s\. Click Retry/)
+  assert.match(page, /const BRIEFING_WAIT_MS = 295_000/)
+  assert.match(page, /\{ front: !automatic \}/)
+  const modal = fs.readFileSync('src/components/studio/Stage2ProductionModal.tsx', 'utf8')
+  assert.match(modal, /post\.productionStatus === 'queued'/)
+  assert.match(modal, /Make this one next/)
+})
+
 const { getSceneDiagnostics, imageProfile, profileStyleHints } = await import('../src/lib/image-profile.ts')
 
 test('profileStyleHints sends clean visual language to the image model, never raw JSON or default fallback hexes', () => {

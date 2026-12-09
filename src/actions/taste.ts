@@ -11,7 +11,7 @@ import {
   startFalVisualJob,
   verifyFalVisualJob,
 } from '@/lib/fal-visual-router'
-import { libraryVibeClusters, readReferenceLibrary } from '@/lib/reference-library'
+import { libraryVibeClusters, readReferenceLibrary, sectorFamilies, type ReferenceLibraryEntry } from '@/lib/reference-library'
 import { STYLE_PATTERN_FIELDS } from '@/lib/style-patterns'
 import type { BrandData, BrandVisualKit } from '@/stores/brand'
 import type { TasteAnswer } from '@/lib/onboarding-contracts'
@@ -25,6 +25,8 @@ export interface TasteCardPlanItem {
   subjectPrompt: string
   tags: Record<string, string>
   fakeUrl?: string
+  /** A real reference picture from BLANC's curated library: shown as is, nothing is generated. */
+  libraryUrl?: string
 }
 
 const CONTRAST_AXES: Array<{
@@ -45,6 +47,88 @@ const CONTRAST_AXES: Array<{
   { medium: 'minimalist object hero on a clean stone surface', mix: 'balance', faces: 'none', energy: 'calm', light: 'soft diffused studio', framing: 'close-up centred' },
 ]
 
+const LIBRARY_BUCKET = 'reference-library'
+// Liked cards are kept as style references for later pictures, so the link must outlive the onboarding session.
+const LIBRARY_LINK_SECONDS = 365 * 24 * 60 * 60
+
+function libraryTags(entry: ReferenceLibraryEntry): Record<string, string> {
+  const tags: Record<string, string> = {}
+  for (const key of STYLE_PATTERN_FIELDS) tags[key] = (entry[key] || '').trim()
+  const noPeople = /\bno people\b|^none$/i.test(entry.people || '')
+  const graphic = ['graphic', 'quote', 'carousel_cover'].includes(entry.kind)
+  tags.mix = graphic ? 'graphics' : noPeople ? 'balance' : 'people'
+  tags.faces = noPeople ? 'none' : 'real'
+  return tags
+}
+
+function stableNumber(text: string) {
+  let hash = 0
+  for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return hash
+}
+
+/**
+ * Picks 20 real pictures from the curated library: the first 8 from 8 different looks (closest to the brand's sector
+ * first), then 12 that lean toward the looks the owner liked, with one different look in every four. Same brand, same
+ * first 8, so a reload never reshuffles what was already answered. Null when the library or storage is unavailable.
+ */
+async function libraryTastePlan(params: { brandName: string; industry?: string; firstEightAnswers?: TasteAnswer[] }): Promise<TasteCardPlanItem[] | null> {
+  const admin = getAdmin()
+  const entries = readReferenceLibrary().filter(entry => entry.storagePath)
+  if (!admin || entries.length < 20) return null
+  // Links to the private library are only handed to signed-in owners.
+  try { await requireUser() } catch { return null }
+
+  const families = sectorFamilies(params.industry || '')
+  const seed = stableNumber((params.brandName || '').toLowerCase())
+  const fits = (entry: ReferenceLibraryEntry) => [...sectorFamilies(entry.industry + ' ' + entry.tags.join(' '))].some(f => families.has(f))
+  const byCluster = new Map<string, ReferenceLibraryEntry[]>()
+  for (const entry of entries) byCluster.set(entry.vibeCluster, [...(byCluster.get(entry.vibeCluster) || []), entry])
+  for (const [cluster, list] of byCluster) {
+    // Sector matches first, then a per-brand rotation so two brands in one sector do not see identical decks.
+    const rotated = list.map((entry, index) => ({ entry, order: (index + seed) % list.length }))
+    rotated.sort((a, b) => Number(fits(b.entry)) - Number(fits(a.entry)) || a.order - b.order)
+    byCluster.set(cluster, rotated.map(item => item.entry))
+  }
+  const clusters = [...byCluster.keys()].sort((a, b) => (byCluster.get(b)?.length || 0) - (byCluster.get(a)?.length || 0))
+  const used = new Set<string>()
+  const take = (cluster: string) => {
+    const entry = (byCluster.get(cluster) || []).find(item => !used.has(item.id))
+    if (entry) used.add(entry.id)
+    return entry
+  }
+
+  const picks: Array<{ entry: ReferenceLibraryEntry; isContrast: boolean }> = []
+  for (const cluster of clusters.slice(0, 8)) {
+    const entry = take(cluster)
+    if (entry) picks.push({ entry, isContrast: false })
+  }
+  const firstEight = picks.slice(0, 8)
+  const liked = new Set((params.firstEightAnswers || []).filter(a => a.answer === 'love' || a.answer === 'like')
+    .flatMap(a => firstEight.filter(p => 'taste_ref_' + p.entry.id === a.cardId).map(p => p.entry.vibeCluster)))
+  const preferred = liked.size ? [...liked] : clusters
+  const contrast = clusters.filter(c => !liked.has(c))
+  for (let i = 0; picks.length < 20 && i < 80; i++) {
+    const isContrast = liked.size > 0 && i % 4 === 3
+    const pool = isContrast && contrast.length ? contrast : preferred
+    const entry = take(pool[i % pool.length]) || take(clusters[i % clusters.length])
+    if (entry) picks.push({ entry, isContrast })
+  }
+  if (picks.length < 20) return null
+
+  const signed = await admin.storage.from(LIBRARY_BUCKET)
+    .createSignedUrls(picks.map(p => p.entry.storagePath as string), LIBRARY_LINK_SECONDS).catch(() => null)
+  const links = new Map((signed?.data || []).flatMap(row => row.path && row.signedUrl ? [[row.path, row.signedUrl] as const] : []))
+  const plan = picks.flatMap(({ entry, isContrast }) => {
+    const url = links.get(entry.storagePath as string)
+    return url ? [{
+      cardId: 'taste_ref_' + entry.id, cluster: entry.vibeCluster, isContrast,
+      subjectPrompt: entry.scrollStop, tags: libraryTags(entry), libraryUrl: url,
+    }] : []
+  })
+  return plan.length >= 20 ? plan.slice(0, 20) : null
+}
+
 /**
  * Builds up to 20 taste card specs grounded in `libraryVibeClusters()`.
  * Cards 1-8 spread across distinct clusters and contrast axes.
@@ -56,6 +140,8 @@ export async function getTasteCardPlanAction(params: {
   industry?: string
   firstEightAnswers?: TasteAnswer[]
 }): Promise<TasteCardPlanItem[]> {
+  const fromLibrary = await libraryTastePlan(params)
+  if (fromLibrary) return fromLibrary
   const entries = readReferenceLibrary()
   const clusters = libraryVibeClusters(entries)
   const clusterNames = clusters.length > 0 ? clusters.map((c) => c.cluster) : ['editorial-minimal', 'bold-graphic', 'tactile-craft', 'documentary-real', 'dark-moody', 'bright-playful', 'warm-film', 'studio-product']
@@ -228,6 +314,7 @@ export async function startTasteCardAction(params: {
   if (!planItem) {
     return { success: false, error: 'Unknown taste card.' }
   }
+  if (planItem.libraryUrl) return { success: true, status: 'done', url: planItem.libraryUrl }
 
   return withOwnerAi(params.brandId, async () => {
     const started = await startFalVisualJob({

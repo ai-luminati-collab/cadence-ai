@@ -45,7 +45,7 @@ export type AuditTarget = {
   handles: Partial<Record<AuditPlatform, string>>
 }
 
-export type PullPosts = (platform: AuditPlatform, profile: string) => Promise<{ posts: CompetitorPost[] } | null>
+export type PullPosts = (platform: AuditPlatform, profile: string) => Promise<{ posts: CompetitorPost[]; reason?: string } | null>
 
 const ENOUGH = 10
 const SHOW = 5
@@ -153,7 +153,8 @@ export async function runAudit(
       pulls++
       const result = await pull(job.platform, job.profile).catch(() => null)
       accounts[index] = result
-        ? judgeAccount(base, result.posts, now)
+        ? result.posts.length || !result.reason ? judgeAccount(base, result.posts, now)
+          : { ...judgeAccount(base, [], now), note: `No public ${PLATFORM_NAME[job.platform]} posts found (${result.reason}).` }
         : { ...base, status: 'failed', postsRead: 0, usual: null, enoughData: false, best: [], worst: [], tryThis: [],
           note: `Couldn't read ${PLATFORM_NAME[job.platform]} for ${job.name}, moving on.` }
     }

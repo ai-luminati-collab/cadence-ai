@@ -916,7 +916,7 @@ function StudioInner() {
       const res = await Promise.race([
         generatePresentationStrategyAction(targetBrandId, targetBrandInfo, targetResearch),
         new Promise<{ success: false; error: string }>((resolve) =>
-          setTimeout(() => resolve({ success: false, error: 'Strategy compilation timed out after 45s. Click Retry to run again.' }), 45000)
+          setTimeout(() => resolve({ success: false, error: 'The strategy took longer than 5 minutes. Click Retry to run it again.' }), BRIEFING_WAIT_MS)
         ),
       ])
       if (!res.success || !('data' in res) || !res.data) {
@@ -980,7 +980,7 @@ function StudioInner() {
       const res = await Promise.race([
         generateTwoWeekSprintCalendarAction(targetBrandId, lightBrandInfo, strategyToUse, targetDeck),
         new Promise<{ success: false; error: string }>((resolve) =>
-          setTimeout(() => resolve({ success: false, error: 'Calendar compilation timed out after 45s. Click Retry.' }), 45000)
+          setTimeout(() => resolve({ success: false, error: 'The calendar took longer than 5 minutes. Click Retry to run it again.' }), BRIEFING_WAIT_MS)
         ),
       ])
       if (!res.success || !('data' in res) || !res.data || res.data.length === 0) {
@@ -1562,6 +1562,7 @@ function StudioInner() {
     if (!productionQueue.current.has(key) && !before.stage2Ready && !before.pendingQuestions?.length) {
       updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
     }
+    // A post the owner opened or clicked goes to the front of the line; automatic batch jobs keep their place.
     return productionQueue.current.add(key, async () => {
       if (!before.stage2Ready || before.productionStatus === 'failed' || !automatic || revisionInstruction) await writePost(postId, revisionInstruction, ownerInput, automatic)
       const live = useBrandStore.getState().brands[targetBrandId]
@@ -1583,7 +1584,7 @@ function StudioInner() {
       } finally {
         void flushBrandSync(useBrandStore.getState().brands)
       }
-    })
+    }, { front: !automatic })
   }
 
   const needsProduction = (post: CalendarPost) => !post.pendingQuestions?.length && !post.needsDetails && (
@@ -3614,6 +3615,10 @@ function StudioInner() {
     </div>
   )
 }
+
+// The server may take up to 5 minutes (maxDuration 300 in the dashboard layout); open models are slower than the
+// old ones, so the screen waits as long as the server does instead of throwing away a result that is still coming.
+const BRIEFING_WAIT_MS = 295_000
 
 export default function StudioPage() {
   return (

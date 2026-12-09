@@ -187,6 +187,19 @@ export async function makeTasteCard(params: {
     }
   }
 
+  if (params.planItem.libraryUrl) {
+    return {
+      ok: true,
+      card: {
+        cardId: params.planItem.cardId,
+        url: params.planItem.libraryUrl,
+        cluster: params.planItem.cluster,
+        isContrast: params.planItem.isContrast,
+        tags: params.planItem.tags,
+      },
+    }
+  }
+
   const started = await startTasteCardAction({
     brandId: params.brandId,
     cardId: params.planItem.cardId,

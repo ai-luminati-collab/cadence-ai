@@ -329,7 +329,7 @@ export function TasteSwipe({
           Card {Math.min(answers.length + 1, targetCount)} of {targetCount}
         </span>
         <span>
-          {loadingMore ? 'More coming...' : 'BLANC is making about 20 pictures for you.'}
+          {loadingMore ? 'More coming...' : 'Loading pictures...'}
         </span>
       </div>
 
@@ -440,7 +440,7 @@ export function TasteSwipe({
         </>
       ) : (
         <div className="ob-section text-center py-12 space-y-2">
-          <p className="text-base font-medium">BLANC is making about 20 pictures for you.</p>
+          <p className="text-base font-medium">Loading pictures...</p>
           <p className="text-sm" style={{ color: 'var(--soft)' }}>
             More coming...
           </p>

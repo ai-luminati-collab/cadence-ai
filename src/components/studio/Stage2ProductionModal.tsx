@@ -722,7 +722,7 @@ export function Stage2ProductionModal({
                       style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                     >
                       {isProducing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                      {isProducing ? 'Producing Reel Sheet...' : 'Generate Reel Sheet & Caption'}
+                      {isProducing ? 'Producing Reel Sheet...' : post.productionStatus === 'queued' ? 'Waiting in line. Click to make this one next' : 'Generate Reel Sheet & Caption'}
                     </button>
                   </div>
                 )}
@@ -848,6 +848,22 @@ export function Stage2ProductionModal({
                       <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is writing the post...
                       </p>
+                    ) : post.productionStatus === 'queued' ? (
+                      <div className="space-y-2.5" data-testid="post-waiting-in-line">
+                        <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting in line. BLANC writes 3 posts at a time.
+                        </p>
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => void onProduce()}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold"
+                            style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                          >
+                            <Sparkles className="w-3.5 h-3.5" /> Make this one next
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -1122,7 +1138,7 @@ export function Stage2ProductionModal({
                   {approved && canApproveOrPublish
                     ? 'Approved for Publishing'
                     : !canApproveOrPublish
-                      ? checkingNow ? 'Checking...' : 'Approve'
+                      ? !produced ? 'Approve' : checkingNow ? 'Checking...' : 'Approve'
                       : 'Approve This Post'}
                 </button>
 

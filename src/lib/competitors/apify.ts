@@ -80,7 +80,7 @@ const READERS: Record<CompetitorPlatform, (row: Row) => CompetitorPost | null> =
 
 export async function readApifyPosts(
   token: string | undefined, platform: CompetitorPlatform, profile: string, transport: typeof fetch = fetch,
-): Promise<{ posts: CompetitorPost[] } | null> {
+): Promise<{ posts: CompetitorPost[]; reason?: string } | null> {
   const input = apifyInput(platform, profile)
   if (!token || !input) return null
   const url = 'https://api.apify.com/v2/actors/' + ACTORS[platform] +
@@ -103,7 +103,13 @@ export async function readApifyPosts(
         seen.add(post.link)
         return [post]
       })
-      return { posts }
+      // The actor's own reason when it found nothing (private account, no posts, wrong name), shown to the owner.
+      const problem = rows.find((row: Row) => row && typeof row === 'object' && row.error) as Row | undefined
+      const reason = !posts.length && problem ? first(problem.errorDescription || problem.error) : undefined
+      // No token, no captions: only counts and field names, so a run that keeps nothing can be explained afterwards.
+      console.info('[BLANC:apify-posts]', JSON.stringify({ platform, rows: rows.length, kept: posts.length, reason: reason || null,
+        firstRowFields: rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]).slice(0, 25) : [] }))
+      return reason ? { posts, reason } : { posts }
     }
     if (attempt === 2) return null
     await new Promise(resolve => setTimeout(resolve, 3000))

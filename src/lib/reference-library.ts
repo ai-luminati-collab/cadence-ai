@@ -67,7 +67,7 @@ function tokenize(text: string): string[] {
     .filter(token => token.length >= 3 && !STOPWORDS.has(token))
 }
 
-function sectorFamilies(text: string): Set<string> {
+export function sectorFamilies(text: string): Set<string> {
   const out = new Set<string>()
   for (const family of SECTOR_FAMILIES) {
     if (family.terms.test(text)) out.add(family.name)
