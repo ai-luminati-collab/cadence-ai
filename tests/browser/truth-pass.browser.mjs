@@ -333,7 +333,7 @@ try {
   const closePost = () => cdp.eval(`document.querySelector('button[aria-label="Close production view"]')?.click()`).then(() => sleep(250))
   const state = () => cdp.eval(`
     const g = (id) => document.querySelector('[data-testid="' + id + '"]')
-    return { badge: g('verification-status-badge')?.dataset.verificationStatus, badgeText: g('verification-status-badge')?.innerText.trim(), pub: g('stage2-publish-btn')?.innerText.trim(), pubOff: g('stage2-publish-btn')?.disabled,
+    return { badge: g('verification-status-badge')?.dataset.verificationStatus, badgeText: g('verification-status-badge')?.innerText.trim(), pub: g('stage2-publish-btn')?.innerText.trim(), pubOff: ((b) => b ? (b.tagName !== 'BUTTON' || b.disabled) : undefined)(g('stage2-publish-btn')),
       approveOff: g('stage2-approve-btn')?.disabled, notice: g('publish-notice')?.innerText.trim(), tone: g('publish-notice')?.dataset.noticeTone, unknown: g('publish-unknown-box')?.innerText, theme: ${THEME} }`)
   const typeInto = (selector, value) => cdp.eval(`
     const i = ${selector}; if (!i) throw new Error('no input')
@@ -357,7 +357,8 @@ try {
     await click('Performance')
     await cdp.until(`document.querySelector('table')?.innerText.includes(${JSON.stringify(title)})`, 'performance table')
     await click(title, `document.querySelector('table')`)
-    await cdp.until(el('workbench-publish-btn') + ' || ' + el('workbench-draft-btn'), 'workbench')
+    // Every way into a post now opens the one post screen.
+    await cdp.until(el('verification-status-badge') + ' && ' + el('stage2-approve-btn'), 'the one post screen opens from Performance')
   }
   const chatDone = async (n = 45000) => { const end = Date.now() + n; while (Date.now() < end) { const b = await readBrand(); if (b.chat.some((c) => c.startsWith('Done.'))) return b; await sleep(200) } throw new Error('chat did not finish') }
 
@@ -379,7 +380,7 @@ try {
       for (const [index, name] of Object.keys(zip.files).entries()) {
         assert.deepEqual(await zip.file(name).async('nodebuffer'), net.artwork.images.get(artwork.urls[index]))
       }
-      await click('Publish to LinkedIn', MODAL)
+      await click('Post on LinkedIn now', MODAL)
       await cdp.until(`${el('publish-notice')}?.dataset.noticeTone === 'published'`, 'offer published in fake')
       assert.deepEqual(net.bodies[0].imageUrls, artwork.urls)
       assert.equal(net.uploads, 0, 'the approved stored artwork never needs another upload')
@@ -388,8 +389,8 @@ try {
       await cdp.until(`${MODAL}.innerText.includes('Publishing options approved.')`, 'saved channel reviewed')
       await cdp.until(`${MODAL}.innerText.includes('Pinterest uses the cover picture')`, 'cover-only delivery is described')
       net.reply = async () => ok('Pinterest')
-      await click('Publish to Pinterest', MODAL)
-      await cdp.until(`document.body.innerText.includes('Published to Pinterest')`, 'Pinterest published in fake')
+      await click('Post on Pinterest now', MODAL)
+      await cdp.until(`document.body.innerText.includes('Posted on Pinterest')`, 'Pinterest published in fake')
       assert.deepEqual(net.bodies[1].imageUrls, [artwork.urls[0]])
       await shot('offer-finished-artwork')
     },
@@ -417,7 +418,7 @@ try {
       assert.deepEqual(Object.keys(zip.files), [name])
       const expected = Buffer.from(staticPng.split(',')[1], 'base64')
       assert.deepEqual(await zip.file(name).async('nodebuffer'), expected)
-      await click('Publish to LinkedIn', MODAL)
+      await click('Post on LinkedIn now', MODAL)
       await cdp.until('window.lastPng', 'publish PNG upload')
       assert.deepEqual(await bytes('window.lastPng'), expected)
       await closePost()
@@ -455,8 +456,8 @@ try {
       llmDelay.ms = 2600
       llmDelay.draft = 2600
       await click('Seed Topic 1 end', 'document.querySelector("main")')
-      for (let i = 0; i < 3; i++) await click('Approve and next', MODAL)
-      await cdp.until(`[...document.querySelectorAll('[data-post-id]')].filter(r => r.innerText.includes('Writing')).length === 3`, 'the three approved posts start')
+      for (let i = 0; i < 3; i++) await click('Keep and next', MODAL)
+      await cdp.until(`[...document.querySelectorAll('[data-post-id]')].filter(r => r.innerText.includes('Making')).length === 3`, 'the three approved posts start')
       let afterThree = await readBrand()
       for (let i = 0; i < 12 && afterThree.calendar.filter(p => p.stage1Approved && p.productionStatus === 'producing').length < 3; i++) {
         await sleep(80)
@@ -467,7 +468,7 @@ try {
       assert.equal(activeThree.length, 3, JSON.stringify(afterThree.calendar.slice(0, 4)
         .map(p => ({ id: p.id, status: p.productionStatus, error: p.productionError, picture: p.pictureStatus }))))
       await cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
-      await click('Approve all and send to the designer')
+      await click('Keep all')
       await cdp.until('document.body.innerText.includes("Keep this tab open.")', 'batch notice')
       await shot('calendar-after-approve-all')
       let batch = await readBrand()
@@ -491,12 +492,12 @@ try {
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await cdp.until(`${el('publish-notice')}?.dataset.noticeTone === 'published'`, 'published notice')
       let s = await state()
-      assert.equal(s.pub, 'Published to LinkedIn'); assert.equal(s.pubOff, true); assert.equal(net.bodies.length, 1)
+      assert.equal(s.pub, 'Posted on LinkedIn'); assert.equal(s.pubOff, true); assert.equal(net.bodies.length, 1)
       assert.ok(await cdp.eval(`return Boolean([...document.querySelectorAll('a')].find((a) => a.innerText.trim().startsWith('View') && a.href.includes('linkedin')))`))
       assert.deepEqual(net.bodies[0].imageUrls, ['https://store.example/1.jpg', 'https://store.example/2.jpg'], 'both slides go out, in order')
       await shot('17_published')
       await open(); await openPost(1); s = await state()
-      assert.equal(s.pub, 'Published to LinkedIn', 'must survive reload')
+      assert.equal(s.pub, 'Posted on LinkedIn', 'must survive reload')
       const t = (await readBrand()).agencyTasks.find((x) => x.linkedPostId === 'post_1')
       assert.equal(t.status, 'approved', 'publishing records the approval')
     },
@@ -504,7 +505,7 @@ try {
       net.reply = async () => ({ ...ok(), delay: 600 })
       await openPost(1)
       await cdp.eval(`const b = ${el('stage2-publish-btn')}; b.click(); b.click(); b.click()`)
-      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Posted on LinkedIn')`, 'published')
       await sleep(400)
       assert.equal(net.bodies.length, 1)
     },
@@ -524,16 +525,16 @@ try {
       assert.ok((await state()).unknown, 'must survive reload')
       net.reply = async () => ok()
       await click('It is not live, try again', MODAL)
-      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'manual retry works')
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Posted on LinkedIn')`, 'manual retry works')
       assert.equal(net.bodies.length, 2)
     },
     '20 platforms independent': async () => {
       await openPost(4)
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
-      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Posted on LinkedIn')`, 'published')
       await click('Instagram', MODAL)
       const s = await state()
-      assert.equal(s.pub, 'Publish to Instagram'); assert.equal(s.pubOff, false)
+      assert.equal(s.pub, 'Post on Instagram now'); assert.equal(s.pubOff, false)
     },
     '21 edits are checked automatically': async () => {
       await openPost(1)
@@ -562,7 +563,7 @@ try {
       await sleep(1000)
       await click('Beta Topic end'); await cdp.until(el('verification-status-badge'), 'B post')
       const b = await state()
-      assert.equal(b.pub, 'Publish to LinkedIn'); assert.equal(b.notice, undefined, 'no notice from brand A on brand B')
+      assert.equal(b.pub, 'Post on LinkedIn now'); assert.equal(b.notice, undefined, 'no notice from brand A on brand B')
       assert.equal((await readBrand('brand_b')).calendar[0].publishResults, undefined)
       assert.equal((await readBrand('brand_a')).calendar[0].publishResults.linkedin.status, 'published')
       assert.equal(net.bodies[0].brandId, 'brand_a')
@@ -590,7 +591,7 @@ try {
       assert.equal(b.calendar.find((p) => p.id === 'post_3').outerCaption, 'Founder wrote this during chat.')
       await closePost(); await openPost(1)
       const s = await state()
-      assert.equal(s.pub, 'Published to LinkedIn'); assert.equal(s.pubOff, true)
+      assert.equal(s.pub, 'Posted on LinkedIn'); assert.equal(s.pubOff, true)
       assert.equal(net.bodies.length, 1)
     },
     'B global correction keeps work': async () => {
@@ -610,19 +611,21 @@ try {
       assert.equal(s.badge, 'stale'); assert.equal(s.pubOff, true)
       await shot('B_correction')
     },
-    'F workbench redraft + exact text': async () => {
+    'F change box redraft + exact text, opened from Performance': async () => {
       await openWorkbench('Seed Topic 5 end')
-      await cdp.until(`${el('workbench-publish-btn')} && !${el('workbench-publish-btn')}.disabled`, 'verified, publish enabled')
-      assert.ok(!(await cdp.eval('return document.body.innerText')).includes('HASHTAGS'), 'no separate hashtags field')
-      await cdp.eval(`${el('workbench-draft-btn')}.click()`)
+      assert.ok(!(await cdp.eval('return document.body.innerText')).includes('Reject with a reason'), 'Change replaces Reject')
+      await typeInto(`[...document.querySelectorAll('input[type=text]')].find((i) => i.placeholder.startsWith('e.g. shorter caption'))`, 'Make the first line about checking in one click')
+      await click('Send', MODAL)
       const expected = 'Check the summary in one click.\n\nGist links each line to the sentence it came from.\n\n#Gist #Reading'
       const until = Date.now() + 30000
       while (Date.now() < until && (await readBrand()).calendar.find(p => p.id === 'post_5').outerCaption !== expected) await sleep(200)
       const produced = (await readBrand()).calendar.find(p => p.id === 'post_5')
       assert.equal(produced.outerCaption, expected)
-      assert.equal(produced.verificationReport.status, 'passed')
-      assert.equal(produced.verificationReport.checkedTextHash, computePostTextFingerprint(produced))
+      await cdp.until(`${el('verification-status-badge')}?.dataset.verificationStatus === 'passed'`, 'redraft checked', 30000)
+      const checked = (await readBrand()).calendar.find(p => p.id === 'post_5')
+      assert.equal(checked.verificationReport.checkedTextHash, computePostTextFingerprint(checked))
       await shot('F_redraft')
+      await cdp.until(`${el('stage2-publish-btn')} && !${el('stage2-publish-btn')}.disabled`, 'post now enabled', 30000)
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await sleep(300)
       if (!net.bodies.length) await cdp.eval(`[...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Publish now').pop().click()`)
@@ -674,7 +677,7 @@ try {
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await cdp.until(`${el('publish-notice')}?.innerText.includes('Could not save before publishing')`, 'save failed notice', 40000)
       const s = await state()
-      assert.equal(s.tone, 'failed'); assert.equal(net.bodies.length, 0); assert.equal(s.pub, 'Publish to LinkedIn'); assert.equal(s.pubOff, false)
+      assert.equal(s.tone, 'failed'); assert.equal(net.bodies.length, 0); assert.equal(s.pub, 'Post on LinkedIn now'); assert.equal(s.pubOff, false)
       await shot('I_not_saved')
     },
     'images fail, nothing sent': async () => {
@@ -682,17 +685,17 @@ try {
       await openPost(1)
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await cdp.until(`${el('publish-notice')}?.innerText.includes('Could not prepare the images')`, 'image notice', 30000)
-      assert.equal(net.bodies.length, 0); assert.equal((await state()).pub, 'Publish to LinkedIn')
+      assert.equal(net.bodies.length, 0); assert.equal((await state()).pub, 'Post on LinkedIn now')
     },
     'schedule and cancel': async () => {
-      await openPost(1)
+      await openPost(2) // already approved: Schedule for later only shows after approval
       await click('Schedule for later', MODAL)
       const soon = new Date(Date.now() + 3 * 86400000); soon.setHours(9, 0, 0, 0)
       const local = `${soon.toLocaleDateString('sv')}T09:00`
       await typeInto(`document.querySelector('input[type="datetime-local"]')`, local)
       await click('Schedule for LinkedIn', MODAL)
       await cdp.until(`document.querySelector('[data-testid="publish-schedule"]')?.innerText.includes('Scheduled for LinkedIn')`, 'scheduled', 30000)
-      assert.equal(net.scheduled[0].runAt, soon.toISOString()); assert.equal(net.scheduled[0].imageUrls.length, 2)
+      assert.equal(net.scheduled.at(-1).runAt, soon.toISOString()); assert.equal(net.scheduled.at(-1).imageUrls.length, 2)
       assert.equal(net.bodies.length, 0, 'scheduling publishes nothing')
       await shot('schedule')
       await click('Cancel schedule', MODAL)
@@ -717,13 +720,58 @@ try {
       await cdp.until(`document.body.innerText.includes('Preview morning message')`, 'schedules screen')
       await shot('schedules')
     },
+    'S approve schedules the post on its day': async () => {
+      await openPost(7)
+      const date = (await readBrand()).calendar.find(p => p.id === 'post_7').date
+      await cdp.eval(`${el('stage2-approve-btn')}.click()`)
+      await cdp.until(`${el('publish-notice')}?.innerText.includes('Scheduled for LinkedIn')`, 'approve schedules', 30000)
+      assert.equal(net.scheduled.length, 1)
+      assert.equal(net.scheduled[0].runAt, new Date(`${date}T09:00`).toISOString())
+      assert.equal(net.bodies.length, 0, 'approving publishes nothing now')
+      await cdp.until(`${el('publish-schedule')}?.innerText.includes('Scheduled for LinkedIn')`, 'schedule shown')
+      assert.equal((await state()).approveOff, true, 'approve turns into Approved')
+      await shot('approve_schedules')
+    },
+    'T every button on the calendar and post screen does something and nothing breaks': async () => {
+      const errors = []
+      cdp.on.set('Runtime.exceptionThrown', (e) => errors.push(e.exceptionDetails?.exception?.description || e.exceptionDetails?.text))
+      // Buttons that send, spend or publish are covered by the scenarios above, not clicked blindly here.
+      const SKIP = /Post on|Approve|Keep all|Keep and next|Drop this idea|Send|Download|Make|Remake|Generate|Full Month|Try again|Retry|It is live|not live|Publish now|Delete|Schedule for|Cancel schedule|Ask BLANC|Chat with BLANC|Close|^$/
+      const snapshot = () => cdp.eval(`return location.href + '|' + document.body.innerText.length + '|' + document.querySelectorAll('[aria-pressed="true"],[data-studio-active="true"]').length + '|' + (document.activeElement?.outerHTML || '').slice(0, 80) + '|' + document.body.innerText.slice(0, 400) + '|' + [...document.querySelectorAll('[data-testid="post-picture"]')].map(i => i.src.slice(-60)).join(',')`)
+      const sweep = async (scopeExpr, label) => {
+        const names = await cdp.eval(`const r = ${scopeExpr}; return r ? [...r.querySelectorAll('button')].filter(b => !b.disabled).map(b => (b.innerText.trim() || b.getAttribute('aria-label') || '').slice(0, 60)) : []`)
+        const silent = []
+        for (const name of [...new Set(names)]) {
+          if (SKIP.test(name)) continue
+          const before = await snapshot()
+          const hit = await cdp.eval(`const r = ${scopeExpr}; const b = r && [...r.querySelectorAll('button')].find(x => !x.disabled && (x.innerText.trim() || x.getAttribute('aria-label') || '').slice(0, 60) === ${JSON.stringify(name)}); if (!b) return false; b.click(); return true`)
+          if (!hit) continue
+          await sleep(300)
+          const after = await snapshot()
+          if (before === after) silent.push(name)
+          assert.ok(await cdp.eval(`return document.body.innerText.includes('Gist Alpha')`), `${label}: "${name}" broke the page`)
+        }
+        return silent
+      }
+      await goCalendar()
+      const calendarSilent = await sweep(`document.querySelector('main')`, 'calendar')
+      await goCalendar()
+      await openPost(1)
+      const postSilent = await sweep(MODAL, 'post screen')
+      cdp.on.delete('Runtime.exceptionThrown')
+      console.log('  calendar buttons with no visible effect:', JSON.stringify(calendarSilent))
+      console.log('  post screen buttons with no visible effect:', JSON.stringify(postSilent))
+      assert.deepEqual(errors, [], 'no script errors while clicking')
+      assert.deepEqual(calendarSilent, [], 'every calendar button does something')
+      assert.ok(postSilent.every((n) => /^\d+$/.test(n)), `only the slide dot already showing may look idle: ${postSilent}`)
+    },
     'future date asks first': async () => {
       await openPost(12)
       await cdp.eval(`${el('stage2-publish-btn')}.click()`)
       await cdp.until(el('future-date-confirm'), 'confirm box')
       assert.equal(net.bodies.length, 0)
       await click('Publish now', el('future-date-confirm'))
-      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Published to LinkedIn')`, 'published')
+      await cdp.until(`${el('stage2-publish-btn')}?.innerText.includes('Posted on LinkedIn')`, 'published')
       assert.equal(net.bodies.length, 1)
     },
   }

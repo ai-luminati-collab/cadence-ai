@@ -1196,7 +1196,7 @@ export function Stage2ProductionModal({
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         Posting...
                       </span>
-                    ) : activePublishEntry?.status === 'unknown' || !approved ? null : (
+                    ) : activePublishEntry?.status === 'unknown' ? null : (
                       <button
                         type="button"
                         data-testid="stage2-publish-btn"
