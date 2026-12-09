@@ -3,8 +3,9 @@
 import Link from 'next/link'
 
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
-import { readOffers, selectPhoto, selectedPrice } from '@/lib/offers/catalog'
+import { readOffers, selectPhoto, selectedPrice, type Offer } from '@/lib/offers/catalog'
 import { hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
+import { applyUploadedPhotoToOffer } from '@/lib/offers/remember'
 import { explainIssue } from '@/lib/owner-facts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -177,6 +178,7 @@ export function Stage2ProductionModal({
   const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
   const offer = offerOnPost(readOffers(info), post)
   const [rejectionText, setRejectionText] = useState<string | null>(null)
+  const [ownUploadPhoto, setOwnUploadPhoto] = useState(false)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -197,13 +199,85 @@ export function Stage2ProductionModal({
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     photoVersionRef.current += 1
     falAbortRef.current?.abort()
     falAbortRef.current = null
     setFalGenerating(false)
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
-    onUpdatePost({ uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' }, 'Uploaded real brand photo')
+    onUpdatePost(
+      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' },
+      'Uploaded real brand photo'
+    )
+
+    // If this post is linked to an offer, remember the owner's uploaded photo on that offer too.
+    const linkedOfferId = post.offerSelection?.offerId
+    if (!brandId || !linkedOfferId) return
+    const liveBrand = useBrandStore.getState().brands[brandId]
+    const currentOffers = readOffers(liveBrand?.brandInfo)
+    const linkedOffer = currentOffers.find((item) => item.id === linkedOfferId && !item.removedAt)
+    if (!linkedOffer) return
+
+    let graded: { grade: Offer['photos'][number]['grade']; ownPhoto: boolean; reshootTip?: string } | null = null
+    try {
+      const gradeRes = await fetch('/api/offers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brandId,
+          method: 'photos',
+          photos: [{ url: uploadedUrl, own: ownUploadPhoto }],
+        }),
+      })
+      if (gradeRes.ok) {
+        const gradeData = (await gradeRes.json().catch(() => null)) as { offers?: Offer[] } | null
+        const gradedPhoto = gradeData?.offers?.[0]?.photos?.[0]
+        if (gradedPhoto) {
+          graded = {
+            grade: gradedPhoto.grade,
+            ownPhoto: gradedPhoto.ownPhoto,
+            reshootTip: gradedPhoto.reshootTip,
+          }
+        }
+      }
+    } catch {
+      // Grading unavailable; fall back to ownPhotoTicked check below.
+    }
+
+    const updated = applyUploadedPhotoToOffer({
+      offer: linkedOffer,
+      variantId: post.offerSelection?.variantId,
+      photoUrl: uploadedUrl,
+      ownPhotoTicked: ownUploadPhoto,
+      graded,
+    })
+    if (!updated) return
+
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`
+    const mergedOffers = [...currentOffers.filter((o) => o.id !== updated.offer.id), updated.offer]
+    if (liveBrand?.brandInfo) {
+      useBrandStore.getState().setBrandInfoForBrand(brandId, { ...liveBrand.brandInfo, offers: mergedOffers })
+    }
+    if (post.offerSelection) {
+      onUpdatePost({
+        offerSelection: { ...post.offerSelection, photoId: updated.photo.id },
+      })
+    }
+    void fetch('/api/offers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brandId,
+        method: 'confirm',
+        offers: [updated.offer],
+        requestId,
+        initial: false,
+      }),
+    }).catch(() => {})
   }
 
   const handleGenerateFalVisual = async (direction?: string) => {
@@ -717,10 +791,23 @@ export function Stage2ProductionModal({
                   >
                     <RefreshCw className="w-3 h-3" /> New picture
                   </button>
-                  <label className="inline-flex items-center gap-1 underline cursor-pointer">
-                    <Upload className="w-3 h-3" /> Use my own photo
-                    <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {post.offerSelection?.offerId && (
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ownUploadPhoto}
+                          onChange={(e) => setOwnUploadPhoto(e.target.checked)}
+                          className="w-3.5 h-3.5"
+                        />
+                        <span>This is my own photo</span>
+                      </label>
+                    )}
+                    <label className="inline-flex items-center gap-1 underline cursor-pointer">
+                      <Upload className="w-3 h-3" /> Use my own photo
+                      <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+                    </label>
+                  </div>
                 </div>
                 {(falError || post.pictureError) && <p className="text-xs" style={{ color: 'var(--studio-warn-ink)' }}>{falError || post.pictureError}</p>}
               </div>

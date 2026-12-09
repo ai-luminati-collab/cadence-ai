@@ -1745,7 +1745,7 @@ async function produceStage2PostActionImpl(params: {
   localFallbackRules?: string[]
   revisionInstruction?: string
   interactive?: boolean
-}): Promise<{ success: boolean; questions?: string[]; data?: Stage2ProducedAsset; error?: string }> {
+}): Promise<{ success: boolean; questions?: string[]; missingFacts?: string[]; data?: Stage2ProducedAsset; error?: string }> {
   await guardAI()
   try {
     const beliefRes = await listBeliefs(params.brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
@@ -1778,7 +1778,7 @@ async function produceStage2PostActionImpl(params: {
       growthDigest: params.growthDigest,
       revisionInstruction: params.revisionInstruction,
     })
-    if (!res.ok && res.questions) return { success: true, questions: res.questions }
+    if (!res.ok && res.questions) return { success: true, questions: res.questions, missingFacts: res.missingFacts }
     if (!res.ok) return { success: false, error: sanitizeError(res.error) }
     return { success: true, data: res.data }
   } catch (err) {

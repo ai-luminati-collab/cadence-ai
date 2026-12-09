@@ -480,7 +480,7 @@ export async function produceStage2PostSpecialist(params: {
   growthDigest?: GrowthIntelDigest | null
   revisionInstruction?: string
   interactive?: boolean
-}): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string; questions?: string[] }> {
+}): Promise<{ ok: true; data: Stage2ProducedAsset } | { ok: false; error: string; questions?: string[]; missingFacts?: string[] }> {
   const { post, brandInfo } = params
   const moment = post.momentContext
   const offer = offerOnPost(readOffers(brandInfo), post)
@@ -492,7 +492,7 @@ export async function produceStage2PostSpecialist(params: {
   const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []
   const momentFacts = [...catalogFacts, ...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
   const details = await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
-  if (details.questions.length) return { ok: false, error: '', questions: details.questions }
+  if (details.questions.length) return { ok: false, error: '', questions: details.questions, missingFacts: details.missingFacts }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
   const format = normalized.format
   const isCarousel = format === 'Carousel'

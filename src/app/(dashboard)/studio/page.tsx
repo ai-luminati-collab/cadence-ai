@@ -4,8 +4,9 @@ import { postThreadId, postThreadMessages } from '@/lib/agents/post-thread'
 import { AutonomySettings } from '@/components/studio/AutonomySettings'
 import { baselineForEdit, captureUnconfirmedFactEdit, recordOwnerFeedback } from '@/lib/learning/owner-edits'
 import { LearnedRulesPanel } from '@/components/studio/LearnedRulesPanel'
-import { readOffers, selectedPrice } from '@/lib/offers/catalog'
+import { readOffers, selectedPrice, type Offer } from '@/lib/offers/catalog'
 import { offerOnPost } from '@/lib/offers/checks'
+import { applyPriceAnswerToOffer } from '@/lib/offers/remember'
 import { activeAlertTexts, captureUneditedApproval } from '@/lib/agents/autonomy-rules'
 import { CompetitorIntel } from '@/components/ui/CompetitorIntel'
 import { BoostsView } from '@/components/studio/BoostsView'
@@ -330,6 +331,7 @@ function StudioInner() {
     createBrand,
     setActiveBrand,
     setBrandInfo,
+    setBrandInfoForBrand,
     setStrategy,
     setStrategyDeck,
     setStrategyApproved,
@@ -1359,8 +1361,62 @@ function StudioInner() {
     const ownerFacts = ownerInput && revisionInstruction
       ? appendOwnerFact(targetPost.ownerFacts, revisionInstruction, targetPost.pendingQuestions?.length ? 'answer' : 'brief')
       : targetPost.ownerFacts
+
+    // If the post is linked to one offer and the owner just answered its sole price question,
+    // remember the price on that offer (or selected variant) through POST /api/offers (initial: false).
+    let rememberedOffers: Offer[] | undefined
+    let updatedOfferSelection = targetPost.offerSelection
+    if (ownerInput && revisionInstruction) {
+      const currentOffers = readOffers(latestBrand?.brandInfo || brandInfo)
+      const updatedOffer = applyPriceAnswerToOffer({
+        post: targetPost,
+        offers: currentOffers,
+        answer: revisionInstruction,
+      })
+      if (updatedOffer) {
+        rememberedOffers = [...currentOffers.filter((o) => o.id !== updatedOffer.id), updatedOffer]
+        const latestInfo = latestBrand?.brandInfo || brandInfo
+        setBrandInfoForBrand(targetBrandId, { ...latestInfo, offers: rememberedOffers })
+        if (targetPost.offerSelection) {
+          updatedOfferSelection = {
+            ...targetPost.offerSelection,
+            price: selectedPrice(updatedOffer, targetPost.offerSelection.variantId),
+          }
+        }
+        const requestId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`
+        await fetch('/api/offers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            brandId: targetBrandId,
+            method: 'confirm',
+            offers: [updatedOffer],
+            requestId,
+            initial: false,
+          }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((saved: { offers?: Offer[] } | null) => {
+            if (saved?.offers?.length) {
+              const confirmedOffer = saved.offers[0]
+              const freshBrand = useBrandStore.getState().brands[targetBrandId]
+              if (freshBrand?.brandInfo) {
+                const prior = readOffers(freshBrand.brandInfo)
+                rememberedOffers = [...prior.filter((o) => o.id !== confirmedOffer.id), confirmedOffer]
+                setBrandInfoForBrand(targetBrandId, { ...freshBrand.brandInfo, offers: rememberedOffers })
+              }
+            }
+          })
+          .catch(() => {})
+      }
+    }
+
     updateCalendarPostForBrand(targetBrandId, postId, {
       ownerFacts, operationalAlerts,
+      ...(updatedOfferSelection !== targetPost.offerSelection ? { offerSelection: updatedOfferSelection } : {}),
       ...(ownerInput ? { verificationReport: markVerificationStale(targetPost.verificationReport), qcPassed: false } : {}),
       productionStatus: 'producing',
       productionError: null,
@@ -1369,7 +1425,12 @@ function StudioInner() {
     setCalendarError(null)
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
-      const lightBrandInfo: BrandInfo = { ...brandInfo, ...latestBrand?.brandInfo, uploadedDocs: undefined }
+      const lightBrandInfo: BrandInfo = {
+        ...brandInfo,
+        ...latestBrand?.brandInfo,
+        ...(rememberedOffers ? { offers: rememberedOffers } : {}),
+        uploadedDocs: undefined,
+      }
       const produce = automatic ? (input: Parameters<typeof produceStage2PostAction>[0]) => runStudioProduction('copy', input) : produceStage2PostAction
       const res = await Promise.race([
         produce({
@@ -1379,7 +1440,7 @@ function StudioInner() {
           deck: resolvedDeck,
           visualKit: latestBrand?.visualKit || brand.visualKit || null,
           interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
-          post: { ...targetPost, ownerFacts, operationalAlerts },
+          post: { ...targetPost, offerSelection: updatedOfferSelection, ownerFacts, operationalAlerts },
           claimBank: latestBrand?.claimBank || brand.claimBank || [],
           inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
           savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
@@ -1399,7 +1460,10 @@ function StudioInner() {
       }
       if ('questions' in res && res.questions?.length) {
         updateCalendarPostForBrand(targetBrandId, postId, {
-          productionStatus: 'queued', pendingQuestions: res.questions, needsDetails: true,
+          productionStatus: 'queued',
+          pendingQuestions: res.questions,
+          pendingQuestionFields: 'missingFacts' in res ? res.missingFacts : undefined,
+          needsDetails: true,
         })
         return
       }
@@ -1427,7 +1491,7 @@ function StudioInner() {
         stage2Ready: true,
         productionStatus: 'ready',
         productionError: null,
-        pendingQuestions: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason, automaticMissingFacts: produced.automaticMissingFacts,
+        pendingQuestions: [], pendingQuestionFields: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason, automaticMissingFacts: produced.automaticMissingFacts,
         deliverableMode: produced.deliverableMode,
         assetBrief: produced.assetBrief,
         visualLayout: produced.visualLayout,
