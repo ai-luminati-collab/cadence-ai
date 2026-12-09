@@ -38,16 +38,28 @@ export const DEFAULT_PALETTE = {
 
 export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | null, patterns = ''): ImageProfile {
   const old = info.imageProfile
-  const colours = (kit?.palette?.length ? kit.palette : [info.primaryColorHex, info.secondaryColorHex, ...info.additionalColors || []])
-    .filter((x): x is string => !!x && /^#([a-f0-9]{3}|[a-f0-9]{6})$/i.test(x))
-    .map(x => x.length === 4 ? '#' + [...x.slice(1)].map(c => c + c).join('') : x)
+  const normHex = (x?: string): string | null => {
+    if (!x || !/^#([a-f0-9]{3}|[a-f0-9]{6})$/i.test(x.trim())) return null
+    const clean = x.trim()
+    return clean.length === 4 ? '#' + [...clean.slice(1)].map(c => c + c).join('') : clean
+  }
+  const jobHex = (jobs: string[]): string | null => {
+    const match = kit?.colours?.find(c => jobs.includes(c.job) && normHex(c.hex))
+    return match ? normHex(match.hex) : null
+  }
+  const rawList = kit?.colours?.length
+    ? kit.colours.map(c => c.hex)
+    : kit?.palette?.length
+      ? kit.palette
+      : [info.primaryColorHex, info.secondaryColorHex, ...info.additionalColors || []]
+  const colours = rawList.map(normHex).filter((x): x is string => Boolean(x))
   const field = (name: string) => patterns.split('; ').find(x => x.startsWith(name + ': '))?.slice(name.length + 2)
   return {
     ...old,
     palette: {
-      background: colours[0] || old?.palette.background || DEFAULT_PALETTE.background,
-      accent: colours[1] || old?.palette.accent || DEFAULT_PALETTE.accent,
-      ink: colours[2] || old?.palette.ink || DEFAULT_PALETTE.ink,
+      background: jobHex(['background']) || colours[0] || old?.palette.background || DEFAULT_PALETTE.background,
+      accent: jobHex(['accent']) || colours[1] || old?.palette.accent || DEFAULT_PALETTE.accent,
+      ink: jobHex(['text', 'headline']) || colours[2] || old?.palette.ink || DEFAULT_PALETTE.ink,
     },
     font: kit?.font || info.headingFont || old?.font || 'Arial',
     logos: kit ? (kit.logoDataUrl ? [kit.logoDataUrl] : []) : old?.logos || [],

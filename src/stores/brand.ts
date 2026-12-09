@@ -211,13 +211,21 @@ export interface BrandInfo {
   
   // The deeply extracted visual + psychological matrix
   brandUniverse?: BrandUniverse
+
+  // Guided onboarding progress, taste test answers, and initial audit
+  onboarding?: import('@/lib/onboarding-contracts').OnboardingProgress
+  tasteAnswers?: import('@/lib/onboarding-contracts').TasteAnswer[]
+  onboardingAudit?: import('@/lib/onboarding-contracts').OnboardingAudit
 }
 
 export interface CompetitorHandle {
   id: string
   name: string                                // display name (e.g. "Nike")
-  handles: Record<string, string>             // platform → handle (e.g. { instagram: 'nike', x: 'nike' })
+  website?: string
+  why?: string
+  handles: Record<string, string>             // platform -> profile URL or handle
   addedAt: string                             // ISO date
+  approvedAt?: string                         // ISO date once owner confirms
   lastScrapedAt?: string                      // ISO date
 }
 
@@ -465,6 +473,11 @@ export interface BrandVisualKit {
   directionMode: 'hunt' | 'prompt'
   externalBrief?: string
   palette?: string[]
+  colours?: import('@/lib/onboarding-contracts').BrandKitColour[]
+  voice?: import('@/lib/onboarding-contracts').BrandKitVoice
+  rules?: string[]
+  missing?: string[]
+  approvedAt?: string
   sampleVisualApproved?: boolean
 }
 
@@ -662,6 +675,8 @@ interface BrandState {
   setSchedulesForBrand: (brandId: string, schedules: AgencySchedule[]) => void
   setGrowthIntelDigestForBrand: (brandId: string, digest: import('@/lib/specialist-agents').GrowthIntelDigest | null) => void
   setVisualKitForBrand: (brandId: string, kit: BrandVisualKit) => void
+  setBrandInfoForBrand: (brandId: string, info: BrandInfo) => void
+  setResearchDataForBrand: (brandId: string, data: import('@/actions/research').BrandResearch) => void
   setAgencyTasksForBrand: (brandId: string, tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTaskForBrand: (brandId: string, task: import('@/lib/task-lifecycle').AgencyTask) => void
   appendNiksMessageForBrand: (brandId: string, msg: NiksChatMessage) => void
@@ -1507,6 +1522,28 @@ export const useBrandStore = create<BrandState>()(
           brands: {
             ...state.brands,
             [brandId]: { ...brand, visualKit: kit },
+          },
+        }
+      }),
+
+      setBrandInfoForBrand: (brandId, info) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, brandInfo: info },
+          },
+        }
+      }),
+
+      setResearchDataForBrand: (brandId, data) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, researchData: data },
           },
         }
       }),
