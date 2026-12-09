@@ -36,6 +36,26 @@ const PLATFORM_OPTIONS: Array<{
   },
 ]
 
+function isValidLinkedInPageLink(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+  const normalized = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(?:www\.)?(?:[a-z]{2,3}\.)?linkedin\.com\//i.test(trimmed)
+      ? `https://${trimmed}`
+      : ''
+  if (!normalized) return false
+  try {
+    const url = new URL(normalized)
+    const host = url.hostname.toLowerCase()
+    if (!/^(?:www\.|[a-z]{2,3}\.)?linkedin\.com$/.test(host)) return false
+    const parts = url.pathname.split('/').filter(Boolean)
+    return parts.length >= 2 && (parts[0] === 'company' || parts[0] === 'in')
+  } catch {
+    return false
+  }
+}
+
 export interface StepPlatformsProps {
   brandId: string
   brandName: string
@@ -282,6 +302,15 @@ export function StepPlatforms({
                           </button>
                         )}
                       </div>
+                      {opt.key === 'linkedin' && handleVal.trim() && !isValidLinkedInPageLink(handleVal) && (
+                        <p
+                          className="text-sm font-medium"
+                          style={{ color: '#b42318' }}
+                          data-testid="linkedin-link-hint"
+                        >
+                          Paste the full LinkedIn page link
+                        </p>
+                      )}
                     </>
                   )}
                 </div>

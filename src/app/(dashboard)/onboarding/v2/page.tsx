@@ -437,6 +437,7 @@ export default function GuidedOnboardingV2Page() {
             brandName: name,
             industry,
             planItem: item,
+            firstEightAnswers,
             visualKit: latestBrand?.visualKit,
             productPhotoUrls,
           })
@@ -946,6 +947,7 @@ export default function GuidedOnboardingV2Page() {
             loadingMore={tasteLoadingMore}
             billingError={tasteBillingError}
             answers={brandInfo.tasteAnswers || []}
+            savedFeel={brandInfo.imageProfile?.feel}
             onAnswersChange={handleTasteAnswersChange}
             onConfirmSummary={(summary) =>
               handleTasteAnswersChange(brandInfo.tasteAnswers || [], summary)

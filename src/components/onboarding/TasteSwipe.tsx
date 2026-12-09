@@ -5,6 +5,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Heart, RotateCcw, ThumbsUp, 
 import type { TasteAnswer, TasteAnswerValue, TasteCard } from '@/lib/onboarding-contracts'
 import { BillingMessage } from '@/components/studio/BillingMessage'
 import {
+  parseTasteTraitsFromFeel,
   summariseTasteAnswers,
   type TasteSummary,
   type TasteTraits,
@@ -18,6 +19,7 @@ export interface TasteSwipeProps {
   loadingMore?: boolean
   billingError?: string | null
   initialAnswers?: TasteAnswer[]
+  initialFeel?: string
   onAnswersChange: (answers: TasteAnswer[], summary: TasteSummary) => void
   onConfirmSummary?: (summary: TasteSummary) => void
   onSkip?: () => void
@@ -32,6 +34,7 @@ export function TasteSwipe({
   loadingMore = false,
   billingError = null,
   initialAnswers = [],
+  initialFeel,
   onAnswersChange,
   onConfirmSummary,
   onSkip,
@@ -39,7 +42,9 @@ export function TasteSwipe({
   const [answers, setAnswers] = useState<TasteAnswer[]>(initialAnswers)
   const [drag, setDrag] = useState<{ x: number; y: number; active: boolean }>({ x: 0, y: 0, active: false })
   const [editingTraits, setEditingTraits] = useState(false)
-  const [traitOverrides, setTraitOverrides] = useState<Partial<TasteTraits>>({})
+  const [traitOverrides, setTraitOverrides] = useState<Partial<TasteTraits>>(() =>
+    parseTasteTraitsFromFeel(initialFeel)
+  )
   const startRef = useRef<{ x: number; y: number; pointerId: number } | null>(null)
 
   const answeredIds = useMemo(() => new Set(answers.map((a) => a.cardId)), [answers])

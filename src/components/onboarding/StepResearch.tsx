@@ -70,8 +70,13 @@ function AuditPostCard({ post }: { post: AuditPost }) {
           <p className="text-sm font-medium line-clamp-2">{stripLongDashes(post.firstLine)}</p>
         )}
         <div className="text-xs" style={{ color: 'var(--soft)' }}>
-          {typeof post.likes === 'number' ? `${post.likes} likes` : 'Likes hidden'} &middot;{' '}
-          {typeof post.comments === 'number' ? `${post.comments} comments` : 'Comments hidden'}
+          {typeof post.likes === 'number'
+            ? `${post.likes} ${post.likes === 1 ? 'like' : 'likes'}`
+            : 'Likes hidden'}{' '}
+          &middot;{' '}
+          {typeof post.comments === 'number'
+            ? `${post.comments} ${post.comments === 1 ? 'comment' : 'comments'}`
+            : 'Comments hidden'}
         </div>
       </div>
     </a>
@@ -348,7 +353,7 @@ export function StepResearch({
                         {acc.name} on {platName}
                       </h3>
                       <span className="text-sm" style={{ color: 'var(--soft)' }}>
-                        {acc.postsRead} posts read
+                        {acc.postsRead} {acc.postsRead === 1 ? 'post' : 'posts'} read
                       </span>
                     </div>
                     <p className="text-base" style={{ color: 'var(--soft)' }}>
@@ -374,7 +379,7 @@ export function StepResearch({
                       </h3>
                     </div>
                     <div className="text-sm" style={{ color: 'var(--soft)' }}>
-                      {acc.postsRead} posts read
+                      {acc.postsRead} {acc.postsRead === 1 ? 'post' : 'posts'} read
                       {acc.usual !== null ? ` \u00b7 Usual: ${acc.usual} likes + comments` : ''}
                     </div>
                   </div>

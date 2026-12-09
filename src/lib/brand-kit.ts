@@ -246,15 +246,43 @@ export function isOnboardingComplete(brand?: BrandData | null): boolean {
 }
 
 /**
+ * Extracts previously saved taste traits from imageProfile.feel so edits made via
+ * "Change" (e.g. flipping Calm to Bold) stay intact when revisiting the summary.
+ */
+export function parseTasteTraitsFromFeel(feel?: string): Partial<TasteTraits> {
+  if (!feel) return {}
+  const lead = feel.split(';')[0]?.trim().toLowerCase() || ''
+  if (!lead) return {}
+  const out: Partial<TasteTraits> = {}
+  if (lead.startsWith('bold,') || lead === 'bold') out.energy = 'bold'
+  else if (lead.startsWith('calm,') || lead === 'calm') out.energy = 'calm'
+
+  if (lead.includes('mostly graphic')) out.mix = 'graphics'
+  else if (lead.includes('people-led')) out.mix = 'people'
+  else if (lead.includes('mix of graphics and people')) out.mix = 'balance'
+
+  if (lead.includes('no faces')) out.faces = 'none'
+  else if (lead.includes('real faces')) out.faces = 'real'
+
+  if (lead.includes('warm colours')) out.colours = 'warm'
+  else if (lead.includes('cool colours')) out.colours = 'cool'
+  else if (lead.includes('dark tones')) out.colours = 'dark'
+  else if (lead.includes('light, airy tones')) out.colours = 'light'
+
+  return out
+}
+
+/**
  * Builds the single playback sentence for Step 8.
  */
 export function buildPlaybackSentence(brand: BrandData): string {
   const name = brand.brandInfo?.name || 'Your brand'
   const voice = brand.visualKit?.voice?.oneLine?.trim()
-  const taste = brand.brandInfo?.tasteAnswers?.length
-    ? summariseTasteAnswers(brand.brandInfo.tasteAnswers).summaryLine.toLowerCase()
-    : brand.brandInfo?.imageProfile?.feel
-      ? brand.brandInfo.imageProfile.feel.split(';')[0].trim().toLowerCase()
+  const savedFeel = brand.brandInfo?.imageProfile?.feel?.split(';')[0]?.trim()
+  const taste = savedFeel
+    ? savedFeel.toLowerCase()
+    : brand.brandInfo?.tasteAnswers?.length
+      ? summariseTasteAnswers(brand.brandInfo.tasteAnswers).summaryLine.toLowerCase()
       : ''
   const platforms = (brand.brandInfo?.platforms || []).filter(Boolean)
   const approvedComps = (brand.brandInfo?.competitorHandles || [])

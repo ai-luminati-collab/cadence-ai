@@ -4,10 +4,10 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Loader2, Plus, Search, Upload, X } from 'lucide-react'
 import type { BrandVisualKit } from '@/stores/brand'
 import type { BrandKitColour, BrandKitColourJob } from '@/lib/onboarding-contracts'
-import { searchGoogleFonts, type FontCategory } from '@/lib/google-fonts'
+import { findGoogleFont, searchGoogleFonts, type FontCategory } from '@/lib/google-fonts'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import { syncVisualKitPalette } from '@/lib/brand-kit'
-import { isOnboardingFakesEnabled, selectBrandGoogleFont } from './onboarding-api'
+import { selectBrandGoogleFont } from './onboarding-api'
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -38,17 +38,43 @@ export interface BrandKitEditorProps {
 }
 
 const loadedPreviewFonts = new Set<string>()
+const loadedCustomFontUrls = new Set<string>()
 
 function loadGoogleFontPreview(families: string[]) {
-  if (typeof document === 'undefined' || isOnboardingFakesEnabled()) return
-  const missing = families.filter((f) => f && !loadedPreviewFonts.has(f)).slice(0, 12)
-  if (missing.length === 0) return
-  for (const f of missing) loadedPreviewFonts.add(f)
-  const query = missing.map((f) => `family=${encodeURIComponent(f)}:wght@400;600`).join('&')
-  const link = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = `https://fonts.googleapis.com/css2?${query}&display=swap`
-  document.head.appendChild(link)
+  if (typeof document === 'undefined') return
+  const validMissing: string[] = []
+  for (const raw of families) {
+    const entry = findGoogleFont(raw)
+    if (!entry || loadedPreviewFonts.has(entry.family)) continue
+    loadedPreviewFonts.add(entry.family)
+    validMissing.push(entry.family)
+  }
+  if (validMissing.length === 0) return
+
+  // Batch up to 16 families per stylesheet link; omit fixed weight lists so single-weight
+  // display/serif fonts never trigger a 400 from Google Fonts css2.
+  for (let i = 0; i < validMissing.length; i += 16) {
+    const chunk = validMissing.slice(i, i + 16)
+    const query = chunk.map((f) => `family=${encodeURIComponent(f)}`).join('&')
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.dataset.blancFontPreview = chunk.join(',')
+    link.href = `https://fonts.googleapis.com/css2?${query}&display=swap`
+    document.head.appendChild(link)
+  }
+}
+
+function loadCustomFontPreview(family?: string, fontUrl?: string) {
+  if (typeof document === 'undefined' || !family || !fontUrl) return
+  if (findGoogleFont(family)) return
+  const key = `${family}::${fontUrl}`
+  if (loadedCustomFontUrls.has(key)) return
+  loadedCustomFontUrls.add(key)
+  const style = document.createElement('style')
+  const safeFamily = family.replace(/["\\]/g, '')
+  const safeUrl = fontUrl.replace(/["\\]/g, '')
+  style.textContent = `@font-face { font-family: "${safeFamily}"; src: url("${safeUrl}"); font-display: swap; }`
+  document.head.appendChild(style)
 }
 
 export function BrandKitEditor({
@@ -73,6 +99,7 @@ export function BrandKitEditor({
   const [newNeverWord, setNewNeverWord] = useState('')
   const [newRule, setNewRule] = useState('')
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const fontScrollRef = useRef<HTMLDivElement>(null)
   const kitRef = useRef(kit)
 
   useEffect(() => {
@@ -109,12 +136,59 @@ export function BrandKitEditor({
   const fontOptions = useMemo(() => searchGoogleFonts(fontQuery, fontCat, 32), [fontQuery, fontCat])
 
   useEffect(() => {
-    if (kit.font) loadGoogleFontPreview([kit.font])
-  }, [kit.font])
+    if (kit.font) {
+      loadGoogleFontPreview([kit.font])
+      loadCustomFontPreview(kit.font, kit.fontUrl)
+    }
+  }, [kit.font, kit.fontUrl])
 
+  // Load Google Fonts css2 only for visible options in the dropdown list as the user opens/scrolls.
   useEffect(() => {
     if (!fontOpen) return
-    loadGoogleFontPreview(fontOptions.slice(0, 12).map((f) => f.family))
+    const container = fontScrollRef.current
+    if (!container) return
+
+    // Immediately load the first few visible options, and observe the rest as they enter view.
+    const pending = new Set<string>()
+    let flushTimer: number | null = null
+    const flush = () => {
+      flushTimer = null
+      if (pending.size === 0) return
+      const batch = Array.from(pending)
+      pending.clear()
+      loadGoogleFontPreview(batch)
+    }
+    const schedule = (family: string) => {
+      pending.add(family)
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flush, 40)
+      }
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+      loadGoogleFontPreview(fontOptions.slice(0, 10).map((f) => f.family))
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const family = (entry.target as HTMLElement).dataset.fontFamily
+          if (family) schedule(family)
+          observer.unobserve(entry.target)
+        }
+      },
+      { root: container, rootMargin: '64px 0px' }
+    )
+
+    const nodes = container.querySelectorAll<HTMLElement>('[data-font-family]')
+    nodes.forEach((node) => observer.observe(node))
+
+    return () => {
+      observer.disconnect()
+      if (flushTimer !== null) window.clearTimeout(flushTimer)
+    }
   }, [fontOpen, fontOptions])
 
   useEffect(() => {
@@ -567,7 +641,10 @@ export function BrandKitEditor({
               }
             >
               <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+                <Search
+                  className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none"
+                  aria-hidden="true"
+                />
                 <input
                   type="text"
                   autoFocus
@@ -575,8 +652,8 @@ export function BrandKitEditor({
                   placeholder="Search Google Fonts..."
                   value={fontQuery}
                   onChange={(e) => setFontQuery(e.target.value)}
-                  className={`${inputClass} w-full pl-9`}
-                  style={inputStyle}
+                  className={`${inputClass} ${isStudio ? 'pl-10' : 'ob-input-search'} w-full`}
+                  style={{ ...inputStyle, paddingLeft: 42 }}
                 />
               </div>
 
@@ -606,7 +683,11 @@ export function BrandKitEditor({
                 ))}
               </div>
 
-              <div className="max-h-64 overflow-y-auto divide-y" style={{ borderColor: isStudio ? 'var(--studio-border)' : 'var(--line)' }}>
+              <div
+                ref={fontScrollRef}
+                className="max-h-64 overflow-y-auto divide-y"
+                style={{ borderColor: isStudio ? 'var(--studio-border)' : 'var(--line)' }}
+              >
                 {fontOptions.map((option) => {
                   const selected = kit.font?.toLowerCase() === option.family.toLowerCase()
                   return (
@@ -615,6 +696,7 @@ export function BrandKitEditor({
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      data-font-family={option.family}
                       onClick={() => void handleSelectGoogleFont(option.family)}
                       className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-3 hover:opacity-80"
                     >

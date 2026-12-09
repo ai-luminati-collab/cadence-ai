@@ -105,6 +105,17 @@
   gap: 20px;
 }
 
+.ob-welcome-shapes {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 44%;
+  pointer-events: none;
+  opacity: 0.45;
+  z-index: 1;
+}
+
 .ob-kicker {
   font-size: 14px;
   font-weight: 500;
@@ -194,6 +205,10 @@
   font-size: 20px;
   padding: 12px 18px;
   border-radius: 14px;
+}
+
+.ob-input-search {
+  padding-left: 42px;
 }
 
 .ob-textarea {
@@ -590,6 +605,21 @@
 
   .ob-main {
     padding: 24px 16px 88px;
+  }
+
+  .ob-welcome-hero {
+    padding: 28px 22px 0;
+  }
+
+  .ob-welcome-shapes {
+    position: relative;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    height: 148px;
+    margin: 24px -22px 0;
+    opacity: 0.92;
   }
 
   .ob-two-col {

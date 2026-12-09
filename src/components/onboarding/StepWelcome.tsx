@@ -11,7 +11,6 @@ export interface StepWelcomeProps {
 export function StepWelcome({ onStart }: StepWelcomeProps) {
   return (
     <div className="ob-welcome-hero" data-testid="step-welcome">
-      <Field layout="panel" className="opacity-30 sm:opacity-45" />
       <div className="ob-welcome-copy">
         <div
           className="inline-flex items-center gap-2 text-sm font-medium px-3.5 py-1.5 rounded-full w-fit"
@@ -37,6 +36,10 @@ export function StepWelcome({ onStart }: StepWelcomeProps) {
             Start <ArrowRight className="w-5 h-5 ml-2" />
           </button>
         </div>
+      </div>
+
+      <div className="ob-welcome-shapes" aria-hidden="true">
+        <Field layout="panel" />
       </div>
     </div>
   )

@@ -76,7 +76,7 @@ export function StepWebsite({
               onBrandNameChange(e.target.value)
               window.dispatchEvent(new Event('blanc:key'))
             }}
-            placeholder="e.g. Gist"
+            placeholder="e.g. Northwind Coffee"
             className="ob-input ob-input-lg"
           />
         </div>

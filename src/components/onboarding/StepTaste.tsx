@@ -12,6 +12,7 @@ export interface StepTasteProps {
   loadingMore: boolean
   billingError: string | null
   answers: TasteAnswer[]
+  savedFeel?: string
   onAnswersChange: (answers: TasteAnswer[], summary: TasteSummary) => void
   onConfirmSummary: (summary: TasteSummary) => void
   onBack: () => void
@@ -25,6 +26,7 @@ export function StepTaste({
   loadingMore,
   billingError,
   answers,
+  savedFeel,
   onAnswersChange,
   onConfirmSummary,
   onBack,
@@ -47,6 +49,7 @@ export function StepTaste({
         loadingMore={loadingMore}
         billingError={billingError}
         initialAnswers={answers}
+        initialFeel={savedFeel}
         onAnswersChange={onAnswersChange}
         onConfirmSummary={(summary) => {
           onConfirmSummary(summary)
