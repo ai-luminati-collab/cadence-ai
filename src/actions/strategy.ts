@@ -445,6 +445,10 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
     [CATEGORY CONTEXT MAPS — 15 CATEGORIES]
     ${compilationSources.categoryContextMaps}
     [END CATEGORY CONTEXT MAPS]
+
+    [HOW PEOPLE RESPOND TO EACH FORMAT — starting guess for a brand with no post history; the brand's own pulled posts override it]
+    ${compilationSources.formatHabits}
+    [END HOW PEOPLE RESPOND]
     ====================================
 
     Platform Rule: "Meta" = Instagram & Facebook combined. Lead with visual dominance.

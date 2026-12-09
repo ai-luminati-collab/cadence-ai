@@ -3,8 +3,13 @@ import { getConnection } from '@/lib/server/connections'
 import { median } from '@/lib/agents/learning'
 import type { AgentItem } from '@/lib/agents/state'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { approvedCompetitors, postLink, type CompetitorPost } from './data'
+import { approvedCompetitors, postLink, profileLink, type CompetitorPlatform, type CompetitorPost } from './data'
 import { readInstagramBusiness } from './sources'
+import { readApifyPosts } from './apify'
+
+/** A second source of posts for any platform (Apify). Never throws; null means "no data, move on". */
+export type MorePosts = (platform: CompetitorPlatform, profile: string) => Promise<{ posts: CompetitorPost[] } | null>
+const providerCallsPerRun = 12
 
 const dayMs = 86_400_000
 const daysAgo = (now: Date, days: number) => new Date(now.getTime() - days * dayMs).toISOString().slice(0, 10)
@@ -19,16 +24,29 @@ export function combinePosts(previous: CompetitorPost[], fresh: CompetitorPost[]
 export async function gatherApproved(
   accounts: CompetitorHandle[],
   read: (profile: string) => ReturnType<typeof readInstagramBusiness>,
+  readMore?: MorePosts,
 ) {
   const result: CompetitorHandle[] = []
   let pause = false
   let fetched = 0
+  let provider = 0
   for (const account of approvedCompetitors(accounts)) {
     const profile = account.handles.instagram
     const remote = profile && !pause && fetched++ < 8 ? await read(profile) : null
     if (remote?.pause) pause = true
+    let fresh = remote?.posts || []
+    if (readMore) {
+      // One pull at a time and a fixed budget per run, so a long competitor list cannot run up a bill.
+      for (const platform of ['instagram', 'linkedin', 'facebook'] as const) {
+        const address = account.handles[platform]
+        if (!address || !profileLink(platform, address)) continue
+        if (platform === 'instagram' && remote?.posts.length) continue // Meta's official feed already answered
+        if (provider++ >= providerCallsPerRun) break
+        fresh = [...fresh, ...(await readMore(platform, address))?.posts ?? []]
+      }
+    }
     result.push({
-      ...account, posts: combinePosts(account.posts || [], remote?.posts || []),
+      ...account, posts: combinePosts(account.posts || [], fresh),
       followers: remote?.followers ?? account.followers,
     })
   }
@@ -41,7 +59,7 @@ export function reviewCompetitor(account: CompetitorHandle, now: Date) {
   const items: AgentItem[] = []
   const today = now.toISOString().slice(0, 10)
   const recent = daysAgo(now, 21)
-  for (const platform of ['instagram','linkedin'] as const) {
+  for (const platform of ['instagram','linkedin','facebook'] as const) {
     const posts = combinePosts([], account.posts || []).filter(p => p.date <= today && postLink(p.link)?.platform === platform)
     for (const metric of ['interactions', 'views'] as const) {
       const measured = posts.flatMap(p => {
@@ -88,8 +106,10 @@ export async function runCompetitors(brand: BrandData, now: Date) {
   const accounts = approvedCompetitors(brand.brandInfo?.competitorHandles)
   if (!accounts.length) return { summary: 'No competitors approved.' }
   const connection = accounts.some(account => account.handles.instagram) ? await getConnection(brand.id, 'meta') : null
+  const token = process.env.APIFY_TOKEN?.trim()
   const observed = await gatherApproved(accounts, profile => connection?.igUserId ?
-    readInstagramBusiness({ igUserId: connection.igUserId, accessToken: connection.accessToken }, profile) : Promise.resolve(null))
+    readInstagramBusiness({ igUserId: connection.igUserId, accessToken: connection.accessToken }, profile) : Promise.resolve(null),
+    token ? (platform, address) => readApifyPosts(token, platform, address) : undefined)
   const results = new Map(observed.map(account => [account.id, { account, ...reviewCompetitor(account, now) }]))
   const known = new Set(brand.agentItems?.map(item => item.id))
   const items = [...results.values()].flatMap(result => result.items).filter(item => !known.has(item.id))

@@ -268,17 +268,8 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
       y = Math.max(h * .38, pad * 0.95 + numSize * 1.1)
       textWidth = Math.min(w - 2 * pad, w * 0.84)
       textHeight = safeBottom - y
-    } else if (index > 0 && index % 3 === 2 && photo) {
-      const splitX = Math.round(w * .60)
-      if (input.keepPhotoIntact) contain(ctx, photo, splitX, 0, w - splitX, h)
-      else crop(ctx, photo, splitX, 0, w - splitX, h)
-      ctx.fillStyle = hexToRgba(textInk, 0.18)
-      ctx.fillRect(splitX, 0, 1, h)
-      drawTopHairline = true
-      textWidth = splitX - 1.75 * pad
-      y = h * .24
-      textHeight = Math.min(safeBottom - y, h * .52)
     } else {
+      // A background picture belongs to one slide only: it is never cropped or repeated on another slide.
       drawTopHairline = true
       y = h * (isWide ? .24 : .29)
       textWidth = Math.min(w - 2 * pad, w * 0.84)

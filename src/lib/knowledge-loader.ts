@@ -36,6 +36,7 @@ const KB_MAP: Record<string, string> = {
 // Universal files that get appended to every prompt
 const UNIVERSAL_FILES = [
   '00-checked-craft-rules.md', // checked 2 Dec 2026; wins over the other playbooks
+  '20-how-people-use-each-format.md', // checked 9 Dec 2026; starting point until a brand has its own pulled posts
   '11-cross-platform-intelligence.md',
   '12-universal-quality-standards.md',
   '13-content-examples-annotated.md',
@@ -168,6 +169,7 @@ export function getCompilationSources(): {
   antiPatterns: string
   formatStructures: string
   categoryContextMaps: string
+  formatHabits: string
 } {
   const read = (filename: string) => {
     try {
@@ -180,6 +182,7 @@ export function getCompilationSources(): {
     antiPatterns: read('15-anti-pattern-library.md'),
     formatStructures: read('16-format-structure-patterns.md'),
     categoryContextMaps: read('17-category-context-maps.md'),
+    formatHabits: read('20-how-people-use-each-format.md'),
   }
 }
 

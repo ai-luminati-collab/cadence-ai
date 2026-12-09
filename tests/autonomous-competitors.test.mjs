@@ -4,6 +4,10 @@ import assert from 'node:assert/strict'
 const { auditColumns, parseCompetitorCsv } = await import('../src/lib/competitors/csv.ts')
 const { gatherApproved, reviewCompetitor } = await import('../src/lib/competitors/agent.ts')
 const { readInstagramBusiness } = await import('../src/lib/competitors/sources.ts')
+const { readApifyPosts, apifyInput } = await import('../src/lib/competitors/apify.ts')
+const { profileLink, postLink } = await import('../src/lib/competitors/data.ts')
+const { readFileSync } = await import('node:fs')
+const apifyRows = JSON.parse(readFileSync(new URL('./fixtures/apify-posts.json', import.meta.url), 'utf8'))
 const profile = handle => 'https://www.instagram.com/' + handle + '/'
 const account = (id, approvedAt, posts = []) => ({ id, name:id, approvedAt, handles:{instagram:profile(id)}, posts })
 const now = new Date('2026-05-31T04:00:00Z')
@@ -65,4 +69,66 @@ test('official discovery uses the connected Instagram ID and exposes no token in
   assert.equal(reply.pause,true)
   assert.equal(reply.posts[0].format,'Reel')
   assert.equal(reply.posts[0].firstLine,'First line')
+})
+
+test('Apify posts from real test runs become comparable posts on all three platforms', async () => {
+  const seen = []
+  const reply = platform => readApifyPosts('test-token', platform, {
+    linkedin: 'https://www.linkedin.com/company/hootsuite', instagram: profile('hootsuite'), facebook: 'https://www.facebook.com/hootsuite',
+  }[platform], async (url, init) => {
+    seen.push({ url, init })
+    return Response.json([...apifyRows[platform], { url: 'https://www.facebook.com/x/', error: 'not_available' }, null])
+  })
+  const linkedin = await reply('linkedin')
+  assert.equal(linkedin.posts.length, 4)
+  assert.deepEqual(linkedin.posts.map(p => p.format), ['Video', 'Static', 'Text', 'Static'])
+  assert.equal(linkedin.posts[1].likes, 41)
+  assert.equal(linkedin.posts[1].comments, 1)
+  assert.match(linkedin.posts[0].date, /^\d{4}-\d{2}-\d{2}$/)
+  const instagram = await reply('instagram')
+  assert.deepEqual(instagram.posts.map(p => p.format), ['Carousel', 'Carousel', 'Carousel'])
+  const facebook = await reply('facebook')
+  assert.deepEqual(facebook.posts.map(p => p.format), ['Reel', 'Static', 'Static', 'Static'])
+  assert.ok(facebook.posts.every(p => postLink(p.link)?.platform === 'facebook'))
+  for (const { url, init } of seen) {
+    assert.equal(new URL(url).origin, 'https://api.apify.com')
+    assert.equal(url.includes('test-token'), false)
+    assert.equal(init.headers.Authorization, 'Bearer test-token')
+    assert.match(url, /maxTotalChargeUsd=/)
+  }
+  assert.deepEqual(apifyInput('linkedin', 'https://www.linkedin.com/company/hootsuite').targetUrls, ['https://www.linkedin.com/company/hootsuite/'])
+  assert.equal(apifyInput('linkedin', 'not a link'), null)
+})
+
+test('Apify trouble means no data: no token, bad credit, empty answers and one retry only', async () => {
+  const linkedin = 'https://www.linkedin.com/company/hootsuite'
+  let calls = 0
+  assert.equal(await readApifyPosts(undefined, 'linkedin', linkedin, async () => { calls++; return Response.json([]) }), null)
+  assert.equal(calls, 0)
+  assert.equal(await readApifyPosts('t', 'linkedin', linkedin, async () => { calls++; return new Response('{}', { status: 402 }) }), null)
+  assert.equal(calls, 1, 'no credit is not retried')
+  calls = 0
+  assert.equal(await readApifyPosts('t', 'linkedin', linkedin, async () => { calls++; return new Response('x', { status: 500 }) }), null)
+  assert.equal(calls, 2, 'one retry, then move on')
+  assert.deepEqual(await readApifyPosts('t', 'linkedin', linkedin, async () => Response.json([])), { posts: [] })
+  assert.equal(await readApifyPosts('t', 'linkedin', linkedin, async () => Response.json({ error: 'x' })), null)
+})
+
+test('a second source fills gaps, Meta answers Instagram first, and the budget stops a long list', async () => {
+  const handles = id => ({ instagram: profile(id), linkedin: 'https://www.linkedin.com/company/' + id, facebook: 'https://www.facebook.com/' + id })
+  const accounts = ['alpha', 'bravo', 'candy', 'delta', 'eagle'].map(id => ({ id, name: id, approvedAt: '2026-05-01', handles: handles(id), posts: [] }))
+  const asked = []
+  const more = async (platform, address) => {
+    asked.push(platform + ':' + address.split('/').filter(Boolean).pop())
+    return { posts: [{ link: 'https://www.instagram.com/p/' + asked.length, date: '2026-05-01', format: 'Static', likes: 1, comments: 0 }] }
+  }
+  const results = await gatherApproved(accounts.slice(0, 1), async () => ({ posts: [{ link: 'https://www.instagram.com/p/official', date: '2026-05-02', format: 'Static', likes: 5, comments: 1 }], followers: 9, pause: false }), more)
+  assert.deepEqual(asked, ['linkedin:alpha', 'facebook:alpha'], 'Instagram was answered by Meta')
+  assert.equal(results[0].posts.length, 3)
+  asked.length = 0
+  await gatherApproved(accounts, async () => null, more)
+  assert.equal(asked.length, 12, 'at most 12 outside pulls per run')
+  assert.equal(profileLink('facebook', 'https://www.facebook.com/hootsuite/'), 'https://www.facebook.com/hootsuite/')
+  assert.equal(profileLink('facebook', 'https://www.facebook.com/profile.php'), null)
+  assert.equal(postLink('https://de.linkedin.com/posts/a_b-activity-1-AbCd')?.url, 'https://www.linkedin.com/posts/a_b-activity-1-AbCd')
 })
