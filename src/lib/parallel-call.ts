@@ -22,6 +22,15 @@ export async function runListedJob(req: Request, jobs: Record<string, (...args: 
   const job = typeof body.job === 'string' && Object.hasOwn(jobs, body.job) ? jobs[body.job] : null
   if (!job || !Array.isArray(body.args) || body.args.length > 6) return Response.json({ error: 'Bad request.' }, { status: 400 })
   // JSON has no undefined: a skipped argument arrives as null and goes back to undefined, as the action expects.
-  const result = await job(...body.args.map(value => value === null ? undefined : value))
-  return Response.json({ result: result === undefined ? null : result })
+  try {
+    const result = await job(...body.args.map(value => value === null ? undefined : value))
+    return Response.json({ result: result === undefined ? null : result })
+  } catch (error) {
+    // Next.js redirects (sign-in) travel as thrown errors and must keep going; anything else becomes a plain message.
+    if (error && typeof error === 'object' && 'digest' in error && String((error as { digest: unknown }).digest).startsWith('NEXT_')) throw error
+    const message = error instanceof Error ? error.message : ''
+    if (/unauthori[sz]ed|sign in|not signed|auth/i.test(message)) return Response.json({ error: 'Sign in again to continue.' }, { status: 401 })
+    console.error('[BLANC:parallel-call]', message.slice(0, 300))
+    return Response.json({ error: 'Could not finish that. Try again.' }, { status: 500 })
+  }
 }

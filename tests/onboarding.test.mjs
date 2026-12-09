@@ -364,6 +364,12 @@ test('slow onboarding and studio calls run side by side through listed routes, n
   assert.equal((await call({ job: 'toString', args: [] })).status, 400)
   assert.equal((await call({ job: 'nope', args: [] })).status, 400)
   assert.equal((await call({ job: 'echo', args: 'x' })).status, 400)
+  const failing = { locked: async () => { throw new Error('Unauthorized') }, broken: async () => { throw new Error('db down') } }
+  const callFailing = job => runListedJob(new Request('http://x/api', { method: 'POST', body: JSON.stringify({ job, args: [] }) }), failing)
+  assert.equal((await callFailing('locked')).status, 401)
+  const broken = await callFailing('broken')
+  assert.equal(broken.status, 500)
+  assert.deepEqual(await broken.json(), { error: 'Could not finish that. Try again.' }, 'no inner error text reaches the browser')
   const onboardingRoute = fs.readFileSync('src/app/api/onboarding/run/route.ts', 'utf8')
   assert.doesNotMatch(onboardingRoute, /agencySuite|publish|billing/i, 'onboarding route lists only onboarding jobs')
 })
