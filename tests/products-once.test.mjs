@@ -366,3 +366,33 @@ test('existing brands keep their offers untouched and startTasteCardAction reads
   assert.equal(/startTasteCardAction\(params:\s*\{[^}]*brandName\s*:/s.test(tasteSrc), false, 'startTasteCardAction must not accept brandName from browser')
   assert.equal(/startTasteCardAction\(params:\s*\{[^}]*industry\s*:/s.test(tasteSrc), false, 'startTasteCardAction must not accept industry from browser')
 })
+
+test('owner price and photo from a post change only that field on the saved offer, never the whole card', async () => {
+  const { ownerPriceUpdate } = await import('../src/lib/offers/remember.ts')
+  const saved = {
+    ...newOffer('offer_live', 'Morning Roast', 'product'),
+    description: 'Edited in another tab',
+    variants: [{ id: 'v_250', name: '250 g', photoIds: [], stock: 'unknown' }],
+  }
+  const priced = ownerPriceUpdate(saved, '  $24  ', undefined, '2026-12-09T10:00:00.000Z')
+  assert.equal(priced.price, '$24')
+  assert.equal(priced.priceSource, 'owner')
+  assert.equal(priced.description, 'Edited in another tab')
+  assert.equal(priced.confirmedAt, saved.confirmedAt)
+  const variant = ownerPriceUpdate(saved, '$12', 'v_250', '2026-12-09T10:00:00.000Z')
+  assert.equal(variant.variants[0].price, '$12')
+  assert.equal(variant.price, undefined)
+  assert.equal(ownerPriceUpdate(saved, '$12', 'missing_variant'), null)
+  assert.equal(ownerPriceUpdate(saved, '   '), null)
+
+  const route = fs.readFileSync('src/app/api/offers/route.ts', 'utf8')
+  const remember = route.slice(route.indexOf("method === 'remember'"), route.indexOf("method === 'confirm'"))
+  assert.match(remember, /readOffers\(live\.brandInfo\)/)
+  assert.match(remember, /ownBrandMedia\(photo\.url, access\.userId, brandId\)/)
+  assert.doesNotMatch(remember, /confirmedAt:/)
+  for (const file of ['src/app/(dashboard)/studio/page.tsx', 'src/components/studio/Stage2ProductionModal.tsx']) {
+    const source = fs.readFileSync(file, 'utf8')
+    assert.match(source, /method: 'remember'/)
+    assert.doesNotMatch(source, /offers: \[updated(Offer|\.offer)\]/)
+  }
+})

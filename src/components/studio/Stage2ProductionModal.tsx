@@ -254,11 +254,7 @@ export function Stage2ProductionModal({
     })
     if (!updated) return
 
-    const requestId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`
-    const mergedOffers = [...currentOffers.filter((o) => o.id !== updated.offer.id), updated.offer]
+    const mergedOffers = currentOffers.map((o) => (o.id === updated.offer.id ? updated.offer : o))
     if (liveBrand?.brandInfo) {
       useBrandStore.getState().setBrandInfoForBrand(brandId, { ...liveBrand.brandInfo, offers: mergedOffers })
     }
@@ -267,15 +263,16 @@ export function Stage2ProductionModal({
         offerSelection: { ...post.offerSelection, photoId: updated.photo.id },
       })
     }
+    // Saves only this photo onto the saved offer; the rest of the card is left as it is on the server.
     void fetch('/api/offers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         brandId,
-        method: 'confirm',
-        offers: [updated.offer],
-        requestId,
-        initial: false,
+        method: 'remember',
+        offerId: updated.offer.id,
+        variantId: post.offerSelection?.variantId,
+        photo: { id: updated.photo.id, url: updated.photo.url, grade: updated.photo.grade, reshootTip: updated.photo.reshootTip },
       }),
     }).catch(() => {})
   }

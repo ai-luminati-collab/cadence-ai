@@ -10,6 +10,9 @@ import { useBrandStore } from '@/stores/brand'
 import { type Offer, type OfferPhoto } from '@/lib/offers/catalog'
 import '@/components/onboarding/onboarding.css'
 
+// Owner-facing words for offer focus; the stored values stay hero / push / normal / rest.
+const FOCUS_LABEL: Record<Offer['focus'], string> = { hero: 'Hero', push: 'Push for set dates', normal: 'Regular', rest: 'Resting' }
+
 type Catalog = {
   offers: Offer[]
   website?: string
@@ -391,7 +394,7 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
 
         {!cards.length && !!activeCatalogOffers.length && (
           <section className="ob-section" data-testid="offers-catalog-list">
-            <h2 className="ob-subhead">Your catalog</h2>
+            <h2 className="ob-subhead">Your catalogue</h2>
             {catalog.focusGuess && (
               <p className="text-sm" style={{ color: 'var(--soft)' }}>
                 Suggested Heroes are a guess based on the number of photos. You can change them.
@@ -408,8 +411,8 @@ function OfferWorkspace({ brandId }: { brandId: string }) {
                   <div className="min-w-0">
                     <p className="font-medium text-base">{offer.name}</p>
                     <p className="text-sm" style={{ color: 'var(--soft)' }}>
-                      {offer.confirmedAt ? offer.focus : 'Needs confirmation'} &middot;{' '}
-                      {offer.priceOnRequest ? 'Price on request' : offer.price || 'Price missing'}
+                      {offer.confirmedAt ? FOCUS_LABEL[offer.focus] : 'Needs confirmation'} &middot;{' '}
+                      {offer.priceOnRequest ? 'Price on request' : offer.price || 'No price yet'}
                     </p>
                   </div>
                   <button
@@ -510,7 +513,7 @@ function OfferEditor({
           >
             {['product', 'service', 'bundle', 'event'].map((type) => (
               <option key={type} value={type}>
-                {type}
+                {type[0].toUpperCase() + type.slice(1)}
               </option>
             ))}
           </select>
@@ -555,7 +558,7 @@ function OfferEditor({
           >
             {['hero', 'push', 'normal', 'rest'].map((type) => (
               <option key={type} value={type}>
-                {type}
+                {FOCUS_LABEL[type as Offer['focus']]}
               </option>
             ))}
           </select>

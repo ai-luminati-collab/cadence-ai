@@ -1383,29 +1383,25 @@ function StudioInner() {
             price: selectedPrice(updatedOffer, targetPost.offerSelection.variantId),
           }
         }
-        const requestId =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`
         await fetch('/api/offers', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             brandId: targetBrandId,
-            method: 'confirm',
-            offers: [updatedOffer],
-            requestId,
-            initial: false,
+            method: 'remember',
+            offerId: updatedOffer.id,
+            variantId: targetPost.offerSelection?.variantId,
+            price: revisionInstruction.trim().slice(0, 500),
           }),
         })
           .then((r) => (r.ok ? r.json() : null))
-          .then((saved: { offers?: Offer[] } | null) => {
-            if (saved?.offers?.length) {
-              const confirmedOffer = saved.offers[0]
+          .then((saved: { offer?: Offer } | null) => {
+            if (saved?.offer) {
+              const confirmedOffer = saved.offer
               const freshBrand = useBrandStore.getState().brands[targetBrandId]
               if (freshBrand?.brandInfo) {
                 const prior = readOffers(freshBrand.brandInfo)
-                rememberedOffers = [...prior.filter((o) => o.id !== confirmedOffer.id), confirmedOffer]
+                rememberedOffers = prior.map((o) => (o.id === confirmedOffer.id ? confirmedOffer : o))
                 setBrandInfoForBrand(targetBrandId, { ...freshBrand.brandInfo, offers: rememberedOffers })
               }
             }

@@ -11,7 +11,8 @@ import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { getConnection } from '@/lib/server/connections'
-import { readOffers, offerSchema, webLink, sceneRefs } from '@/lib/offers/catalog'
+import { readOffers, offerSchema, webLink, sceneRefs, type Offer } from '@/lib/offers/catalog'
+import { applyUploadedPhotoToOffer, ownerPriceUpdate } from '@/lib/offers/remember'
 import { parseSpreadsheet } from '@/lib/offers/intake'
 import { ownerSite, readWebsite } from '@/lib/offers/website'
 import { draftOfferPosts } from '@/lib/offers/planning'
@@ -54,6 +55,16 @@ export const GET = withApiTelemetry("api/offers", async function GET(req: Reques
 
 const confirmPayload = z.object({ offers: z.array(offerSchema).min(1).max(350), requestId: z.uuid(), initial: z.boolean().optional(), guess: z.boolean().optional(), website: webLink.optional() })
 const photoInput = z.array(z.object({ url: webLink, own: z.boolean() })).min(1).max(12)
+const rememberPayload = z.object({
+  offerId: z.string().min(1).max(300), variantId: z.string().min(1).max(300).optional(), price: z.string().trim().min(1).max(500).optional(),
+  photo: z.object({ id: z.string().min(1).max(300), url: webLink, grade: z.enum(['use_as_is', 'use_after_cleanup', 'not_usable']),
+    reshootTip: z.string().max(500).optional() }).optional(),
+}).refine(input => input.price || input.photo)
+const ownBrandMedia = (link: string, userId: string, brandId: string) => {
+  const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://unconfigured.invalid').origin
+  const url = new URL(link)
+  return url.origin === origin && url.pathname.startsWith(`/storage/v1/object/public/brand-media/${userId}/${brandId}/`)
+}
 
 export const POST = withApiTelemetry("api/offers", async function POST(req: Request) {
   const multipart = req.headers.get('content-type')?.startsWith('multipart/form-data')
@@ -82,6 +93,30 @@ export const POST = withApiTelemetry("api/offers", async function POST(req: Requ
             momentMenu: { ...item.momentMenu, focusReview: item.momentMenu.focusReview.filter(row => row.id !== payload.offerId) } } : item) }
       })
       return saved && changed ? Response.json({ ok: true }) : fail('This offer could not be updated.', 409)
+    }
+    if (method === 'remember') {
+      // A price or photo the owner gave inside a post. Changes only that field on the saved
+      // offer: never resends the whole card, never confirms an unconfirmed card.
+      const parsed = rememberPayload.safeParse(payload)
+      if (!parsed.success) return fail('Check the price or photo, then try again.')
+      const { offerId, variantId, price, photo } = parsed.data
+      if (photo && !ownBrandMedia(photo.url, access.userId, brandId)) return fail('Upload this photo through this brand’s library first.')
+      let remembered: Offer | undefined
+      const saved = await updateBrandDocument(brandId, live => {
+        remembered = undefined
+        if (!live.brandInfo) return null
+        const offers = readOffers(live.brandInfo)
+        let offer = offers.find(item => item.id === offerId && !item.removedAt)
+        if (!offer) return null
+        if (price) offer = ownerPriceUpdate(offer, price, variantId, now.toISOString()) || undefined
+        if (offer && photo) offer = applyUploadedPhotoToOffer({ offer, variantId, photoUrl: photo.url, photoId: photo.id, ownPhotoTicked: false,
+          graded: { grade: photo.grade, ownPhoto: true, reshootTip: photo.reshootTip } })?.offer
+        if (!offer) return null
+        const next = offer
+        remembered = next
+        return { ...live, brandInfo: { ...live.brandInfo, offers: offers.map(item => item.id === next.id ? next : item) } }
+      })
+      return saved && remembered ? Response.json({ offer: remembered }) : fail('This offer could not be updated.', 409)
     }
     if (method === 'confirm') {
       const parsed = confirmPayload.safeParse(payload)
@@ -138,11 +173,7 @@ export const POST = withApiTelemetry("api/offers", async function POST(req: Requ
     if (method === 'photos') {
       const parsed = photoInput.safeParse(payload.photos)
       if (!parsed.success) return fail('Choose up to 12 JPG, PNG, or WebP product photos at a time.')
-      const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://unconfigured.invalid').origin
-      if (parsed.data.some(photo => {
-        const url = new URL(photo.url)
-        return url.origin !== origin || !url.pathname.startsWith(`/storage/v1/object/public/brand-media/${access.userId}/${brandId}/`)
-      })) return fail('Upload these photos through this brand’s library first.')
+      if (parsed.data.some(photo => !ownBrandMedia(photo.url, access.userId!, brandId))) return fail('Upload these photos through this brand’s library first.')
       return Response.json({ offers: await offersFromPhotos(parsed.data.map(photo => ({ readUrl: photo.url, storedUrl: photo.url, owner: photo.own }))) })
     }
     if (method === 'instagram') {

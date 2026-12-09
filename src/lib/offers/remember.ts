@@ -212,8 +212,17 @@ export function applyPriceAnswerToOffer(params: {
   const offer = params.offers.find((item) => item.id === offerId && !item.removedAt)
   if (!offer) return null
 
-  const confirmedAt = params.now || new Date().toISOString()
-  const variantId = params.post.offerSelection?.variantId
+  return ownerPriceUpdate(offer, price, params.post.offerSelection?.variantId, params.now)
+}
+
+/**
+ * Sets an owner-given price on one offer, or on one of its variants. Used by the studio
+ * (optimistic copy) and by POST /api/offers method 'remember' (the saved copy).
+ */
+export function ownerPriceUpdate(offer: Offer, rawPrice: string, variantId?: string, now?: string): Offer | null {
+  const price = rawPrice.trim().slice(0, 500)
+  if (!price) return null
+  const confirmedAt = now || new Date().toISOString()
 
   if (variantId) {
     const hasVariant = offer.variants.some((v) => v.id === variantId)
