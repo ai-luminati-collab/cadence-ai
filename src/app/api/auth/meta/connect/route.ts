@@ -11,6 +11,7 @@ export const GET = withApiTelemetry("api/auth/meta/connect", async function GET(
   const configId = process.env.META_CONFIG_ID?.trim() || '29316594238006051'
   const origin = req.nextUrl.origin
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
+  const popup = req.nextUrl.searchParams.get('popup') === '1'
 
   const redirectUri = `${origin}/api/auth/meta/callback`
   const state = crypto.randomBytes(16).toString('hex')
@@ -34,6 +35,15 @@ export const GET = withApiTelemetry("api/auth/meta/connect", async function GET(
   })
   if (brandId) {
     res.cookies.set('blanc_oauth_brand_id', brandId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 600,
+    })
+  }
+  if (popup) {
+    res.cookies.set('blanc_oauth_popup', '1', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',

@@ -48,6 +48,7 @@ import {
   type FalVisualGenerationResult,
 } from '@/lib/fal-visual-router'
 import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
+import { resolveBrandPlatforms } from '@/lib/brand-kit'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { writeCaptionOptions } from '@/lib/caption-options'
 import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
@@ -531,7 +532,7 @@ BRAND & VERIFIED RESEARCH:
 - Competitors: ${research?.competitorAnalysis || brandInfo.competitors || 'N/A'}
 - Visual Direction: ${research?.visualDirective || brandInfo.visualDirective || 'Editorial, clean, high-trust'}
 - Goals: ${(brandInfo.primaryGoals || research?.discoveredGoals || []).join(', ')}
-- Platforms: ${(brandInfo.platforms || research?.suggestedPlatforms || ['LinkedIn', 'Instagram']).join(', ')}
+- Platforms (USE EXACTLY THESE, DO NOT ADD OR DROP ANY): ${resolveBrandPlatforms(brandInfo, research?.suggestedPlatforms || ['LinkedIn', 'Instagram']).join(', ')}
 
 ${brainPrompt}
 ${sectorPrompt}
@@ -584,6 +585,43 @@ Return ONLY valid JSON:
     if (!res.success || !res.data) throw new Error('Could not generate Strategy Presentation.')
 
     const parsedRaw = requireParseJSON(extractJsonBlock(res.data))
+    const ownerPlatforms = brandInfo.platforms?.length ? resolveBrandPlatforms(brandInfo) : []
+    const parsedPlatforms: StrategySlideDeck['platforms'] = Array.isArray(parsedRaw.platforms) && parsedRaw.platforms.length
+      ? parsedRaw.platforms.map((pl: { name?: string; role?: string; cadence?: string; formats?: string[] }) => {
+          const normPlat = normalizePlatformFormat(pl.name || 'Instagram', 'Carousel').platform
+          const normFmts = (Array.isArray(pl.formats) && pl.formats.length ? pl.formats : ['Carousel', 'Static'])
+            .map((f) => normalizePlatformFormat(normPlat, f).format)
+            .filter((v, i, a) => a.indexOf(v) === i)
+          return {
+            name: normPlat,
+            role: pl.role || 'Build trust and conversion',
+            cadence: pl.cadence || '3x per week',
+            formats: normFmts,
+          }
+        })
+      : []
+    const resolvedDeckPlatforms = ownerPlatforms.length
+      ? ownerPlatforms.map((rawName) => {
+          const normPlat = normalizePlatformFormat(rawName, 'Static').platform
+          const existing = parsedPlatforms.find((p) => p.name.toLowerCase() === normPlat.toLowerCase())
+          return (
+            existing || {
+              name: normPlat,
+              role: normPlat === 'LinkedIn' ? 'Operator POV and proof' : normPlat === 'X' ? 'Short sharp takes and updates' : 'Visual discovery and demand',
+              cadence: '3x per week',
+              formats: normPlat === 'LinkedIn' ? ['Carousel', 'Text'] : normPlat === 'X' ? ['Text', 'Static'] : ['Carousel', 'Static', 'Reel'],
+            }
+          )
+        })
+      : parsedPlatforms.length
+        ? parsedPlatforms
+        : selectChannelNativePlatforms(brandInfo.industry, (brandInfo.primaryGoals || []).join(' '), brandInfo.platforms).map((pName) => ({
+            name: pName,
+            role: pName === 'LinkedIn' ? 'Operator POV and proof' : 'Visual discovery and demand',
+            cadence: '3x per week',
+            formats: pName === 'LinkedIn' ? ['Carousel', 'Text'] : pName === 'YouTube' ? ['Reel'] : ['Reel', 'Carousel', 'Static'],
+          }))
+
     const deck = sanitizeObjectNoDashes<StrategySlideDeck>({
       brandTagline: parsedRaw.brandTagline || `${brandInfo.name} Social Growth Playbook`,
       northStar: parsedRaw.northStar || research?.uspHypothesis || `Position ${brandInfo.name} as the sharpest choice in ${brandInfo.industry}.`,
@@ -602,25 +640,7 @@ Return ONLY valid JSON:
       sampleGoodLine: parsedRaw.sampleGoodLine || `Stop guessing. See exact proof inside ${brandInfo.name}.`,
       sampleBadLine: parsedRaw.sampleBadLine || 'Elevate your workflow with our seamless game-changing platform.',
       bannedWords: Array.isArray(parsedRaw.bannedWords) ? parsedRaw.bannedWords : cartridge.categoryClichesToBan,
-      platforms: Array.isArray(parsedRaw.platforms) && parsedRaw.platforms.length
-        ? parsedRaw.platforms.map((pl: { name?: string; role?: string; cadence?: string; formats?: string[] }) => {
-            const normPlat = normalizePlatformFormat(pl.name || 'Instagram', 'Carousel').platform
-            const normFmts = (Array.isArray(pl.formats) && pl.formats.length ? pl.formats : ['Carousel', 'Static'])
-              .map((f) => normalizePlatformFormat(normPlat, f).format)
-              .filter((v, i, a) => a.indexOf(v) === i)
-            return {
-              name: normPlat,
-              role: pl.role || 'Build trust and conversion',
-              cadence: pl.cadence || '3x per week',
-              formats: normFmts,
-            }
-          })
-        : selectChannelNativePlatforms(brandInfo.industry, (brandInfo.primaryGoals || []).join(' '), brandInfo.platforms).map((pName) => ({
-            name: pName,
-            role: pName === 'LinkedIn' ? 'Operator POV and proof' : 'Visual discovery and demand',
-            cadence: '3x per week',
-            formats: pName === 'LinkedIn' ? ['Carousel', 'Text'] : pName === 'YouTube' ? ['Reel'] : ['Reel', 'Carousel', 'Static'],
-          })),
+      platforms: resolvedDeckPlatforms,
       pillars: reconcilePillarWeights(
         Array.isArray(parsedRaw.pillars) && parsedRaw.pillars.length
           ? parsedRaw.pillars.map((p: StrategyPillarOption, idx: number) => ({
@@ -729,11 +749,13 @@ async function generateTwoWeekSprintCalendarActionImpl(
       return dt.toISOString().split('T')[0]
     })
 
-    const platformNames = selectChannelNativePlatforms(
-      brandInfo.industry,
-      (brandInfo.primaryGoals || []).join(' '),
-      deck?.platforms?.length ? deck.platforms.map((p) => p.name) : brandInfo.platforms
-    )
+    const platformNames = brandInfo.platforms?.length
+      ? resolveBrandPlatforms(brandInfo).map((p) => normalizePlatformFormat(p, 'Static').platform)
+      : selectChannelNativePlatforms(
+          brandInfo.industry,
+          (brandInfo.primaryGoals || []).join(' '),
+          deck?.platforms?.length ? deck.platforms.map((p) => p.name) : brandInfo.platforms
+        )
 
     const platformFormatGuide = (deck?.platforms || [])
       .filter((p) => platformNames.some((pn) => pn.toLowerCase() === (p.name || '').toLowerCase()))
@@ -1216,10 +1238,10 @@ async function generateFullMonthCalendarActionImpl(
     const today = new Date()
     const offsets = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 26, 28]
     const dates = offsets.map((d) => new Date(today.getTime() + d * 86400000).toISOString().split('T')[0])
-    const platformNames = deck?.platforms?.length
-      ? deck.platforms.map((p) => p.name)
-      : brandInfo.platforms?.length
-        ? brandInfo.platforms.slice(0, 3)
+    const platformNames = brandInfo.platforms?.length
+      ? resolveBrandPlatforms(brandInfo).map((p) => normalizePlatformFormat(p, 'Static').platform)
+      : deck?.platforms?.length
+        ? deck.platforms.map((p) => p.name)
         : ['LinkedIn', 'Instagram', 'X']
 
     const activePillars = (deck?.pillars || []).filter((p) => p.selected !== false)
@@ -1714,6 +1736,7 @@ async function produceStage2PostActionImpl(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
   post: CalendarPost
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
@@ -1746,6 +1769,7 @@ async function produceStage2PostActionImpl(params: {
       brandInfo: params.brandInfo,
       strategy: params.strategy,
       deck: params.deck,
+      visualKit: params.visualKit,
       activeRules,
       claimBank: params.claimBank,
       inhibitedClaims: params.inhibitedClaims,
@@ -1775,6 +1799,7 @@ export async function verifyPostAction(...args: Parameters<typeof verifyPostActi
 async function verifyPostActionImpl(params: {
   brandId: string
   brandInfo: BrandInfo
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
   post: CalendarPost
   hashtags?: string
   claimBank?: VerifiedClaimItem[]
@@ -1815,6 +1840,7 @@ async function verifyPostActionImpl(params: {
       extraSavedFacts: [...(params.post.momentContext ? [params.post.momentContext.name, params.post.momentContext.date] : []), ...(params.post.serviceFacts || [])],
       operationalAlerts: params.post.operationalAlerts,
       brandInfo: params.brandInfo,
+      visualKit: params.visualKit,
       activeRules,
       claimBank: params.claimBank || [],
       inhibitedClaims: [...(params.inhibitedClaims || []), ...(params.post.momentContext?.restrictedNames || [])],
@@ -2047,7 +2073,7 @@ async function generateFalVisualActionImpl(params: {
     const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
     const stylePatterns = learned || rest.imageProfile?.feel || ''
     const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-      stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+      stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
     const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
     const res = await generateFalVisual({ ...rest, stylePatterns: combinedHints, scene })
     if (!res.ok) {

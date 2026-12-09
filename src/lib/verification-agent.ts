@@ -91,6 +91,7 @@ interface VerificationInput {
   industry: string
   platform: string
   format: string
+  brandKit?: string
   claimBank: VerifiedClaimItem[]
   verifiedProducts: string[]
   hardGuardrails: Array<{ polarity: string; statement: string }>
@@ -227,7 +228,7 @@ ${approvedClaims.join('\n') || '(No saved facts. Only the owner words below coun
 
 ACTIVE HARD GUARDRAILS (MUST OBEY 100%):
 ${guardrailsBlock.join('\n') || '(None)'}
-
+${params.brandKit ? `\nBRAND KIT (VOICE, RULES, AND VISUAL DIRECTION):\n${params.brandKit}\n` : ''}
 INHIBITED / SKIPPED CLAIMS (NEVER MENTION OR IMPLY):
 ${inhibitedBlock.join('\n') || '(None)'}
 

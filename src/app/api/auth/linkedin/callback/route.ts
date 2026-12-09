@@ -1,7 +1,7 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
-import { finishOAuth } from '@/lib/server/oauth-finish'
+import { finishOAuth, oauthPopupResponse } from '@/lib/server/oauth-finish'
 
 /**
  * LinkedIn OAuth 2.0 Callback (`/api/auth/linkedin/callback`).
@@ -15,6 +15,7 @@ export const GET = withApiTelemetry("api/auth/linkedin/callback", async function
   const state = req.nextUrl.searchParams.get('state')
   const errorDesc = req.nextUrl.searchParams.get('error_description') || req.nextUrl.searchParams.get('error')
   const savedBrandId = (req.cookies.get('blanc_oauth_brand_id')?.value || '').trim()
+  const isPopup = req.cookies.get('blanc_oauth_popup')?.value === '1'
 
   const buildStudioUrl = (extraParams: Record<string, string>) => {
     const url = new URL('/studio', origin)
@@ -26,27 +27,27 @@ export const GET = withApiTelemetry("api/auth/linkedin/callback", async function
     return url
   }
 
-  if (errorDesc) {
-    const res = NextResponse.redirect(buildStudioUrl({ li_error: stripLongDashes(errorDesc) }))
+  const fail = (message: string) => {
+    if (isPopup) return oauthPopupResponse({ provider: 'linkedin', ok: false, error: message })
+    const res = NextResponse.redirect(buildStudioUrl({ li_error: message }))
     res.cookies.delete('blanc_oauth_brand_id')
+    res.cookies.delete('blanc_oauth_popup')
     return res
+  }
+
+  if (errorDesc) {
+    return fail(stripLongDashes(errorDesc))
   }
 
   const expectedState = req.cookies.get('blanc_linkedin_oauth_state')?.value
   if (!code || !state || !expectedState || state !== expectedState) {
-    const res = NextResponse.redirect(buildStudioUrl({ li_error: 'LinkedIn OAuth verification failed. Please retry.' }))
-    res.cookies.delete('blanc_oauth_brand_id')
-    return res
+    return fail('LinkedIn OAuth verification failed. Please retry.')
   }
 
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const clientSecret = process.env.LINKEDIN_CLIENT_SECRET?.trim()
   if (!clientId || !clientSecret) {
-    const res = NextResponse.redirect(
-      buildStudioUrl({ li_error: 'Missing LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET in Vercel.' })
-    )
-    res.cookies.delete('blanc_oauth_brand_id')
-    return res
+    return fail('Missing LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET in Vercel.')
   }
 
   try {
@@ -106,6 +107,8 @@ export const GET = withApiTelemetry("api/auth/linkedin/callback", async function
       expiresInSeconds: expiresIn,
       successUrl: buildStudioUrl({ linkedin: 'connected', li: memberName }),
       errorUrl: (message) => buildStudioUrl({ li_error: message }),
+      popup: isPopup,
+      successLabel: memberName,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'LinkedIn connection failed.'

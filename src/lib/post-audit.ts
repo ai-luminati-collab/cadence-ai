@@ -16,7 +16,8 @@ import { runAdversarialVerificationAgent, type RunVerificationJsonFn } from './v
 import { readImageText } from './image-reader'
 import { extractArtboardText } from './image-text'
 import { computePostTextFingerprint, type VerificationStatus } from './verification-status'
-import type { BrandInfo, VerificationIssue, VerificationReport, VerifiedClaimItem } from '@/stores/brand'
+import { formatBrandKitForAgent } from './brand-kit'
+import type { BrandInfo, BrandVisualKit, VerificationIssue, VerificationReport, VerifiedClaimItem } from '@/stores/brand'
 
 export interface AuditablePostContent {
   topic?: string
@@ -44,6 +45,7 @@ export interface AuditablePostContent {
 
 export async function runPostVerificationAudit(params: {
   brandInfo: Pick<BrandInfo, 'name' | 'industry' | 'coreProducts' | 'website' | 'offers' | 'productImages' | 'learnedEditRules' | 'confirmedOwnerFacts'>
+  visualKit?: BrandVisualKit | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
@@ -65,13 +67,23 @@ export async function runPostVerificationAudit(params: {
   const inhibitedClaims = params.inhibitedClaims || []
   const retryCount = params.retryCount ?? 0
 
-  const avoidRules = activeRules
-    .filter(
-      (r) =>
-        !isAllowlistOrCatalogRule(r.statement) &&
-        (r.polarity === 'avoid' || /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(r.statement))
-    )
-    .map((r) => r.statement)
+  const kitRules = (params.visualKit?.rules || []).map((r) => r.trim()).filter(Boolean)
+  const kitNeverWords = (params.visualKit?.voice?.neverWords || []).map((w) => w.trim()).filter(Boolean)
+  const kitAvoidRules = [
+    ...kitRules.filter((r) => /\b(?:never|avoid|ban|forbid|don't|do not|no )\b/i.test(r)),
+    ...kitNeverWords.map((w) => `Never use the word "${w}"`),
+  ]
+  const avoidRules = [
+    ...activeRules
+      .filter(
+        (r) =>
+          !isAllowlistOrCatalogRule(r.statement) &&
+          (r.polarity === 'avoid' || /\b(?:never|avoid|ban|forbid|don't|no exclamation)\b/i.test(r.statement))
+      )
+      .map((r) => r.statement),
+    ...kitAvoidRules,
+  ]
+  const brandKitText = formatBrandKitForAgent(params.visualKit, { scope: 'checker' })
 
   const slidesText = (content.carouselSlides || []).map((s) => `${s.headline} ${s.body}`).join(' ')
   const reelLines = content.reel?.onScreenText ?? (content.reelShootSheet
@@ -149,13 +161,23 @@ export async function runPostVerificationAudit(params: {
     industry: brandInfo.industry,
     platform: content.platform,
     format: content.format,
+    brandKit: brandKitText || undefined,
     claimBank,
     verifiedProducts: offer ? [offer.name] : brandInfo.coreProducts || [brandInfo.name],
     savedFacts: [...savedFacts(params), ...(params.extraSavedFacts || [])],
-    hardGuardrails: [...(brandInfo.learnedEditRules || []).map(rule => ({ polarity: 'do', statement: rule.statement })), ...(offer ? [{ polarity: 'do', statement: offerWriterContext(offer, content) }] : []), ...activeRules.map((r) => ({
-      polarity: r.polarity || 'do',
-      statement: r.statement,
-    }))],
+    hardGuardrails: [
+      ...(brandInfo.learnedEditRules || []).map(rule => ({ polarity: 'do', statement: rule.statement })),
+      ...(offer ? [{ polarity: 'do', statement: offerWriterContext(offer, content) }] : []),
+      ...kitRules.map((statement) => ({
+        polarity: /\b(?:never|avoid|ban|forbid|don't|do not)\b/i.test(statement) ? 'avoid' : 'do',
+        statement,
+      })),
+      ...kitNeverWords.map((w) => ({ polarity: 'avoid', statement: `Never use the word "${w}"` })),
+      ...activeRules.map((r) => ({
+        polarity: r.polarity || 'do',
+        statement: r.statement,
+      })),
+    ],
     inhibitedClaims,
     ownerFacts: [...(params.ownerFacts || []), ...(content.reel?.ownerTranscript || [])],
     operationalAlerts: params.operationalAlerts,

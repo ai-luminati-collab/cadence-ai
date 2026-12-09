@@ -1,7 +1,9 @@
 // The art director: turns a post into one shootable scene before any picture is made.
 // It works from BLANC's graphic design skills (src/knowledge-base/design-skills) and the brand's style patterns.
 import { describeProfile, recordSceneDiagnostics, type ImageProfile, type PictureLayout } from './image-profile'
+import { formatBrandKitForAgent } from './brand-kit'
 import { formatReferenceExamples, matchReferenceExamples, type ReferenceLibraryEntry } from './reference-library'
+import type { BrandVisualKit } from '@/stores/brand'
 import fs from 'fs'
 import path from 'path'
 import { callZdrChat } from './zdr-provider'
@@ -69,12 +71,14 @@ export function sceneRequest(params: {
   post: ScenePost
   aspect?: string
   imageProfile?: ImageProfile
+  visualKit?: BrandVisualKit | null
   stylePatterns?: string
   palette?: string[]
   productPhoto?: boolean
   referenceExamples?: ReferenceLibraryEntry[]
 }): string {
   const { post } = params
+  const kitSummary = formatBrandKitForAgent(params.visualKit, { scope: 'art' })
   const examples = params.referenceExamples ?? matchReferenceExamples({
     industry: params.industry,
     format: post.format,
@@ -98,6 +102,7 @@ export function sceneRequest(params: {
     post.caption ? `Caption: ${post.caption}` : '',
     ...(post.slides || []).map((s, i) => `Slide ${i + 1}: ${s.headline} — ${s.body || ''}`),
     params.imageProfile ? 'Brand image profile: ' + describeProfile(params.imageProfile) : '',
+    kitSummary ? `Brand kit:\n${kitSummary}` : '',
     'After thinking, give copyIdea (the one idea the picture must show in a sentence), then connection (how the scene makes that idea visible at a glance).',
     'Choose layout for this post. Match textSpace to it: top-left, bottom third for bottom-band, left or right half for split. Use big-number only for a leading figure or quote for quoted words. Avoid repeating recent compositions.',
     'Reject a person at a laptop, handshake or stock smile unless the post is literally about that moment.',

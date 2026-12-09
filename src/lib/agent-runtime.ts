@@ -30,7 +30,8 @@ import {
 } from './zdr-provider'
 import { stripLongDashes } from './text-hygiene'
 import { parseInlineXmlToolCalls, stripToolCallXml } from './tool-call-parser'
-import type { BrandInfo, Strategy } from '@/stores/brand'
+import type { BrandInfo, BrandVisualKit, Strategy } from '@/stores/brand'
+import { formatBrandKitForAgent } from './brand-kit'
 import type { StrategySlideDeck } from '@/actions/agencySuite'
 
 export type SpecialistId =
@@ -63,6 +64,7 @@ export interface ScopedBrainInput {
   brandInfo: BrandInfo
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
+  visualKit?: BrandVisualKit | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   platform?: string
 }
@@ -80,9 +82,10 @@ export interface SpecialistTraceStep {
  * (every specialist always gets the ~300-token Universal Brand Core).
  */
 export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainScopeKey): string {
-  const { brandInfo, strategy, deck, activeRules = [], platform } = input
+  const { brandInfo, strategy, deck, visualKit, activeRules = [], platform } = input
   const coreProducts = (deck?.coreProducts?.length ? deck.coreProducts : brandInfo.coreProducts || [brandInfo.name]).slice(0, 6)
-  const bannedWords = (deck?.bannedWords || []).slice(0, 10)
+  const bannedWords = Array.from(new Set([...(deck?.bannedWords || []), ...(visualKit?.voice?.neverWords || [])])).slice(0, 20)
+  const kitBlock = formatBrandKitForAgent(visualKit, { scope: scope === 'visual_reel' ? 'art' : 'copy' })
   const avoidRules = activeRules
     .filter((r) => r.polarity === 'avoid' || /never|avoid|ban|don't/i.test(r.statement))
     .slice(0, 6)
@@ -139,7 +142,7 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
     sliceLines.push(`- Verified Offer / CTA: ${brandInfo.website || brandInfo.name}`)
   }
 
-  return `${universalCore}\n\n${sliceLines.join('\n')}`
+  return `${universalCore}${kitBlock ? `\n\nBRAND KIT (READ-ONLY):\n${kitBlock}` : ''}\n\n${sliceLines.join('\n')}`
 }
 
 /**

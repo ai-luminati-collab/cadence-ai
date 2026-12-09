@@ -6,6 +6,38 @@ import { deleteBrandOAuthCookie, setBrandOAuthCookie } from '@/lib/oauth-brand-s
 import { checkBrandAccess } from './brand-access'
 import { chooseMetaAccount, deleteConnection, getConnection, saveConnection, type ConnectionAccount, type Provider } from './connections'
 
+/** Safe HTML response for OAuth flows opened in a popup window so onboarding never leaves its tab. */
+export function oauthPopupResponse(opts: {
+  provider: Provider
+  ok: boolean
+  label?: string
+  error?: string
+}): NextResponse {
+  const payload = JSON.stringify({
+    type: 'blanc:oauth-done',
+    provider: opts.provider,
+    ok: opts.ok,
+    label: opts.label || '',
+    error: opts.error || '',
+  }).replace(/</g, '\\u003c')
+  const title = opts.ok ? 'Connected' : 'Could not connect'
+  const bodyText = opts.ok
+    ? 'Connected to BLANC. You can close this window.'
+    : (opts.error || 'Could not finish connecting. You can close this window and try again.')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;padding:32px;background:#fff8ee;color:#1b1b1f"><p>${bodyText}</p><script>try{if(window.opener){window.opener.postMessage(${payload},window.location.origin);}window.close();}catch(e){}</script></body></html>`
+  const res = new NextResponse(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  })
+  res.cookies.delete(`blanc_${opts.provider}_oauth_state`)
+  res.cookies.delete('blanc_oauth_brand_id')
+  res.cookies.delete('blanc_oauth_popup')
+  return res
+}
+
 /** Last step of connecting an account: only someone who may publish for this brand, saved for every device. */
 export async function finishOAuth(p: {
   provider: Provider
@@ -16,16 +48,30 @@ export async function finishOAuth(p: {
   expiresInSeconds: number | null
   successUrl: URL
   errorUrl: (message: string) => URL
+  popup?: boolean
+  successLabel?: string
 }): Promise<NextResponse> {
-  const done = (url: URL) => {
+  const done = (url: URL, ok = true, errMsg?: string) => {
+    if (p.popup) {
+      return oauthPopupResponse({
+        provider: p.provider,
+        ok,
+        label: ok ? p.successLabel : undefined,
+        error: ok ? undefined : errMsg,
+      })
+    }
     const res = NextResponse.redirect(url)
     res.cookies.delete(`blanc_${p.provider}_oauth_state`)
     res.cookies.delete('blanc_oauth_brand_id')
+    res.cookies.delete('blanc_oauth_popup')
     return res
   }
-  if (!p.brandId) return done(p.errorUrl('Open Connectors inside a brand and connect again. Nothing was saved.'))
+  if (!p.brandId) {
+    const msg = 'Open Connectors inside a brand and connect again. Nothing was saved.'
+    return done(p.errorUrl(msg), false, msg)
+  }
   const access = await checkBrandAccess(p.brandId, 'publish')
-  if (!access.ok) return done(p.errorUrl(access.error))
+  if (!access.ok) return done(p.errorUrl(access.error), false, access.error)
 
   const save = () => saveConnection({
     brandId: p.brandId,
@@ -37,21 +83,30 @@ export async function finishOAuth(p: {
     userId: access.userId,
   })
   const admin = billingEnabled() ? getAdmin() : null
-  if (billingEnabled() && !admin) return done(p.errorUrl('Billing is unavailable.'))
+  if (billingEnabled() && !admin) {
+    const msg = 'Billing is unavailable.'
+    return done(p.errorUrl(msg), false, msg)
+  }
   const channels = p.provider === 'linkedin' ? ['linkedin'] : p.account.igUserId ? ['facebook', 'instagram'] : ['facebook']
   const result = admin ? await withBrandLimit(admin, p.brandId, 'channels', save,
     channels, p.provider === 'meta' ? ['facebook', 'instagram'] : channels) : { ok: true as const, value: await save() }
-  if (!result.ok) return done(p.errorUrl(result.error))
+  if (!result.ok) return done(p.errorUrl(result.error), false, result.error)
   const saved = result.value
   if (saved.ok) {
-    const res = done(p.successUrl)
+    const res = done(p.successUrl, true)
     deleteBrandOAuthCookie(res, p.provider, p.brandId)
     return res
   }
-  if (!saved.missingTable) return done(p.errorUrl('Could not save the connection. Please try again.'))
+  if (!saved.missingTable) {
+    const msg = 'Could not save the connection. Please try again.'
+    return done(p.errorUrl(msg), false, msg)
+  }
   // Before the publishing migration: keep working in this browser only
-  if (p.provider === 'meta' && !p.account.pageId) return done(p.errorUrl('Share exactly one Page when connecting.'))
-  const res = done(p.successUrl)
+  if (p.provider === 'meta' && !p.account.pageId) {
+    const msg = 'Share exactly one Page when connecting.'
+    return done(p.errorUrl(msg), false, msg)
+  }
+  const res = done(p.successUrl, true)
   setBrandOAuthCookie(res, p.provider, p.brandId, { brandId: p.brandId, accessToken: p.accessToken, ...p.account }, p.expiresInSeconds || 60 * 60 * 24 * 60)
   return res
 }

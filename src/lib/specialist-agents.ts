@@ -231,6 +231,7 @@ export async function runGrowthIntelligenceSpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   pastPosts: CalendarPost[]
   savedReelReferences?: Array<{ url: string; note: string }>
@@ -470,6 +471,7 @@ export async function produceStage2PostSpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   claimBank?: VerifiedClaimItem[]
   inhibitedClaims?: string[]
@@ -527,6 +529,7 @@ export async function produceStage2PostSpecialist(params: {
       brandInfo,
       strategy: params.strategy,
       deck: params.deck,
+      visualKit: params.visualKit,
       activeRules: params.activeRules,
       platform: normalized.platform,
     },
@@ -537,6 +540,7 @@ export async function produceStage2PostSpecialist(params: {
       brandInfo,
       strategy: params.strategy,
       deck: params.deck,
+      visualKit: params.visualKit,
       activeRules: params.activeRules,
     },
     'visual_reel'
@@ -814,6 +818,7 @@ Use the same facts in the image and every platform caption.` : ''}`
     return runPostVerificationAudit({
       ownerFacts, extraSavedFacts: momentFacts, operationalAlerts: post.operationalAlerts,
       brandInfo,
+      visualKit: params.visualKit,
       activeRules: params.activeRules,
       claimBank,
       inhibitedClaims,
@@ -907,6 +912,7 @@ export async function draftCommunityReplySpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
   deck?: StrategySlideDeck | null
+  visualKit?: import('@/stores/brand').BrandVisualKit | null
   activeRules?: Array<{ kind?: string; polarity?: string; statement: string }>
   platform: string
   commentText: string

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { getSceneDiagnostics, type Placement } from './image-profile'
+import { formatBrandKitForAgent } from './brand-kit'
 import type { BrandVisualKit } from '@/stores/brand'
 
 const stripLongDashes = (s: string): string =>
@@ -68,7 +69,7 @@ export interface SceneBrief extends Placement {
   avoid: string[]
 }
 
-const clean = (value: unknown, max = 220) => typeof value === 'string' ? stripLongDashes(value).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, max) : ''
+const clean = (value: unknown, max = 600) => typeof value === 'string' ? stripLongDashes(value).replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, max) : ''
 
 /** Turns a scene brief into ordered photographer's sentences. Empty when the brief is too thin to trust. */
 export function sceneBriefText(scene: SceneBrief): string {
@@ -119,10 +120,11 @@ export function compileAntiSlopVisualPrompt(params: {
 
   const paletteHint =
     params.visualKit?.palette && params.visualKit.palette.length > 0
-      ? `Color palette anchored to ${params.visualKit.palette.slice(0, 4).join(', ')}.`
+      ? `Color palette anchored to ${params.visualKit.palette.slice(0, 6).join(', ')}.`
       : ''
-  const rawStyleBrief = params.visualKit?.externalBrief
-    ? stripScreenDirectives(scrubBrand(stripLongDashes(params.visualKit.externalBrief).slice(0, 220))).replace(/[.\s]+$/, '')
+  const rawKitBrief = formatBrandKitForAgent(params.visualKit, { scope: 'art' })
+  const rawStyleBrief = rawKitBrief
+    ? stripScreenDirectives(scrubBrand(rawKitBrief)).replace(/[.\s]+$/, '')
     : ''
   const styleBrief = rawStyleBrief ? `Brand art direction: ${rawStyleBrief}.` : ''
 

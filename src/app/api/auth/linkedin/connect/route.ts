@@ -1,6 +1,7 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
+import { oauthPopupResponse } from '@/lib/server/oauth-finish'
 
 /**
  * Initiates LinkedIn 3-Legged OAuth 2.0 Authorization Code Flow
@@ -11,15 +12,15 @@ export const GET = withApiTelemetry("api/auth/linkedin/connect", async function 
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const origin = req.nextUrl.origin
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
+  const popup = req.nextUrl.searchParams.get('popup') === '1'
 
   if (!clientId) {
+    const msg = 'Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel Environment Variables first.'
+    if (popup) return oauthPopupResponse({ provider: 'linkedin', ok: false, error: msg })
     const errUrl = new URL('/studio', origin)
     if (brandId) errUrl.searchParams.set('brandId', brandId)
     errUrl.searchParams.set('tab', 'connectors')
-    errUrl.searchParams.set(
-      'li_error',
-      'Add LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Vercel Environment Variables first.'
-    )
+    errUrl.searchParams.set('li_error', msg)
     return NextResponse.redirect(errUrl)
   }
 
@@ -44,6 +45,15 @@ export const GET = withApiTelemetry("api/auth/linkedin/connect", async function 
   })
   if (brandId) {
     res.cookies.set('blanc_oauth_brand_id', brandId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 600,
+    })
+  }
+  if (popup) {
+    res.cookies.set('blanc_oauth_popup', '1', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',

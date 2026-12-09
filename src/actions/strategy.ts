@@ -10,6 +10,7 @@ import { BrandInfo } from '@/stores/brand'
 import { buildProductContext } from '@/lib/product-context'
 import { getStrategicPatternLibrary, getCompilationSources } from '@/lib/knowledge-loader'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
+import { resolveBrandPlatforms } from '@/lib/brand-kit'
 
 // Server-side error message sanitizer for action return values
 function sanitizeActionError(msg: unknown): string {
@@ -408,6 +409,7 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
     throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
   }
 
+  const selectedPlatforms = resolveBrandPlatforms(brandDetails, ['Instagram', 'LinkedIn'])
   const compilationSources = getCompilationSources()
 
   const prompt = `
@@ -418,7 +420,7 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
 
     Brand: ${brandDetails.name}
     Industry: ${brandDetails.industry === 'Other (Custom)' ? brandDetails.industryCustom : brandDetails.industry}
-    Platforms: ${brandDetails.platforms?.join(', ') || 'General Social Media'}
+    Platforms (USE EXACTLY THESE — DO NOT ADD UNSELECTED PLATFORMS OR DROP SELECTED ONES): ${selectedPlatforms.join(', ')}
     Tone: ${brandDetails.tone?.join(', ') || 'Authoritative'}
 
     === PHASE 1 MARKETING STRATEGY (YOUR FOUNDATION) ===
@@ -545,7 +547,22 @@ export async function generateSocialStrategy(brandDetails: BrandInfo, marketingS
     }
 
     if (!res.success) throw new Error("Agent failed execution.");
-    return { success: true, data: normalizeSocialStrategy(parseAIJsonText(res.data, 'social strategy')) };
+    const normalized = normalizeSocialStrategy(parseAIJsonText(res.data, 'social strategy')) as Record<string, unknown>
+    if (brandDetails.platforms?.length && normalized && typeof normalized === 'object') {
+      const allowed = new Set(selectedPlatforms.map((p) => p.toLowerCase()))
+      const filterMap = (obj: unknown): Record<string, unknown> | undefined => {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined
+        const entries = Object.entries(obj as Record<string, unknown>).filter(([key]) => allowed.has(key.toLowerCase()))
+        return entries.length > 0 ? Object.fromEntries(entries) : (obj as Record<string, unknown>)
+      }
+      if (normalized.platformPlaybooks) normalized.platformPlaybooks = filterMap(normalized.platformPlaybooks)
+      if (normalized.contentPillars) normalized.contentPillars = filterMap(normalized.contentPillars)
+      const compiled = normalized.compiledBrandOS as Record<string, unknown> | undefined
+      if (compiled && typeof compiled === 'object' && compiled.platformRules) {
+        compiled.platformRules = filterMap(compiled.platformRules) || compiled.platformRules
+      }
+    }
+    return { success: true, data: normalized };
   } catch (error: unknown) {
     safeLog('failed');
     return { success: false, error: sanitizeActionError(getErrorMessage(error)) || "Failed to generate social strategy" };

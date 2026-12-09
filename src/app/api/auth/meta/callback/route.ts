@@ -2,7 +2,7 @@ import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { toMetaAccount, type MetaAccountOption } from '@/lib/server/connections'
-import { finishOAuth } from '@/lib/server/oauth-finish'
+import { finishOAuth, oauthPopupResponse } from '@/lib/server/oauth-finish'
 
 /**
  * Meta Unified Login OAuth Callback (`/api/auth/meta/callback`).
@@ -16,6 +16,7 @@ export const GET = withApiTelemetry("api/auth/meta/callback", async function GET
   const state = req.nextUrl.searchParams.get('state')
   const errorDesc = req.nextUrl.searchParams.get('error_description') || req.nextUrl.searchParams.get('error')
   const savedBrandId = (req.cookies.get('blanc_oauth_brand_id')?.value || '').trim()
+  const isPopup = req.cookies.get('blanc_oauth_popup')?.value === '1'
 
   const buildStudioUrl = (extraParams: Record<string, string>) => {
     const url = new URL('/studio', origin)
@@ -27,27 +28,27 @@ export const GET = withApiTelemetry("api/auth/meta/callback", async function GET
     return url
   }
 
-  if (errorDesc) {
-    const res = NextResponse.redirect(buildStudioUrl({ meta_error: stripLongDashes(errorDesc) }))
+  const fail = (message: string) => {
+    if (isPopup) return oauthPopupResponse({ provider: 'meta', ok: false, error: message })
+    const res = NextResponse.redirect(buildStudioUrl({ meta_error: message }))
     res.cookies.delete('blanc_oauth_brand_id')
+    res.cookies.delete('blanc_oauth_popup')
     return res
+  }
+
+  if (errorDesc) {
+    return fail(stripLongDashes(errorDesc))
   }
 
   const expectedState = req.cookies.get('blanc_meta_oauth_state')?.value
   if (!code || !state || !expectedState || state !== expectedState) {
-    const res = NextResponse.redirect(buildStudioUrl({ meta_error: 'Meta OAuth verification failed. Please retry.' }))
-    res.cookies.delete('blanc_oauth_brand_id')
-    return res
+    return fail('Meta OAuth verification failed. Please retry.')
   }
 
   const appId = process.env.META_APP_ID?.trim() || '4780941765525594'
   const appSecret = process.env.META_APP_SECRET?.trim()
   if (!appSecret) {
-    const res = NextResponse.redirect(
-      buildStudioUrl({ meta_error: 'Add META_APP_SECRET in Vercel Environment Variables and redeploy.' })
-    )
-    res.cookies.delete('blanc_oauth_brand_id')
-    return res
+    return fail('Add META_APP_SECRET in Vercel Environment Variables and redeploy.')
   }
 
   try {
@@ -114,6 +115,8 @@ export const GET = withApiTelemetry("api/auth/meta/callback", async function GET
       expiresInSeconds: typeof tokenJson.expires_in === 'number' ? tokenJson.expires_in : null,
       successUrl: buildStudioUrl({ meta: 'connected', ig: label }),
       errorUrl: (message) => buildStudioUrl({ meta_error: message }),
+      popup: isPopup,
+      successLabel: label,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Meta connection failed.'
