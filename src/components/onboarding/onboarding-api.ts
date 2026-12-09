@@ -165,6 +165,7 @@ export async function makeTasteCard(params: {
   brandName: string
   industry: string
   planItem: TasteCardPlanItem
+  firstEightAnswers?: TasteAnswer[]
   visualKit?: BrandVisualKit | null
   productPhotoUrls?: string[]
   signal?: AbortSignal
@@ -191,7 +192,7 @@ export async function makeTasteCard(params: {
     brandName: params.brandName,
     industry: params.industry,
     cardId: params.planItem.cardId,
-    subjectPrompt: params.planItem.subjectPrompt,
+    firstEightAnswers: params.firstEightAnswers,
     visualKit: params.visualKit,
     productPhotoUrls: params.productPhotoUrls,
   })

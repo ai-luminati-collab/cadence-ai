@@ -168,13 +168,14 @@ async function storeTasteImageInBrandMedia(
 /**
  * Starts a GPT Image 2 job for a single taste card via startFalVisualJob directly,
  * using the same brand access and billing checks as the post production route.
+ * Rebuilds the taste plan on the server and ignores any client-supplied prompt.
  */
 export async function startTasteCardAction(params: {
   brandId: string
   brandName: string
   industry: string
   cardId: string
-  subjectPrompt: string
+  firstEightAnswers?: TasteAnswer[]
   visualKit?: BrandVisualKit | null
   productPhotoUrls?: string[]
 }): Promise<
@@ -182,15 +183,25 @@ export async function startTasteCardAction(params: {
   | { success: true; status: 'queued'; jobToken: string }
   | { success: false; error: string }
 > {
-  return withOwnerAi(params.brandId, async () => {
-    await guardAI()
-    const access = await checkBrandAccess(params.brandId, 'edit')
-    if (!access.ok) return { success: false, error: access.error }
+  await guardAI()
+  const access = await checkBrandAccess(params.brandId, 'edit')
+  if (!access.ok) return { success: false, error: access.error }
 
+  const plan = await getTasteCardPlanAction({
+    brandName: params.brandName,
+    industry: params.industry,
+    firstEightAnswers: params.firstEightAnswers,
+  })
+  const planItem = plan.find((item) => item.cardId === params.cardId)
+  if (!planItem) {
+    return { success: false, error: 'Unknown taste card.' }
+  }
+
+  return withOwnerAi(params.brandId, async () => {
     const started = await startFalVisualJob({
       brandName: params.brandName,
       industry: params.industry || 'Brand',
-      subjectPrompt: params.subjectPrompt,
+      subjectPrompt: planItem.subjectPrompt,
       aspect: '4:5',
       visualKit: params.visualKit,
       referenceImageUrls: (params.productPhotoUrls || []).slice(0, 2),
@@ -199,7 +210,7 @@ export async function startTasteCardAction(params: {
     })
     if (!started.ok) return { success: false, error: started.error }
     if (started.status === 'done') {
-      const stored = await storeTasteImageInBrandMedia(params.brandId, access.userId || 'user', params.cardId, started.data.imageUrl)
+      const stored = await storeTasteImageInBrandMedia(params.brandId, access.userId || 'user', planItem.cardId, started.data.imageUrl)
       return { success: true, status: 'done', url: stored }
     }
     return {

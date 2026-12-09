@@ -4,6 +4,7 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { guardAI } from '@/lib/auth/session'
 import { checkBrandAccess } from '@/lib/server/brand-access'
+import { extractWebsiteContent } from '@/lib/jina'
 import { findGoogleFont, matchWebsiteFont } from '@/lib/google-fonts'
 import type { BrandResearch } from '@/actions/research'
 import type { BrandKitColour } from '@/lib/onboarding-contracts'
@@ -115,19 +116,23 @@ function extractHexColours(htmlAndCss: string): BrandKitColour[] {
   return out
 }
 
-function extractLogoUrl(html: string, baseUrl: URL): string | undefined {
+function extractLogoUrl(content: string, baseUrl: URL): string | undefined {
   const patterns = [
+    // Markdown image syntax from Jina Reader (alt mentioning logo or URL mentioning logo)
+    /!\[[^\]]*logo[^\]]*\]\((https?:\/\/[^)\s]+)\)/i,
+    /!\[[^\]]*\]\((https?:\/\/[^)\s]*logo[^)\s]*)\)/i,
+    // HTML fallbacks if raw markup appears in extracted text
     /<img[^>]+(?:class|id|alt)=["'][^"']*logo[^"']*["'][^>]+src=["']([^"']+)["']/i,
     /<img[^>]+src=["']([^"']*logo[^"']+)["']/i,
     /<link[^>]+rel=["'][^"']*apple-touch-icon[^"']*["'][^>]+href=["']([^"']+)["']/i,
     /<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i,
   ]
   for (const re of patterns) {
-    const match = html.match(re)
+    const match = content.match(re)
     if (match?.[1]) {
       try {
         const resolved = new URL(match[1], baseUrl)
-        if (resolved.protocol === 'https:' || resolved.protocol === 'http:') {
+        if ((resolved.protocol === 'https:' || resolved.protocol === 'http:') && isSafePublicUrl(resolved.toString())) {
           return resolved.toString()
         }
       } catch {
@@ -151,9 +156,9 @@ export interface DetectedWebsiteBrandKit {
 }
 
 /**
- * Reads a brand's website HTML and first linked stylesheet to detect font, logo, and colours,
- * combining with any finished research to draft the Brand Kit. Anything not found is listed
- * in `missing` rather than invented.
+ * Reads a brand's website via Jina Reader (never fetching arbitrary owner URLs directly
+ * from our server) to pull colours, font names, and logo links, combining with any finished
+ * research to draft the Brand Kit. Anything not found is listed in `missing` rather than invented.
  */
 export async function detectWebsiteBrandKitAction(params: {
   brandId: string
@@ -162,56 +167,35 @@ export async function detectWebsiteBrandKitAction(params: {
   research?: BrandResearch | null
 }): Promise<{ ok: true; data: DetectedWebsiteBrandKit } | { ok: false; error: string }> {
   await guardAI()
+  const access = await checkBrandAccess(params.brandId, 'edit')
+  if (!access.ok) {
+    return { ok: false, error: access.error || 'You do not have permission to edit this brand.' }
+  }
+
   const missing: string[] = []
-  let html = ''
-  let cssBundle = ''
+  let siteText = ''
   let foundLogo: string | undefined
 
   const safeUrl = params.website ? isSafePublicUrl(params.website) : null
   if (safeUrl) {
     try {
-      const res = await fetch(safeUrl.toString(), {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BLANC-BrandKit/1.0)' },
-        signal: AbortSignal.timeout(8000),
-      })
-      if (res.ok) {
-        html = (await res.text()).slice(0, 200_000)
-        foundLogo = extractLogoUrl(html, safeUrl)
-
-        // Read inline <style> tags + up to 2 linked stylesheets
-        const inlineStyles = Array.from(html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi), (m) => m[1]).join('\n')
-        cssBundle = inlineStyles
-
-        const hrefs = Array.from(
-          html.matchAll(/<link[^>]+rel=["'][^"']*stylesheet[^"']*["'][^>]+href=["']([^"']+)["']/gi),
-          (m) => m[1]
-        ).slice(0, 2)
-        for (const href of hrefs) {
-          try {
-            const cssUrl = new URL(href, safeUrl)
-            if (isSafePublicUrl(cssUrl.toString())) {
-              const cssRes = await fetch(cssUrl.toString(), { signal: AbortSignal.timeout(5000) })
-              if (cssRes.ok) {
-                cssBundle += '\n' + (await cssRes.text()).slice(0, 120_000)
-              }
-            }
-          } catch {
-            // ignore stylesheet timeout
-          }
-        }
+      const content = await extractWebsiteContent(safeUrl.toString())
+      if (content) {
+        siteText = content.slice(0, 200_000)
+        foundLogo = extractLogoUrl(siteText, safeUrl)
       }
     } catch {
-      // Website unreachable; record honestly below.
+      // Website unreachable through Jina; record honestly below.
     }
   }
 
-  const fontHit = extractFirstRealFont(`${html}\n${cssBundle}`)
+  const fontHit = extractFirstRealFont(siteText)
   const fontMatch = fontHit
     ? matchWebsiteFont(fontHit.font, fontHit.stack)
     : { exact: false, detectedFont: '', matchedFont: 'Inter', category: 'sans' as const, note: undefined }
   if (!fontHit) missing.push('Website font could not be read; pick one from the list.')
 
-  const colours = extractHexColours(`${html}\n${cssBundle}`)
+  const colours = extractHexColours(siteText)
   if (colours.length === 0) missing.push('Brand colours were not found on your website.')
   if (!foundLogo) missing.push('Logo was not found on your website. Upload one here.')
   missing.push('No product photos added yet (optional).')
@@ -258,23 +242,34 @@ export async function selectGoogleFontAction(params: {
   family: string
 }): Promise<{ ok: true; font: string; fontUrl?: string } | { ok: false; error: string }> {
   await guardAI()
+  const access = await checkBrandAccess(params.brandId, 'edit')
+  if (!access.ok) {
+    return { ok: false, error: access.error || 'You do not have permission to edit this brand.' }
+  }
+
   const entry = findGoogleFont(params.family)
   if (!entry) {
     return { ok: false, error: 'Choose a font from the list or upload your own font file.' }
   }
 
-  const access = await checkBrandAccess(params.brandId, 'edit')
-  const safeUserId = ((access.ok && access.userId) || 'user').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36)
+  const safeUserId = (access.userId || 'user').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36) || 'user'
   const safeBrandId = (params.brandId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'shared'
   const slug = entry.family.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)
 
   try {
-    const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(entry.family)}:wght@400;700&display=swap`
+    const weightSpec =
+      entry.weights.includes(400) && entry.weights.includes(700)
+        ? ':wght@400;700'
+        : entry.weights.length > 0
+          ? `:wght@${entry.weights[0]}`
+          : ''
+    const cssUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(entry.family)}${weightSpec}&display=swap`
     const cssRes = await fetch(cssUrl, {
       headers: {
         // Modern Chrome UA so Google Fonts serves woff2.
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       },
+      redirect: 'manual',
       signal: AbortSignal.timeout(10_000),
     })
     if (!cssRes.ok) {
@@ -287,7 +282,10 @@ export async function selectGoogleFontAction(params: {
       return { ok: true, font: entry.family }
     }
 
-    const fontRes = await fetch(targetUrl, { signal: AbortSignal.timeout(10_000) })
+    const fontRes = await fetch(targetUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    })
     if (!fontRes.ok) {
       return { ok: true, font: entry.family }
     }

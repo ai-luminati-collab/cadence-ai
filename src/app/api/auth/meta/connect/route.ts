@@ -50,6 +50,8 @@ export const GET = withApiTelemetry("api/auth/meta/connect", async function GET(
       path: '/',
       maxAge: 600,
     })
+  } else {
+    res.cookies.delete('blanc_oauth_popup')
   }
   return res
 })

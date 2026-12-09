@@ -21,7 +21,9 @@ export const GET = withApiTelemetry("api/auth/linkedin/connect", async function 
     if (brandId) errUrl.searchParams.set('brandId', brandId)
     errUrl.searchParams.set('tab', 'connectors')
     errUrl.searchParams.set('li_error', msg)
-    return NextResponse.redirect(errUrl)
+    const errRes = NextResponse.redirect(errUrl)
+    errRes.cookies.delete('blanc_oauth_popup')
+    return errRes
   }
 
   const redirectUri = `${origin}/api/auth/linkedin/callback`
@@ -60,6 +62,8 @@ export const GET = withApiTelemetry("api/auth/linkedin/connect", async function 
       path: '/',
       maxAge: 600,
     })
+  } else {
+    res.cookies.delete('blanc_oauth_popup')
   }
   return res
 })
