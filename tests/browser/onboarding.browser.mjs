@@ -143,6 +143,8 @@ try {
     patterns: [{ urlPattern: `${BASE}/api/*`, requestStage: 'Request' }],
   })
   let fakeLinkedInConnected = false
+  let fakeSavedOffers = []
+  let offerConfirmCalls = []
   cdp.on.set('Fetch.requestPaused', async (p) => {
     const url = p.request.url
     const answer = (body, code = 200) =>
@@ -161,8 +163,20 @@ try {
     if (url.includes('/api/auth/linkedin/status')) {
       return answer({ configured: true, connected: fakeLinkedInConnected, memberName: fakeLinkedInConnected ? 'Yash' : null })
     }
-    if (url.includes('/api/offers?')) {
-      return answer({ offers: [], website: 'https://gistt.ink', shopifyEnabled: false })
+    if (url.includes('/api/offers?') && p.request.method === 'GET') {
+      return answer({ offers: fakeSavedOffers, website: 'https://gistt.ink', shopifyEnabled: false })
+    }
+    if (url.endsWith('/api/offers') && p.request.method === 'POST') {
+      const body = JSON.parse(p.request.postData || '{}')
+      if (body.method === 'confirm' && Array.isArray(body.offers)) {
+        offerConfirmCalls.push(body)
+        const now = new Date().toISOString()
+        const confirmed = body.offers.map((o) => ({ ...o, confirmedAt: o.confirmedAt || now }))
+        const ids = new Set(confirmed.map((o) => o.id))
+        fakeSavedOffers = [...fakeSavedOffers.filter((o) => !ids.has(o.id)), ...confirmed]
+        return answer({ offers: confirmed, posts: [] })
+      }
+      return answer({ offers: [] })
     }
     if (url.includes('/api/media/upload')) {
       return answer({ ok: true, url: 'https://store.example/uploaded.png' })
@@ -228,6 +242,8 @@ try {
   const walkFlow = async (width, height, tag) => {
     console.log(`\n--- Running onboarding flow at ${width}x${height} (${tag}) ---`)
     fakeLinkedInConnected = false
+    fakeSavedOffers = []
+    offerConfirmCalls = []
     await setViewport(width, height)
     await clearStorage()
 
@@ -456,13 +472,54 @@ try {
     await shot(`step6_taste_summary_${tag}`)
     await clickButton('Save look')
 
-    // Step 7: Research + Audit
+    // Step 7: Research + Offers + Audit
     await cdp.until(`document.querySelector('[data-testid="step-research"]')`, `step 7 research (${tag})`)
     await cdp.until(
       `document.querySelector('[data-testid="audit-normal-account"]') && document.querySelector('[data-testid="audit-thin-account"]') && document.querySelector('[data-testid="audit-failed-account"]')`,
       `audit with normal, thin, and failed accounts (${tag})`
     )
+
+    // Step 7 Offers: rename one, change its type, add a new one, open & close import panel, then reload and verify edits survive!
+    await cdp.until(`document.querySelector('input[aria-label="Offer 1 name"]')`, `step 7 offers list rendered (${tag})`)
+    await typeInto(`document.querySelector('input[aria-label="Offer 1 name"]')`, 'Gist Pro Plan')
+    await cdp.eval(`
+      const sel = document.querySelector('select[aria-label="Offer 1 type"]');
+      sel.value = 'service';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    `)
+    await typeInto(`document.querySelector('input[aria-label="Add an offer"]')`, 'Team Onboarding Workshop')
+    await clickButton('Add', `document.querySelector('[data-testid="step7-offers-box"]')`)
+    await cdp.until(
+      `[...document.querySelectorAll('[data-testid="step7-offers-list"] input[type="text"]')].some((i) => i.value === 'Team Onboarding Workshop')`,
+      `added workshop offer (${tag})`
+    )
+
+    // Open and close the inline import panel
+    await clickButton('Have a shop or price list? Import it')
+    await cdp.until(`document.querySelector('[data-testid="offer-import-panel"]')`, `import panel opened (${tag})`)
+    await clickButton('Close import panel')
+    await cdp.until(`!document.querySelector('[data-testid="offer-import-panel"]')`, `import panel closed (${tag})`)
+
+    // Reload mid-Step 7 and confirm product edits survive reload
+    await sleep(400)
+    await cdp.eval('window.__beforeStep7Reload = true')
+    await cdp.send('Page.reload', { ignoreCache: false })
+    await cdp.until(
+      `!window.__beforeStep7Reload && document.querySelector('[data-testid="step-research"]') && document.querySelector('input[aria-label="Offer 1 name"]')`,
+      `resumed at step 7 after reload (${tag})`,
+      40000
+    )
+    const step7AfterReload = await cdp.eval(`return {
+      firstVal: document.querySelector('input[aria-label="Offer 1 name"]')?.value || '',
+      firstType: document.querySelector('select[aria-label="Offer 1 type"]')?.value || '',
+      hasWorkshop: [...document.querySelectorAll('[data-testid="step7-offers-list"] input[type="text"]')].some((i) => i.value === 'Team Onboarding Workshop'),
+    }`)
+    assert.equal(step7AfterReload.firstVal, 'Gist Pro Plan', 'Renamed Step 7 offer must survive reload')
+    assert.equal(step7AfterReload.firstType, 'service', 'Changed Step 7 offer type must survive reload')
+    assert.equal(step7AfterReload.hasWorkshop, true, 'Added Step 7 offer must survive reload')
+
     const step7Text = await cdp.eval('return document.body.innerText')
+    assert.match(step7Text, /Prices and photos come later, only when a post needs them\./)
     assert.match(step7Text, /Only 6 posts with likes, not enough to call winners/)
     assert.match(step7Text, /Couldn't read Facebook/i)
     assert.match(step7Text, /Try /)
@@ -473,6 +530,10 @@ try {
     // Step 7 -> Step 8 (Playback)
     await clickButton('Looks right')
     await cdp.until(`document.querySelector('[data-testid="step-playback"]')`, `step 8 playback (${tag})`)
+    assert.ok(
+      offerConfirmCalls.some((c) => c.method === 'confirm' && c.initial === false && c.offers.some((o) => o.name === 'Gist Pro Plan' && o.type === 'service')),
+      'Looks right must save kept Step 7 offers via POST /api/offers with initial: false'
+    )
     const sentence = await cdp.eval(`return document.querySelector('[data-testid="playback-sentence"]').innerText`)
     assert.match(sentence, /^Gist:/)
     assert.match(sentence, /\bbold,/i, 'Step 8 playback sentence must reflect owner edit to Bold')
@@ -481,10 +542,20 @@ try {
     assert.match(sentence, /Right\?$/)
     await shot(`step8_playback_${tag}`)
 
-    // Say Yes -> lands on /offers?onboarding=1
+    // Say Yes -> lands on /studio (no forced /offers page)
     await clickButton('Yes')
-    await cdp.until(`window.location.pathname === '/offers' && window.location.search.includes('onboarding=1')`, `landed on /offers?onboarding=1 (${tag})`, 30000)
-    console.log(`PASS: full 8-step flow (${tag})`)
+    await cdp.until(`window.location.pathname === '/studio'`, `landed on /studio (${tag})`, 30000)
+
+    // Also inspect restyled /offers page at this viewport width
+    const activeBrandId = await cdp.eval(`return new URLSearchParams(window.location.search).get('brandId') || ''`)
+    await cdp.send('Page.navigate', { url: `${BASE}/offers?brandId=${encodeURIComponent(activeBrandId)}` })
+    await cdp.until(`document.querySelector('[data-testid="offers-page"]') && document.querySelector('[data-testid="offer-import-panel"]')`, `offers page loaded (${tag})`, 30000)
+    await cdp.until(`document.querySelector('[data-testid="offers-catalog-list"]')?.innerText?.includes('Gist Pro Plan')`, `saved step 7 offers shown in /offers catalog (${tag})`)
+    const offersOverflow = await cdp.eval(`return document.documentElement.scrollWidth > window.innerWidth + 2`)
+    assert.equal(offersOverflow, false, `Horizontal overflow on /offers at ${width}px`)
+    await shot(`offers_page_${tag}`, true)
+
+    console.log(`PASS: full 8-step flow + /offers (${tag})`)
   }
 
   await walkFlow(1280, 960, '1280')
