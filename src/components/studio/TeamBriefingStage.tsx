@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { CheckCircle2, Loader2, AlertTriangle, RefreshCw, Sparkles, ArrowRight } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, RefreshCw } from 'lucide-react'
 import type { SectorCartridge } from '@/lib/sector-cartridges'
 
 interface TeamBriefingStageProps {
@@ -12,231 +12,114 @@ interface TeamBriefingStageProps {
   onRetry: () => void
 }
 
-const BRIEFING_ROLES = [
-  {
-    key: 'planner',
-    name: 'Planner',
-    role: 'Channel Mix, Content Pillars & Content Buckets',
-    strategyBrief: 'Translating approved research into 3 Pillars, repeatable Content Buckets, and channel cadence.',
-    calendarBrief: 'Mapping real calendar date squares across every Content Bucket without auto-approving a single slot.',
-  },
-  {
-    key: 'copywriter',
-    name: 'Copywriter',
-    role: 'Voice, Hooks & Zero-Slop Copy',
-    strategyBrief: 'Locking tonality guardrails, hard-banned category cliches, and zero long-dash discipline.',
-    calendarBrief: 'Preparing sharp scroll-stopping hooks and verified product angles for each post.',
-  },
-  {
-    key: 'art_director',
-    name: 'Art Director',
-    role: 'Logo Inheritance & Editorial Visual System',
-    strategyBrief: 'Calibrating stark visual restraint, mobile safe zones, and brand kit structure.',
-    calendarBrief: 'Wiring your Logo, Reference Screenshots, and Visual Bible into every image slot.',
-  },
-  {
-    key: 'qc_gate',
-    name: 'QC Gate',
-    role: 'Fact Check, Audience Appraisal & Slop Guard',
-    strategyBrief: 'Arming verified product anchors, audience tone checks, and anti-hallucination constraints.',
-    calendarBrief: 'Standing ready to audit every draft before it reaches your Today & Approvals inbox.',
-  },
-] as const
+// Plain steps in the order BLANC really works. The last step stays open until the work is done.
+const STEPS: Record<TeamBriefingStageProps['phase'], string[]> = {
+  strategy: [
+    'Reading what BLANC learned about your brand',
+    'Choosing the topics you should own',
+    'Writing your strategy slides',
+    'Checking every claim against your facts',
+  ],
+  calendar: [
+    'Picking the best days to post',
+    'Matching each post to a topic',
+    'Writing the first line of every post',
+    'Checking every post before you see it',
+  ],
+}
 
-const TOOL_HIGHLIGHTS = [
-  {
-    title: '3D Volumetric Cortical Brand Brain',
-    detail: 'Every research fact, strategy rule, Slack @blanc capture, and edit wires straight into your live 3D Brand Brain.',
-  },
-  {
-    title: 'Zero Auto-Approved Posts',
-    detail: 'Nothing goes live without your explicit click. Drop a Minor comment for the team or a Major comment for BLANC directly on any post.',
-  },
-  {
-    title: '3-Day Automated Trend & Competitor Radar',
-    detail: 'Every 3 days your Researcher scans X, LinkedIn, Meta, and Reddit for working formats and sector shifts tailored to your brand.',
-  },
-]
+const STEP_SECONDS = 25
 
-export function TeamBriefingStage({
-  brandName,
-  cartridge,
-  phase,
-  error,
-  onRetry,
-}: TeamBriefingStageProps) {
+// Always light, whatever the studio theme: this screen continues the onboarding look.
+const C = {
+  page: '#FBF7F0',
+  card: '#FFFFFF',
+  ink: '#141414',
+  soft: '#6B675F',
+  line: '#ECE6DC',
+  accent: '#2B4BFF',
+  good: '#1F8A5B',
+}
+
+export function TeamBriefingStage({ brandName, phase, error, onRetry }: TeamBriefingStageProps) {
+  const steps = STEPS[phase]
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
     if (error) return
-    const timer = setInterval(() => {
-      setTick((prev) => (prev < BRIEFING_ROLES.length ? prev + 1 : prev))
-    }, 1500)
+    const timer = setInterval(() => setTick((prev) => Math.min(prev + 1, steps.length - 1)), STEP_SECONDS * 1000)
     return () => clearInterval(timer)
-  }, [phase, error])
+  }, [phase, error, steps.length])
 
-  const stepIdx = error ? 0 : tick
+  const name = brandName || 'your brand'
 
   return (
-    <div className="max-w-5xl mx-auto py-8 px-5 sm:px-8 space-y-6">
-      <div className="space-y-2 pb-4 border-b" style={{ borderColor: 'var(--studio-border)' }}>
-        <div
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-medium"
-          style={{
-            borderColor: 'var(--studio-border-strong)',
-            backgroundColor: 'var(--studio-surface)',
-            color: 'var(--studio-ink-muted)',
-          }}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Live Agency War-Room Debrief ({cartridge.label})</span>
+    <div className="min-h-full py-12 px-5 sm:px-8" style={{ backgroundColor: C.page, color: C.ink }} data-testid="briefing-wait">
+      <div className="max-w-xl mx-auto space-y-6">
+        <div className="space-y-2">
+          <p className="text-xs font-semibold" style={{ color: C.accent }}>
+            {phase === 'strategy' ? 'Your strategy' : 'Your month'}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
+            {phase === 'strategy' ? `BLANC is planning ${name}'s strategy` : `BLANC is planning ${name}'s month`}
+          </h1>
+          <p className="text-base" style={{ color: C.soft }}>
+            This usually takes two to four minutes. Keep this tab open.
+          </p>
         </div>
 
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-          {phase === 'strategy'
-            ? `BLANC is briefing your team on ${brandName}'s Strategy Presentation`
-            : `BLANC is briefing Planner & Art Director on ${brandName}'s Calendar`}
-        </h1>
-      </div>
-
-      {error && (
-        <div
-          className="rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 border-red-500/40 bg-red-500/10 text-red-400"
-        >
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-semibold">Briefing hit a snag</div>
-              <div className="text-xs mt-0.5">{error}</div>
+        {error ? (
+          <div className="rounded-2xl border p-5 space-y-3" style={{ backgroundColor: C.card, borderColor: '#F2C7C0' }}>
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" style={{ color: '#C2412D' }} />
+              <div>
+                <div className="text-sm font-semibold">This did not finish</div>
+                <div className="text-sm mt-0.5" style={{ color: C.soft }}>{error}</div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold text-white"
+              style={{ backgroundColor: C.accent }}
+            >
+              <RefreshCw className="w-4 h-4" /> Retry
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-red-600 text-white"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Retry Now
-          </button>
-        </div>
-      )}
-
-      {/* 2-Column War Room: Left = Live Handoff Transcript, Right = Done / Now / Up Next + While Your Team Works */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 space-y-3">
-          <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-            Live Specialist Handoff Transcript
-          </div>
-
-          {BRIEFING_ROLES.map((member, idx) => {
-            const briefed = !error && stepIdx > idx
-            const active = !error && stepIdx === idx
-            return (
-              <div
-                key={member.key}
-                className="rounded-2xl border p-4 space-y-2 transition-all duration-300"
-                style={{
-                  backgroundColor: 'var(--studio-surface)',
-                  borderColor: active
-                    ? 'var(--studio-ink)'
-                    : briefed
-                      ? 'var(--studio-border-strong)'
-                      : 'var(--studio-border)',
-                  opacity: briefed || active || error ? 1 : 0.5,
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold">{member.name}</div>
-                    <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {member.role}
-                    </div>
-                  </div>
-                  {briefed ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-500 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Briefed
-                    </span>
-                  ) : active ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full border"
-                      style={{ borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)' }}
-                    >
-                      <Loader2 className="w-3 h-3 animate-spin" /> Receiving Brief
-                    </span>
-                  ) : (
-                    <span className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                      Queued
-                    </span>
-                  )}
-                </div>
-
-                <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                  {phase === 'strategy' ? member.strategyBrief : member.calendarBrief}
-                </p>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Right: Pipeline Status + While Your Team Works */}
-        <div className="lg:col-span-5 space-y-4">
-          <div
-            className="rounded-2xl border p-5 space-y-3"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          >
-            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-              Debrief Status
-            </div>
-            <div className="space-y-2 text-xs">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span>
-                  <strong>Done:</strong> Deep brand research verified &amp; seeded into 3D Brand Brain.
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                <span>
-                  <strong>Now:</strong>{' '}
-                  {phase === 'strategy'
-                    ? 'Compiling 6-Slide Strategy Presentation with Content Pillars & Buckets.'
-                    : 'Sequencing Calendar Squares using your approved Visual Kit.'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2" style={{ color: 'var(--studio-ink-muted)' }}>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-                <span>
-                  <strong>Up Next:</strong>{' '}
-                  {phase === 'strategy'
-                    ? 'Review every slide with Edit with AI -> Logo & Visual Kit.'
-                    : 'Inspect every date square, drop comments, and approve posts.'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div
-            className="rounded-2xl border p-5 space-y-3"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          >
-            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-              While Your Team Works
-            </div>
-            <div className="space-y-3">
-              {TOOL_HIGHLIGHTS.map((h) => (
-                <div
-                  key={h.title}
-                  className="rounded-xl border p-3.5 space-y-1"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
+        ) : (
+          <ol className="rounded-2xl border divide-y" style={{ backgroundColor: C.card, borderColor: C.line }}>
+            {steps.map((step, idx) => {
+              const done = idx < tick
+              const now = idx === tick
+              return (
+                <li
+                  key={step}
+                  className="flex items-center gap-3 px-5 py-4 text-sm"
+                  style={{ borderColor: C.line, color: done || now ? C.ink : C.soft }}
+                  aria-current={now ? 'step' : undefined}
                 >
-                  <div className="text-xs font-semibold">{h.title}</div>
-                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {h.detail}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+                  <span
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: done ? C.good : 'transparent',
+                      border: done ? 'none' : `1.5px solid ${now ? C.accent : C.line}`,
+                      color: done ? '#FFFFFF' : C.accent,
+                    }}
+                  >
+                    {done ? <Check className="w-3.5 h-3.5" /> : now ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                  </span>
+                  <span className={now ? 'font-semibold' : undefined}>{step}</span>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+
+        <p className="text-sm" style={{ color: C.soft }}>
+          {phase === 'strategy'
+            ? 'Next you read the strategy, change anything with one message, and approve it.'
+            : 'Next you open each post, change what you like, and approve it. Nothing posts without your click.'}
+        </p>
       </div>
     </div>
   )
