@@ -76,7 +76,6 @@ import {
 import {
   generateFullMonthCalendarAction,
   generatePresentationStrategyAction,
-  generateStudioPostDraftAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
   produceStage2PostAction,
@@ -106,9 +105,9 @@ import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
 import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
-import type { ScheduledPost } from '@/lib/schedule-contract'
+import { checkRunAt, type ScheduledPost } from '@/lib/schedule-contract'
 import { runPublishAttempt } from '@/lib/publish-attempt'
-import { backfillCaptionsFromTasks, buildPostCopyPatch, composeCaption } from '@/lib/post-copy'
+import { backfillCaptionsFromTasks, buildPostCopyPatch } from '@/lib/post-copy'
 import {
   computePostTextFingerprint,
   getVerificationLabel,
@@ -118,7 +117,6 @@ import {
 } from '@/lib/verification-status'
 import { findConflictingRule, type BrainRuleEntry } from '@/lib/brain-curator'
 import { createBelief } from '@/actions/beliefs'
-import { generateStaticVisual } from '@/actions/imageGen'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { TeamBriefingStage } from '@/components/studio/TeamBriefingStage'
@@ -127,7 +125,6 @@ import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
 import { VisualKitStage } from '@/components/studio/VisualKitStage'
 import { StudioCalendarView } from '@/components/studio/StudioCalendarView'
 import { Stage2ProductionModal, type PublishNoticeBanner } from '@/components/studio/Stage2ProductionModal'
-import { StudioPostWorkbench } from '@/components/studio/StudioPostWorkbench'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
 import { TodayApprovalsView } from '@/components/studio/TodayApprovalsView'
 import { SchedulesView } from '@/components/studio/SchedulesView'
@@ -140,7 +137,7 @@ import { BillingMessage } from '@/components/studio/BillingMessage'
 import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
-type LiveWorkspaceTab = 'help' | 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding' | 'post'
+type LiveWorkspaceTab = 'help' | 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding'
 type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
@@ -343,7 +340,6 @@ function StudioInner() {
     setApprovals,
     setTrendRadar,
     setConnectors,
-    addPostComment,
     addSavedReelReference,
     addClaimBankItems,
     addInhibitedClaims,
@@ -391,7 +387,6 @@ function StudioInner() {
     return 'calendar'
   })
   const [onboardingSubTab, setOnboardingSubTab] = useState<OnboardingSubTab>('strategy')
-  const [activePostTaskId, setActivePostTaskId] = useState<string | null>(null)
   const [activeStage2PostId, setActiveStage2PostId] = useState<string | null>(null)
   const [producingPostIds, setProducingPostIds] = useState<string[]>([])
   const [verifyingPostIds, setVerifyingPostIds] = useState<string[]>([])
@@ -413,9 +408,6 @@ function StudioInner() {
   const [briefingError, setBriefingError] = useState<string | null>(null)
   const [forkBusy, setForkBusy] = useState(false)
   const [forkError, setForkError] = useState<string | null>(null)
-  const [postBusy, setPostBusy] = useState(false)
-  const [postBusyLabel, setPostBusyLabel] = useState<'copy' | 'visual' | null>(null)
-  const [postError, setPostError] = useState<string | null>(null)
   const [calendarError, setCalendarError] = useState<string | null>(null)
   const [expandingMonth, setExpandingMonth] = useState(false)
   const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null)
@@ -1103,7 +1095,6 @@ function StudioInner() {
     )
   }
 
-  const activePostTask = postTasks.find((t) => t.id === activePostTaskId) || postTasks[0] || null
   const legacyMessages = brand.niksMessages || []
   const chatThreads: BrandChatThread[] =
     brand.chatThreads && brand.chatThreads.length > 0
@@ -1125,10 +1116,12 @@ function StudioInner() {
   const pendingApprovalCount = unifiedApprovals.filter((a) => !a.resolved).length
   const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
 
-  const handleOpenPost = (taskId: string) => {
-    setActivePostTaskId(taskId)
-    setPostError(null)
-    setActiveTab('post')
+  /** Every way into a post opens the same post screen: the one on the calendar. */
+  const handleOpenPost = (taskOrPostId: string) => {
+    const task = postTasks.find((t) => t.id === taskOrPostId)
+    const postId = task ? String(task.payload?.postId || task.linkedPostId || '') : taskOrPostId
+    setActiveTab('calendar')
+    if ((brand.calendar || []).some((p) => p.id === postId)) handleOpenStage2Post(postId)
   }
 
   const handleUpdateDeck = (nextDeck: StrategySlideDeck, summary: string, explicitBrandId?: string) => {
@@ -1830,7 +1823,11 @@ function StudioInner() {
     return true
   }
 
-  const handleApproveStage2Post = (postId: string) => {
+  /**
+   * The owner's one decision on a finished post. Approving also schedules it for its planned day (09:00 local) on
+   * every platform BLANC can post to while the owner is away; anything it cannot schedule is said plainly.
+   */
+  const handleApproveStage2Post = async (postId: string, visuals?: PublishVisual[]) => {
     const targetBrandId = brand.id
     if (!recordPostApprovalForBrand(targetBrandId, postId, true)) {
       setStage2PublishNotice({
@@ -1840,20 +1837,30 @@ function StudioInner() {
       return
     }
     void flushBrandSync(useBrandStore.getState().brands)
-  }
-
-  const handleRejectStage2Post = (postId: string, reason: string) => {
-    const targetBrandId = brand.id
-    useBrandStore.setState(state => {
-      const live = state.brands[targetBrandId]
-      if (!live) return state
-      const rejected = recordOwnerFeedback(live, postId, new Date(), reason)
-      if (rejected === live) return state
-      return { brands: { ...state.brands, [targetBrandId]: { ...rejected, agencyTasks: rejected.agencyTasks?.map(task =>
-        getTaskPostId(task) === postId && task.status === 'approved' ? { ...task, status: 'needs_review' } : task) } } }
-    })
-    setStage2LearningNotice('Rejection saved. Revise the draft before checking it again.')
-    void flushBrandSync(useBrandStore.getState().brands)
+    const post = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
+    if (!post || !visuals) return
+    const platforms = post.platforms?.length ? post.platforms : [post.platform]
+    const runAt = new Date(`${post.date}T09:00`)
+    const day = runAt.toLocaleDateString([], { day: 'numeric', month: 'short' })
+    if (!Number.isFinite(runAt.getTime()) || checkRunAt(runAt.toISOString())) {
+      setStage2PublishNotice({ tone: 'warn', message: `Approved. It was planned for ${day}, so post it now or pick a time below.` })
+      return
+    }
+    const already = new Set(scheduledPosts.filter(x => x.post_id === postId && x.status !== 'cancelled' && x.status !== 'failed')
+      .map(x => normalizePublishPlatformKey(x.platform)))
+    const scheduled: string[] = []
+    const yourself: string[] = []
+    for (const platform of platforms) {
+      if (already.has(normalizePublishPlatformKey(platform))) { scheduled.push(displayPlatformName(platform)); continue }
+      const problem = await handleSchedulePost(postId, platform, runAt.toISOString(), visuals)
+      if (problem) yourself.push(`${displayPlatformName(platform)} (${problem.replace(/\.$/, '')})`)
+      else scheduled.push(displayPlatformName(platform))
+    }
+    setStage2PublishNotice(
+      yourself.length
+        ? { tone: 'warn', message: `Approved.${scheduled.length ? ` Scheduled for ${scheduled.join(' and ')} on ${day} at 09:00.` : ''} Post it yourself on ${yourself.join('; ')}: copy the caption and download the pictures.` }
+        : { tone: 'published', message: `Approved. Scheduled for ${scheduled.join(' and ')} on ${day} at 09:00.` },
+    )
   }
 
   const handlePublishPost = async (
@@ -2019,218 +2026,6 @@ function StudioInner() {
     const spawned = spawnPostTasksFromCalendar(brand.id, [newPost], 10)
     setAgencyTasks([...(brand.agencyTasks || []), ...spawned])
     setTrendRadar(trendRadar.map((t) => (t.id === item.id ? { ...t, added: true } : t)))
-    void flushBrandSync(useBrandStore.getState().brands)
-  }
-
-  const handleDraftCopy = async (task: AgencyTask) => {
-    const targetBrandId = brand.id
-    const targetPostId = getTaskPostId(task)
-    const findPost = () =>
-      (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === targetPostId)
-    const postAtStart = findPost()
-    if (postAtStart && targetPostId) {
-      setActiveStage2PostId(postAtStart.id)
-      await handleProduceSinglePost(postAtStart.id)
-      return
-    }
-    const textAtStart = postAtStart ? computePostTextFingerprint(postAtStart) : ''
-    const showError = (message: string) => {
-      if (useBrandStore.getState().activeBrandId === targetBrandId) setPostError(message)
-    }
-    setPostBusy(true)
-    setPostBusyLabel('copy')
-    setPostError(null)
-    try {
-      const p = task.payload || {}
-      const res = await withClientTimeout(
-        generateStudioPostDraftAction({
-          brandId: targetBrandId,
-          brandInfo,
-          strategy: brand.strategy,
-          post: {
-            platform: String(postAtStart?.platform || p.platform || 'Instagram'),
-            format: String(postAtStart?.format || p.format || 'Carousel'),
-            pillar: String(p.pillar || 'Brand'),
-            topic: task.title,
-            psychTrigger: typeof p.psychTrigger === 'string' ? p.psychTrigger : undefined,
-            usageStory: typeof p.usageStory === 'string' ? p.usageStory : undefined,
-          },
-        }),
-        75000,
-        'Drafting timed out after 75s. Please retry.'
-      )
-      if (!res.success || !res.data) {
-        showError(res.error || 'Could not draft copy right now. Please try again.')
-        return
-      }
-      const livePost = findPost()
-      if (livePost && computePostTextFingerprint(livePost) !== textAtStart) {
-        showError('You edited this post while it was being drafted, so your edit was kept. Draft again to replace it.')
-        return
-      }
-      const draft = sanitizeObjectNoDashes(res.data)
-      const liveTask =
-        (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find((t) => t.id === task.id) || task
-      const caption = livePost ? composeCaption(draft) : draft.caption
-      if (livePost) {
-        updateCalendarPostForBrand(
-          targetBrandId,
-          livePost.id,
-          buildPostCopyPatch(livePost, { caption, headline: draft.hook })
-        )
-      }
-      upsertAgencyTaskForBrand(
-        targetBrandId,
-        applyTaskRevision(liveTask, {
-          newPayload: {
-            ...(liveTask.payload || {}),
-            hook: draft.hook,
-            caption,
-            hashtags: draft.hashtags,
-            visualDirective: draft.visualDirective,
-          },
-          authorRole: 'copywriter',
-          changeSummary: 'Copywriter drafted full post copy',
-          qcReport: res.data.qcReport,
-          nextStatus: 'needs_review',
-        })
-      )
-      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-    } catch (err) {
-      showError(stripLongDashes(err instanceof Error ? err.message : 'Failed to draft post copy.'))
-    } finally {
-      setPostBusy(false)
-      setPostBusyLabel(null)
-    }
-  }
-
-  const handleGenerateVisual = async (task: AgencyTask) => {
-    setPostBusy(true)
-    setPostBusyLabel('visual')
-    setPostError(null)
-    try {
-      const p = task.payload || {}
-      const directive = String(p.visualDirective || p.usageStory || task.title)
-      const strategyForImage: Strategy = brand.strategy || {
-        targetAudience: resolvedDeck?.coreIcps.map((i) => i.name).join(', ') || '',
-        persona: resolvedDeck?.toneTraits.join(', ') || 'Direct, editorial',
-        coreNarratives: resolvedDeck?.narrativeAngle || '',
-      }
-      const res = await generateStaticVisual(
-        {
-          id: String(p.postId || task.id),
-          date: String(p.date || ''),
-          platform: String(p.platform || 'Instagram'),
-          format: String(p.format || 'Static') as 'Static' | 'Carousel' | 'Reel' | 'Story' | 'Text' | 'Thread',
-          pillar: String(p.pillar || 'Brand'),
-          topic: task.title,
-        },
-        {
-          hooks: [String(p.hook || task.title)],
-          caption: String(p.caption || ''),
-          visualDescription: directive,
-          hashtags: String(p.hashtags || ''),
-          platformFields: {
-            creativeHeadline: String(p.hook || task.title),
-            creativeBody: String(p.caption || '').slice(0, 140),
-            visualDirective: directive,
-          },
-        },
-        brandInfo,
-        strategyForImage
-      )
-      if (!res.success || !res.imageUrl) {
-        setPostError(res.error || 'Could not generate a visual right now. Verify your image provider key.')
-        return
-      }
-      const existingImgs = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
-      const revised = applyTaskRevision(task, {
-        newPayload: { ...p, generatedVisuals: [res.imageUrl, ...existingImgs].slice(0, 4) },
-        authorRole: 'art_director',
-        changeSummary: 'Art Director rendered a new brand visual',
-        nextStatus: 'needs_review',
-      })
-      upsertAgencyTask(revised)
-      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
-    } catch (err) {
-      setPostError(stripLongDashes(err instanceof Error ? err.message : 'Visual generation failed.'))
-    } finally {
-      setPostBusy(false)
-      setPostBusyLabel(null)
-    }
-  }
-
-  const handleSaveProgrammaticVisual = (task: AgencyTask, dataUrl: string) => {
-    const p = task.payload || {}
-    const existingImgs = Array.isArray(p.generatedVisuals) ? (p.generatedVisuals as string[]) : []
-    const revised = applyTaskRevision(task, {
-      newPayload: { ...p, generatedVisuals: [dataUrl, ...existingImgs].slice(0, 4) },
-      authorRole: 'art_director',
-      changeSummary: 'Rendered agency-grade monochrome visual with real brand logo',
-      nextStatus: 'needs_review',
-    })
-    upsertAgencyTask(revised)
-    void flushBrandSync(useBrandStore.getState().brands)
-  }
-
-  const handleSavePostEdit = async (task: AgencyTask, field: string, before: string, after: string) => {
-    const targetBrandId = brand.id
-    const cleanAfter = stripLongDashes(after)
-    const revised = applyTaskRevision(task, {
-      newPayload: { ...(task.payload || {}), [field]: cleanAfter },
-      authorRole: 'user',
-      changeSummary: `Edited ${field}`,
-    })
-    upsertAgencyTaskForBrand(targetBrandId, revised)
-
-    // The linked calendar post holds the text that gets checked and published, so edits land there too
-    const linkedPostId = getTaskPostId(task)
-    const linkedPost = linkedPostId
-      ? (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find((p) => p.id === linkedPostId)
-      : undefined
-    if (linkedPost && (field === 'hook' || field === 'caption')) {
-      const patch = buildPostCopyPatch(linkedPost, field === 'hook' ? { headline: cleanAfter } : { caption: cleanAfter })
-      const baseline = baselineForEdit(linkedPost, patch)
-      updateCalendarPostForBrand(targetBrandId, linkedPost.id, { ...patch, ...(baseline ? { draftEditBaseline: baseline } : {}) })
-    }
-
-    void flushBrandSync(useBrandStore.getState().brands)
-  }
-
-  const handleAddPostComment = (task: AgencyTask, severity: 'minor' | 'major', text: string) => {
-    const routedTo = severity === 'major' ? 'BLANC (Creative Director + 3D Brain)' : 'Copywriter & Art Director'
-    addPostComment(task.id, {
-      id: `cmt_${Date.now()}`,
-      author: 'Founder',
-      severity,
-      text: stripLongDashes(text),
-      routedTo,
-      createdAt: new Date().toISOString(),
-    })
-    appendNiksMessage({
-      id: `blanc_cmt_${Date.now()}`,
-      mode: 'normal',
-      role: 'niks',
-      deskLabel: severity === 'major' ? 'BLANC (Major Pivot)' : 'Team Routing',
-      content:
-        severity === 'major'
-          ? `Major comment logged on "${task.title}": "${stripLongDashes(text)}". I am revising the strategic angle directly and checking if this should become a permanent rule in your 3D Brand Brain.`
-          : `Minor comment logged on "${task.title}": "${stripLongDashes(text)}". Passed directly to Copywriter and Art Director for fast turnaround.`,
-      createdAt: new Date().toISOString(),
-    })
-    void flushBrandSync(useBrandStore.getState().brands)
-  }
-
-  const handleApprovePost = (task: AgencyTask) => {
-    const targetBrandId = brand.id
-    const linkedPostId = String(task.payload?.postId || task.linkedPostId || task.id)
-    if (!recordPostApprovalForBrand(targetBrandId, linkedPostId, true)) {
-      setStage2PublishNotice({
-        tone: 'warn',
-        message: 'Open the post to see what it needs before approval.',
-      })
-      return
-    }
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
@@ -2572,7 +2367,7 @@ function StudioInner() {
   }
 
   const liveNavItems: Array<{
-    id: Exclude<LiveWorkspaceTab, 'post' | 'chat'>
+    id: Exclude<LiveWorkspaceTab, 'chat'>
     label: string
     icon: React.ComponentType<{ className?: string }>
     badge?: string
@@ -2703,7 +2498,7 @@ function StudioInner() {
                   Workspace
                 </div>
                 {liveNavItems.map((item) => {
-                  const active = activeTab === item.id || (activeTab === 'post' && item.id === 'calendar')
+                  const active = activeTab === item.id
                   return (
                     <button
                       key={item.id}
@@ -2867,7 +2662,7 @@ function StudioInner() {
             </button>
             {effectiveStage === 'live' && (
               <select
-                value={activeTab === 'post' ? 'calendar' : activeTab}
+                value={activeTab}
                 onChange={(e) => setActiveTab(e.target.value as LiveWorkspaceTab)}
                 className="rounded-lg border px-2 py-1 text-xs"
                 style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
@@ -2905,46 +2700,6 @@ function StudioInner() {
             <SupportView key={brand.id} brandId={brand.id} />
           ) : activeTab === 'billing' ? (
             <BillingView key={brand.id} brandId={brand.id} status={billing.status} refresh={billing.refresh} />
-          ) : activeTab === 'post' && activePostTask ? (
-            <StudioPostWorkbench
-              brandId={brand.id}
-              brandName={brandInfo.name}
-              industry={brandInfo.industry}
-              coreProducts={brandInfo.coreProducts || []}
-              activeBrainRules={activeLocalBrainRules}
-              theme={theme}
-              task={activePostTask}
-              calendarPost={
-                (brand.calendar || []).find(
-                  (p) => p.id === String(activePostTask.payload?.postId || activePostTask.linkedPostId || '')
-                ) || null
-              }
-              visualKit={brand.visualKit}
-              comments={brand.postComments?.[activePostTask.id] || []}
-              busy={postBusy}
-              busyLabel={postBusyLabel}
-              isVerifying={verifyingPostIds.includes(
-                String(activePostTask.payload?.postId || activePostTask.linkedPostId || '')
-              )}
-              isPublishing={stage2Publishing}
-              publishNotice={stage2PublishNotice}
-              error={postError}
-              onBackToCalendar={() => setActiveTab(effectiveStage === 'live' ? 'calendar' : 'onboarding')}
-              onDraftCopy={(t) => void handleDraftCopy(t)}
-              onGenerateVisual={(t) => void handleGenerateVisual(t)}
-              onSaveProgrammaticVisual={handleSaveProgrammaticVisual}
-              onSaveEdit={(t, f, b, a) => void handleSavePostEdit(t, f, b, a)}
-              onAddComment={handleAddPostComment}
-              onProposedInsight={handleProposedInsight}
-              onAskBlanc={(t) => openChatWithScope(t.title)}
-              onApproveAndNext={handleApprovePost}
-              onVerifyPost={(pid) => handleVerifyPost(pid)}
-              onPublishPost={(pid, plat, visuals) => handlePublishPost(pid, plat, visuals)}
-              onConfirmUnknownPublish={(pid, plat, isLive, visuals) =>
-                handleConfirmUnknownPublish(pid, plat, isLive, visuals)
-              }
-              onDismissPublishNotice={() => setStage2PublishNotice(null)}
-            />
           ) : effectiveStage !== 'live' ? (
             /* ONBOARDING LINEAR FLOW */
             <>
@@ -3537,8 +3292,7 @@ function StudioInner() {
             onProduce={(rev, ownerInput) => handleProduceSinglePost(activeStage2Post.id, rev, ownerInput)}
             onVerifyPost={() => handleVerifyPost(activeStage2Post.id)}
             onUpdatePost={(patch, summary) => handleUpdatePostSlot(activeStage2Post.id, patch, summary)}
-            onApprovePost={() => handleApproveStage2Post(activeStage2Post.id)}
-            onRejectPost={reason => handleRejectStage2Post(activeStage2Post.id, reason)}
+            onApprovePost={(visuals) => void handleApproveStage2Post(activeStage2Post.id, visuals)}
             onPublishPost={(platform, visuals) => handlePublishPost(activeStage2Post.id, platform, visuals)}
             onConfirmUnknownPublish={(platform, isLive, visuals) =>
               handleConfirmUnknownPublish(activeStage2Post.id, platform, isLive, visuals)

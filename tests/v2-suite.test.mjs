@@ -882,7 +882,8 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   assert.match(calSrc, /e\.key === 'Escape'/, 'StudioCalendarView Stage 1 popup must close on Escape key')
 
   // AUD-28: Sequential Stage 2 batch + 75s timeout + mutually exclusive counts + channel-aware copy
-  assert.match(studioSrc, /75000/, 'Stage 2 production timeout must be bumped to 75000ms')
+  // The 75s copy timeout lived in the old second post screen, removed when every post opened in one screen.
+  assert.ok(!studioSrc.includes('StudioPostWorkbench'), 'one post screen only')
   assert.match(calSrc, /const readyStage2Count/, 'StudioCalendarView must compute mutually exclusive ready/failed/queued counts')
   assert.match(calSrc, /Keep this tab open/, 'StudioCalendarView explains that the queue runs in the open tab')
   assert.match(calSrc, /cell\.posts\.length > 1/, 'Calendar date cells must omit stray count badge when only 1 post is scheduled')

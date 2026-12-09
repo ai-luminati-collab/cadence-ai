@@ -4,7 +4,7 @@ import Link from 'next/link'
 
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
-import { autoOfferFor, autoOfferSelection, hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
+import { autoOfferFor, autoOfferSelection, hasOfferClaims, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
 import { applyUploadedPhotoToOffer } from '@/lib/offers/remember'
 import { explainIssue } from '@/lib/owner-facts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -79,8 +79,8 @@ interface Stage2ProductionModalProps {
   onProduce: (revisionInstruction?: string, ownerInput?: boolean) => Promise<void>
   onVerifyPost: () => Promise<void>
   onUpdatePost: (patch: Partial<CalendarPost>, editSummary?: string) => void
-  onApprovePost: () => void
-  onRejectPost?: (reason: string) => void
+  /** Approve the finished post; the visuals let BLANC schedule it for its planned day. */
+  onApprovePost: (visuals: PublishVisual[]) => void
   onPublishPost: (platform: string, visuals: PublishVisual[]) => Promise<void>
   onConfirmUnknownPublish: (platform: string, isLive: boolean, visuals: PublishVisual[]) => Promise<void>
   schedules?: ScheduledPost[]
@@ -123,7 +123,6 @@ export function Stage2ProductionModal({
   onVerifyPost,
   onUpdatePost,
   onApprovePost,
-  onRejectPost,
   onPublishPost,
   onConfirmUnknownPublish,
   schedules = [],
@@ -176,7 +175,6 @@ export function Stage2ProductionModal({
   const codeAspect = postPictureAspect(post)
   const finalPhoto = post.generatedImageUrl || post.uploadedPhotoUrl
   const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
-  const offer = offerOnPost(readOffers(info), post)
   const postOffers = useMemo(() => {
     const live = readOffers(info).filter(item => !item.removedAt && item.name?.trim())
     const confirmed = live.filter(item => item.confirmedAt)
@@ -199,7 +197,6 @@ export function Stage2ProductionModal({
     }, `Linked to ${picked.name}`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post.id, post.offerSelection, needsOfferChoice, postOffers])
-  const [rejectionText, setRejectionText] = useState<string | null>(null)
   const [ownUploadPhoto, setOwnUploadPhoto] = useState(false)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
@@ -1112,7 +1109,7 @@ export function Stage2ProductionModal({
                 </div>
               )}
 
-              {onSchedule && onCancelSchedule && activeCaption && activePublishEntry?.status !== 'published' && (
+              {approved && onSchedule && onCancelSchedule && activeCaption && activePublishEntry?.status !== 'published' && (
                 <PublishSchedule
                   key={`${post.id}:${activePlatformTab}`}
                   platform={activePlatformTab}
@@ -1133,19 +1130,12 @@ export function Stage2ProductionModal({
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
               </p>
 
-              {onRejectPost && !approved && activePublishEntry?.status !== 'published' && post.stage2Ready && <div className="space-y-2">
-                {rejectionText === null ? <button type="button" className="text-xs underline" onClick={() => setRejectionText('')}>Reject with a reason</button>
-                  : <><label className="block text-xs">Why are you rejecting this draft?<textarea className="mt-1 block w-full rounded border bg-transparent p-2" value={rejectionText}
-                      maxLength={400} onChange={event => setRejectionText(event.target.value)} /></label>
-                    <button type="button" className="mr-3 text-xs underline" disabled={!rejectionText.trim()} onClick={() => { onRejectPost(rejectionText); setRejectionText(null) }}>Save rejection</button>
-                    <button type="button" className="text-xs underline" onClick={() => setRejectionText(null)}>Cancel</button></>}
-              </div>}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
                   data-testid="stage2-approve-btn"
                   disabled={!canApproveOrPublish || (approved && canApproveOrPublish)}
-                  onClick={onApprovePost}
+                  onClick={() => onApprovePost(publishVisuals())}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 border"
                   style={
                     approved && canApproveOrPublish
@@ -1163,21 +1153,18 @@ export function Stage2ProductionModal({
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   {approved && canApproveOrPublish
-                    ? 'Approved for Publishing'
-                    : !canApproveOrPublish
-                      ? !produced ? 'Approve' : checkingNow ? 'Checking...' : 'Approve'
-                      : 'Approve This Post'}
+                    ? 'Approved'
+                    : !produced ? 'Approve' : checkingNow ? 'Checking...' : 'Approve'}
                 </button>
 
                 {activeCaption && (
                   <div className="flex items-center gap-2">
                     {activePublishEntry?.status === 'published' ? (
                       <>
-                        <button
-                          type="button"
+                        <span
+                          role="status"
                           data-testid="stage2-publish-btn"
-                          disabled
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-80 cursor-default"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-80"
                           style={{
                             borderColor: 'var(--studio-ok-border)',
                             backgroundColor: 'var(--studio-ok-bg)',
@@ -1185,8 +1172,8 @@ export function Stage2ProductionModal({
                           }}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Published to {activePlatformLabel}
-                        </button>
+                          Posted on {activePlatformLabel}
+                        </span>
                         {activePublishEntry.url && (
                           <a
                             href={activePublishEntry.url}
@@ -1200,17 +1187,16 @@ export function Stage2ProductionModal({
                         )}
                       </>
                     ) : activePublishEntry?.status === 'publishing' || isPublishing ? (
-                      <button
-                        type="button"
+                      <span
+                        role="status"
                         data-testid="stage2-publish-btn"
-                        disabled
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-60 cursor-wait"
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold opacity-60"
                         style={{ borderColor: 'var(--studio-border-strong)' }}
                       >
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Publishing...
-                      </button>
-                    ) : activePublishEntry?.status === 'unknown' ? null : (
+                        Posting...
+                      </span>
+                    ) : activePublishEntry?.status === 'unknown' || !approved ? null : (
                       <button
                         type="button"
                         data-testid="stage2-publish-btn"
@@ -1227,7 +1213,7 @@ export function Stage2ProductionModal({
                         style={{ borderColor: 'var(--studio-border-strong)' }}
                       >
                         <Send className="w-3.5 h-3.5" />
-                        Publish to {activePlatformLabel}
+                        Post on {activePlatformLabel} now
                       </button>
                     )}
                   </div>
