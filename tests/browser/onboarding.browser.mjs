@@ -343,13 +343,17 @@ try {
     await clickButton('Keep', `document.querySelector('[data-candidate="Sprout Social"]')`)
     await cdp.until(`document.querySelector('[data-kept-competitor="Sprout Social"]')?.innerText.includes('sprout-custom')`, `edited link kept (${tag})`)
 
-    // Add one by name ("Linear") and see its pages filled in
-    await typeInto(`document.querySelector('#manual-comp-name')`, 'Linear')
-    await clickButton('Add competitor')
+    // Add two by rows (name + website per row) and see their pages filled in
+    await typeInto(`document.querySelector('input[aria-label="Competitor 1 name"]')`, 'Linear')
+    await typeInto(`document.querySelector('input[aria-label="Competitor 2 name"]')`, 'Notion')
+    await typeInto(`document.querySelector('input[aria-label="Competitor 2 website"]')`, 'notion.so')
+    await clickButton('Add 2 competitors')
     await cdp.until(
-      `document.querySelector('[data-kept-competitor="Linear"]')?.innerText.includes('instagram.com/linear')`,
-      `added competitor pages filled (${tag})`
+      `document.querySelector('[data-kept-competitor="Linear"]')?.innerText.includes('instagram.com/linear') && document.querySelector('[data-kept-competitor="Notion"]')?.innerText.includes('notion.so')`,
+      `row competitors added with pages (${tag})`
     )
+    await clickButton('Remove Notion')
+    await cdp.until(`!document.querySelector('[data-kept-competitor="Notion"]')`, `Notion removed (${tag})`)
 
     // Scan again and confirm removed Buffer does NOT come back
     await clickButton('Scan again')

@@ -131,3 +131,15 @@ test('automatic missing facts stay held and appear by name in the FYI', async ()
   assert.match(report.reportLines[0].text,/missing: price, start date/)
   assert.equal(getVerificationStatus({...post,automaticMissingFacts:[]}),'passed')
 })
+
+test('a post BLANC planned on an evergreen topic asks no launch, price or date questions', async t => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return Response.json({ choices: [{ message: { content: '{}' } }] }) })
+  for (const topic of ['Your screen stays private on your Mac', 'How Gist reads a page in one second', 'Three habits of focused teams']) {
+    assert.deepEqual(await assessPost({ topic, pillar: 'Trust' }, ['Gist'], true), { needsDetails: false, questions: [], missingFacts: [] }, topic)
+  }
+  assert.equal(calls, 0, 'no model call for evergreen planned posts')
+  // Time-bound planned topics still go through the check.
+  await assessPost({ topic: 'Launching Gist Pro this week', pillar: 'Launch' }, ['Gist'], false)
+  assert.ok(calls > 0, 'a launch topic is still checked')
+})

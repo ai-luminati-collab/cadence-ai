@@ -670,3 +670,23 @@
     justify-content: center;
   }
 }
+
+/* Competitor rows: one competitor per row, name and website side by side */
+.ob-comp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ob-comp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px;
+  gap: 8px;
+  align-items: center;
+}
+
+.ob-comp-row-head {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+}

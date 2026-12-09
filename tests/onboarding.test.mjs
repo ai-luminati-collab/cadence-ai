@@ -373,3 +373,15 @@ test('slow onboarding and studio calls run side by side through listed routes, n
   const onboardingRoute = fs.readFileSync('src/app/api/onboarding/run/route.ts', 'utf8')
   assert.doesNotMatch(onboardingRoute, /agencySuite|publish|billing/i, 'onboarding route lists only onboarding jobs')
 })
+
+test('a kit that names a Google font never draws with another font file', async () => {
+  const { fontFileFor } = await import('../src/lib/google-fonts.ts')
+  const own = 'https://x.supabase.co/storage/v1/object/public/brand-media/u/b/fonts/inter-1733800000000.woff2'
+  const oldUpload = 'https://x.supabase.co/storage/v1/object/public/brand-media/u/b/fonts/1733700000000_ab12cd.ttf'
+  assert.equal(fontFileFor('Inter', own), own)
+  assert.equal(fontFileFor('Inter', oldUpload), undefined, 'Inter with an old Afacad upload loads Inter by name')
+  assert.equal(fontFileFor('Afacad Custom', oldUpload), oldUpload, 'an uploaded custom font keeps its file')
+  assert.equal(fontFileFor('Inter', undefined), undefined)
+  const editor = (await import('node:fs')).readFileSync(new URL('../src/components/onboarding/BrandKitEditor.tsx', import.meta.url), 'utf8')
+  assert.match(editor, /updateKit\(\{ font: family, fontUrl: undefined \}\)/)
+})

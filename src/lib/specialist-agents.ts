@@ -35,8 +35,8 @@ import {
 import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
 import { contactCopyCleaner } from './contact-copy'
-import { offerFacts, readOffers } from './offers/catalog'
-import { hasOfferClaims, offerOnPost, offerWriterContext, pickOfferQuestion, postOfferText, unlinkedOfferHold } from './offers/checks'
+import { offerFacts, readOffers, type Offer } from './offers/catalog'
+import { autoOfferFor, autoOfferSelection, hasOfferClaims, offerOnPost, offerWriterContext, pickOfferQuestion, postOfferText, unlinkedOfferHold } from './offers/checks'
 import { runPostVerificationAudit } from './post-audit'
 import { AUDIENCE_REACH_RULE, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -117,6 +117,8 @@ export interface Stage2ProducedAsset {
   qcReport: QCReport
   verificationReport: VerificationReport
   modelUsed: string
+  /** Set when BLANC linked the post to an Offer card by itself; the client saves it on the post. */
+  offerSelection?: CalendarPost['offerSelection']
 }
 
 export interface CommunityReplyDraft {
@@ -467,6 +469,13 @@ YOUR MANDATE:
  * - Carousel: 5 structured slides (Slide 1..5, tight word caps) + ONE Outer Caption
  * - Reel: 1-Page Shoot & Edit Sheet (verified refs only, shots, specs, audio) + ONE Outer Caption
  */
+/** Re-runs production once with the Offer card BLANC picked, and hands the pick back so it is saved on the post. */
+async function withAutoOffer(params: Parameters<typeof produceStage2PostSpecialist>[0], offer: Offer) {
+  const offerSelection = autoOfferSelection(offer)
+  const result = await produceStage2PostSpecialist({ ...params, post: { ...params.post, offerSelection } })
+  return result.ok ? { ...result, data: { ...result.data, offerSelection } } : result
+}
+
 export async function produceStage2PostSpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -487,7 +496,9 @@ export async function produceStage2PostSpecialist(params: {
   if (params.interactive === true && !post.offerSelection &&
       (post.verificationReport?.mediaHasOfferClaims ||
         hasOfferClaims([postOfferText(post), params.revisionInstruction, ...(post.ownerFacts || []).map(fact => fact.text)].join('\n')))) {
-    return { ok: false, error: '', questions: [pickOfferQuestion] }
+    const picked = autoOfferFor(readOffers(brandInfo), post)
+    if (!picked) return { ok: false, error: '', questions: [pickOfferQuestion] }
+    return withAutoOffer(params, picked)
   }
   const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []
   const momentFacts = [...catalogFacts, ...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
@@ -855,8 +866,10 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   // MAX 1 AUTOMATIC PREFRONTAL SURGICAL REWRITE if blockers were caught
   const blockers = audit.verificationReport.issues.filter((i) => i.severity === 'blocker')
-  if (params.interactive === true && blockers.some(issue => issue.reason === unlinkedOfferHold)) {
-    return { ok: false, error: '', questions: [pickOfferQuestion] }
+  if (!post.offerSelection && blockers.some(issue => issue.reason === unlinkedOfferHold)) {
+    const picked = autoOfferFor(readOffers(brandInfo), post)
+    if (picked) return withAutoOffer(params, picked)
+    if (params.interactive === true) return { ok: false, error: '', questions: [pickOfferQuestion] }
   }
   const checkedHold = blockers.find(i => i.category === 'regulated_risk' && i.phrase.trim())?.reason
   if (blockers.length > 0) {

@@ -35,6 +35,17 @@ export function VisualKitStage({
     }
   )
   const [copiedKey, setCopiedKey] = useState<'hunt' | 'prompt' | null>(null)
+  // Follow the saved kit (onboarding may save a newer font after this page mounted) until the owner edits here.
+  const [editedHere, setEditedHere] = useState(false)
+  const [seenKit, setSeenKit] = useState(initialKit)
+  if (initialKit !== seenKit) {
+    setSeenKit(initialKit)
+    if (initialKit && !editedHere) setKit(initialKit)
+  }
+  const editKit: typeof setKit = (update) => {
+    setEditedHere(true)
+    setKit(update)
+  }
 
   const option1HuntPrompt = `Act as a senior Art Director helping me assemble a visual reference moodboard for my brand "${brandName}" (${industry}).
 
@@ -87,7 +98,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
     const file = e.target.files?.[0]
     if (!file) return
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1024)
-    setKit((prev) => ({ ...prev, logoName: file.name, logoDataUrl: uploadedUrl }))
+    editKit((prev) => ({ ...prev, logoName: file.name, logoDataUrl: uploadedUrl }))
   }
 
   const handleImageListUpload = async (
@@ -103,7 +114,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
         dataUrl: await compressAndUploadBrandImage(f, brandId, 1024),
       }))
     )
-    setKit((prev) => ({ ...prev, [field]: [...prev[field], ...added].slice(0, 6) }))
+    editKit((prev) => ({ ...prev, [field]: [...prev[field], ...added].slice(0, 6) }))
   }
 
   return (
@@ -160,11 +171,11 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
 
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="text-xs">Brand font
-                <input value={kit.font || ''} onChange={e => setKit(previous => ({ ...previous, font: e.target.value }))}
+                <input value={kit.font || ''} onChange={e => editKit(previous => ({ ...previous, font: e.target.value, fontUrl: undefined }))}
                   placeholder="Font family" className="mt-1 w-full rounded-lg border bg-transparent p-2" />
               </label>
               <label className="text-xs">Font file URL
-                <input type="url" value={kit.fontUrl || ''} onChange={e => setKit(previous => ({ ...previous, fontUrl: e.target.value }))}
+                <input type="url" value={kit.fontUrl || ''} onChange={e => editKit(previous => ({ ...previous, fontUrl: e.target.value }))}
                   placeholder="https://…/brand.woff2" className="mt-1 w-full rounded-lg border bg-transparent p-2" />
               </label>
             </div>
@@ -214,7 +225,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
             </div>
             <button
               type="button"
-              onClick={() => setKit((prev) => ({ ...prev, sampleVisualApproved: !prev.sampleVisualApproved }))}
+              onClick={() => editKit((prev) => ({ ...prev, sampleVisualApproved: !prev.sampleVisualApproved }))}
               className="w-full py-2 rounded-xl text-xs font-semibold border"
               style={
                 kit.sampleVisualApproved
@@ -241,7 +252,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setKit((prev) => ({ ...prev, directionMode: 'hunt' }))}
+              onClick={() => editKit((prev) => ({ ...prev, directionMode: 'hunt' }))}
               className="py-2.5 px-3 rounded-xl border text-xs font-semibold"
               style={
                 kit.directionMode === 'hunt'
@@ -253,7 +264,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
             </button>
             <button
               type="button"
-              onClick={() => setKit((prev) => ({ ...prev, directionMode: 'prompt' }))}
+              onClick={() => editKit((prev) => ({ ...prev, directionMode: 'prompt' }))}
               className="py-2.5 px-3 rounded-xl border text-xs font-semibold"
               style={
                 kit.directionMode === 'prompt'
@@ -338,7 +349,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
             <textarea
               rows={4}
               value={kit.externalBrief || ''}
-              onChange={(e) => setKit((prev) => ({ ...prev, externalBrief: e.target.value }))}
+              onChange={(e) => editKit((prev) => ({ ...prev, externalBrief: e.target.value }))}
               placeholder={
                 kit.directionMode === 'hunt'
                   ? 'Paste shortlisted Instagram/Pinterest links or notes on what you want Art Director to borrow...'

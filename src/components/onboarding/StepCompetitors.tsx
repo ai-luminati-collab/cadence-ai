@@ -7,6 +7,18 @@ import { findPages, scanCompetitors, type FoundPages, type Platform } from './on
 
 const MAX_COMPETITORS = 5
 const ALL_PLATFORMS: Platform[] = ['instagram', 'linkedin', 'facebook', 'x']
+const START_ROWS = 3
+
+interface CompetitorRow {
+  key: string
+  name: string
+  website: string
+}
+
+let rowSeq = 0
+function emptyRows(count: number): CompetitorRow[] {
+  return Array.from({ length: count }, () => ({ key: `row_${++rowSeq}`, name: '', website: '' }))
+}
 
 const PLATFORM_LABELS: Record<Platform, string> = {
   instagram: 'Instagram',
@@ -49,9 +61,9 @@ export function StepCompetitors({
   const [editingCandidateIdx, setEditingCandidateIdx] = useState<number | null>(null)
   const [editingKeptId, setEditingKeptId] = useState<string | null>(null)
 
-  const [manualName, setManualName] = useState('')
-  const [manualWebsite, setManualWebsite] = useState('')
+  const [rows, setRows] = useState<CompetitorRow[]>(() => emptyRows(START_ROWS))
   const [addingManual, setAddingManual] = useState(false)
+  const [rowNote, setRowNote] = useState<string | null>(null)
 
   const platforms = useMemo(() => activePlatformKeys(selectedPlatforms), [selectedPlatforms])
   const allApproved = competitors.length > 0 && competitors.every((c) => Boolean(c.approvedAt))
@@ -69,13 +81,13 @@ export function StepCompetitors({
       const res = await scanCompetitors(brandId, excludeNames)
       if (res.status !== 'found' || res.competitors.length === 0) {
         setCandidates([])
-        setScanError("Couldn't find competitors this time. Add them yourself below.")
+        setScanError("Couldn't find competitors this time. Add them in the rows instead.")
       } else {
         setCandidates(res.competitors)
       }
     } catch {
       setCandidates([])
-      setScanError("Couldn't find competitors this time. Add them yourself below.")
+      setScanError("Couldn't find competitors this time. Add them in the rows instead.")
     } finally {
       setScanning(false)
     }
@@ -139,27 +151,62 @@ export function StepCompetitors({
     setEditingCandidateIdx(null)
   }
 
+  const slotsLeft = Math.max(0, MAX_COMPETITORS - competitors.length)
+  const filledRows = rows.filter((r) => r.name.trim())
+
+  const updateRow = (key: string, patch: Partial<CompetitorRow>) => {
+    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  }
+
+  const removeRow = (key: string) => {
+    setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : emptyRows(1)))
+  }
+
+  const addRow = () => {
+    setRows((prev) => (prev.length >= MAX_COMPETITORS ? prev : [...prev, ...emptyRows(1)]))
+  }
+
   const handleAddManual = async (e: React.FormEvent) => {
     e.preventDefault()
-    const cleanName = manualName.trim()
-    if (!cleanName || competitors.length >= MAX_COMPETITORS) return
+    setRowNote(null)
+    const existing = new Set(competitors.map((c) => c.name.trim().toLowerCase()))
+    const seen = new Set<string>()
+    const wanted = filledRows.filter((r) => {
+      const key = r.name.trim().toLowerCase()
+      if (existing.has(key) || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    const toFind = wanted.slice(0, slotsLeft)
+    if (toFind.length === 0) {
+      if (filledRows.length > 0) setRowNote(slotsLeft === 0 ? `Your list is full. Remove one to add another.` : 'Those are already on your list.')
+      return
+    }
     setAddingManual(true)
     try {
-      const found = await findPages(brandId, cleanName, manualWebsite.trim() || undefined)
-      const handles: Record<string, string> = {}
-      for (const [k, v] of Object.entries(found?.handles || {})) {
-        if (v && v.trim()) handles[k] = v.trim()
-      }
-      const nextItem: CompetitorHandle = {
-        id: `comp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: found?.name?.trim() || cleanName,
-        website: found?.website?.trim() || manualWebsite.trim() || undefined,
-        handles,
-        addedAt: new Date().toISOString(),
-      }
-      onChange([...competitors, nextItem].slice(0, MAX_COMPETITORS))
-      setManualName('')
-      setManualWebsite('')
+      const found = await Promise.all(
+        toFind.map((row) =>
+          findPages(brandId, row.name.trim(), row.website.trim() || undefined).catch(() => null)
+        )
+      )
+      const added: CompetitorHandle[] = toFind.map((row, i) => {
+        const pages = found[i]
+        const handles: Record<string, string> = {}
+        for (const [k, v] of Object.entries(pages?.handles || {})) {
+          if (v && v.trim()) handles[k] = v.trim()
+        }
+        return {
+          id: `comp_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          name: pages?.name?.trim() || row.name.trim(),
+          website: pages?.website?.trim() || row.website.trim() || undefined,
+          handles,
+          addedAt: new Date().toISOString(),
+        }
+      })
+      onChange([...competitors, ...added].slice(0, MAX_COMPETITORS))
+      const leftOut = wanted.length - toFind.length
+      if (leftOut > 0) setRowNote(`Added ${toFind.length}. Your list holds ${MAX_COMPETITORS}, so ${leftOut} did not fit.`)
+      setRows(emptyRows(Math.max(1, Math.min(START_ROWS, MAX_COMPETITORS - competitors.length - added.length))))
     } finally {
       setAddingManual(false)
     }
@@ -186,12 +233,97 @@ export function StepCompetitors({
         <p className="ob-kicker">Your competitors</p>
         <h1 className="ob-title">Who do you watch?</h1>
         <p className="ob-lead">
-          Let BLANC look for brands like {brandName || 'yours'}, or add your own by name. Pick up to {MAX_COMPETITORS}.
+          Add the brands you watch, one per row, or let BLANC look for brands like {brandName || 'yours'}. Up to {MAX_COMPETITORS}.
         </p>
       </div>
 
       <div className="ob-two-col">
-        {/* Left: Scan for competitors */}
+        {/* Left: Add your own, one competitor per row */}
+        <form onSubmit={handleAddManual} className="ob-section" data-testid="competitor-rows">
+          <div className="space-y-1">
+            <h2 className="ob-subhead">Add your own</h2>
+            <p className="text-sm" style={{ color: 'var(--soft)' }}>
+              One competitor per row. BLANC fills in their social pages.
+            </p>
+          </div>
+
+          <div className="ob-comp-rows">
+            <div className="ob-comp-row ob-comp-row-head" aria-hidden="true">
+              <span>Name</span>
+              <span>Website (optional)</span>
+              <span />
+            </div>
+            {rows.map((row, i) => (
+              <div key={row.key} className="ob-comp-row" data-competitor-row={i + 1}>
+                <input
+                  id={i === 0 ? 'manual-comp-name' : undefined}
+                  type="text"
+                  aria-label={`Competitor ${i + 1} name`}
+                  value={row.name}
+                  onChange={(e) => updateRow(row.key, { name: e.target.value })}
+                  placeholder={i === 0 ? 'e.g. Linear' : 'Name'}
+                  className="ob-input"
+                  disabled={addingManual}
+                />
+                <input
+                  type="text"
+                  inputMode="url"
+                  aria-label={`Competitor ${i + 1} website`}
+                  value={row.website}
+                  onChange={(e) => updateRow(row.key, { website: e.target.value })}
+                  placeholder="competitor.com"
+                  className="ob-input"
+                  disabled={addingManual}
+                />
+                <button
+                  type="button"
+                  onClick={() => removeRow(row.key)}
+                  aria-label={`Clear row ${i + 1}`}
+                  className="ob-icon-remove"
+                  disabled={addingManual}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {rows.length < MAX_COMPETITORS && (
+              <button type="button" onClick={addRow} className="ob-link-btn inline-flex items-center" disabled={addingManual}>
+                <Plus className="w-4 h-4 mr-1" /> Add another row
+              </button>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={addingManual || filledRows.length === 0 || slotsLeft === 0}
+            className="s-btn"
+            data-testid="add-competitor-btn"
+          >
+            {addingManual ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Plus className="w-4 h-4 mr-2" />}
+            {addingManual
+              ? 'Finding their pages...'
+              : filledRows.length > 1
+                ? `Add ${filledRows.length} competitors`
+                : 'Add competitor'}
+          </button>
+
+          {rowNote && (
+            <p role="status" className="text-sm" style={{ color: 'var(--soft)' }}>
+              {rowNote}
+            </p>
+          )}
+
+          {slotsLeft === 0 && !rowNote && (
+            <p className="text-sm" style={{ color: 'var(--soft)' }}>
+              You have {MAX_COMPETITORS} competitors (the maximum). Remove one to add another.
+            </p>
+          )}
+        </form>
+
+        {/* Right: Let BLANC look */}
         <section className="ob-section">
           <div className="space-y-1">
             <h2 className="ob-subhead">Scan for competitors</h2>
@@ -367,62 +499,6 @@ export function StepCompetitors({
           )}
         </section>
 
-        {/* Right: Add your own */}
-        <form onSubmit={handleAddManual} className="ob-section">
-          <div className="space-y-1">
-            <h2 className="ob-subhead">Add your own</h2>
-            <p className="text-sm" style={{ color: 'var(--soft)' }}>
-              Type the brand name and BLANC fills in their social pages for you.
-            </p>
-          </div>
-
-          <div className="ob-field">
-            <label htmlFor="manual-comp-name" className="ob-label">
-              Competitor name
-            </label>
-            <input
-              id="manual-comp-name"
-              type="text"
-              value={manualName}
-              onChange={(e) => setManualName(e.target.value)}
-              placeholder="e.g. Linear"
-              className="ob-input"
-              disabled={competitors.length >= MAX_COMPETITORS}
-            />
-          </div>
-
-          <div className="ob-field">
-            <label htmlFor="manual-comp-site" className="ob-label">
-              Website (optional)
-            </label>
-            <input
-              id="manual-comp-site"
-              type="text"
-              inputMode="url"
-              value={manualWebsite}
-              onChange={(e) => setManualWebsite(e.target.value)}
-              placeholder="https://competitor.com"
-              className="ob-input"
-              disabled={competitors.length >= MAX_COMPETITORS}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={addingManual || !manualName.trim() || competitors.length >= MAX_COMPETITORS}
-            className="s-btn-line"
-            data-testid="add-competitor-btn"
-          >
-            {addingManual ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Plus className="w-4 h-4 mr-2" />}
-            {addingManual ? 'Finding pages...' : 'Add competitor'}
-          </button>
-
-          {competitors.length >= MAX_COMPETITORS && (
-            <p className="text-sm" style={{ color: 'var(--soft)' }}>
-              You have {MAX_COMPETITORS} competitors (the maximum). Remove one to add another.
-            </p>
-          )}
-        </form>
       </div>
 
       {/* Unified kept list */}

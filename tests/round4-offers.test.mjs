@@ -455,11 +455,28 @@ test('unlinked offer claims in copy or artboard text hold automation and trigger
     for (const post of [{ ...base, outerCaption: text }, { ...base, codeArtboardHtml: '<p>' + text + '</p>' }]) {
       assert.equal(offerAutopilotAllowed(brand, post, +now), false)
       assert.equal(await recheckOffer(brand, post, post.outerCaption, [], { now: +now }), unlinkedOfferHold)
-      assert.deepEqual(await produceStage2PostSpecialist({ brandInfo: brand.brandInfo, post, interactive: true }),
+      // With no Offer card to pick from, BLANC still asks; with cards it links one by itself (autoOfferFor).
+      assert.deepEqual(await produceStage2PostSpecialist({ brandInfo: profile([]).brandInfo, post, interactive: true }),
         { ok: false, error: '', questions: [pickOfferQuestion] })
     }
   }
   assert.equal(await recheckOffer(brand, base, base.outerCaption, [], { now: +now }), null)
+})
+
+test('BLANC picks the Offer card a post is about instead of asking the owner', async () => {
+  const { autoOfferFor, autoOfferSelection } = await import('../src/lib/offers/checks.ts')
+  const free = { ...checkedOffer, id: 'free', name: 'Free', price: '$0', focus: undefined }
+  const pro = { ...checkedOffer, id: 'pro', name: 'Pro', price: '$9', focus: undefined }
+  const post = (extra) => ({ ...offerDraft, offerSelection: undefined, topic: 'Your screen stays private', outerCaption: 'Nothing leaves your Mac.', ...extra })
+  assert.equal(autoOfferFor([], post()), undefined)
+  assert.equal(autoOfferFor([pro], post())?.id, 'pro', 'one offer is always the one')
+  assert.equal(autoOfferFor([free, pro], post({ topic: 'Why Pro pays for itself' }))?.id, 'pro', 'topic names it')
+  assert.equal(autoOfferFor([free, pro], post({ outerCaption: 'Start on the Free plan today.' }))?.id, 'free', 'copy names it')
+  assert.equal(autoOfferFor([free, pro], post({ outerCaption: 'All of it for $9 a month.' }))?.id, 'pro', 'price matches it')
+  assert.equal(autoOfferFor([free, { ...pro, focus: 'push' }], post())?.id, 'pro', 'the pushed offer wins a tie')
+  assert.equal(autoOfferFor([free, pro], post())?.id, 'free', 'otherwise the first offer on the list')
+  assert.equal(autoOfferFor([{ ...free, removedAt: now.toISOString() }, pro], post())?.id, 'pro', 'removed offers are skipped')
+  assert.equal(autoOfferSelection(pro).offerId, 'pro')
 })
 
 test('an IPv6-only website has a clear fallback and is only resolved for IPv4', async () => {

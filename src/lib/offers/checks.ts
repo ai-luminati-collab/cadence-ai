@@ -2,7 +2,7 @@ import { canonicalOfferLink, linkPattern, trimLink } from '@/lib/sales/links'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { reelAutopilotAllowed } from '../reels/catalog'
 import { extractArtboardText } from '../image-text'
-import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectedPrice, usablePhoto, type Offer } from './catalog'
+import { approvedOfferScenes, available, checkedStock, offerFacts, readOffers, selectPhoto, selectedPrice, usablePhoto, type Offer, type OfferSelection } from './catalog'
 
 export const scarcity = /\b(?:only \d+ left|(?:only |just )?(?:a )?few (?:\p{L}+ )?left|(?:only |just )\d+ (?:\p{L}+ )?left|\d+ (?:pieces|pcs|units|items) left|low stock|almost sold out|selling (?:fast|out)|going fast|limited stock|limited (?:pieces|quantit(?:y|ies)|units)|last chance|while stocks? last|hurry|act now|running out|grab (?:it|yours) before|stock is limited)\b/iu
 const stockLanguage = /\b(?:in stock|out of stock|sold out|available now|still available|made to order|back in stock|pre[- ]?order)\b/iu
@@ -65,6 +65,39 @@ export function offerOnPost(offers: Offer[], post: Pick<CalendarPost, 'topic' | 
   const topic = fold(post.topic || '')
   const matches = offers.filter(offer => RegExp(`(?:^|[^\\p{L}\\p{N}])${fold(offer.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^\\p{L}\\p{N}])`, 'u').test(topic))
   return matches.length === 1 ? matches[0] : undefined
+}
+
+const wordIn = (name: string, text: string) => {
+  const needle = fold(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return Boolean(needle) && RegExp(`(?:^|[^\\p{L}\\p{N}])${needle}(?:$|[^\\p{L}\\p{N}])`, 'u').test(text)
+}
+
+/**
+ * Picks the Offer card a post is about, so the owner is never asked "Which Offer card is this post about?".
+ * Order: the topic names one offer, the brand has one offer, the copy names one offer, the copy's price
+ * matches one offer, then the offer the brand is pushing, then the first offer on the list.
+ */
+export function autoOfferFor(offers: Offer[], post: Partial<CalendarPost>): Offer | undefined {
+  const live = offers.filter(offer => !offer.removedAt && offer.name?.trim())
+  const confirmed = live.filter(offer => offer.confirmedAt)
+  const pool = confirmed.length ? confirmed : live
+  if (!pool.length) return undefined
+  const byTopic = offerOnPost(pool, { topic: post.topic || '', offerSelection: undefined })
+  if (byTopic) return byTopic
+  if (pool.length === 1) return pool[0]
+  const text = fold([post.topic, postOfferText(post)].filter(Boolean).join(' '))
+  const named = pool.filter(offer => wordIn(offer.name, text))
+  if (named.length === 1) return named[0]
+  const mentions = moneyMentions(text)
+  const priced = pool.filter(offer => offer.price && mentions.some(mention => priceMatches(offer.price!, mention)))
+  if (priced.length === 1) return priced[0]
+  const candidates = named.length ? named : pool
+  return candidates.find(offer => offer.focus === 'push') || candidates[0]
+}
+
+export function autoOfferSelection(offer: Offer): OfferSelection {
+  const photo = selectPhoto(offer)
+  return { offerId: offer.id, photoId: photo?.id, price: selectedPrice(offer) }
 }
 
 export function offerWriterContext(offer: Offer, post: Pick<CalendarPost, 'offerSelection'>) {

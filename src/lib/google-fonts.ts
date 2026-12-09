@@ -191,3 +191,15 @@ export function searchGoogleFonts(
     })
     .slice(0, limit)
 }
+
+/**
+ * The font file to draw a post with. A kit that names a Google font (say Inter) but still carries
+ * another font's file (an old Afacad upload) drew Afacad; then the file is dropped and the named font loads by name.
+ */
+export function fontFileFor(font?: string, fontUrl?: string): string | undefined {
+  if (!font || !fontUrl) return fontUrl
+  const entry = findGoogleFont(font)
+  if (!entry) return fontUrl
+  const slug = entry.family.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)
+  return fontUrl.includes(`/fonts/${slug}-`) ? fontUrl : undefined
+}

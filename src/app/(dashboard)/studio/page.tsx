@@ -1489,6 +1489,7 @@ function StudioInner() {
         productionStatus: 'ready',
         productionError: null,
         pendingQuestions: [], pendingQuestionFields: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason, automaticMissingFacts: produced.automaticMissingFacts,
+        ...(produced.offerSelection && !latestSlotBeforeWrite?.offerSelection ? { offerSelection: produced.offerSelection } : {}),
         deliverableMode: produced.deliverableMode,
         assetBrief: produced.assetBrief,
         visualLayout: produced.visualLayout,

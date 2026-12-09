@@ -6,6 +6,7 @@ import { readOffers } from './offers/catalog'
 import { normalizePublishPlatformKey } from './publish-contract'
 import { isChannel } from './channels/catalog'
 import { classifyDeliverableMode } from './qc-gate'
+import { fontFileFor } from './google-fonts'
 
 type Slide = { headline: string; body?: string }
 export interface PostDesign {
@@ -55,7 +56,7 @@ export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, po
     : [{ headline: post.innerCopyHeadline || fallbackHeadline, body: post.innerCopySubcopy || '' }]
   return {
     aspect: postPictureAspect(post), slides, photo: post.generatedImageUrl || post.uploadedPhotoUrl,
-    palette: profile.palette, font: profile.font, fontUrl: kit?.fontUrl, logo: profile.logos[0],
+    palette: profile.palette, font: profile.font, fontUrl: fontFileFor(profile.font, kit?.fontUrl), logo: profile.logos[0],
     brandName: brand.brandInfo?.name || '', placement: post.picturePlacement
       ? { layout: post.picturePlacement.layout, textSpace: post.picturePlacement.textSpace } : undefined,
     cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: Boolean(post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)),

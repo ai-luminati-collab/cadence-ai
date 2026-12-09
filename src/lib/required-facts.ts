@@ -126,6 +126,8 @@ function readAssessment(payload: unknown, types: Partial<typeof requiredFacts>):
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
+const timeBoundTopic = /\b(?:launch(?:es|ed|ing)?|introducing|now (?:live|available|open)|coming soon|new (?:product|collection|drop|menu|item|range|feature|release|version|batch|cohort|branch|store|location)|pre-?orders?|sale|discount|\d{1,3}\s?% off|offer ends|deal|giveaway|contest|event|workshop|webinar|masterclass|meetup|pop-?up|opening|enrol(?:l?ment|l?ing)?|admissions?|cohort|batch|registrations?|tickets?|announc(?:e|es|ing|ement))\b/iu
+
 export async function assessPost(post: CalendarPost, saved: string[], interactive = false) {
   const words = (post.ownerFacts || []).map(f => f.text)
   const last = post.ownerFacts?.at(-1)
@@ -134,6 +136,11 @@ export async function assessPost(post: CalendarPost, saved: string[], interactiv
   const heldPromotion = alerts.length > 0 && isPromotion(words.join('\n'))
   const initial = words[0] || post.topic || ''
   const programLaunch = /\b(?:new|launch(?:ing)?|introduc(?:e|ing)|enrol(?:l?ment|l?ing))\b[^.!?\n]{0,70}\b(?:batch|cohort|recurring classes|class series|training program(?:me)?)\b/iu.test(initial)
+  // A post BLANC planned itself (no owner words) on an evergreen topic, such as privacy or how the product works,
+  // needs no launch date, price or booking details. Only time-bound topics go through the fact check.
+  if (!words.length && !alerts.length && !post.momentContext && !timeBoundTopic.test(`${post.topic || ''} ${post.pillar || ''}`)) {
+    return { needsDetails: false, questions: [] as string[], missingFacts: [] as string[] }
+  }
   const forcedType = heldPromotion ? 'service_update' : programLaunch ? 'program' : undefined
   const { service_update, ...standardTypes } = requiredFacts
   const types = heldPromotion ? { service_update } : programLaunch ? { program: requiredFacts.program } : standardTypes

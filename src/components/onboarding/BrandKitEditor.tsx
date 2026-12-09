@@ -265,7 +265,8 @@ export function BrandKitEditor({
     setFontOpen(false)
     setSavingFont(true)
     setFontStatus(null)
-    updateKit({ font: family })
+    // A newly picked font must never keep the file of the font it replaces (Inter drawn with an old Afacad file).
+    updateKit({ font: family, fontUrl: undefined })
     try {
       const res = await selectBrandGoogleFont({ brandId, family })
       if (res.ok) {

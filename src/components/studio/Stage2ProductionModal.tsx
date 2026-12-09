@@ -3,8 +3,8 @@
 import Link from 'next/link'
 
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
-import { readOffers, selectPhoto, selectedPrice, type Offer } from '@/lib/offers/catalog'
-import { hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
+import { readOffers, type Offer } from '@/lib/offers/catalog'
+import { autoOfferFor, autoOfferSelection, hasOfferClaims, offerOnPost, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
 import { applyUploadedPhotoToOffer } from '@/lib/offers/remember'
 import { explainIssue } from '@/lib/owner-facts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -177,6 +177,28 @@ export function Stage2ProductionModal({
   const finalPhoto = post.generatedImageUrl || post.uploadedPhotoUrl
   const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
   const offer = offerOnPost(readOffers(info), post)
+  const postOffers = useMemo(() => {
+    const live = readOffers(info).filter(item => !item.removedAt && item.name?.trim())
+    const confirmed = live.filter(item => item.confirmedAt)
+    return confirmed.length ? confirmed : live
+  }, [info])
+  const needsOfferChoice = activePlatformKey === 'pinterest' || activePlatformKey === 'google_business_profile' ||
+    Boolean(post.pendingQuestions?.includes(pickOfferQuestion)) || Boolean(post.verificationReport?.mediaHasOfferClaims) ||
+    hasOfferClaims(postOfferText(post)) || (isReel && postOffers.length > 0)
+  // BLANC links the post to an Offer card by itself; the owner can still change it in the dropdown.
+  useEffect(() => {
+    if (post.offerSelection || !needsOfferChoice || !postOffers.length) return
+    const picked = autoOfferFor(postOffers, post)
+    if (!picked) return
+    const selection = autoOfferSelection(picked)
+    const photo = picked.photos.find(item => item.id === selection.photoId)
+    onUpdatePost({
+      offerSelection: selection,
+      ...(photo && !post.uploadedPhotoUrl ? { uploadedPhotoUrl: photo.url } : {}),
+      ...(post.pendingQuestions?.includes(pickOfferQuestion) ? { pendingQuestions: post.pendingQuestions.filter(q => q !== pickOfferQuestion) } : {}),
+    }, `Linked to ${picked.name}`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post.id, post.offerSelection, needsOfferChoice, postOffers])
   const [rejectionText, setRejectionText] = useState<string | null>(null)
   const [ownUploadPhoto, setOwnUploadPhoto] = useState(false)
   const [falGenerating, setFalGenerating] = useState(false)
@@ -910,21 +932,26 @@ export function Stage2ProductionModal({
               )}
 
               {post.holdReason && <p className="text-xs opacity-65">{verifStatus === 'passed' ? 'This draft uses a different approach.' : 'This draft is on hold.'}</p>}
-              {(!post.offerSelection && (activePlatformKey === 'pinterest' || activePlatformKey === 'google_business_profile' || post.pendingQuestions?.includes(pickOfferQuestion) || post.verificationReport?.mediaHasOfferClaims || hasOfferClaims(postOfferText(post)) || isReel && readOffers(info).length > 0)) && (
-                <label className="block text-sm">
-                  {pickOfferQuestion}
-                  <select className="ml-2 rounded border p-1" value="" onChange={event => {
-                    const option = readOffers(info).find(item => item.id === event.target.value)
-                    if (!option) return
-                    const photo = selectPhoto(option)
-                    onUpdatePost({ offerSelection: { offerId: option.id, photoId: photo?.id, price: selectedPrice(option) },
-                      uploadedPhotoUrl: photo?.url, pendingQuestions: [], stage1Approved: false, verificationReport: undefined })
+              {(post.offerSelection || needsOfferChoice) && postOffers.length > 0 && (
+                <label className="block text-sm" data-testid="post-offer-link">
+                  This post is about
+                  <select className="ml-2 rounded border p-1" value={post.offerSelection?.offerId || ''} onChange={event => {
+                    const option = postOffers.find(item => item.id === event.target.value)
+                    if (!option || option.id === post.offerSelection?.offerId) return
+                    const selection = autoOfferSelection(option)
+                    const photo = option.photos.find(item => item.id === selection.photoId)
+                    onUpdatePost({ offerSelection: selection, ...(photo ? { uploadedPhotoUrl: photo.url } : {}),
+                      pendingQuestions: [], stage1Approved: false, verificationReport: undefined })
                   }}>
-                    <option value="">Select an offer</option>
-                    {readOffers(info).filter(item => item.confirmedAt && !item.removedAt).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    {!post.offerSelection && <option value="">Select an offer</option>}
+                    {postOffers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
-                  {!readOffers(info).some(item => item.confirmedAt && !item.removedAt) && <Link href="/offers" className="ml-2 underline">Add an Offer card</Link>}
                 </label>
+              )}
+              {!post.offerSelection && needsOfferChoice && postOffers.length === 0 && (
+                <p className="text-sm">
+                  {pickOfferQuestion} <Link href="/offers" className="underline">Add an Offer card</Link>
+                </p>
               )}
               {post.pendingQuestions?.length && !post.pendingQuestions.includes(pickOfferQuestion) ? (
                 <p role="status" className="text-xs opacity-75">{post.pendingQuestions[0]} Reply below.</p>
