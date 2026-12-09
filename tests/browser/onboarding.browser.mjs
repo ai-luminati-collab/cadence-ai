@@ -1,0 +1,524 @@
+/**
+ * Browser checks for the 8-step onboarding flow at 375px and 1280px.
+ * Real Next.js app, headless Chrome via CDP, local fakes + NEXT_PUBLIC_ONBOARDING_FAKES=1.
+ * No real fal.ai, Apify, or web-search calls.
+ *
+ * Usage:
+ *   1. NEXT_PUBLIC_ONBOARDING_FAKES=1 NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:3198 NEXT_PUBLIC_SUPABASE_ANON_KEY=local-test SCALEWAY_API_KEY=local-test SCALEWAY_BASE_URL=http://127.0.0.1:3199/v1 SCALEWAY_MODEL=qwen3-235b npx next dev --port 3107
+ *   2. node tests/browser/onboarding.browser.mjs [outputDir]
+ */
+import '../helpers/ts-hooks.mjs'
+import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+
+const BASE = process.env.BASE_URL || 'http://localhost:3107'
+const OUT = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'blanc-onboarding-browser-'))
+const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const DEBUG_PORT = 9343
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+fs.mkdirSync(OUT, { recursive: true })
+
+// Minimal local fake LLM server so any server action (like commitVerifiedResearch) never hits external APIs
+const llm = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', (d) => (raw += d))
+  req.on('end', () => {
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET') {
+      return res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen3-235b', object: 'model' }] }))
+    }
+    res.end(
+      JSON.stringify({
+        id: 'fake',
+        object: 'chat.completion',
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{}' } }],
+      })
+    )
+  })
+})
+await new Promise((r) => llm.listen(3199, '127.0.0.1', r))
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url)
+    this.id = 0
+    this.pending = new Map()
+    this.on = new Map()
+    this.ready = new Promise((r, j) => {
+      this.ws.onopen = r
+      this.ws.onerror = j
+    })
+    this.ws.onmessage = (e) => {
+      const m = JSON.parse(e.data)
+      if (m.id) {
+        const p = this.pending.get(m.id)
+        this.pending.delete(m.id)
+        if (p) {
+          if (m.error) p.j(new Error(m.error.message))
+          else p.r(m.result)
+        }
+      } else {
+        this.on.get(m.method)?.(m.params)
+      }
+    }
+  }
+  send(method, params = {}) {
+    const id = ++this.id
+    return new Promise((r, j) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        j(new Error('Chrome did not answer ' + method))
+      }, 15000)
+      this.pending.set(id, {
+        r: (v) => {
+          clearTimeout(timer)
+          r(v)
+        },
+        j: (err) => {
+          clearTimeout(timer)
+          j(err)
+        },
+      })
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
+  async eval(code) {
+    const r = await this.send('Runtime.evaluate', {
+      expression: `(async () => { ${code} })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    if (r.exceptionDetails) {
+      throw new Error(r.exceptionDetails.exception?.description || 'eval failed')
+    }
+    return r.result.value
+  }
+  async until(expr, label, ms = 25000) {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (await this.eval(`return Boolean(${expr})`).catch(() => false)) return
+      await sleep(120)
+    }
+    const text = await this.eval('return document.body?.innerText?.slice(0, 1500) || ""').catch(() => '')
+    throw new Error(`Timed out: ${label}\n--- page ---\n${text}`)
+  }
+}
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'blanc-ob-chrome-'))
+const chrome = spawn(
+  CHROME,
+  [
+    '--headless=new',
+    `--remote-debugging-port=${DEBUG_PORT}`,
+    `--user-data-dir=${profile}`,
+    '--window-size=1280,960',
+    '--no-first-run',
+    '--disable-gpu',
+    'about:blank',
+  ],
+  { stdio: 'ignore' }
+)
+
+let cdp
+try {
+  let wsUrl
+  for (let i = 0; i < 60 && !wsUrl; i++) {
+    wsUrl = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)
+      .then((r) => r.json())
+      .then((l) => l.find((t) => t.type === 'page')?.webSocketDebuggerUrl)
+      .catch(() => null)
+    if (!wsUrl) await sleep(200)
+  }
+  assert.ok(wsUrl, 'Chrome debugger URL not available')
+  cdp = new Cdp(wsUrl)
+  await cdp.ready
+  for (const d of ['Page', 'Runtime']) await cdp.send(`${d}.enable`)
+
+  // Intercept OAuth status + offers endpoints so local test has deterministic responses
+  await cdp.send('Fetch.enable', {
+    patterns: [{ urlPattern: `${BASE}/api/*`, requestStage: 'Request' }],
+  })
+  let fakeLinkedInConnected = false
+  cdp.on.set('Fetch.requestPaused', async (p) => {
+    const url = p.request.url
+    const answer = (body, code = 200) =>
+      cdp
+        .send('Fetch.fulfillRequest', {
+          requestId: p.requestId,
+          responseCode: code,
+          responseHeaders: [{ name: 'content-type', value: 'application/json' }],
+          body: Buffer.from(JSON.stringify(body)).toString('base64'),
+        })
+        .catch(() => {})
+
+    if (url.includes('/api/auth/meta/status')) {
+      return answer({ configured: true, connected: false, options: [] })
+    }
+    if (url.includes('/api/auth/linkedin/status')) {
+      return answer({ configured: true, connected: fakeLinkedInConnected, memberName: fakeLinkedInConnected ? 'Yash' : null })
+    }
+    if (url.includes('/api/offers?')) {
+      return answer({ offers: [], website: 'https://gistt.ink', shopifyEnabled: false })
+    }
+    if (url.includes('/api/media/upload')) {
+      return answer({ ok: true, url: 'https://store.example/uploaded.png' })
+    }
+    if (url.includes('/api/brands/save')) {
+      return answer({ ok: true, data: { version: 1 } })
+    }
+    await cdp.send('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {})
+  })
+
+  const setViewport = async (width, height) => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: width <= 480,
+    })
+    await sleep(150)
+  }
+
+  const shot = async (name, fullPage = false) => {
+    const res = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: fullPage })
+    fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(res.data, 'base64'))
+  }
+
+  const typeInto = async (selectorExpr, value) => {
+    await cdp.eval(`
+      const el = ${selectorExpr};
+      if (!el) throw new Error('Input not found');
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+      Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    `)
+    await sleep(120)
+  }
+
+  const clickButton = async (label, scope = 'document') => {
+    const clicked = await cdp.eval(`
+      const root = ${scope};
+      const btns = [...root.querySelectorAll('button')].filter((b) => !b.disabled);
+      const exact = btns.find((b) => b.innerText.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)});
+      const partial = btns.find((b) => b.innerText.includes(${JSON.stringify(label)}) || (b.getAttribute('aria-label') || '').includes(${JSON.stringify(label)}));
+      const target = exact || partial;
+      if (!target) return false;
+      target.scrollIntoView({ block: 'center' });
+      target.click();
+      return true;
+    `)
+    assert.ok(clicked, `Button not found: ${label}`)
+    await sleep(220)
+  }
+
+  const clearStorage = async () => {
+    await cdp.send('Page.navigate', { url: `${BASE}/login` })
+    await cdp.until(`document.readyState === 'complete'`, 'login loaded', 40000)
+    await cdp.eval(`
+      await new Promise((r) => { const q = indexedDB.deleteDatabase('keyval-store'); q.onsuccess = q.onerror = q.onblocked = () => r() });
+      localStorage.clear();
+    `)
+  }
+
+  const walkFlow = async (width, height, tag) => {
+    console.log(`\n--- Running onboarding flow at ${width}x${height} (${tag}) ---`)
+    fakeLinkedInConnected = false
+    await setViewport(width, height)
+    await clearStorage()
+
+    // Open onboarding fresh
+    await cdp.send('Page.navigate', { url: `${BASE}/onboarding/v2?new=1` })
+    await cdp.until(`document.querySelector('[data-testid="step-welcome"]')`, `step 1 welcome (${tag})`, 40000)
+
+    // Assert zero horizontal overflow at this width
+    const overflow1 = await cdp.eval(`return document.documentElement.scrollWidth > window.innerWidth + 2`)
+    assert.equal(overflow1, false, `Horizontal overflow on step 1 at ${width}px`)
+    await shot(`step1_welcome_${tag}`)
+
+    // Step 1 -> Step 2
+    await clickButton('Start')
+    await cdp.until(`document.querySelector('[data-testid="step-website"]')`, `step 2 website (${tag})`)
+    await typeInto(`document.querySelector('input[placeholder="e.g. Gist"]')`, 'Gist')
+    await typeInto(`document.querySelector('input[placeholder="https://yourbrand.com"]')`, 'https://gistt.ink')
+    await typeInto(`document.querySelector('input[placeholder*="Bring in steady"]')`, 'Build high-trust demand on LinkedIn and Instagram')
+    await shot(`step2_website_${tag}`)
+
+    // Step 2 -> Step 3
+    await clickButton('Continue')
+    await cdp.until(`document.querySelector('[data-testid="step-platforms"]')`, `step 3 platforms (${tag})`)
+
+    // Tick Instagram and LinkedIn, verify pages filled in by findPages
+    await cdp.eval(`
+      for (const name of ['Instagram', 'LinkedIn']) {
+        const lbl = [...document.querySelectorAll('label')].find((l) => l.innerText.trim() === name);
+        if (!lbl) throw new Error('Missing platform checkbox ' + name);
+        lbl.querySelector('input').click();
+      }
+    `)
+    await cdp.until(
+      `document.querySelector('input[aria-label="Instagram page link"]')?.value?.includes('instagram.com/gist') && document.querySelector('input[aria-label="LinkedIn page link"]')?.value?.includes('linkedin.com/company/gist')`,
+      `brand pages filled in (${tag})`
+    )
+
+    // Test Connect opens popup and NEVER leaves the BLANC tab
+    const urlBeforeConnect = await cdp.eval('return window.location.href')
+    await cdp.eval(`
+      window.__openedPopups = [];
+      window.open = (url, name) => {
+        window.__openedPopups.push({ url, name });
+        return { closed: true, close() {} };
+      };
+    `)
+    fakeLinkedInConnected = true
+    await clickButton('Connect LinkedIn')
+    await cdp.eval(`window.postMessage({ type: 'blanc:oauth-done', provider: 'linkedin', ok: true, label: 'Yash' }, window.location.origin)`)
+    await cdp.until(`document.querySelector('[data-testid="connected-linkedin"]')`, `linkedin connected badge (${tag})`)
+    const popupCount = await cdp.eval('return window.__openedPopups.length')
+    const urlAfterConnect = await cdp.eval('return window.location.href')
+    assert.equal(popupCount, 1, 'Connect must open a popup')
+    assert.equal(urlAfterConnect, urlBeforeConnect, 'Connect must never leave the BLANC tab')
+
+    await shot(`step3_platforms_${tag}`)
+
+    // Step 3 -> Step 4
+    await clickButton('Continue')
+    await cdp.until(`document.querySelector('[data-testid="step-competitors"]')`, `step 4 competitors (${tag})`)
+
+    // Run competitor scan -> 6 candidates
+    await clickButton('Scan for competitors')
+    await cdp.until(`document.querySelectorAll('[data-candidate]').length === 6`, `6 candidates found (${tag})`)
+
+    // Keep Hootsuite
+    await clickButton('Keep', `document.querySelector('[data-candidate="Hootsuite"]')`)
+    await cdp.until(`document.querySelector('[data-kept-competitor="Hootsuite"]')`, `Hootsuite kept (${tag})`)
+
+    // Remove Buffer
+    await clickButton('Remove Buffer', `document.querySelector('[data-candidate="Buffer"]')`)
+    await cdp.until(`!document.querySelector('[data-candidate="Buffer"]')`, `Buffer removed (${tag})`)
+
+    // Edit Sprout Social's link before keeping
+    await clickButton('Edit Sprout Social', `document.querySelector('[data-candidate="Sprout Social"]')`)
+    await typeInto(`document.querySelector('input[aria-label="Sprout Social LinkedIn link"]')`, 'https://www.linkedin.com/company/sprout-custom/')
+    await clickButton('Keep', `document.querySelector('[data-candidate="Sprout Social"]')`)
+    await cdp.until(`document.querySelector('[data-kept-competitor="Sprout Social"]')?.innerText.includes('sprout-custom')`, `edited link kept (${tag})`)
+
+    // Add one by name ("Linear") and see its pages filled in
+    await typeInto(`document.querySelector('#manual-comp-name')`, 'Linear')
+    await clickButton('Add competitor')
+    await cdp.until(
+      `document.querySelector('[data-kept-competitor="Linear"]')?.innerText.includes('instagram.com/linear')`,
+      `added competitor pages filled (${tag})`
+    )
+
+    // Scan again and confirm removed Buffer does NOT come back
+    await clickButton('Scan again')
+    await cdp.until(`document.querySelectorAll('[data-candidate]').length >= 3`, `rescan candidates (${tag})`)
+    const hasBuffer = await cdp.eval(`return Boolean(document.querySelector('[data-candidate="Buffer"]'))`)
+    assert.equal(hasBuffer, false, 'Removed competitor must never come back on Scan again')
+
+    // Confirm the list
+    await clickButton('These are my competitors')
+    await cdp.until(`document.querySelector('[data-testid="confirm-competitors-btn"]')?.innerText.includes('Competitors confirmed')`, `competitors confirmed (${tag})`)
+    await shot(`step4_competitors_${tag}`, true)
+
+    // Step 4 -> Step 5
+    await clickButton('Continue')
+    await cdp.until(`document.querySelector('[data-testid="step-brand-kit"]')`, `step 5 brand kit (${tag})`)
+    await cdp.until(`document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length >= 3`, `drafted colours loaded (${tag})`)
+
+    // Pick a font from the searchable dropdown
+    await clickButton('Choose brand font')
+    await cdp.until(`document.querySelector('input[aria-label="Search fonts"]')`, `font dropdown open (${tag})`)
+    await typeInto(`document.querySelector('input[aria-label="Search fonts"]')`, 'Fraunces')
+    await cdp.until(`[...document.querySelectorAll('[role="option"]')].some((o) => o.innerText.includes('Fraunces'))`, `Fraunces option visible (${tag})`)
+    await cdp.eval(`[...document.querySelectorAll('[role="option"]')].find((o) => o.innerText.includes('Fraunces')).click()`)
+    await cdp.until(`document.querySelector('button[aria-label="Choose brand font"]')?.innerText.includes('Fraunces')`, `Fraunces selected (${tag})`)
+
+    // Add a colour, then remove the first colour AND remove logo to test persistence across reload
+    const countBeforeAdd = await cdp.eval(`return document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length`)
+    await clickButton('Add colour')
+    await cdp.until(
+      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd + 1}`,
+      `colour added (${tag})`
+    )
+    const firstHex = await cdp.eval(`return document.querySelector('[data-testid="brand-kit-colours"] input[type="text"]').value`)
+    await clickButton(`Remove ${firstHex}`)
+    await cdp.until(
+      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd}`,
+      `colour removed (${tag})`
+    )
+
+    // Remove logo and verify it stays removed after reload
+    await clickButton('Remove')
+    await cdp.until(`!document.querySelector('[data-testid="logo-preview-pair"]')`, `logo removed (${tag})`)
+
+    // Approve brand kit
+    await clickButton('Approve brand kit')
+    await cdp.until(`document.body.innerText.includes('Brand kit approved')`, `kit approved (${tag})`)
+    await shot(`step5_brand_kit_${tag}`, true)
+
+    // Reload IN THE MIDDLE OF STEP 5 and verify everything entered AND removed survives!
+    await sleep(400)
+    await cdp.eval('window.__beforeReload = true')
+    await cdp.send('Page.reload', { ignoreCache: false })
+    await cdp.until(
+      `!window.__beforeReload && document.querySelector('[data-testid="step-brand-kit"]') && document.querySelector('button[aria-label="Choose brand font"]')`,
+      `resumed at step 5 after reload (${tag})`,
+      40000
+    )
+    const afterReload = await cdp.eval(`return {
+      font: document.querySelector('button[aria-label="Choose brand font"]')?.innerText || '',
+      hasRemovedHex: document.body.innerText.includes(${JSON.stringify(firstHex)}),
+      hasLogoPreview: Boolean(document.querySelector('[data-testid="logo-preview-pair"]')),
+      approved: document.body.innerText.includes('Brand kit approved'),
+    }`)
+    assert.match(afterReload.font, /Fraunces/, 'Chosen font must survive reload')
+    assert.equal(afterReload.hasRemovedHex, false, 'Removed colour must stay removed after reload')
+    assert.equal(afterReload.hasLogoPreview, false, 'Removed logo must stay removed after reload')
+    assert.equal(afterReload.approved, true, 'Approval must survive reload')
+
+    // Step 5 -> Step 6 (Taste swipe)
+    await clickButton('Continue')
+    await cdp.until(`document.querySelector('[data-testid="step-taste"]')`, `step 6 taste (${tag})`)
+    await cdp.until(`document.querySelector('[data-testid="taste-active-card"]')`, `first taste card ready (${tag})`)
+    await shot(`step6_taste_${tag}`)
+
+    // Answer cards 1-4 using real pointer swipes (Right = Like, Up = Love, Left = No, Down = Skip)
+    const swipeCard = async (dx, dy) => {
+      const box = await cdp.eval(`
+        const r = document.querySelector('[data-testid="taste-active-card"]').getBoundingClientRect();
+        return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+      `)
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.cx, y: box.cy, button: 'left', clickCount: 1 })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.cx + dx, y: box.cy + dy, button: 'left' })
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.cx + dx, y: box.cy + dy, button: 'left', clickCount: 1 })
+      await sleep(140)
+    }
+    await swipeCard(120, 0)   // Card 1: Like
+    await swipeCard(0, -110)  // Card 2: Love
+    await swipeCard(-120, 0)  // Card 3: No
+    await swipeCard(0, 110)   // Card 4: Skip
+
+    // Answer remaining 16 cards using Arrow keys (Right/Up/Left/Down)
+    const keys = ['ArrowRight', 'ArrowUp', 'ArrowRight', 'ArrowDown']
+    for (let i = 4; i < 20; i++) {
+      await cdp.until(`document.querySelector('[data-testid="taste-active-card"]')`, `card ${i + 1} ready (${tag})`, 15000)
+      const key = keys[i % keys.length]
+      await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true }))`)
+      await sleep(90)
+    }
+
+    await cdp.until(`document.querySelector('[data-testid="taste-summary"]')`, `taste summary after 20 cards (${tag})`)
+    await shot(`step6_taste_summary_${tag}`)
+    await clickButton("Yes, that's right")
+
+    // Step 7: Research + Audit
+    await cdp.until(`document.querySelector('[data-testid="step-research"]')`, `step 7 research (${tag})`)
+    await cdp.until(
+      `document.querySelector('[data-testid="audit-normal-account"]') && document.querySelector('[data-testid="audit-thin-account"]') && document.querySelector('[data-testid="audit-failed-account"]')`,
+      `audit with normal, thin, and failed accounts (${tag})`
+    )
+    const step7Text = await cdp.eval('return document.body.innerText')
+    assert.match(step7Text, /Only 6 posts with likes, not enough to call winners/)
+    assert.match(step7Text, /Couldn't read Facebook/i)
+    assert.match(step7Text, /Try /)
+    await shot(`step7_research_audit_${tag}`, true)
+
+    // Step 7 -> Step 8 (Playback)
+    await clickButton('Looks right')
+    await cdp.until(`document.querySelector('[data-testid="step-playback"]')`, `step 8 playback (${tag})`)
+    const sentence = await cdp.eval(`return document.querySelector('[data-testid="playback-sentence"]').innerText`)
+    assert.match(sentence, /^Gist:/)
+    assert.match(sentence, /Instagram and LinkedIn/)
+    assert.match(sentence, /watching Hootsuite/)
+    assert.match(sentence, /Right\?$/)
+    await shot(`step8_playback_${tag}`)
+
+    // Say Yes -> lands on /offers?onboarding=1
+    await clickButton('Yes')
+    await cdp.until(`window.location.pathname === '/offers' && window.location.search.includes('onboarding=1')`, `landed on /offers?onboarding=1 (${tag})`, 30000)
+    console.log(`PASS: full 8-step flow (${tag})`)
+  }
+
+  await walkFlow(1280, 960, '1280')
+  await walkFlow(375, 812, '375')
+
+  // Verify an existing brand that finished onboarding before this change opens the studio as before
+  console.log('\n--- Checking legacy finished brand opens Studio directly ---')
+  await setViewport(1280, 960)
+  await clearStorage()
+  const legacySeed = {
+    state: {
+      activeBrandId: 'brand_legacy',
+      brands: {
+        brand_legacy: {
+          id: 'brand_legacy',
+          hasOnboarded: true,
+          researchVerified: true,
+          strategyApproved: true,
+          onboardingStage: 'live',
+          calendarPhase: 'production',
+          strategy: { oneLineStrategy: 'Plain proof', targetAudience: 'Founders', persona: 'Calm', coreNarratives: 'Clarity' },
+          brandInfo: {
+            name: 'Legacy Brand Co',
+            industry: 'B2B SaaS',
+            website: 'https://legacy.example',
+            platforms: ['LinkedIn'],
+            coreProducts: ['Legacy App'],
+            primaryAudiences: [],
+            primaryGoals: [],
+            tone: ['Calm'],
+            communicationStyle: 'Short',
+            referenceUrls: [],
+          },
+          calendar: [
+            {
+              id: 'p1',
+              date: new Date().toLocaleDateString('sv'),
+              platform: 'LinkedIn',
+              platforms: ['LinkedIn'],
+              format: 'Static',
+              pillar: 'Proof',
+              topic: 'Legacy Existing Post',
+              stage1Approved: true,
+              stage2Ready: true,
+              productionStatus: 'ready',
+              outerCaption: 'Existing post still works.',
+            },
+          ],
+          contentDrafts: {},
+          draftHistory: {},
+          generationEvents: [],
+          editEvents: [],
+          dismissedPatterns: [],
+        },
+      },
+    },
+    version: 0,
+  }
+  await cdp.eval(`localStorage.setItem('cadence-brand-storage', ${JSON.stringify(JSON.stringify(legacySeed))})`)
+  await cdp.send('Page.navigate', { url: `${BASE}/studio?brandId=brand_legacy` })
+  await cdp.until(`document.body?.innerText?.includes('Legacy Existing Post')`, 'legacy brand opened studio', 40000)
+  // Also confirm visiting /onboarding/v2?brandId=brand_legacy redirects back to Studio
+  await cdp.send('Page.navigate', { url: `${BASE}/onboarding/v2?brandId=brand_legacy` })
+  await cdp.until(`window.location.pathname === '/studio'`, 'finished legacy brand redirected from onboarding to studio', 30000)
+  console.log('PASS: existing finished brand opens studio and never re-enters onboarding')
+
+  console.log(`\nALL ONBOARDING BROWSER CHECKS PASSED. Screenshots saved to: ${OUT}`)
+} finally {
+  try {
+    cdp?.ws?.close()
+  } catch {}
+  try {
+    chrome.kill('SIGKILL')
+  } catch {}
+  try {
+    llm.close()
+  } catch {}
+  fs.rmSync(profile, { recursive: true, force: true })
+}

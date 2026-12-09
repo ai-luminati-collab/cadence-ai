@@ -1,0 +1,276 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const { compileAntiSlopVisualPrompt } = await import('../src/lib/fal-visual-router.ts')
+const { sceneRequest } = await import('../src/lib/art-director.ts')
+const { buildScopedBrainContext } = await import('../src/lib/agent-runtime.ts')
+const { runPostVerificationAudit } = await import('../src/lib/post-audit.ts')
+const {
+  BRAND_KIT_MAX_CHARS,
+  buildPlaybackSentence,
+  formatBrandKitForAgent,
+  isOnboardingComplete,
+  resolveBrandPlatforms,
+  summariseTasteAnswers,
+} = await import('../src/lib/brand-kit.ts')
+const { GOOGLE_FONTS, matchWebsiteFont, searchGoogleFonts } = await import('../src/lib/google-fonts.ts')
+const { STYLE_PATTERN_FIELDS } = await import('../src/lib/style-patterns.ts')
+const { getTasteCardPlanAction } = await import('../src/actions/taste.ts')
+const {
+  fakeFindPages,
+  fakeRunOnboardingAudit,
+  fakeScanCompetitors,
+} = await import('../src/components/onboarding/fakes.ts')
+
+test('art director request and visual prompt contain the full brand kit, never cut at 220 chars', () => {
+  const longBrief =
+    'Warm paper editorial compositions with generous margins, subtle grain, natural morning window light on timber tables, restrained typography, real tactile notebooks and coffee cups, crisp visual hierarchy, zero glossy 3D renders, zero glowing neon shapes, and calm negative space around the main focal point so headlines breathe easily across both mobile and desktop feeds.'
+  assert.ok(longBrief.length > 300, 'fixture brief must exceed 220 characters')
+
+  const kit = {
+    font: 'Plus Jakarta Sans',
+    fontUrl: 'https://example.com/plus-jakarta-sans.woff2',
+    logoName: 'acme-logo.svg',
+    logoDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    colours: [
+      { hex: '#FFF8EE', job: 'background', note: 'Warm paper base' },
+      { hex: '#1B1B1F', job: 'text', note: 'Primary ink' },
+      { hex: '#2A3BFF', job: 'accent', note: 'Highlight cobalt' },
+    ],
+    palette: ['#FFF8EE', '#1B1B1F', '#2A3BFF'],
+    voice: {
+      oneLine: 'Calm, specific, and plain-spoken',
+      useWords: ['source', 'clear', 'proof'],
+      neverWords: ['seamless', 'synergy', 'game-changer'],
+    },
+    rules: [
+      'Always anchor every claim to one concrete example',
+      'Never use stock handshakes or generic laptop smiles',
+    ],
+    externalBrief: longBrief,
+    productShots: [],
+    styleScreenshots: [],
+    directionMode: 'prompt',
+  }
+
+  const artRequest = sceneRequest({
+    brandName: 'Gist',
+    industry: 'Coffee Roastery',
+    aspect: '4:5',
+    visualKit: kit,
+    palette: kit.palette,
+    post: { platform: 'Instagram', format: 'Static', topic: 'Fresh roast dates' },
+  })
+  assert.match(artRequest, /Plus Jakarta Sans/)
+  assert.match(artRequest, /Warm paper base/)
+  assert.match(artRequest, /Calm, specific, and plain-spoken/)
+  assert.match(artRequest, /Always anchor every claim to one concrete example/)
+  assert.ok(artRequest.includes('both mobile and desktop feeds'), 'full brief past 220 chars must reach art director')
+
+  const compiled = compileAntiSlopVisualPrompt({
+    brandName: 'Marlow',
+    industry: 'Coffee Roastery',
+    subjectPrompt: 'Freshly ground beans in morning light',
+    engine: 'gpt-image-2',
+    visualKit: kit,
+  })
+  assert.ok(compiled.includes('both mobile and desktop feeds'), 'fal prompt must keep full brief past 220 chars')
+
+  // Very long kit is summarised cleanly and logged
+  const hugeKit = { ...kit, externalBrief: longBrief.repeat(20) }
+  const logged = []
+  const origInfo = console.info
+  console.info = (...args) => logged.push(args.join(' '))
+  try {
+    const summarised = formatBrandKitForAgent(hugeKit, { scope: 'art' })
+    assert.ok(summarised.length <= BRAND_KIT_MAX_CHARS)
+    assert.ok(logged.some((line) => line.includes('[BLANC:brand-kit]') && line.includes('summarised')))
+  } finally {
+    console.info = origInfo
+  }
+})
+
+test('copywriter brain context and checker receive full brand kit rules and banned words', async () => {
+  const brandInfo = {
+    name: 'Marlow Coffee',
+    industry: 'Coffee Roastery',
+    website: 'https://marlow.example',
+    coreProducts: ['Morning Roast'],
+    primaryAudiences: ['Home brewers'],
+    primaryGoals: ['Subscriptions'],
+    tone: ['Calm'],
+    communicationStyle: 'Plain',
+    platforms: ['Instagram', 'LinkedIn'],
+    referenceUrls: [],
+  }
+  const visualKit = {
+    font: 'Lora',
+    colours: [{ hex: '#FFF8EE', job: 'background' }],
+    palette: ['#FFF8EE'],
+    voice: {
+      oneLine: 'Calm and honest',
+      useWords: ['fresh', 'roast'],
+      neverWords: ['synergistic'],
+    },
+    rules: ['Never mention instant coffee'],
+    productShots: [],
+    styleScreenshots: [],
+    directionMode: 'prompt',
+  }
+
+  const copyBrain = buildScopedBrainContext({ brandInfo, visualKit }, 'copy')
+  assert.match(copyBrain, /BRAND KIT \(READ-ONLY\)/)
+  assert.match(copyBrain, /synergistic/)
+  assert.match(copyBrain, /Never mention instant coffee/)
+
+  let capturedEvidence = ''
+  await runPostVerificationAudit({
+    brandInfo,
+    visualKit,
+    content: {
+      platform: 'LinkedIn',
+      format: 'Static',
+      outerCaption: 'Our synergistic Morning Roast is roasted fresh on Tuesdays.',
+    },
+    runStopOverride: async () => ({ ok: true, data: { passed: true }, model: 'fake' }),
+    runJsonOverride: async (opts) => {
+      capturedEvidence = opts.user
+      return {
+        ok: true,
+        data: { factualPassed: true, guardrailPassed: true, formatPassed: true, issues: [] },
+        model: 'fake',
+      }
+    },
+  })
+  assert.match(capturedEvidence, /BRAND KIT/)
+  assert.match(capturedEvidence, /Never mention instant coffee/)
+  assert.match(capturedEvidence, /synergistic/)
+})
+
+test('resolveBrandPlatforms respects owner ticks verbatim (BLA-19)', () => {
+  assert.deepEqual(
+    resolveBrandPlatforms({ platforms: ['Instagram', 'LinkedIn', 'Facebook', 'X'] }),
+    ['Instagram', 'LinkedIn', 'Facebook', 'X']
+  )
+  assert.deepEqual(resolveBrandPlatforms({ platforms: ['LinkedIn'] }), ['LinkedIn'])
+  assert.deepEqual(resolveBrandPlatforms({ platforms: [] }, ['Instagram']), ['Instagram'])
+})
+
+test('Google Fonts catalog ships metadata and matches website fonts cleanly', () => {
+  assert.ok(GOOGLE_FONTS.length > 1000, `expected >1000 Google Fonts, got ${GOOGLE_FONTS.length}`)
+  const exact = matchWebsiteFont('Playfair Display')
+  assert.equal(exact.exact, true)
+  assert.equal(exact.matchedFont, 'Playfair Display')
+  assert.equal(exact.note, undefined)
+
+  const paid = matchWebsiteFont('Circular')
+  assert.equal(paid.exact, false)
+  assert.equal(paid.matchedFont, 'Plus Jakarta Sans')
+  assert.equal(paid.note, 'Your site uses Circular. The closest free match is Plus Jakarta Sans.')
+
+  const results = searchGoogleFonts('jakarta', 'sans', 10)
+  assert.ok(results.some((r) => r.family === 'Plus Jakarta Sans'))
+})
+
+test('taste card plan uses library clusters, all style fields, and 1-in-4 contrast after first 8', async () => {
+  const wave1 = await getTasteCardPlanAction({ brandName: 'Gist', industry: 'B2B Software' })
+  assert.equal(wave1.length, 20)
+  for (const card of wave1) {
+    for (const key of STYLE_PATTERN_FIELDS) {
+      assert.ok(card.tags[key], `missing style pattern tag ${key} on ${card.cardId}`)
+    }
+    assert.ok(['graphics', 'people', 'balance'].includes(card.tags.mix))
+    assert.ok(['real', 'none'].includes(card.tags.faces))
+  }
+  const secondWave = wave1.slice(8, 20)
+  const contrastIndices = secondWave.map((c, idx) => (c.isContrast ? idx : -1)).filter((i) => i >= 0)
+  assert.deepEqual(contrastIndices, [3, 7, 11], 'expected 1 contrast card in every 4 after the first 8')
+
+  const sampleAnswers = wave1.slice(0, 8).map((c, idx) => ({
+    cardId: c.cardId,
+    url: `https://example.com/${c.cardId}.png`,
+    tags: { ...c.tags, energy: 'calm', mix: 'graphics', faces: 'none', colours: 'warm cream' },
+    answer: idx % 2 === 0 ? 'love' : 'like',
+    at: new Date().toISOString(),
+  }))
+  const summary = summariseTasteAnswers(sampleAnswers)
+  assert.equal(summary.summaryLine, 'Calm, mostly graphic, no faces, warm colours')
+  assert.match(summary.profilePatch.feel, /Calm, mostly graphic/)
+})
+
+test('existing finished and legacy brands skip onboarding while unfinished brands resume', () => {
+  const legacyBrand = {
+    id: 'legacy_1',
+    hasOnboarded: true,
+    researchVerified: true,
+    brandInfo: { name: 'Legacy Co', industry: 'SaaS', primaryAudiences: [], primaryGoals: [], tone: [], communicationStyle: '', platforms: ['LinkedIn'], referenceUrls: [] },
+  }
+  const finishedNewBrand = {
+    id: 'new_done',
+    hasOnboarded: true,
+    researchVerified: true,
+    brandInfo: {
+      name: 'Done Co',
+      industry: 'SaaS',
+      primaryAudiences: [],
+      primaryGoals: [],
+      tone: [],
+      communicationStyle: '',
+      platforms: ['LinkedIn', 'Instagram'],
+      referenceUrls: [],
+      onboarding: { step: 8, done: ['playback'], startedAt: '2026-12-09T00:00:00Z', finishedAt: '2026-12-09T00:10:00Z' },
+      competitorHandles: [{ id: 'c1', name: 'Hootsuite', handles: {}, addedAt: '2026-12-09T00:00:00Z', approvedAt: '2026-12-09T00:02:00Z' }],
+    },
+    visualKit: { voice: { oneLine: 'Calm and plain-spoken', useWords: [], neverWords: [] }, productShots: [], styleScreenshots: [], directionMode: 'prompt' },
+  }
+  const unfinishedBrand = {
+    id: 'wip_1',
+    hasOnboarded: false,
+    researchVerified: false,
+    brandInfo: {
+      name: 'WIP Co',
+      industry: '',
+      primaryAudiences: [],
+      primaryGoals: [],
+      tone: [],
+      communicationStyle: '',
+      platforms: [],
+      referenceUrls: [],
+      onboarding: { step: 5, done: ['welcome', 'website', 'platforms', 'competitors'], startedAt: '2026-12-09T00:00:00Z' },
+    },
+  }
+
+  assert.equal(isOnboardingComplete(legacyBrand), true)
+  assert.equal(isOnboardingComplete(finishedNewBrand), true)
+  assert.equal(isOnboardingComplete(unfinishedBrand), false)
+
+  const playback = buildPlaybackSentence(finishedNewBrand)
+  assert.match(playback, /^Done Co:/)
+  assert.match(playback, /LinkedIn and Instagram/)
+  assert.match(playback, /watching Hootsuite/)
+  assert.match(playback, /Right\?$/)
+})
+
+test('onboarding fakes cover scan (6 found, exclude, fail), findPages (2 of 3), and audit (normal, thin, failed)', async () => {
+  const firstScan = await fakeScanCompetitors('brand_1')
+  assert.equal(firstScan.status, 'found')
+  assert.equal(firstScan.competitors.length, 6)
+
+  const secondScan = await fakeScanCompetitors('brand_1', ['Hootsuite', 'Buffer'])
+  assert.equal(secondScan.status, 'found')
+  assert.equal(secondScan.competitors.some((c) => c.name === 'Hootsuite' || c.name === 'Buffer'), false)
+
+  const failedScan = await fakeScanCompetitors('brand_failscan')
+  assert.equal(failedScan.status, 'failed')
+  assert.deepEqual(failedScan.competitors, [])
+
+  const found = await fakeFindPages('brand_1', 'Gist', 'https://gistt.ink')
+  assert.ok(found?.handles.instagram)
+  assert.ok(found?.handles.linkedin)
+  assert.equal(found?.handles.facebook, undefined)
+
+  const audit = await fakeRunOnboardingAudit('brand_1', { brandName: 'Gist', competitorNames: ['Hootsuite'] })
+  assert.ok(audit.accounts.some((a) => a.status === 'read' && a.enoughData))
+  assert.ok(audit.accounts.some((a) => a.status === 'read' && !a.enoughData))
+  assert.ok(audit.accounts.some((a) => a.status === 'failed'))
+})
