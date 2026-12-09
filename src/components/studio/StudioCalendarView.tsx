@@ -16,17 +16,15 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
-  Eye,
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { CalendarPost } from '@/stores/brand'
-import { calendarPostState, getVerificationStatus } from '@/lib/verification-status'
+import { postStage, postStageLabel, type PostStage } from '@/lib/post-stage'
 
 interface StudioCalendarViewProps {
   brandName: string
   calendarPosts: CalendarPost[]
   postTasks: AgencyTask[]
-  calendarPhase: 'approval' | 'production'
   producingPostIds?: string[]
   isGenerating: boolean
   isProducingBatch?: boolean
@@ -34,12 +32,12 @@ interface StudioCalendarViewProps {
   expandedToMonth?: boolean
   onboardingMode?: boolean
   error: string | null
-  onSwitchPhase: (phase: 'approval' | 'production') => void
   onUpdatePostSlot: (postId: string, patch: Partial<CalendarPost>) => void
+  /** Removes an idea the owner does not want made. */
+  onDropIdea?: (postId: string) => void
   onApproveConcept: (postId: string) => void
   onApproveCalendarAndProduce: () => void
   onRetryFailedSlots?: () => void
-  onPreviewSampleDraft: (postId: string) => void
   onOpenStage2Post: (postId: string) => void
   onChatWithBlancOnPost: (post: CalendarPost) => void
   onGenerateCalendar: () => void
@@ -106,7 +104,6 @@ export function StudioCalendarView({
   brandName,
   calendarPosts,
   postTasks,
-  calendarPhase,
   producingPostIds = [],
   isGenerating,
   isProducingBatch = false,
@@ -114,12 +111,11 @@ export function StudioCalendarView({
   expandedToMonth = false,
   onboardingMode = false,
   error,
-  onSwitchPhase,
   onUpdatePostSlot,
+  onDropIdea,
   onApproveConcept,
   onApproveCalendarAndProduce,
   onRetryFailedSlots,
-  onPreviewSampleDraft,
   onOpenStage2Post,
   onChatWithBlancOnPost,
   onGenerateCalendar,
@@ -177,16 +173,19 @@ export function StudioCalendarView({
     [stage1ModalPostId, calendarPosts]
   )
 
-  // Mutually exclusive slot math so failed + queued + ready ALWAYS reconcile to calendarPosts.length
-  const readyStage2Count = calendarPosts.filter(
+  // Only kept posts are being made, so only they count toward ready / failed / still waiting.
+  const keptPosts = calendarPosts.filter((p) => p.stage1Approved)
+  const readyStage2Count = keptPosts.filter(
     (p) => (p.stage2Ready || Boolean(p.outerCaption)) && p.productionStatus !== 'failed'
   ).length
-  const failedStage2Count = calendarPosts.filter((p) => p.productionStatus === 'failed').length
-  const pictureFailures = calendarPosts.filter(p => p.pictureError || p.pictureStatus === 'making').length
-  const queuedStage2Count = Math.max(0, calendarPosts.length - readyStage2Count - failedStage2Count)
-  const reviewedStage1Count = calendarPosts.filter((p) => p.stage1Reviewed).length
-  const approvedStage1Count = calendarPosts.filter((p) => p.stage1Approved).length
-  const approvedStage2Count = calendarPosts.filter((p) => approvedTaskIds.has(p.id)).length
+  const failedStage2Count = keptPosts.filter((p) => p.productionStatus === 'failed').length
+  const pictureFailures = keptPosts.filter(p => p.pictureError || p.pictureStatus === 'making').length
+  const queuedStage2Count = Math.max(0, keptPosts.length - readyStage2Count - failedStage2Count)
+  const ideaCount = calendarPosts.length - keptPosts.length
+  const stageCounts = calendarPosts.reduce((acc, p) => {
+    acc[postStage(p, approvedTaskIds)]++
+    return acc
+  }, { idea: 0, making: 0, attention: 0, ready: 0, approved: 0, posted: 0 } as Record<PostStage, number>)
 
   // Escape key closes Stage 1 concept popup cleanly
   useEffect(() => {
@@ -199,7 +198,7 @@ export function StudioCalendarView({
   }, [stage1ModalPostId])
 
   const handleClickSquare = (post: CalendarPost) => {
-    if (calendarPhase === 'approval') {
+    if (!post.stage1Approved) {
       if (!post.stage1Reviewed) {
         onUpdatePostSlot(post.id, { stage1Reviewed: true })
       }
@@ -215,43 +214,13 @@ export function StudioCalendarView({
       {/* Header + 2-Stage Indicator */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1.5">
-          {/* 2-Stage Pills */}
-          <div className="inline-flex items-center rounded-xl border p-0.5 gap-1" style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}>
-            <button
-              type="button"
-              data-studio-active={calendarPhase === 'approval' ? 'true' : undefined}
-              onClick={() => onSwitchPhase('approval')}
-              className="px-3 py-1 rounded-lg text-[11px] font-semibold"
-              style={
-                calendarPhase === 'approval'
-                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
-                  : { color: 'var(--studio-ink-muted)' }
-              }
-            >
-              1. Calendar Approval
-            </button>
-            <button
-              type="button"
-              data-studio-active={calendarPhase === 'production' ? 'true' : undefined}
-              onClick={() => onSwitchPhase('production')}
-              className="px-3 py-1 rounded-lg text-[11px] font-semibold"
-              style={
-                calendarPhase === 'production'
-                  ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }
-                  : { color: 'var(--studio-ink-muted)' }
-              }
-            >
-              2. Content Production ({readyStage2Count}/{calendarPosts.length})
-            </button>
-          </div>
-
           <h1 className="text-2xl font-semibold tracking-tight">
-            {brandName} {calendarPhase === 'approval' ? 'Calendar Approval' : 'Content Production'} ({monthGrid.monthLabel})
+            {brandName} · {monthGrid.monthLabel}
           </h1>
           <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-            {calendarPhase === 'approval'
-              ? 'Review topics, formats and dates. Approve a post to start making it.'
-              : 'Open a post to review its caption and pictures before approving it.'}
+            {ideaCount > 0
+              ? 'Keep the ideas you like and BLANC makes each one. Then approve or change the finished post.'
+              : 'Open a post to approve it or tell BLANC what to change.'}
           </p>
         </div>
 
@@ -297,11 +266,12 @@ export function StudioCalendarView({
                 <MessageSquare className="w-3.5 h-3.5" /> Ask BLANC
               </button>
 
-              {calendarPosts.length > 0 && (
+              {ideaCount > 0 && (
                 <button type="button" onClick={onApproveCalendarAndProduce} disabled={isProducingBatch}
+                  data-testid="keep-all-ideas"
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
                   style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}>
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Approve all and send to the designer
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Keep all {ideaCount} ideas
                 </button>
               )}
               {!expandedToMonth && onExpandFullMonth && (
@@ -317,7 +287,7 @@ export function StudioCalendarView({
                 </button>
               )}
 
-              {calendarPhase === 'production' && (
+              {ideaCount === 0 && (
                 onboardingMode && onApproveCalendarLaunch && (
                   <button
                     type="button"
@@ -325,7 +295,7 @@ export function StudioCalendarView({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
                   >
-                    Enter Live Workspace <ArrowRight className="w-3.5 h-3.5" />
+                    Finish setup <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )
               )}
@@ -351,7 +321,7 @@ export function StudioCalendarView({
             </span>
           </div>
         </div>
-      ) : calendarPhase === 'production' && (failedStage2Count > 0 || pictureFailures > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
+      ) : (failedStage2Count > 0 || pictureFailures > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
         <div
           className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
           style={{
@@ -362,10 +332,10 @@ export function StudioCalendarView({
         >
           <span>
             {failedStage2Count > 0 && queuedStage2Count > 0
-              ? `${readyStage2Count}/${calendarPosts.length} ready · ${failedStage2Count} failed · ${queuedStage2Count} queued.`
+              ? `${readyStage2Count}/${keptPosts.length} ready · ${failedStage2Count} failed · ${queuedStage2Count} queued.`
               : failedStage2Count > 0
-                ? `${readyStage2Count}/${calendarPosts.length} ready · ${failedStage2Count} slot(s) failed production.`
-                : `${readyStage2Count}/${calendarPosts.length} ready · ${queuedStage2Count} slot(s) still queued.`}
+                ? `${readyStage2Count}/${keptPosts.length} ready · ${failedStage2Count} slot(s) failed production.`
+                : `${readyStage2Count}/${keptPosts.length} ready · ${queuedStage2Count} slot(s) still queued.`}
           </span>
           <button
             type="button"
@@ -424,9 +394,7 @@ export function StudioCalendarView({
           </div>
 
           <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-            {calendarPhase === 'approval'
-              ? `${reviewedStage1Count}/${calendarPosts.length} inspected · ${approvedStage1Count}/${calendarPosts.length} approved`
-              : `${approvedStage2Count}/${calendarPosts.length} posts approved for publishing`}
+            {`${calendarPosts.length - ideaCount}/${calendarPosts.length} ideas kept · ${stageCounts.ready} ready for you · ${stageCounts.approved + stageCounts.posted} approved`}
           </div>
         </div>
       )}
@@ -514,17 +482,10 @@ export function StudioCalendarView({
                       {cell.posts.map((post) => {
                         const plats = post.platforms?.length ? post.platforms : [post.platform]
                         const isProducingThis = producingPostIds.includes(post.id)
-                        const isReadyStage2 = Boolean(post.stage2Ready || post.outerCaption)
-                        const verifStatus = isReadyStage2 ? getVerificationStatus(post) : null
-                        const isApproved =
-                          calendarPhase === 'approval'
-                            ? Boolean(post.stage1Approved)
-                            : approvedTaskIds.has(post.id) && verifStatus === 'passed'
-                        const isPublished =
-                          post.publishStatus === 'published' ||
-                          Object.values(post.publishResults || {}).some((r) => r.status === 'published')
-                        const needsAttention =
-                          calendarPhase === 'production' && isReadyStage2 && verifStatus !== 'passed'
+                        const stage = postStage(post, approvedTaskIds)
+                        const isApproved = stage === 'approved'
+                        const isPublished = stage === 'posted'
+                        const needsAttention = stage === 'attention'
 
                         return (
                           <button
@@ -554,15 +515,19 @@ export function StudioCalendarView({
                                 <span
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   style={{ backgroundColor: 'var(--studio-warn-border)' }}
-                                  title={calendarPostState(post)}
+                                  title={postStageLabel(post, approvedTaskIds)}
                                 />
-                              ) : calendarPhase === 'production' && isReadyStage2 ? (
+                              ) : stage === 'ready' ? (
                                 <span
                                   className="w-1.5 h-1.5 rounded-full shrink-0"
                                   style={{ backgroundColor: 'var(--studio-ok-border)' }}
-                                  title={calendarPostState(post)}
+                                  title="Ready for you"
                                 />
                               ) : null}
+                            </div>
+                            <div className="text-[9px] font-semibold" data-post-stage={stage}
+                              style={{ color: needsAttention ? 'var(--studio-warn-ink)' : isApproved || isPublished ? 'var(--studio-ok-ink)' : 'var(--studio-ink-muted)' }}>
+                              {postStageLabel(post, approvedTaskIds)}
                             </div>
 
                             <div className="text-[9px] font-mono truncate opacity-60">
@@ -591,15 +556,9 @@ export function StudioCalendarView({
           <div className="divide-y" style={{ borderColor: 'var(--studio-border)' }}>
             {filteredPosts.map((post) => {
               const plats = post.platforms?.length ? post.platforms : [post.platform]
-              const isReadyStage2 = Boolean(post.stage2Ready || post.outerCaption)
-              const verifStatus = isReadyStage2 ? getVerificationStatus(post) : null
-              const isApproved =
-                calendarPhase === 'approval'
-                  ? false
-                  : approvedTaskIds.has(post.id) && verifStatus === 'passed'
-              const isPublished =
-                post.publishStatus === 'published' ||
-                Object.values(post.publishResults || {}).some((r) => r.status === 'published')
+              const stage = postStage(post, approvedTaskIds)
+              const isApproved = stage === 'approved'
+              const isPublished = stage === 'posted'
               return (
                 <button
                   key={post.id}
@@ -621,14 +580,14 @@ export function StudioCalendarView({
                   <div className="flex items-center gap-2 text-[11px] font-mono">
                     {isPublished ? (
                       <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Published
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Posted
                       </span>
                     ) : isApproved ? (
                       <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
                         <CheckCircle2 className="w-3.5 h-3.5" /> Approved
                       </span>
                     ) : (
-                      <span className="opacity-75">{calendarPhase === 'approval' && !post.stage1Approved ? 'Review concept' : calendarPostState(post)}</span>
+                      <span className="opacity-75">{postStageLabel(post, approvedTaskIds)}</span>
                     )}
                     <ArrowRight className="w-3.5 h-3.5 opacity-50" />
                   </div>
@@ -640,7 +599,7 @@ export function StudioCalendarView({
       )}
 
       {/* STAGE 1 LIGHTWEIGHT CONCEPT POPUP MODAL (ONLY Topic, Format, 2-Line Concept, Chat with BLANC) */}
-      {calendarPhase === 'approval' && stage1ModalPost && (
+      {stage1ModalPost && !stage1ModalPost.stage1Approved && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
           onClick={() => setStage1ModalPostId(null)}
@@ -762,19 +721,24 @@ export function StudioCalendarView({
                 >
                   <MessageSquare className="w-3.5 h-3.5" /> Chat with BLANC
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = stage1ModalPost.id
-                    setStage1ModalPostId(null)
-                    onPreviewSampleDraft(id)
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
-                  style={{ borderColor: 'var(--studio-border)' }}
-                  title="Generate 1 sample visual + caption right now to preview quality"
-                >
-                  <Eye className="w-3.5 h-3.5" /> Preview 1 Draft
-                </button>
+{onDropIdea && (
+                  <button
+                    type="button"
+                    data-testid="drop-idea"
+                    onClick={() => {
+                      const id = stage1ModalPost.id
+                      const index = filteredPosts.findIndex(p => p.id === id)
+                      const next = [...filteredPosts.slice(index + 1), ...filteredPosts.slice(0, index)].find(p => !p.stage1Approved && p.id !== id)
+                      onDropIdea(id)
+                      setShowRationale(false)
+                      setStage1ModalPostId(next?.id || null)
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                    style={{ borderColor: 'var(--studio-border)' }}
+                  >
+                    <X className="w-3.5 h-3.5" /> Drop this idea
+                  </button>
+                )}
               </div>
 
               <button
@@ -789,11 +753,12 @@ export function StudioCalendarView({
                   }
                   setStage1ModalPostId(next?.id || null)
                 }}
+                data-testid="keep-idea"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold"
                 style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Approve and next
+                Keep and next
               </button>
             </div>
           </div>

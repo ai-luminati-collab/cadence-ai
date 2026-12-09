@@ -344,7 +344,6 @@ function StudioInner() {
     setTrendRadar,
     setConnectors,
     addPostComment,
-    setCalendarPhase,
     addSavedReelReference,
     addClaimBankItems,
     addInhibitedClaims,
@@ -1601,6 +1600,12 @@ function StudioInner() {
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
+  const handleDropIdea = (postId: string) => {
+    const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
+    setCalendarForBrand(brand.id, posts.filter(post => post.id !== postId))
+    void flushBrandSync(useBrandStore.getState().brands)
+  }
+
   const handleRetryFailedSlots = async () => {
     const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
     await Promise.all(posts.filter(post => post.stage1Approved && needsProduction(post))
@@ -1619,15 +1624,6 @@ function StudioInner() {
     setBulkBrandId(targetBrandId)
     try { await Promise.all(jobs) }
     finally { setBulkBrandId(current => current === targetBrandId ? null : current) }
-  }
-
-  const handlePreviewSampleDraft = (postId: string) => {
-    setStage2PublishNotice(null)
-    setActiveStage2PostId(postId)
-    const target = (brand.calendar || []).find((p) => p.id === postId)
-    if (target && !target.pendingQuestions?.length && !target.stage2Ready) {
-      void handleProduceSinglePost(postId)
-    }
   }
 
   const handleOpenStage2Post = (postId: string) => {
@@ -3022,7 +3018,6 @@ function StudioInner() {
                   brandName={brandInfo.name}
                   calendarPosts={brand.calendar || []}
                   postTasks={postTasks}
-                  calendarPhase={brand.calendarPhase || 'approval'}
                   producingPostIds={producingPostIds}
                   isGenerating={briefingPhase === 'calendar'}
                   isProducingBatch={isProducingBatch}
@@ -3030,15 +3025,11 @@ function StudioInner() {
                   expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                   onboardingMode
                   error={calendarError}
-                  onSwitchPhase={(phase) => {
-                    setCalendarPhase(phase)
-                    void flushBrandSync(useBrandStore.getState().brands)
-                  }}
                   onUpdatePostSlot={handleUpdatePostSlot}
                   onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                   onRetryFailedSlots={() => void handleRetryFailedSlots()}
-                  onPreviewSampleDraft={handlePreviewSampleDraft}
+                  onDropIdea={handleDropIdea}
                   onOpenStage2Post={handleOpenStage2Post}
                   onChatWithBlancOnPost={handleChatWithBlancOnPost}
                   onGenerateCalendar={() => void runCalendarBriefing()}
@@ -3156,22 +3147,17 @@ function StudioInner() {
                         brandName={brandInfo.name}
                         calendarPosts={brand.calendar || []}
                         postTasks={postTasks}
-                        calendarPhase={brand.calendarPhase || 'production'}
                         producingPostIds={producingPostIds}
                         isGenerating={false}
                         isProducingBatch={isProducingBatch}
                         isExpandingMonth={expandingMonth}
                         expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                         error={calendarError}
-                        onSwitchPhase={(phase) => {
-                          setCalendarPhase(phase)
-                          void flushBrandSync(useBrandStore.getState().brands)
-                        }}
                         onUpdatePostSlot={handleUpdatePostSlot}
                         onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                         onRetryFailedSlots={() => void handleRetryFailedSlots()}
-                        onPreviewSampleDraft={handlePreviewSampleDraft}
+                        onDropIdea={handleDropIdea}
                         onOpenStage2Post={handleOpenStage2Post}
                         onChatWithBlancOnPost={handleChatWithBlancOnPost}
                         onGenerateCalendar={() => void runCalendarBriefing()}
@@ -3471,22 +3457,17 @@ function StudioInner() {
                       brandName={brandInfo.name}
                       calendarPosts={brand.calendar || []}
                       postTasks={postTasks}
-                      calendarPhase={brand.calendarPhase || 'approval'}
                       producingPostIds={producingPostIds}
                       isGenerating={false}
                       isProducingBatch={isProducingBatch}
                       isExpandingMonth={expandingMonth}
                       expandedToMonth={Boolean(brand.calendarExpandedToMonth)}
                       error={calendarError}
-                      onSwitchPhase={(phase) => {
-                        setCalendarPhase(phase)
-                        void flushBrandSync(useBrandStore.getState().brands)
-                      }}
                       onUpdatePostSlot={handleUpdatePostSlot}
                       onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                       onRetryFailedSlots={() => void handleRetryFailedSlots()}
-                      onPreviewSampleDraft={handlePreviewSampleDraft}
+                      onDropIdea={handleDropIdea}
                       onOpenStage2Post={handleOpenStage2Post}
                       onChatWithBlancOnPost={handleChatWithBlancOnPost}
                       onGenerateCalendar={() => void runCalendarBriefing()}

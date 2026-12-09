@@ -407,3 +407,21 @@ test('brand kit choices: palettes from the brand colour, four fonts, voices with
   assert.ok(voices.every((v) => v.sample && v.oneLine))
   assert.ok(RULE_SUGGESTIONS.length >= 6)
 })
+
+test('calendar: one state per post, ideas first, two light gates only', async () => {
+  const { postStage, postStageLabel } = await import('../src/lib/post-stage.ts')
+  const none = new Set()
+  const base = { id: 'p1', date: '2026-12-12', platform: 'Instagram', format: 'Static', topic: 'x', pillar: 'y' }
+  assert.equal(postStage(base, none), 'idea')
+  assert.equal(postStageLabel(base, none), 'Idea')
+  assert.equal(postStage({ ...base, stage1Approved: true, productionStatus: 'producing' }, none), 'making')
+  assert.equal(postStage({ ...base, stage1Approved: true, productionStatus: 'failed' }, none), 'attention')
+  assert.equal(postStage({ ...base, stage1Approved: true, pendingQuestions: [{ id: 'q' }] }, none), 'attention')
+  assert.equal(postStage({ ...base, publishStatus: 'published' }, none), 'posted')
+  const fs = await import('node:fs')
+  const view = fs.readFileSync('src/components/studio/StudioCalendarView.tsx', 'utf8')
+  for (const gone of ['Approve all and send to the designer', 'Enter Live Workspace', 'Calendar Approval', 'Content Production', 'Preview 1 Draft']) {
+    assert.ok(!view.includes(gone), `old gate copy is gone: ${gone}`)
+  }
+  assert.ok(view.includes('Keep and next') && view.includes('Drop this idea'))
+})
