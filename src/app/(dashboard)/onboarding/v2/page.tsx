@@ -1,61 +1,91 @@
 'use client'
 
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { START_SITE_KEY } from '@/lib/site-config'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
+import { Loader2 } from 'lucide-react'
+import { Logo } from '@/components/site/chrome'
+import { START_SITE_KEY } from '@/lib/site-config'
 import {
-  ArrowRight,
-  UploadCloud,
-  CheckCircle2,
-  Loader2,
-  FileText,
-  Sparkles,
-  Clock,
-  Pencil,
-  ArrowLeft,
-} from 'lucide-react'
-import { useBrandStore, type BrandInfo } from '@/stores/brand'
-import { BillingMessage } from '@/components/studio/BillingMessage'
+  useBrandStore,
+  syncBrandsFromServer,
+  type BrandData,
+  type BrandInfo,
+  type BrandVisualKit,
+  type CompetitorHandle,
+} from '@/stores/brand'
 import { flushBrandSync, getSyncStatus } from '@/lib/sync/brandSync'
-import {
-  startBrandDeepResearch,
-  pollDeepResearch,
-  synthesizeResearchReport,
-  researchBrand,
-  type BrandResearch,
-} from '@/actions/research'
 import { extractFromMultipleSources } from '@/actions/productExtractor'
 import { commitVerifiedResearch } from '@/actions/agencySuite'
-import { detectSectorCartridge } from '@/lib/sector-cartridges'
+import type { BrandResearch } from '@/actions/research'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
-import { InlineAIEditBox } from '@/components/studio/InlineAIEditBox'
 import type { AgencyTask } from '@/lib/task-lifecycle'
+import { imageProfile } from '@/lib/image-profile'
+import {
+  buildPlaybackSentence,
+  isOnboardingComplete,
+  syncVisualKitPalette,
+  type TasteSummary,
+} from '@/lib/brand-kit'
+import type {
+  OnboardingAudit,
+  TasteAnswer,
+  TasteCard,
+} from '@/lib/onboarding-contracts'
+import {
+  detectWebsiteBrandKit,
+  getTastePlan,
+  makeTasteCard,
+  runBackgroundResearch,
+  runOnboardingAudit,
+} from '@/components/onboarding/onboarding-api'
+import { StepWelcome } from '@/components/onboarding/StepWelcome'
+import { StepWebsite } from '@/components/onboarding/StepWebsite'
+import { StepPlatforms } from '@/components/onboarding/StepPlatforms'
+import { StepCompetitors } from '@/components/onboarding/StepCompetitors'
+import { StepBrandKit } from '@/components/onboarding/StepBrandKit'
+import { StepTaste } from '@/components/onboarding/StepTaste'
+import { StepResearch } from '@/components/onboarding/StepResearch'
+import { StepPlayback } from '@/components/onboarding/StepPlayback'
+import '@/components/onboarding/onboarding.css'
 
-type OnboardingStep = 'preflight' | 'drop' | 'researching' | 'review'
+const STEP_IDS = [
+  'welcome',
+  'website',
+  'platforms',
+  'competitors',
+  'brand_kit',
+  'taste',
+  'research',
+  'playback',
+] as const
 
-const RESEARCH_SECTIONS: Array<{
-  key: keyof Pick<
-    BrandResearch,
-    'summary' | 'uspHypothesis' | 'audienceInsight' | 'competitorAnalysis' | 'psychographicTriggers' | 'visualDirective'
-  >
-  label: string
-  rows: number
-}> = [
-  { key: 'summary', label: 'Brand Summary & Market Position', rows: 4 },
-  { key: 'uspHypothesis', label: 'Core Differentiator (USP Hypothesis)', rows: 3 },
-  { key: 'audienceInsight', label: 'Target ICP & Buying Psychology', rows: 4 },
-  { key: 'competitorAnalysis', label: 'Competitive Landscape', rows: 4 },
-  { key: 'psychographicTriggers', label: 'Psychographic Triggers', rows: 3 },
-  { key: 'visualDirective', label: 'Visual Art Direction', rows: 3 },
-]
+const TOTAL_STEPS = STEP_IDS.length
+const emptySubscribe = () => () => {}
+
+function defaultVisualKit(): BrandVisualKit {
+  return {
+    productShots: [],
+    styleScreenshots: [],
+    directionMode: 'prompt',
+    colours: [],
+    palette: [],
+    voice: { oneLine: '', useWords: [], neverWords: [] },
+    rules: [],
+    missing: [],
+  }
+}
 
 export default function GuidedOnboardingV2Page() {
   const router = useRouter()
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false)
+
+  const brands = useBrandStore((s) => s.brands)
   const {
     createBrand,
     setActiveBrand,
-    setBrandInfo,
-    setResearchData,
+    setBrandInfoForBrand,
+    setResearchDataForBrand,
+    setVisualKitForBrand,
     setResearchVerified,
     setStrategyApproved,
     setStrategyDeck,
@@ -65,282 +95,691 @@ export default function GuidedOnboardingV2Page() {
     completeOnboarding,
   } = useBrandStore()
 
-  const [step, setStep] = useState<OnboardingStep>('preflight')
+  const [step, setStep] = useState<number>(1)
+  const [brandId, setBrandId] = useState<string | null>(null)
   const [brandName, setBrandName] = useState('')
   const [website, setWebsite] = useState('')
-  const [industry, setIndustry] = useState('')
-  const [instagramHandle, setInstagramHandle] = useState('')
   const [goal, setGoal] = useState('')
   const [deckFiles, setDeckFiles] = useState<File[]>([])
-  const [deckNotes, setDeckNotes] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [step2Busy, setStep2Busy] = useState(false)
+  const [step2Error, setStep2Error] = useState<string | null>(null)
 
-  // Research state
-  const [progressStage, setProgressStage] = useState(0)
-  const [elapsedSec, setElapsedSec] = useState(0)
-  const [dossier, setDossier] = useState<BrandResearch | null>(null)
-  const [createdBrandId, setCreatedBrandId] = useState<string | null>(null)
+  // Background research status
+  const [researchStatus, setResearchStatus] = useState<string | null>(null)
+  const [researchError, setResearchError] = useState<string | null>(null)
+
+  // Brand kit website detection state
+  const [kitDraftLoading, setKitDraftLoading] = useState(false)
+  const [fontMatchNote, setFontMatchNote] = useState<string | undefined>(undefined)
+
+  // Taste cards state
+  const [tasteCards, setTasteCards] = useState<TasteCard[]>([])
+  const [tasteLoadingMore, setTasteLoadingMore] = useState(false)
+  const [tasteBillingError, setTasteBillingError] = useState<string | null>(null)
+
+  // Step 7 audit + commit state
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditProgressText, setAuditProgressText] = useState<string | null>(null)
   const [committing, setCommitting] = useState(false)
+  const [finishing, setFinishing] = useState(false)
 
-  // Clean display cards with on-demand Edit or Edit with AI (NO BLANC chat panel at this stage!)
-  const [editingKey, setEditingKey] = useState<string | null>(null)
-  const [aiKey, setAiKey] = useState<string | null>(null)
-  const [draftVal, setDraftVal] = useState('')
-
-  const timerRef = useRef<NodeJS.Timeout | null>(null)
   const cancelledRef = useRef(false)
-
-  useEffect(() => {
-    return () => {
-      cancelledRef.current = true
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }, [])
-
-  // The website typed on the home page comes along, once.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        const typed = localStorage.getItem(START_SITE_KEY)
-        if (!typed) return
-        localStorage.removeItem(START_SITE_KEY)
-        setWebsite((w) => w || typed)
-      } catch {
-        /* Storage is blocked: the field stays empty. */
-      }
-    }, 0)
-    return () => clearTimeout(t)
-  }, [])
-
-  const cartridge = useMemo(
-    () => detectSectorCartridge(industry || dossier?.industry, goal || dossier?.summary),
-    [industry, goal, dossier?.industry, dossier?.summary]
+  const resumedRef = useRef(false)
+  const serverSyncedRef = useRef(false)
+  const researchStartedForRef = useRef<string | null>(null)
+  const kitDraftStartedForRef = useRef<string | null>(null)
+  const tasteWave1StartedForRef = useRef<string | null>(null)
+  const tasteWave2StartedForRef = useRef<string | null>(null)
+  const auditStartedForRef = useRef<string | null>(null)
+  const [storeHydrated, setStoreHydrated] = useState(() =>
+    typeof window !== 'undefined' ? useBrandStore.persist.hasHydrated() : false
   )
 
-  const handleStartResearch = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!brandName.trim() && !website.trim()) {
-      setError('Enter your brand name or website URL so we can research accurately.')
-      return
-    }
-    setError(null)
-    setStep('researching')
-    setProgressStage(0)
-    setElapsedSec(0)
+  const brand: BrandData | null = brandId ? brands[brandId] || null : null
+  const brandInfo = brand?.brandInfo || null
+  const visualKit: BrandVisualKit = useMemo(
+    () => brand?.visualKit || defaultVisualKit(),
+    [brand?.visualKit]
+  )
+
+  useEffect(() => {
     cancelledRef.current = false
+    if (useBrandStore.persist.hasHydrated()) {
+      const t = window.setTimeout(() => setStoreHydrated(true), 0)
+      return () => {
+        cancelledRef.current = true
+        window.clearTimeout(t)
+      }
+    }
+    const unsub = useBrandStore.persist.onFinishHydration(() => {
+      setStoreHydrated(true)
+    })
+    return () => {
+      cancelledRef.current = true
+      unsub()
+    }
+  }, [])
 
-    timerRef.current = setInterval(() => {
-      setElapsedSec((s) => s + 1)
-    }, 1000)
-
+  // Pre-fill website typed on the marketing home page once
+  useEffect(() => {
+    if (!mounted) return
     try {
+      const typed = localStorage.getItem(START_SITE_KEY)
+      if (!typed) return
+      localStorage.removeItem(START_SITE_KEY)
+      setWebsite((prev) => prev || typed)
+    } catch {
+      // ignore storage errors
+    }
+  }, [mounted])
+
+  // Resume an unfinished brand or redirect finished brands to Studio once hydrated
+  useEffect(() => {
+    if (!mounted || !storeHydrated || resumedRef.current || brandId) return
+
+    const applyResume = (allBrands: Record<string, BrandData>, currentActiveId: string | null): boolean => {
+      const sp = new URLSearchParams(window.location.search)
+      const isNew = sp.get('new') === '1'
+      const urlId = sp.get('brandId')
+
+      if (urlId && allBrands[urlId]) {
+        const target = allBrands[urlId]
+        if (isOnboardingComplete(target)) {
+          resumedRef.current = true
+          router.replace(`/studio?brandId=${encodeURIComponent(urlId)}`)
+          return true
+        }
+        resumedRef.current = true
+        setBrandId(urlId)
+        setActiveBrand(urlId)
+        setBrandName(target.brandInfo?.name || '')
+        setWebsite(target.brandInfo?.website || '')
+        setGoal(target.brandInfo?.primaryGoals?.[0] || '')
+        const savedStep = target.brandInfo?.onboarding?.step
+        setStep(typeof savedStep === 'number' && savedStep >= 1 && savedStep <= TOTAL_STEPS ? savedStep : 2)
+        return true
+      }
+
+      if (isNew) return false
+
+      const candidate =
+        (currentActiveId && allBrands[currentActiveId] && !isOnboardingComplete(allBrands[currentActiveId])
+          ? allBrands[currentActiveId]
+          : null) ||
+        Object.values(allBrands).find(
+          (b) => b?.brandInfo?.onboarding && !isOnboardingComplete(b)
+        ) ||
+        null
+
+      if (candidate) {
+        resumedRef.current = true
+        setBrandId(candidate.id)
+        setActiveBrand(candidate.id)
+        setBrandName(candidate.brandInfo?.name || '')
+        setWebsite(candidate.brandInfo?.website || '')
+        setGoal(candidate.brandInfo?.primaryGoals?.[0] || '')
+        const savedStep = candidate.brandInfo?.onboarding?.step
+        setStep(typeof savedStep === 'number' && savedStep >= 1 && savedStep <= TOTAL_STEPS ? savedStep : 2)
+        window.history.replaceState(null, '', `/onboarding/v2?brandId=${encodeURIComponent(candidate.id)}`)
+        return true
+      }
+      return false
+    }
+
+    const initialState = useBrandStore.getState()
+    const timer = window.setTimeout(() => {
+      if (cancelledRef.current || resumedRef.current) return
+      const resumedLocally = applyResume(initialState.brands, initialState.activeBrandId)
+      if (!resumedLocally && !serverSyncedRef.current) {
+        serverSyncedRef.current = true
+        void syncBrandsFromServer()
+          .then((synced) => {
+            if (!synced || cancelledRef.current || resumedRef.current) return
+            const latest = useBrandStore.getState()
+            applyResume(latest.brands, latest.activeBrandId)
+          })
+          .catch(() => {})
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [mounted, storeHydrated, brands, brandId, router, setActiveBrand])
+
+  const persistProgress = useCallback(
+    async (targetBrandId: string, nextStep: number, completedStepId?: string) => {
+      const live = useBrandStore.getState().brands[targetBrandId]
+      if (!live?.brandInfo) return
+      const prev = live.brandInfo.onboarding || {
+        step: nextStep,
+        done: [],
+        startedAt: new Date().toISOString(),
+      }
+      const nextDone = completedStepId
+        ? Array.from(new Set([...(prev.done || []), completedStepId]))
+        : prev.done || []
+      setBrandInfoForBrand(targetBrandId, {
+        ...live.brandInfo,
+        onboarding: {
+          ...prev,
+          step: nextStep,
+          done: nextDone,
+        },
+      })
+      await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    },
+    [setBrandInfoForBrand]
+  )
+
+  const startResearchInBackground = useCallback(
+    async (targetBrandId: string, name: string, site: string, founderGoal: string, files: File[]) => {
+      researchStartedForRef.current = targetBrandId
+      setResearchError(null)
+      setResearchStatus('Reading your website...')
+
       let extractedDeckContext = ''
       let extractedProducts: string[] = []
-      if (deckFiles.length > 0) {
+      if (files.length > 0) {
         const parsedDocs: { source: string; text: string }[] = []
-        for (const f of deckFiles.slice(0, 3)) {
+        for (const f of files.slice(0, 3)) {
           const fd = new FormData()
           fd.append('files', f)
-          const res = await fetch('/api/upload', { method: 'POST', body: fd })
-          if (res.ok) {
-            const json = await res.json()
+          const res = await fetch('/api/upload', { method: 'POST', body: fd }).catch(() => null)
+          if (res?.ok) {
+            const json = await res.json().catch(() => ({}))
             if (json.documents?.[0]) parsedDocs.push(json.documents[0])
           }
         }
         if (parsedDocs.length > 0) {
           extractedDeckContext = parsedDocs.map((d) => `[${d.source}]\n${d.text.slice(0, 4000)}`).join('\n\n')
-          setDeckNotes(extractedDeckContext)
-          const prodRes = await extractFromMultipleSources({ parsedDocs, urls: website ? [website] : [] }).catch(() => null)
+          const prodRes = await extractFromMultipleSources({
+            parsedDocs,
+            urls: site ? [site] : [],
+          }).catch(() => null)
           if (prodRes?.success && prodRes.data?.offers?.length) {
             extractedProducts = prodRes.data.offers.map((p) => p.name)
           }
         }
       }
 
-      setProgressStage(1)
-
-      const combinedBrief = [
-        goal ? `Founder goal: ${goal}` : '',
-        instagramHandle ? `Instagram: ${instagramHandle}` : '',
-        extractedDeckContext ? `Uploaded Brand Deck Summary:\n${extractedDeckContext.slice(0, 3500)}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-
-      let finalResearch: BrandResearch | null = null
-      const started = await startBrandDeepResearch(
-        brandName.trim() || undefined,
-        industry.trim() || undefined,
-        website.trim() || undefined,
-        combinedBrief || undefined
-      )
-
-      if (started.success && started.interactionId) {
-        setProgressStage(2)
-        for (let attempt = 0; attempt < 48; attempt++) {
-          if (cancelledRef.current) return
-          await new Promise((r) => setTimeout(r, 5000))
-          const poll = await pollDeepResearch(started.interactionId)
-          if (poll.status === 'completed' && poll.report) {
-            setProgressStage(3)
-            const synth = await synthesizeResearchReport(
-              poll.report,
-              brandName.trim() || website.trim(),
-              industry.trim() || 'Consumer Brand'
-            )
-            if (synth.success && synth.data) {
-              finalResearch = synth.data
-            }
-            break
-          }
-          if (poll.status === 'failed') break
-        }
-      }
-
-      if (!finalResearch) {
-        setProgressStage(2)
-        const quick = await researchBrand(
-          brandName.trim() || website.trim(),
-          industry.trim() || 'General',
-          website.trim() || undefined,
-          combinedBrief || undefined
-        )
-        if (quick.success && quick.data) {
-          finalResearch = quick.data
-        }
-      }
-
-      if (!finalResearch) {
-        const reason = started.error || 'Research could not complete. Please verify your URL and API keys, then try again.'
-        throw new Error(reason)
-      }
-
-      if (extractedProducts.length > 0) {
-        finalResearch.coreProducts = Array.from(new Set([...(finalResearch.coreProducts || []), ...extractedProducts]))
-      }
-
-      const cleanResearch = sanitizeObjectNoDashes(finalResearch)
-
-      const brandId = `brand_${Date.now()}`
-      const info: BrandInfo = sanitizeObjectNoDashes({
-        name: cleanResearch.brandName || brandName.trim() || 'Untitled Brand',
-        industry: cleanResearch.industry || industry.trim() || 'General',
-        website: website.trim() || undefined,
-        aiResearchMode: true,
-        primaryAudiences: cleanResearch.discoveredAudiences || [],
-        primaryGoals: goal ? [goal, ...(cleanResearch.discoveredGoals || [])] : cleanResearch.discoveredGoals || [],
-        tone: cleanResearch.suggestedTone || [],
-        communicationStyle: cleanResearch.communicationStyle || 'Short & Punchy',
-        platforms: cleanResearch.suggestedPlatforms?.length
-          ? cleanResearch.suggestedPlatforms
-          : ['Instagram', 'LinkedIn'],
-        usp: cleanResearch.uspHypothesis,
-        competitors: cleanResearch.competitorAnalysis,
-        coreProducts: cleanResearch.coreProducts || [],
-        visualDirective: cleanResearch.visualDirective,
-        referenceUrls: [],
-        platformHandles: instagramHandle ? { instagram: instagramHandle.replace(/^@/, '') } : undefined,
-        extraNotes: deckNotes || undefined,
+      const res = await runBackgroundResearch({
+        brandName: name,
+        website: site || undefined,
+        goal: founderGoal || undefined,
+        deckNotes: extractedDeckContext || undefined,
+        extractedProducts,
+        onProgress: (label) => {
+          if (!cancelledRef.current) setResearchStatus(label)
+        },
+        isCancelled: () => cancelledRef.current,
       })
 
-      createBrand(brandId, info)
-      setResearchData(cleanResearch)
-      setStrategyApproved(false)
-      setStrategyDeck(null)
-      setCreatedBrandId(brandId)
-      setDossier(cleanResearch)
-      setProgressStage(4)
-      // Persist immediately so navigating away never loses the brand.
+      if (cancelledRef.current) return
+      if (!res.ok) {
+        setResearchStatus(null)
+        setResearchError(stripLongDashes(res.error))
+        return
+      }
+
+      const cleanResearch = sanitizeObjectNoDashes(res.data)
+      setResearchDataForBrand(targetBrandId, cleanResearch)
+
+      // Merge research into brandInfo without overwriting platforms chosen in Step 3
+      const live = useBrandStore.getState().brands[targetBrandId]
+      if (live?.brandInfo) {
+        const merged: BrandInfo = sanitizeObjectNoDashes({
+          ...live.brandInfo,
+          industry: cleanResearch.industry || live.brandInfo.industry || 'General',
+          primaryAudiences: cleanResearch.discoveredAudiences || live.brandInfo.primaryAudiences || [],
+          primaryGoals: founderGoal
+            ? Array.from(new Set([founderGoal, ...(cleanResearch.discoveredGoals || [])]))
+            : cleanResearch.discoveredGoals || live.brandInfo.primaryGoals || [],
+          tone: cleanResearch.suggestedTone || live.brandInfo.tone || [],
+          communicationStyle: cleanResearch.communicationStyle || live.brandInfo.communicationStyle || 'Short and plain',
+          usp: cleanResearch.uspHypothesis || live.brandInfo.usp,
+          competitors: cleanResearch.competitorAnalysis || live.brandInfo.competitors,
+          coreProducts: cleanResearch.coreProducts || live.brandInfo.coreProducts || [],
+          visualDirective: cleanResearch.visualDirective || live.brandInfo.visualDirective,
+          extraNotes: extractedDeckContext || live.brandInfo.extraNotes,
+        })
+        setBrandInfoForBrand(targetBrandId, merged)
+        void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+      }
+
+      setResearchStatus(null)
+    },
+    [setBrandInfoForBrand, setResearchDataForBrand]
+  )
+
+  const draftBrandKitInBackground = useCallback(
+    async (targetBrandId: string, name: string, site?: string) => {
+      if (kitDraftStartedForRef.current === targetBrandId) return
+      const live = useBrandStore.getState().brands[targetBrandId]
+      // Do not overwrite if user already has colours, font, or approved kit saved
+      if (
+        live?.visualKit &&
+        (live.visualKit.approvedAt ||
+          (live.visualKit.colours && live.visualKit.colours.length > 0) ||
+          live.visualKit.font)
+      ) {
+        kitDraftStartedForRef.current = targetBrandId
+        return
+      }
+      kitDraftStartedForRef.current = targetBrandId
+      setKitDraftLoading(true)
+      try {
+        const draft = await detectWebsiteBrandKit({
+          brandId: targetBrandId,
+          brandName: name,
+          website: site,
+          research: live?.researchData,
+        })
+        if (cancelledRef.current) {
+          kitDraftStartedForRef.current = null
+          return
+        }
+        if (draft.fontMatchNote) setFontMatchNote(draft.fontMatchNote)
+
+        const current = useBrandStore.getState().brands[targetBrandId]
+        const prevKit = current?.visualKit || defaultVisualKit()
+        // Only fill empty fields so any user edit made meanwhile is preserved
+        const nextKit = syncVisualKitPalette({
+          ...prevKit,
+          logoDataUrl: prevKit.logoDataUrl || draft.logoDataUrl,
+          logoName: prevKit.logoName || draft.logoName,
+          font: prevKit.font || draft.matchedFont,
+          colours: prevKit.colours && prevKit.colours.length > 0 ? prevKit.colours : draft.colours,
+          voice:
+            prevKit.voice && prevKit.voice.oneLine
+              ? prevKit.voice
+              : draft.voice,
+          rules: prevKit.rules && prevKit.rules.length > 0 ? prevKit.rules : draft.rules,
+          missing: draft.missing,
+        })
+        setVisualKitForBrand(targetBrandId, nextKit)
+        void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+      } finally {
+        if (!cancelledRef.current) setKitDraftLoading(false)
+      }
+    },
+    [setVisualKitForBrand]
+  )
+
+  const runTasteGeneration = useCallback(
+    async (targetBrandId: string, wave: 1 | 2, firstEightAnswers?: TasteAnswer[]) => {
+      if (wave === 1 && tasteWave1StartedForRef.current === targetBrandId) return
+      if (wave === 2 && tasteWave2StartedForRef.current === targetBrandId) return
+      if (wave === 1) tasteWave1StartedForRef.current = targetBrandId
+      if (wave === 2) tasteWave2StartedForRef.current = targetBrandId
+
+      const live = useBrandStore.getState().brands[targetBrandId]
+      const name = live?.brandInfo?.name || brandName || 'Your Brand'
+      const industry = live?.brandInfo?.industry || 'Brand'
+
+      setTasteLoadingMore(true)
+      try {
+        const plan = await getTastePlan({
+          brandName: name,
+          industry,
+          firstEightAnswers,
+        })
+        const slice = wave === 1 ? plan.slice(0, 8) : plan.slice(8, 20)
+        for (const item of slice) {
+          if (cancelledRef.current) {
+            if (wave === 1) tasteWave1StartedForRef.current = null
+            else tasteWave2StartedForRef.current = null
+            return
+          }
+          const latestBrand = useBrandStore.getState().brands[targetBrandId]
+          const productPhotoUrls = (latestBrand?.visualKit?.productShots || [])
+            .map((p) => p.dataUrl)
+            .filter((u): u is string => Boolean(u))
+          const res = await makeTasteCard({
+            brandId: targetBrandId,
+            brandName: name,
+            industry,
+            planItem: item,
+            visualKit: latestBrand?.visualKit,
+            productPhotoUrls,
+          })
+          if (cancelledRef.current) return
+          if (!res.ok) {
+            if (res.billingBlocked) {
+              setTasteBillingError(res.error)
+              break
+            }
+            continue
+          }
+          setTasteCards((prev) =>
+            prev.some((c) => c.cardId === res.card.cardId) ? prev : [...prev, res.card]
+          )
+        }
+      } finally {
+        if (!cancelledRef.current) setTasteLoadingMore(false)
+      }
+    },
+    [brandName]
+  )
+
+  // Ensure taste cards and brand kit draft are populated when resuming mid-flow
+  useEffect(() => {
+    if (!brandId || !brandInfo) return
+    if (step >= 3 && kitDraftStartedForRef.current !== brandId) {
+      void draftBrandKitInBackground(brandId, brandInfo.name, brandInfo.website)
+    }
+    if (step >= 3 && tasteWave1StartedForRef.current !== brandId) {
+      void runTasteGeneration(brandId, 1)
+    }
+    if (step >= 6 && tasteWave2StartedForRef.current !== brandId) {
+      const existing = brandInfo.tasteAnswers || []
+      if (existing.length >= 8) {
+        void runTasteGeneration(brandId, 2, existing.slice(0, 8))
+      }
+    }
+    if (step >= 7 && !brand?.researchData && researchStartedForRef.current !== brandId) {
+      void startResearchInBackground(brandId, brandInfo.name, brandInfo.website || '', brandInfo.primaryGoals?.[0] || '', [])
+    }
+  }, [brandId, brandInfo, brand?.researchData, step, draftBrandKitInBackground, runTasteGeneration, startResearchInBackground])
+
+  // Run onboarding audit automatically when Step 7 opens
+  const triggerAudit = useCallback(
+    async (targetBrandId: string, force = false) => {
+      const live = useBrandStore.getState().brands[targetBrandId]
+      if (!live?.brandInfo) return
+      if (!force && live.brandInfo.onboardingAudit?.accounts?.length) {
+        auditStartedForRef.current = targetBrandId
+        return
+      }
+      if (!force && auditStartedForRef.current === targetBrandId) return
+      auditStartedForRef.current = targetBrandId
+
+      const approvedComps = (live.brandInfo.competitorHandles || []).filter((c) => Boolean(c.approvedAt))
+      const firstCompName = approvedComps[0]?.name || live.brandInfo.name
+      setAuditLoading(true)
+      setAuditProgressText(`Reading 20 LinkedIn posts from ${firstCompName}...`)
+      try {
+        const result: OnboardingAudit = await runOnboardingAudit(targetBrandId, {
+          brandName: live.brandInfo.name,
+          competitorNames: approvedComps.map((c) => c.name),
+        })
+        if (cancelledRef.current) {
+          auditStartedForRef.current = null
+          return
+        }
+        const latest = useBrandStore.getState().brands[targetBrandId]
+        if (latest?.brandInfo) {
+          setBrandInfoForBrand(targetBrandId, {
+            ...latest.brandInfo,
+            onboardingAudit: result,
+          })
+          void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+        }
+      } finally {
+        if (!cancelledRef.current) {
+          setAuditLoading(false)
+          setAuditProgressText(null)
+        }
+      }
+    },
+    [setBrandInfoForBrand]
+  )
+
+  useEffect(() => {
+    if (step === 7 && brandId) {
+      void triggerAudit(brandId, false)
+    }
+  }, [step, brandId, triggerAudit])
+
+  // Step 2 Continue: create brand immediately, flush sync, check billing block, kick off background tasks
+  const handleStep2Continue = async () => {
+    const cleanName = brandName.trim()
+    const cleanSite = website.trim()
+    if (!cleanName && !cleanSite) {
+      setStep2Error('Enter your brand name or website so BLANC knows who to read about.')
+      return
+    }
+    setStep2Busy(true)
+    setStep2Error(null)
+    try {
+      let activeId = brandId
+      if (!activeId || !useBrandStore.getState().brands[activeId]) {
+        activeId = `brand_${Date.now()}`
+        const now = new Date().toISOString()
+        const initialInfo: BrandInfo = sanitizeObjectNoDashes({
+          name: cleanName || cleanSite.replace(/^https?:\/\//i, '').split('/')[0] || 'Untitled Brand',
+          industry: '',
+          website: cleanSite || undefined,
+          aiResearchMode: true,
+          primaryAudiences: [],
+          primaryGoals: goal.trim() ? [goal.trim()] : [],
+          tone: [],
+          communicationStyle: '',
+          platforms: [],
+          referenceUrls: [],
+          onboarding: {
+            step: 3,
+            done: ['welcome', 'website'],
+            startedAt: now,
+          },
+        })
+        createBrand(activeId, initialInfo)
+        setVisualKitForBrand(activeId, defaultVisualKit())
+        setStrategyApproved(false)
+        setStrategyDeck(null)
+        setBrandId(activeId)
+        window.history.replaceState(null, '', `/onboarding/v2?brandId=${encodeURIComponent(activeId)}`)
+      } else {
+        const live = useBrandStore.getState().brands[activeId]
+        if (live?.brandInfo) {
+          setBrandInfoForBrand(activeId, {
+            ...live.brandInfo,
+            name: cleanName || live.brandInfo.name,
+            website: cleanSite || undefined,
+            primaryGoals: goal.trim() ? [goal.trim()] : live.brandInfo.primaryGoals || [],
+            onboarding: {
+              ...(live.brandInfo.onboarding || { step: 3, done: [], startedAt: new Date().toISOString() }),
+              step: 3,
+              done: Array.from(new Set([...(live.brandInfo.onboarding?.done || []), 'welcome', 'website'])),
+            },
+          })
+        }
+      }
+
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
       const syncError = getSyncStatus().lastError
-      if (syncError?.endsWith('/studio?tab=billing')) throw new Error(syncError)
-      setStep('review')
-    } catch (err) {
-      setError(stripLongDashes(err instanceof Error ? err.message : 'Research failed.'))
-      setStep('drop')
-    } finally {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }
-
-  const updateDossierField = (key: keyof BrandResearch, val: string | string[]) => {
-    if (!dossier) return
-    if (createdBrandId) setActiveBrand(createdBrandId)
-    const next = sanitizeObjectNoDashes({ ...dossier, [key]: val })
-    setDossier(next)
-    setResearchData(next)
-    const active = createdBrandId ? useBrandStore.getState().brands[createdBrandId] : null
-    if (active?.brandInfo) {
-      setBrandInfo({
-        ...active.brandInfo,
-        usp: next.uspHypothesis || active.brandInfo.usp,
-        competitors: next.competitorAnalysis || active.brandInfo.competitors,
-        visualDirective: next.visualDirective || active.brandInfo.visualDirective,
-        coreProducts: next.coreProducts || active.brandInfo.coreProducts,
-      })
-    }
-  }
-
-  const handleApproveResearchAndBriefTeam = async () => {
-    if (!dossier || !createdBrandId) return
-    setCommitting(true)
-    setActiveBrand(createdBrandId)
-    try {
-      const cleanDossier = sanitizeObjectNoDashes(dossier)
-      setResearchData(cleanDossier)
-
-      // Seed Verified Claim Bank from founder-approved research and supplied brief
-      const seededClaims: Array<{ claim: string; source: 'founder' | 'scraped' | 'hypothesis'; sourceUrl?: string; approved: boolean }> = []
-      if (goal.trim()) {
-        seededClaims.push({ claim: stripLongDashes(goal.trim()), source: 'founder', approved: true })
+      if (syncError?.endsWith('/studio?tab=billing')) {
+        setStep2Error(syncError)
+        setStep2Busy(false)
+        return
       }
-      for (const prod of cleanDossier.coreProducts || []) {
+
+      const finalId = activeId
+      setStep(3)
+      // Kick off background research, brand kit detection, and taste card wave 1
+      void startResearchInBackground(finalId, cleanName || cleanSite, cleanSite, goal.trim(), deckFiles)
+      void draftBrandKitInBackground(finalId, cleanName || cleanSite, cleanSite || undefined)
+      void runTasteGeneration(finalId, 1)
+    } catch (err) {
+      setStep2Error(stripLongDashes(err instanceof Error ? err.message : 'Could not save your brand.'))
+    } finally {
+      setStep2Busy(false)
+    }
+  }
+
+  const goToStep = async (nextStep: number, completedId?: string) => {
+    setStep(nextStep)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (brandId) {
+      await persistProgress(brandId, nextStep, completedId)
+    }
+  }
+
+  const handlePlatformsChange = useCallback(
+    (nextPlatforms: string[], nextHandles: Record<string, string>) => {
+      if (!brandId) return
+      const live = useBrandStore.getState().brands[brandId]
+      if (!live?.brandInfo) return
+      setBrandInfoForBrand(brandId, {
+        ...live.brandInfo,
+        platforms: nextPlatforms,
+        platformHandles: nextHandles,
+      })
+    },
+    [brandId, setBrandInfoForBrand]
+  )
+
+  const handleCompetitorsChange = useCallback(
+    (nextCompetitors: CompetitorHandle[]) => {
+      if (!brandId) return
+      const live = useBrandStore.getState().brands[brandId]
+      if (!live?.brandInfo) return
+      setBrandInfoForBrand(brandId, {
+        ...live.brandInfo,
+        competitorHandles: nextCompetitors,
+      })
+      void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    },
+    [brandId, setBrandInfoForBrand]
+  )
+
+  const handleVisualKitChange = useCallback(
+    (nextKit: BrandVisualKit) => {
+      if (!brandId) return
+      const synced = syncVisualKitPalette(nextKit)
+      setVisualKitForBrand(brandId, synced)
+      const live = useBrandStore.getState().brands[brandId]
+      if (live?.brandInfo) {
+        setBrandInfoForBrand(brandId, {
+          ...live.brandInfo,
+          headingFont: synced.font || live.brandInfo.headingFont,
+          imageProfile: imageProfile(live.brandInfo, synced),
+        })
+      }
+      void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    },
+    [brandId, setVisualKitForBrand, setBrandInfoForBrand]
+  )
+
+  const handleTasteAnswersChange = useCallback(
+    (answers: TasteAnswer[], summary: TasteSummary) => {
+      if (!brandId) return
+      const live = useBrandStore.getState().brands[brandId]
+      if (!live?.brandInfo) return
+
+      // Write loved and liked cards into visualKit.styleScreenshots (deduplicated)
+      const prevKit = live.visualKit || defaultVisualKit()
+      const existingNonTaste = (prevKit.styleScreenshots || []).filter((s) => !s.id.startsWith('taste_'))
+      const likedRefs = answers
+        .filter((a) => a.answer === 'love' || a.answer === 'like')
+        .map((a) => ({
+          id: `taste_${a.cardId}`,
+          name: `Taste ${a.answer}: ${a.cardId}`,
+          dataUrl: a.url,
+        }))
+      const nextKit: BrandVisualKit = {
+        ...prevKit,
+        styleScreenshots: [...existingNonTaste, ...likedRefs],
+      }
+      setVisualKitForBrand(brandId, nextKit)
+
+      const baseProfile = imageProfile(live.brandInfo, nextKit)
+      setBrandInfoForBrand(brandId, {
+        ...live.brandInfo,
+        tasteAnswers: answers,
+        imageProfile: {
+          ...baseProfile,
+          feel: summary.profilePatch.feel,
+          people: summary.profilePatch.people,
+          settings: summary.profilePatch.settings,
+          avoid: summary.profilePatch.avoid,
+        },
+      })
+      void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+
+      // Trigger adaptive second wave (cards 9-20) once the first 8 answers are in
+      if (answers.length >= 8 && tasteWave2StartedForRef.current !== brandId) {
+        void runTasteGeneration(brandId, 2, answers.slice(0, 8))
+      }
+    },
+    [brandId, setVisualKitForBrand, setBrandInfoForBrand, runTasteGeneration]
+  )
+
+  const handleUpdateResearchField = useCallback(
+    (key: keyof BrandResearch, val: string | string[]) => {
+      if (!brandId) return
+      const live = useBrandStore.getState().brands[brandId]
+      if (!live?.researchData) return
+      const next = sanitizeObjectNoDashes({ ...live.researchData, [key]: val })
+      setResearchDataForBrand(brandId, next)
+      if (live.brandInfo) {
+        setBrandInfoForBrand(brandId, {
+          ...live.brandInfo,
+          usp: next.uspHypothesis || live.brandInfo.usp,
+          communicationStyle: next.communicationStyle || live.brandInfo.communicationStyle,
+          coreProducts: next.coreProducts || live.brandInfo.coreProducts,
+        })
+      }
+      void flushBrandSync(useBrandStore.getState().brands).catch(() => {})
+    },
+    [brandId, setResearchDataForBrand, setBrandInfoForBrand]
+  )
+
+  const handleStep7Approve = async () => {
+    if (!brandId) return
+    const live = useBrandStore.getState().brands[brandId]
+    if (!live?.researchData || !live.brandInfo) return
+
+    setCommitting(true)
+    setActiveBrand(brandId)
+    try {
+      const cleanResearch = sanitizeObjectNoDashes(live.researchData)
+      setResearchDataForBrand(brandId, cleanResearch)
+
+      // Seed Verified Claim Bank from approved research
+      const seededClaims: Array<{ claim: string; source: 'founder' | 'scraped' | 'hypothesis'; sourceUrl?: string; approved: boolean }> = []
+      const founderGoal = live.brandInfo.primaryGoals?.[0]
+      if (founderGoal) {
+        seededClaims.push({ claim: stripLongDashes(founderGoal), source: 'founder', approved: true })
+      }
+      for (const prod of cleanResearch.coreProducts || []) {
         if (prod.trim()) {
           seededClaims.push({
             claim: `Verified offering: ${stripLongDashes(prod.trim())}`,
-            source: cleanDossier.websiteScraped ? 'scraped' : 'founder',
-            sourceUrl: cleanDossier.websiteScraped ? website.trim() || undefined : undefined,
+            source: cleanResearch.websiteScraped ? 'scraped' : 'founder',
+            sourceUrl: cleanResearch.websiteScraped ? live.brandInfo.website || undefined : undefined,
             approved: true,
           })
         }
       }
-      if (cleanDossier.uspHypothesis && !/\[Hypothesis/i.test(cleanDossier.uspHypothesis)) {
+      if (cleanResearch.uspHypothesis && !/\[Hypothesis/i.test(cleanResearch.uspHypothesis)) {
         seededClaims.push({
-          claim: stripLongDashes(cleanDossier.uspHypothesis),
+          claim: stripLongDashes(cleanResearch.uspHypothesis),
           source: 'founder',
           approved: true,
         })
       }
       if (seededClaims.length > 0) {
-        addClaimBankItems(seededClaims, createdBrandId)
+        addClaimBankItems(seededClaims, brandId)
       }
 
-      const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
-        Promise.race([promise.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
-
-      setActiveBrand(createdBrandId)
       setResearchVerified(true)
       setStrategyApproved(false)
       setStrategyDeck(null)
-      setOnboardingStage('fork')
-      completeOnboarding()
 
       const now = new Date().toISOString()
       const researchTask: AgencyTask = {
         id: 'task_research',
-        brandId: createdBrandId,
+        brandId,
         stage: 'research',
         assignedRole: 'niks',
-        title: `${cleanDossier.brandName || brandName}: Brand Research Dossier`,
-        subtitle: 'Verified by founder and seeded into Brand Brain',
+        title: `${cleanResearch.brandName || live.brandInfo.name}: Brand Research`,
+        subtitle: 'Confirmed by owner and saved to Brand Brain',
         status: 'approved',
         currentVersion: 1,
-        payload: cleanDossier as unknown as Record<string, unknown>,
+        payload: cleanResearch as unknown as Record<string, unknown>,
         versions: [
           {
             version: 1,
-            payload: cleanDossier as unknown as Record<string, unknown>,
-            changeSummary: 'Founder verified research',
+            payload: cleanResearch as unknown as Record<string, unknown>,
+            changeSummary: 'Owner confirmed research',
             authorRole: 'user',
             createdAt: now,
           },
@@ -349,574 +788,211 @@ export default function GuidedOnboardingV2Page() {
       }
       setAgencyTasks([researchTask])
 
-      // Commit verified research & flush cloud sync in parallel with tight 4.5s guard (no 15-18s sequential lag or button flicker!)
+      await persistProgress(brandId, 8, 'research')
+
+      const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
+        Promise.race([promise.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
+
       await Promise.all([
-        withTimeout(commitVerifiedResearch(createdBrandId, cleanDossier), 4500),
+        withTimeout(commitVerifiedResearch(brandId, cleanResearch), 4500),
         withTimeout(flushBrandSync(useBrandStore.getState().brands), 4500),
       ])
 
-      router.push(`/offers?onboarding=1&brandId=${encodeURIComponent(createdBrandId)}`)
-    } catch {
+      setStep(8)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } finally {
       setCommitting(false)
     }
   }
 
+  const handleStep8Finish = async () => {
+    if (!brandId) return
+    setFinishing(true)
+    setActiveBrand(brandId)
+    try {
+      const live = useBrandStore.getState().brands[brandId]
+      if (live?.brandInfo) {
+        const now = new Date().toISOString()
+        const prev = live.brandInfo.onboarding || { step: 8, done: [], startedAt: now }
+        setBrandInfoForBrand(brandId, {
+          ...live.brandInfo,
+          onboarding: {
+            ...prev,
+            step: 8,
+            done: Array.from(new Set([...(prev.done || []), 'playback'])),
+            finishedAt: now,
+          },
+        })
+      }
+      setOnboardingStage('fork')
+      completeOnboarding()
+      await Promise.race([
+        flushBrandSync(useBrandStore.getState().brands).catch(() => {}),
+        new Promise((r) => setTimeout(r, 4000)),
+      ])
+      router.push(`/offers?onboarding=1&brandId=${encodeURIComponent(brandId)}`)
+    } finally {
+      setFinishing(false)
+    }
+  }
+
+  if (!mounted) {
+    return <div className="site ob-shell" />
+  }
+
+  const pct = Math.round((step / TOTAL_STEPS) * 100)
+  const playbackSentence = brand ? buildPlaybackSentence(brand) : `${brandName || 'Your brand'}: ready to plan your posts. Right?`
+
   return (
-    <div
-      className="min-h-screen flex flex-col"
-      style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
-    >
-      {/* Quiet Editorial Top Bar */}
-      <header
-        className="px-6 py-4 border-b flex items-center justify-between"
-        style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
-      >
-        <div className="flex items-center gap-3">
+    <div className="site ob-shell">
+      <header className="ob-header">
+        <div className="ob-header-inner">
           <button
             type="button"
             onClick={() => router.push('/dashboard')}
-            className="inline-flex items-center gap-1 text-xs hover:opacity-75"
-            style={{ color: 'var(--studio-ink-muted)' }}
+            aria-label="Back to your brands"
+            style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Brands
+            <Logo width={112} />
           </button>
-          <span style={{ color: 'var(--studio-border-strong)' }}>/</span>
-          <span className="text-sm font-semibold tracking-tight">Guided Brand Kickoff</span>
-        </div>
 
-        <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-          {([
-            ['preflight', '01 Overview'],
-            ['drop', '02 Brand Links'],
-            ['researching', '03 Research'],
-            ['review', '04 Verify'],
-          ] as const).map(([key, label]) => (
-            <span
-              key={key}
-              className="px-2.5 py-1 rounded-full border hidden sm:inline-block"
-              style={
-                step === key
-                  ? { borderColor: 'var(--studio-ink)', color: 'var(--studio-ink)', fontWeight: 600, backgroundColor: 'var(--studio-bg)' }
-                  : { borderColor: 'var(--studio-border)' }
-              }
-            >
-              {label}
+          <div className="ob-progress-wrap" aria-label={`Step ${step} of ${TOTAL_STEPS}`}>
+            <span className="ob-step-label" data-testid="onboarding-step-counter">
+              Step {step} of {TOTAL_STEPS}
             </span>
-          ))}
+            <div
+              className="ob-progress-track"
+              role="progressbar"
+              aria-valuemin={1}
+              aria-valuemax={TOTAL_STEPS}
+              aria-valuenow={step}
+            >
+              <div className="ob-progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
         </div>
       </header>
 
-      {/* STEP 1: PRE-FLIGHT EXPECTATIONS */}
-      {step === 'preflight' && (
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div
-            className="max-w-xl w-full rounded-3xl border p-8 space-y-6 shadow-sm"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          >
-            <div className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border)' }}>
-              <Clock className="w-3.5 h-3.5" /> Guided Brand Kickoff (takes 5 to 10 minutes)
-            </div>
+      <main className={step === 4 ? 'ob-main ob-main-wide' : 'ob-main'}>
+        {step === 1 && <StepWelcome onStart={() => setStep(2)} />}
 
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold tracking-tight">
-                Start like a real kickoff with a senior Creative Director.
-              </h1>
-              <p className="text-sm leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                We never skip research or dump generic captions. Here is the exact sequence:
-              </p>
-            </div>
+        {step === 2 && (
+          <StepWebsite
+            brandName={brandName}
+            website={website}
+            goal={goal}
+            deckFiles={deckFiles}
+            busy={step2Busy}
+            error={step2Error}
+            onBrandNameChange={setBrandName}
+            onWebsiteChange={setWebsite}
+            onGoalChange={setGoal}
+            onAddDeckFiles={(picked) =>
+              setDeckFiles((prev) => {
+                const existing = new Set(prev.map((f) => f.name))
+                return [...prev, ...picked.filter((f) => !existing.has(f.name))]
+              })
+            }
+            onRemoveDeckFile={(name) => setDeckFiles((prev) => prev.filter((f) => f.name !== name))}
+            onBack={() => setStep(1)}
+            onContinue={() => void handleStep2Continue()}
+          />
+        )}
 
-            <div className="space-y-3">
-              {[
-                ['01. Brand Drop', 'Share your website URL, handles, and any existing brand or strategy deck.'],
-                ['02. Non-Negotiable Deep Research', 'We study your product, competitors, and buyers, then show you a clean summary to verify or edit before anything else runs.'],
-                ['03. BLANC Briefs Your Team', 'Once you approve the research, BLANC briefs Planner, Copywriter, Art Director, and QC Gate to present your Strategy Presentation and 2-Week Calendar.'],
-              ].map(([title, desc]) => (
-                <div
-                  key={title}
-                  className="p-4 rounded-2xl border"
-                  style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)' }}
-                >
-                  <div className="text-xs font-semibold">{title}</div>
-                  <div className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-                    {desc}
-                  </div>
-                </div>
-              ))}
-            </div>
+        {step === 3 && brandId && brandInfo && (
+          <StepPlatforms
+            brandId={brandId}
+            brandName={brandInfo.name}
+            website={brandInfo.website}
+            selectedPlatforms={brandInfo.platforms || []}
+            platformHandles={brandInfo.platformHandles || {}}
+            onChange={handlePlatformsChange}
+            onBack={() => void goToStep(2)}
+            onContinue={() => void goToStep(4, 'platforms')}
+          />
+        )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => router.push('/dashboard')}
-                className="px-4 py-2.5 rounded-xl border text-xs font-medium"
-                style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-              >
-                Back to Brands
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep('drop')}
-                className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-              >
-                Start Kickoff <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </main>
-      )}
+        {step === 4 && brandId && brandInfo && (
+          <StepCompetitors
+            brandId={brandId}
+            brandName={brandInfo.name}
+            selectedPlatforms={brandInfo.platforms || []}
+            competitors={brandInfo.competitorHandles || []}
+            onChange={handleCompetitorsChange}
+            onBack={() => void goToStep(3)}
+            onSkip={() => void goToStep(5, 'competitors')}
+            onContinue={() => void goToStep(5, 'competitors')}
+          />
+        )}
 
-      {/* STEP 2: MINIMAL BRAND DROP */}
-      {step === 'drop' && (
-        <main className="flex-1 flex items-center justify-center p-6">
-          <form
-            onSubmit={handleStartResearch}
-            className="max-w-xl w-full rounded-3xl border p-8 space-y-5 shadow-sm"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          >
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">Drop your brand links and deck</h1>
-              <p className="text-xs mt-1" style={{ color: 'var(--studio-ink-muted)' }}>
-                Upload any existing brand or strategy deck so BLANC respects what is already sharp.
-              </p>
-            </div>
+        {step === 5 && brandId && brandInfo && (
+          <StepBrandKit
+            brandId={brandId}
+            brandName={brandInfo.name}
+            kit={visualKit}
+            fontMatchNote={fontMatchNote}
+            loadingDraft={kitDraftLoading}
+            onChange={handleVisualKitChange}
+            onApprove={handleVisualKitChange}
+            onBack={() => void goToStep(4)}
+            onContinue={() => void goToStep(6, 'brand_kit')}
+          />
+        )}
 
-            {error && (
-              <div
-                className="p-3.5 rounded-xl border text-xs font-medium"
-                style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', color: '#991B1B' }}
-              >
-                <BillingMessage text={error} />
-              </div>
-            )}
+        {step === 6 && brandId && brandInfo && (
+          <StepTaste
+            brandName={brandInfo.name}
+            cards={tasteCards}
+            loadingMore={tasteLoadingMore}
+            billingError={tasteBillingError}
+            answers={brandInfo.tasteAnswers || []}
+            onAnswersChange={handleTasteAnswersChange}
+            onConfirmSummary={(summary) =>
+              handleTasteAnswersChange(brandInfo.tasteAnswers || [], summary)
+            }
+            onBack={() => void goToStep(5)}
+            onSkip={() => void goToStep(7, 'taste')}
+            onContinue={() => void goToStep(7, 'taste')}
+          />
+        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Brand Name</label>
-                <input
-                  type="text"
-                  value={brandName}
-                  onChange={(e) => setBrandName(e.target.value)}
-                  placeholder="e.g. Gist, Koji Coffee Co."
-                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Website URL</label>
-                <input
-                  type="text"
-                  value={website}
-                  onChange={(e) => setWebsite(e.target.value)}
-                  placeholder="https://yourbrand.com"
-                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                />
-              </div>
-            </div>
+        {step === 7 && brandId && brandInfo && (
+          <StepResearch
+            brandId={brandId}
+            brandName={brandInfo.name}
+            research={brand?.researchData || null}
+            researchStatus={researchStatus}
+            researchError={researchError}
+            audit={brandInfo.onboardingAudit || null}
+            auditLoading={auditLoading}
+            auditProgressText={auditProgressText}
+            committing={committing}
+            onUpdateField={handleUpdateResearchField}
+            onRetryResearch={() =>
+              void startResearchInBackground(brandId, brandInfo.name, brandInfo.website || '', goal.trim(), deckFiles)
+            }
+            onRetryAudit={() => void triggerAudit(brandId, true)}
+            onBack={() => void goToStep(6)}
+            onApprove={() => void handleStep7Approve()}
+          />
+        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Industry / Niche</label>
-                <input
-                  type="text"
-                  value={industry}
-                  onChange={(e) => setIndustry(e.target.value)}
-                  placeholder="e.g. D2C Cold Brew, B2B SaaS"
-                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Instagram / LinkedIn Handle (optional)</label>
-                <input
-                  type="text"
-                  value={instagramHandle}
-                  onChange={(e) => setInstagramHandle(e.target.value)}
-                  placeholder="@yourbrand"
-                  className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                />
-              </div>
-            </div>
+        {step === 8 && brandId && (
+          <StepPlayback
+            sentence={playbackSentence}
+            finishing={finishing}
+            onYes={() => void handleStep8Finish()}
+            onJumpToStep={(target) => void goToStep(target)}
+            onBack={() => void goToStep(7)}
+          />
+        )}
+      </main>
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Primary goal right now (1 line)</label>
-              <input
-                type="text"
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                placeholder="e.g. Build high-trust demand on LinkedIn and Instagram without sounding like generic AI"
-                className="w-full rounded-xl border px-3.5 py-2.5 text-xs focus:outline-none"
-                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-              />
-            </div>
-
-            <div
-              className="rounded-2xl border border-dashed p-4 space-y-2"
-              style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)' }}
-            >
-              <label className="flex items-center justify-between cursor-pointer text-xs">
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <UploadCloud className="w-4 h-4" /> Upload Existing Brand / Strategy Deck (PDF, PPTX, DOCX)
-                </span>
-                <span style={{ color: 'var(--studio-ink-muted)' }}>Optional</span>
-                <input
-                  type="file"
-                  multiple
-                  accept=".pdf,.ppt,.pptx,.doc,.docx,.txt"
-                  className="hidden"
-                  onChange={(e) => setDeckFiles(Array.from(e.target.files || []))}
-                />
-              </label>
-              {deckFiles.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {deckFiles.map((f) => (
-                    <span
-                      key={f.name}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-[11px]"
-                      style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-surface)' }}
-                    >
-                      <FileText className="w-3 h-3" /> {f.name}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <span className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                Sector Calibration: <strong style={{ color: 'var(--studio-ink)' }}>{cartridge.label}</strong>
-              </span>
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-2"
-                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-              >
-                Run Deep Research <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </form>
-        </main>
-      )}
-
-      {/* STEP 3: NON-NEGOTIABLE DEEP RESEARCH PROGRESS */}
-      {step === 'researching' && (
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div
-            className="max-w-lg w-full rounded-3xl border p-8 space-y-6 shadow-sm"
-            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="inline-flex items-center gap-2 text-xs font-medium">
-                <Loader2 className="w-4 h-4 animate-spin" /> Running Deep Brand Research...
-              </div>
-              <span className="text-xs font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-                {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}
-              </span>
-            </div>
-
-            <h2 className="text-lg font-semibold tracking-tight">
-              Studying {brandName || website} and calibrating your {cartridge.label} team
-            </h2>
-
-            <div className="space-y-2.5 text-xs">
-              {[
-                'Reading website pages and uploaded brand deck',
-                'Investigating direct competitors, customer sentiment, and market position',
-                'Mapping core products, ICP buying triggers, and category cliches to ban',
-                'Preparing clean Research Summary for your verification',
-              ].map((label, idx) => {
-                const done = progressStage > idx
-                const active = progressStage === idx
-                return (
-                  <div
-                    key={label}
-                    className="flex items-center gap-2.5 p-3.5 rounded-xl border"
-                    style={{
-                      borderColor: active ? 'var(--studio-ink)' : 'var(--studio-border)',
-                      backgroundColor: 'var(--studio-bg)',
-                      opacity: done || active ? 1 : 0.45,
-                    }}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : active ? (
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    ) : (
-                      <span className="w-4 h-4 rounded-full border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }} />
-                    )}
-                    <span>{label}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </main>
-      )}
-
-      {/* STEP 4: CLEAN BRAND SUMMARY & MARKET POSITION VERIFICATION (NO BLANC CHAT YET!) */}
-      {step === 'review' && dossier && createdBrandId && (
-        <main className="flex-1 max-w-4xl mx-auto w-full py-8 px-5 sm:px-8 space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--studio-border)' }}>
-            <div className="space-y-1">
-              <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-                Research Complete: Verify Brand Summary &amp; Market Position
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-                {dossier.brandName || brandName}
-              </h1>
-              <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                Edit any section directly or refine it with AI. Once you approve, BLANC will brief your team and build your Strategy Presentation.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleApproveResearchAndBriefTeam}
-              disabled={committing}
-              className="px-5 py-3 rounded-xl text-xs font-medium inline-flex items-center gap-2 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-            >
-              {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-              {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
-            </button>
-          </div>
-
-          {(dossier.websiteScraped === false || (dossier.evidenceGaps && dossier.evidenceGaps.length > 0)) && (
-            <div
-              className="rounded-2xl border p-5 space-y-2"
-              style={{
-                borderColor: 'var(--studio-warn-border)',
-                backgroundColor: 'var(--studio-warn-bg)',
-              }}
-            >
-              <div
-                className="text-[11px] font-mono uppercase tracking-wider font-semibold"
-                style={{ color: 'var(--studio-warn-ink)' }}
-              >
-                {dossier.websiteScraped === false
-                  ? 'Evidence Gap Notice: Website Was Unavailable or Placeholder'
-                  : 'Items To Verify Before Approving'}
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink)' }}>
-                Any assumption marked{' '}
-                <code
-                  className="px-1 py-0.5 rounded border"
-                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
-                >
-                  [Hypothesis - verify]
-                </code>{' '}
-                was inferred without live website proof. Edit or remove anything you cannot substantiate so only verified facts enter your Claim Bank.
-              </p>
-              {dossier.evidenceGaps && dossier.evidenceGaps.length > 0 && (
-                <ul className="list-disc pl-5 text-xs space-y-1" style={{ color: 'var(--studio-warn-ink)' }}>
-                  {dossier.evidenceGaps.slice(0, 5).map((gap, i) => (
-                    <li key={i}>{stripLongDashes(gap)}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-4">
-            {RESEARCH_SECTIONS.map((field) => {
-              const val = String(dossier[field.key] || '')
-              const isEditing = editingKey === field.key
-              const isAi = aiKey === field.key
-
-              return (
-                <div
-                  key={field.key}
-                  className="rounded-2xl border p-6 space-y-2.5"
-                  style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {field.label}
-                    </span>
-                    {!isEditing && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingKey(null)
-                            setAiKey(isAi ? null : field.key)
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-80"
-                          style={{ borderColor: 'var(--studio-ink)', backgroundColor: 'var(--studio-bg)' }}
-                        >
-                          <Sparkles className="w-3 h-3" /> Edit with AI
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAiKey(null)
-                            setEditingKey(field.key)
-                            setDraftVal(val)
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs hover:opacity-80"
-                          style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
-                        >
-                          <Pencil className="w-3 h-3" /> Edit
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {isEditing ? (
-                    <div className="space-y-2">
-                      <textarea
-                        rows={field.rows}
-                        value={draftVal}
-                        onChange={(e) => setDraftVal(e.target.value)}
-                        autoFocus
-                        className="w-full rounded-xl border p-3 text-sm leading-relaxed focus:outline-none"
-                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingKey(null)}
-                          className="px-3 py-1.5 rounded-lg border text-xs"
-                          style={{ borderColor: 'var(--studio-border)' }}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateDossierField(field.key, draftVal)
-                            setEditingKey(null)
-                          }}
-                          className="px-4 py-1.5 rounded-lg text-xs font-medium"
-                          style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                        >
-                          Save Section
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
-                      {val || 'Not captured yet. Click Edit to add details.'}
-                    </p>
-                  )}
-
-                  {isAi && (
-                    <InlineAIEditBox
-                      brandId={createdBrandId}
-                      brandName={dossier.brandName || brandName}
-                      industry={dossier.industry || industry || 'General'}
-                      sectionLabel={field.label}
-                      currentContent={val}
-                      contextSummary={dossier.summary}
-                      onApply={(nextVal) => updateDossierField(field.key, nextVal)}
-                      onClose={() => setAiKey(null)}
-                    />
-                  )}
-                </div>
-              )
-            })}
-
-            {/* Verified Products Anchor Card */}
-            <div
-              className="rounded-2xl border p-6 space-y-3"
-              style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Verified Products / Services (Locked Against Hallucination)
-                </span>
-                {editingKey !== 'coreProducts' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAiKey(null)
-                      setEditingKey('coreProducts')
-                      setDraftVal((dossier.coreProducts || []).join(', '))
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs"
-                    style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
-                  >
-                    <Pencil className="w-3 h-3" /> Edit List
-                  </button>
-                )}
-              </div>
-
-              {editingKey === 'coreProducts' ? (
-                <div className="space-y-2">
-                  <textarea
-                    rows={2}
-                    value={draftVal}
-                    onChange={(e) => setDraftVal(e.target.value)}
-                    placeholder="Comma or newline separated exact product names..."
-                    className="w-full rounded-xl border p-3 text-sm focus:outline-none"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ink)' }}
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingKey(null)}
-                      className="px-3 py-1.5 rounded-lg border text-xs"
-                      style={{ borderColor: 'var(--studio-border)' }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateDossierField(
-                          'coreProducts',
-                          draftVal
-                            .split(/[\n,]/)
-                            .map((s) => s.trim())
-                            .filter(Boolean)
-                        )
-                        setEditingKey(null)
-                      }}
-                      className="px-4 py-1.5 rounded-lg text-xs font-medium"
-                      style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                    >
-                      Save Products
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {(dossier.coreProducts || []).length > 0 ? (
-                    (dossier.coreProducts || []).map((prod) => (
-                      <span
-                        key={prod}
-                        className="px-3 py-1.5 rounded-full border text-xs font-medium"
-                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                      >
-                        {prod}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                      No products listed yet. Click Edit List to add your exact products.
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-2 pb-8">
-            <button
-              type="button"
-              onClick={handleApproveResearchAndBriefTeam}
-              disabled={committing}
-              className="px-6 py-3 rounded-xl text-sm font-medium inline-flex items-center gap-2 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-            >
-              {committing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-              {committing ? 'Locking into Brand Brain...' : 'Approve Research & Brief Team'}
-            </button>
-          </div>
-        </main>
+      {researchStatus && step >= 3 && step <= 6 && (
+        <div className="ob-bg-pill" role="status" aria-live="polite" data-testid="bg-research-pill">
+          <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--blue)' }} />
+          <span>{researchStatus}</span>
+        </div>
       )}
     </div>
   )

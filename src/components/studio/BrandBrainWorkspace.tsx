@@ -7,12 +7,16 @@ import { checkRuleConflictAction } from '@/actions/agencySuite'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { CorticalBrain3D, type BrainNeuronItem } from './CorticalBrain3D'
 import { BrandMemoryImportModal, type CommittedImportedRule } from './BrandMemoryImportModal'
+import { BrandKitEditor } from '@/components/onboarding/BrandKitEditor'
+import type { BrandVisualKit } from '@/stores/brand'
 
 interface BrandBrainWorkspaceProps {
   brandId: string
   brandName: string
   industry?: string
   theme?: 'black' | 'white'
+  visualKit?: BrandVisualKit
+  onUpdateVisualKit?: (kit: BrandVisualKit) => void
   fallbackRules?: string[]
   inhibitedClaims?: string[]
   onAddLocalRule?: (statement: string) => void
@@ -37,6 +41,8 @@ export function BrandBrainWorkspace({
   brandName,
   industry = 'B2B / Consumer Brand',
   theme = 'black',
+  visualKit,
+  onUpdateVisualKit,
   fallbackRules = [],
   inhibitedClaims = [],
   onAddLocalRule,
@@ -46,6 +52,7 @@ export function BrandBrainWorkspace({
   onCommitImportedMemory,
 }: BrandBrainWorkspaceProps) {
   const [beliefs, setBeliefs] = useState<Belief[]>([])
+  const [brainTab, setBrainTab] = useState<'memories' | 'kit'>('memories')
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | 'active' | 'proposed' | 'review'>('all')
   const [query, setQuery] = useState('')
@@ -331,6 +338,34 @@ export function BrandBrainWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onUpdateVisualKit && (
+            <div className="inline-flex rounded-full border p-0.5 text-xs" style={{ borderColor: 'var(--studio-border-strong)' }}>
+              <button
+                type="button"
+                onClick={() => setBrainTab('memories')}
+                className="px-3 py-1 rounded-full font-medium"
+                style={
+                  brainTab === 'memories'
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                    : { color: 'var(--studio-ink-muted)' }
+                }
+              >
+                Memories
+              </button>
+              <button
+                type="button"
+                onClick={() => setBrainTab('kit')}
+                className="px-3 py-1 rounded-full font-medium"
+                style={
+                  brainTab === 'kit'
+                    ? { backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }
+                    : { color: 'var(--studio-ink-muted)' }
+                }
+              >
+                Brand Kit
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setImportOpen(true)}
@@ -358,6 +393,25 @@ export function BrandBrainWorkspace({
         </div>
       )}
 
+      {brainTab === 'kit' && onUpdateVisualKit ? (
+        <BrandKitEditor
+          brandId={brandId}
+          brandName={brandName}
+          variant="studio"
+          kit={
+            visualKit || {
+              productShots: [],
+              styleScreenshots: [],
+              directionMode: 'prompt',
+            }
+          }
+          onChange={(nextKit) => onUpdateVisualKit(nextKit)}
+          onApprove={(approvedKit) => {
+            onUpdateVisualKit(approvedKit)
+            setNotice('Brand kit saved and approved.')
+          }}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Finalized 3D Volumetric Cortical Brain + Inspector */}
         <div className="lg:col-span-7 space-y-4">
@@ -681,6 +735,7 @@ export function BrandBrainWorkspace({
           </div>
         </div>
       </div>
+      )}
 
       {importOpen && (
         <BrandMemoryImportModal

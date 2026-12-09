@@ -1377,6 +1377,7 @@ function StudioInner() {
           brandInfo: lightBrandInfo,
           strategy: latestBrand?.strategy || brand.strategy,
           deck: resolvedDeck,
+          visualKit: latestBrand?.visualKit || brand.visualKit || null,
           interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
           post: { ...targetPost, ownerFacts, operationalAlerts },
           claimBank: latestBrand?.claimBank || brand.claimBank || [],
@@ -1638,6 +1639,7 @@ function StudioInner() {
         verifyPostAction({
           brandId: targetBrandId,
           brandInfo: lightBrandInfo,
+          visualKit: liveBrandStart.visualKit || brand.visualKit || null,
           post: { ...targetPost, operationalAlerts: verifyAlerts },
           claimBank: liveBrandStart.claimBank || [],
           inhibitedClaims: liveBrandStart.inhibitedClaims || [],
@@ -3261,6 +3263,11 @@ function StudioInner() {
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
                   theme={theme}
+                  visualKit={brand.visualKit}
+                  onUpdateVisualKit={(nextKit) => {
+                    setVisualKitForBrand(brand.id, nextKit)
+                    void flushBrandSync(useBrandStore.getState().brands)
+                  }}
                   fallbackRules={[
                     ...(brandInfo.aiKnowledgeBase || []),
                     resolvedDeck?.northStar || '',

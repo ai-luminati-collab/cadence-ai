@@ -9,6 +9,7 @@ import { useBrandStore, syncBrandsFromServer, type BrandData } from '@/stores/br
 import { subscribeSyncStatus, getSyncStatus, flushBrandSync, resetBrandSyncSession, type SyncStatusSnapshot } from '@/lib/sync/brandSync'
 import { createClient } from '@/lib/supabase/client'
 import { detectSectorCartridge } from '@/lib/sector-cartridges'
+import { isOnboardingComplete } from '@/lib/brand-kit'
 
 const emptySubscribe = () => () => {}
 
@@ -73,12 +74,16 @@ export default function DashboardPage() {
 
   const handleCreateBrand = () => {
     clearActiveBrand()
-    router.push('/onboarding/v2')
+    router.push('/onboarding/v2?new=1')
   }
 
   const handleSelectBrand = (id: string) => {
     setActiveBrand(id)
-    const targetUrl = `/studio?brandId=${encodeURIComponent(id)}`
+    const selected = brands[id]
+    const needsResume = Boolean(selected?.brandInfo?.onboarding && !isOnboardingComplete(selected))
+    const targetUrl = needsResume
+      ? `/onboarding/v2?brandId=${encodeURIComponent(id)}`
+      : `/studio?brandId=${encodeURIComponent(id)}`
     // Always use direct native navigation so Click #1 NEVER gets swallowed by in-flight Next.js sync Server Actions
     window.location.assign(targetUrl)
   }
