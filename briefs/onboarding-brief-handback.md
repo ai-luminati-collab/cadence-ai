@@ -60,18 +60,23 @@ None of the items below changed what the owner sees unexpectedly:
 ## Checks run
 
 - `npx tsc --noEmit -p .`: **passed** (0 errors)
-- `npx eslint <all 36 changed/new files>`: **passed** (0 errors)
-- `npm run test:v2`: **passed** (358 / 358 tests, including 7 new tests in `tests/onboarding.test.mjs`)
+- `npx eslint` on all changed and new files: **passed** (0 errors)
+- `npm run test:v2`: **passed** (359 / 359 tests, including 8 tests in `tests/onboarding.test.mjs`)
 - `npm run build`: **passed** (Next.js 16.2.1 Turbopack production build clean)
 - `node tests/browser/onboarding.browser.mjs`: **passed** at both `1280x960` and `375x812`, including:
-  - Step 3 ticking 2 platforms, pages auto-filled, Connect opening popup without leaving BLANC tab
+  - Step 1 verifying on 375px that living shapes sit cleanly below the text area with zero overlap
+  - Step 2 verifying neutral `"e.g. Northwind Coffee"` placeholder
+  - Step 3 ticking 2 platforms, pages auto-filled, verifying `"Paste the full LinkedIn page link"` hint on a bare handle and clearing on a full URL, Connect opening popup without leaving BLANC tab
   - Step 4 scanning 6 competitors, keeping one, removing one, editing one's link, adding one by name (`Linear`) with auto-filled pages, scanning again without seeing the removed one, confirming list
-  - Step 5 selecting `Fraunces` from searchable Google Fonts dropdown, adding/removing a colour, removing logo, approving kit, **reloading mid-Step 5** and verifying chosen font, approval, and removals all survive reload
-  - Step 6 answering all 20 cards with real pointer swipes (first 4) and arrow keys (remaining 16), confirming summary
-  - Step 7 verifying Research sections + Audit (normal account with thumbnails and "Try ..." tips, "Only 6 posts with likes, not enough to call winners", and "Couldn't read Facebook...")
-  - Step 8 verifying playback sentence and landing on `/offers?onboarding=1`
+  - Step 5 verifying font search input left padding clears the search icon, verifying Google Fonts `css2` stylesheets load for visible options and chosen `Fraunces`, adding/removing a colour, removing logo, approving kit, **reloading mid-Step 5** and verifying chosen font, approval, and removals all survive reload
+  - Step 6 answering all 20 cards with real pointer swipes (first 4) and arrow keys (remaining 16), flipping `Calm` -> `Bold` via `Change`, and saving
+  - Step 7 verifying Research sections + Audit (normal account with thumbnails, `"1 comment"` singular formatting, `"Try ..."` tips, `"Only 6 posts with likes, not enough to call winners"`, and `"Couldn't read Facebook..."`)
+  - Step 8 verifying playback sentence reflects the edited `bold` look and landing on `/offers?onboarding=1`
   - Existing legacy finished brand opening Studio directly and never re-entering onboarding
-- Inspected all 18 screenshots (every step at 1280px and 375px), fixed light `color-scheme` for checkboxes, deduplicated playback wording, tightened mobile taste deck height, and re-verified.
+
+### Review pass fixes applied
+- **Security:** `detectWebsiteBrandKitAction` checks `checkBrandAccess(brandId, 'edit')` first and reads the website exclusively via `extractWebsiteContent` from `@/lib/jina` (no direct server `fetch` to owner URLs); `selectGoogleFontAction` returns `{ ok: false, error }` immediately when `checkBrandAccess` fails and uses `redirect: 'manual'`; `startTasteCardAction` ignores any client `subjectPrompt`, rebuilds the plan server-side with `getTasteCardPlanAction`, and rejects unknown `cardId`s; Meta and LinkedIn connect routes delete `blanc_oauth_popup` when `popup !== '1'`.
+- **UI and copy:** `BrandKitEditor` loads Google Fonts `css2` (`display=swap`, valid families without incompatible weight suffixes) via `IntersectionObserver` for visible options plus the chosen font, and adds 42px left padding so the search icon never overlaps typed text; `buildPlaybackSentence` prefers saved `imageProfile.feel` over re-summarising raw `tasteAnswers` (and `TasteSwipe` restores saved traits); `StepWelcome` places living shapes cleanly below copy on narrow screens (`<= 720px`); `StepResearch` uses singular/plural `like`/`likes`, `comment`/`comments`, `post`/`posts`; `StepWebsite` uses `"e.g. Northwind Coffee"`; `StepPlatforms` shows `"Paste the full LinkedIn page link"` when LinkedIn is not a full `/company/...` or `/in/...` URL.
 
 ---
 

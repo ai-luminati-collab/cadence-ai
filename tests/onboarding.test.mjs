@@ -10,6 +10,7 @@ const {
   buildPlaybackSentence,
   formatBrandKitForAgent,
   isOnboardingComplete,
+  parseTasteTraitsFromFeel,
   resolveBrandPlatforms,
   summariseTasteAnswers,
 } = await import('../src/lib/brand-kit.ts')
@@ -249,6 +250,62 @@ test('existing finished and legacy brands skip onboarding while unfinished brand
   assert.match(playback, /LinkedIn and Instagram/)
   assert.match(playback, /watching Hootsuite/)
   assert.match(playback, /Right\?$/)
+
+  // Owner edits made via "Change" (e.g. Calm -> Bold) saved in imageProfile.feel must win over raw tasteAnswers
+  const editedTasteBrand = {
+    ...finishedNewBrand,
+    brandInfo: {
+      ...finishedNewBrand.brandInfo,
+      tasteAnswers: [
+        {
+          cardId: 'taste_card_1',
+          url: 'https://example.com/1.png',
+          tags: { energy: 'calm', mix: 'graphics', faces: 'none', colours: 'warm cream' },
+          answer: 'love',
+          at: '2026-12-09T00:05:00Z',
+        },
+      ],
+      imageProfile: {
+        palette: { background: '#FFF8EE', accent: '#2A3BFF', ink: '#1B1B1F' },
+        font: 'Fraunces',
+        logos: [],
+        feel: 'Bold, mostly graphic, no faces, warm colours; mood: refined',
+        people: 'No people',
+        settings: 'editorial',
+        avoid: 'clutter',
+        lessons: [],
+        history: [],
+      },
+    },
+  }
+  const editedPlayback = buildPlaybackSentence(editedTasteBrand)
+  assert.match(editedPlayback, /\bbold,/i, 'playback sentence must honour edited Bold feel')
+  assert.deepEqual(parseTasteTraitsFromFeel(editedTasteBrand.brandInfo.imageProfile.feel), {
+    energy: 'bold',
+    mix: 'graphics',
+    faces: 'none',
+    colours: 'warm',
+  })
+})
+
+test('security guards: brandKit uses Jina + checkBrandAccess, taste rebuilds plan server-side, OAuth clears popup cookie', async () => {
+  const fs = await import('node:fs')
+  const brandKitSrc = fs.readFileSync(new URL('../src/actions/brandKit.ts', import.meta.url), 'utf8')
+  const tasteSrc = fs.readFileSync(new URL('../src/actions/taste.ts', import.meta.url), 'utf8')
+  const metaConnectSrc = fs.readFileSync(new URL('../src/app/api/auth/meta/connect/route.ts', import.meta.url), 'utf8')
+  const liConnectSrc = fs.readFileSync(new URL('../src/app/api/auth/linkedin/connect/route.ts', import.meta.url), 'utf8')
+
+  assert.match(brandKitSrc, /extractWebsiteContent/, 'detectWebsiteBrandKitAction must read websites via Jina')
+  assert.equal(/fetch\(safeUrl/.test(brandKitSrc), false, 'detectWebsiteBrandKitAction must not directly fetch owner website')
+  assert.match(brandKitSrc, /detectWebsiteBrandKitAction[\s\S]*checkBrandAccess\(params\.brandId,\s*'edit'\)\s*\n\s*if\s*\(!access\.ok\)/)
+  assert.match(brandKitSrc, /selectGoogleFontAction[\s\S]*checkBrandAccess\(params\.brandId,\s*'edit'\)\s*\n\s*if\s*\(!access\.ok\)/)
+
+  assert.equal(/subjectPrompt\s*:\s*params\.subjectPrompt/.test(tasteSrc), false, 'startTasteCardAction must ignore browser subjectPrompt')
+  assert.match(tasteSrc, /startTasteCardAction[\s\S]*getTasteCardPlanAction/)
+  assert.match(tasteSrc, /Unknown taste card/)
+
+  assert.match(metaConnectSrc, /cookies\.delete\('blanc_oauth_popup'\)/)
+  assert.match(liConnectSrc, /cookies\.delete\('blanc_oauth_popup'\)/)
 })
 
 test('onboarding fakes cover scan (6 found, exclude, fail), findPages (2 of 3), and audit (normal, thin, failed)', async () => {

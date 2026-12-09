@@ -238,12 +238,23 @@ try {
     // Assert zero horizontal overflow at this width
     const overflow1 = await cdp.eval(`return document.documentElement.scrollWidth > window.innerWidth + 2`)
     assert.equal(overflow1, false, `Horizontal overflow on step 1 at ${width}px`)
+    if (width <= 720) {
+      const welcomeGeom = await cdp.eval(`
+        const copy = document.querySelector('.ob-welcome-copy').getBoundingClientRect();
+        const shapes = document.querySelector('.ob-welcome-shapes').getBoundingClientRect();
+        return { copyBottom: copy.bottom, shapesTop: shapes.top };
+      `)
+      assert.ok(
+        welcomeGeom.shapesTop >= welcomeGeom.copyBottom - 2,
+        `On 375px welcome shapes must sit below text (${JSON.stringify(welcomeGeom)})`
+      )
+    }
     await shot(`step1_welcome_${tag}`)
 
     // Step 1 -> Step 2
     await clickButton('Start')
     await cdp.until(`document.querySelector('[data-testid="step-website"]')`, `step 2 website (${tag})`)
-    await typeInto(`document.querySelector('input[placeholder="e.g. Gist"]')`, 'Gist')
+    await typeInto(`document.querySelector('input[placeholder="e.g. Northwind Coffee"]')`, 'Gist')
     await typeInto(`document.querySelector('input[placeholder="https://yourbrand.com"]')`, 'https://gistt.ink')
     await typeInto(`document.querySelector('input[placeholder*="Bring in steady"]')`, 'Build high-trust demand on LinkedIn and Instagram')
     await shot(`step2_website_${tag}`)
@@ -264,6 +275,15 @@ try {
       `document.querySelector('input[aria-label="Instagram page link"]')?.value?.includes('instagram.com/gist') && document.querySelector('input[aria-label="LinkedIn page link"]')?.value?.includes('linkedin.com/company/gist')`,
       `brand pages filled in (${tag})`
     )
+
+    // Verify LinkedIn full-link hint appears on bare handle and clears on full URL
+    await typeInto(`document.querySelector('input[aria-label="LinkedIn page link"]')`, '@gist')
+    await cdp.until(
+      `document.querySelector('[data-testid="linkedin-link-hint"]')?.innerText?.includes('Paste the full LinkedIn page link')`,
+      `LinkedIn hint shown (${tag})`
+    )
+    await typeInto(`document.querySelector('input[aria-label="LinkedIn page link"]')`, 'https://www.linkedin.com/company/gist/')
+    await cdp.until(`!document.querySelector('[data-testid="linkedin-link-hint"]')`, `LinkedIn hint cleared (${tag})`)
 
     // Test Connect opens popup and NEVER leaves the BLANC tab
     const urlBeforeConnect = await cdp.eval('return window.location.href')
@@ -334,10 +354,24 @@ try {
     // Pick a font from the searchable dropdown
     await clickButton('Choose brand font')
     await cdp.until(`document.querySelector('input[aria-label="Search fonts"]')`, `font dropdown open (${tag})`)
+    const fontBoxCheck = await cdp.eval(`
+      const input = document.querySelector('input[aria-label="Search fonts"]');
+      const padLeft = parseFloat(getComputedStyle(input).paddingLeft || '0');
+      return { padLeft };
+    `)
+    assert.ok(fontBoxCheck.padLeft >= 38, `Font search box must clear search icon (got paddingLeft=${fontBoxCheck.padLeft})`)
+    await cdp.until(
+      `[...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href.includes('fonts.googleapis.com/css2'))`,
+      `visible Google Fonts stylesheet loaded (${tag})`
+    )
     await typeInto(`document.querySelector('input[aria-label="Search fonts"]')`, 'Fraunces')
     await cdp.until(`[...document.querySelectorAll('[role="option"]')].some((o) => o.innerText.includes('Fraunces'))`, `Fraunces option visible (${tag})`)
     await cdp.eval(`[...document.querySelectorAll('[role="option"]')].find((o) => o.innerText.includes('Fraunces')).click()`)
     await cdp.until(`document.querySelector('button[aria-label="Choose brand font"]')?.innerText.includes('Fraunces')`, `Fraunces selected (${tag})`)
+    await cdp.until(
+      `[...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href.includes('Fraunces'))`,
+      `chosen Fraunces font stylesheet loaded (${tag})`
+    )
 
     // Add a colour, then remove the first colour AND remove logo to test persistence across reload
     const countBeforeAdd = await cdp.eval(`return document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length`)
@@ -414,8 +448,13 @@ try {
     }
 
     await cdp.until(`document.querySelector('[data-testid="taste-summary"]')`, `taste summary after 20 cards (${tag})`)
+    // Exercise "Change" (flip Calm -> Bold) and confirm Step 8 playback uses the edited Bold look
+    await clickButton('Change')
+    await cdp.until(`document.querySelector('[data-testid="taste-trait-editor"]')`, `taste trait editor open (${tag})`)
+    await clickButton('Bold', `document.querySelector('[data-testid="taste-trait-editor"]')`)
+    await cdp.until(`document.querySelector('[data-testid="taste-summary"]')?.innerText?.includes('Bold,')`, `taste summary flipped to Bold (${tag})`)
     await shot(`step6_taste_summary_${tag}`)
-    await clickButton("Yes, that's right")
+    await clickButton('Save look')
 
     // Step 7: Research + Audit
     await cdp.until(`document.querySelector('[data-testid="step-research"]')`, `step 7 research (${tag})`)
@@ -427,6 +466,8 @@ try {
     assert.match(step7Text, /Only 6 posts with likes, not enough to call winners/)
     assert.match(step7Text, /Couldn't read Facebook/i)
     assert.match(step7Text, /Try /)
+    assert.match(step7Text, /1 comment\b/)
+    assert.equal(/\b1 comments\b/.test(step7Text), false, 'Audit card must say "1 comment", not "1 comments"')
     await shot(`step7_research_audit_${tag}`, true)
 
     // Step 7 -> Step 8 (Playback)
@@ -434,6 +475,7 @@ try {
     await cdp.until(`document.querySelector('[data-testid="step-playback"]')`, `step 8 playback (${tag})`)
     const sentence = await cdp.eval(`return document.querySelector('[data-testid="playback-sentence"]').innerText`)
     assert.match(sentence, /^Gist:/)
+    assert.match(sentence, /\bbold,/i, 'Step 8 playback sentence must reflect owner edit to Bold')
     assert.match(sentence, /Instagram and LinkedIn/)
     assert.match(sentence, /watching Hootsuite/)
     assert.match(sentence, /Right\?$/)
