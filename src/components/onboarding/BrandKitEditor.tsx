@@ -8,6 +8,7 @@ import { findGoogleFont, searchGoogleFonts, type FontCategory } from '@/lib/goog
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import { syncVisualKitPalette } from '@/lib/brand-kit'
 import { selectBrandGoogleFont } from './onboarding-api'
+import { RULE_SUGGESTIONS, fontOptions as fontPickOptions, paletteOptions, pick, samePalette, voiceOptions, type KitScreen } from './kit-picks'
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -37,6 +38,8 @@ export interface BrandKitEditorProps {
   onApprove?: (approvedKit: BrandVisualKit) => void
   /** Onboarding approves from its own single "Approve and continue" button, so the editor hides its own. */
   hideApprove?: boolean
+  /** Onboarding asks one question per screen: show only this part of the kit. */
+  only?: KitScreen
 }
 
 const loadedPreviewFonts = new Set<string>()
@@ -88,7 +91,9 @@ export function BrandKitEditor({
   onChange,
   onApprove,
   hideApprove = false,
+  only,
 }: BrandKitEditorProps) {
+  const show = (screen: KitScreen) => !only || only === screen
   const fontListId = useId()
   const [fontOpen, setFontOpen] = useState(false)
   const [fontQuery, setFontQuery] = useState('')
@@ -121,6 +126,18 @@ export function BrandKitEditor({
 
   const voice = kit.voice || { oneLine: '', useWords: [], neverWords: [] }
   const rules = kit.rules || []
+  // Ready choices are built from what BLANC first drafted, so picking one never reshuffles the others.
+  const [baseColours, setBaseColours] = useState<BrandKitColour[]>(colours)
+  if (!baseColours.length && colours.length) setBaseColours(colours)
+  const [baseVoice, setBaseVoice] = useState(kit.voice)
+  if (!baseVoice?.oneLine && kit.voice?.oneLine) setBaseVoice(kit.voice)
+  const [baseFont] = useState(kit.font)
+  const palettes = useMemo(() => paletteOptions(baseColours), [baseColours])
+  const fontPicks = useMemo(() => fontPickOptions(baseFont), [baseFont])
+  const voices = useMemo(() => voiceOptions(brandName, baseVoice), [brandName, baseVoice])
+  useEffect(() => {
+    if (only === 'font') loadGoogleFontPreview(fontPicks.map((f) => f.family))
+  }, [only, fontPicks])
 
   // Show only still-missing items so fixing something clears its notice.
   const activeMissing = useMemo(() => {
@@ -364,7 +381,7 @@ export function BrandKitEditor({
 
   return (
     <div className={isStudio ? 'space-y-5' : 'ob-kit-stack'}>
-      {activeMissing.length > 0 && (
+      {!only && activeMissing.length > 0 && (
         <div
           className={isStudio ? 'rounded-2xl border p-4 space-y-1.5 text-xs' : 'ob-notice-warm'}
           style={
@@ -384,6 +401,7 @@ export function BrandKitEditor({
       )}
 
       {/* 1. Logo */}
+      {show('logo') && (
       <section className={sectionClass} style={sectionStyle}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -464,9 +482,47 @@ export function BrandKitEditor({
           </p>
         )}
       </section>
+      )}
 
       {/* 2. Colours */}
+      {show('colours') && (
       <section className={sectionClass} style={sectionStyle}>
+        {only === 'colours' && (
+          <div className="ob-pick-grid ob-pick-grid-4" role="radiogroup" aria-label="Colour choices" data-testid="palette-picks">
+            {palettes.map((option) => {
+              const selected = samePalette(option.colours, colours)
+              const bg = pick(option.colours, 'background', '#FFFFFF')
+              const head = pick(option.colours, 'headline', pick(option.colours, 'text', '#141414'))
+              const text = pick(option.colours, 'text', '#141414')
+              const accent = pick(option.colours, 'accent', head)
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`ob-pick${selected ? ' is-picked' : ''}`}
+                  onClick={() => updateKit({ colours: option.colours, palette: option.colours.map((c) => c.hex) })}
+                  data-palette={option.id}
+                >
+                  <span className="ob-pick-post" style={{ backgroundColor: bg }}>
+                    <span className="ob-pick-post-brand" style={{ color: accent }}>{brandName || 'Your brand'}</span>
+                    <span className="ob-pick-post-head" style={{ color: head, fontFamily: kit.font ? `"${kit.font}", sans-serif` : undefined }}>
+                      Say one thing well.
+                    </span>
+                    <span className="ob-pick-post-body" style={{ color: text }}>A sample post in these colours.</span>
+                    <span className="ob-pick-post-bar" style={{ backgroundColor: accent }} />
+                  </span>
+                  <span className="ob-pick-label">
+                    {selected && <Check className="w-3.5 h-3.5" />} {option.label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        <details className="ob-fine-tune" open={only === 'colours' ? undefined : true} data-testid="colour-fine-tune">
+          {only === 'colours' && <summary>Fine-tune colours</summary>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className={isStudio ? 'text-sm font-semibold' : 'ob-subhead'}>Colours</h2>
@@ -575,10 +631,41 @@ export function BrandKitEditor({
             ))}
           </div>
         )}
+        </details>
       </section>
+      )}
 
       {/* 3. Font */}
+      {show('font') && (
       <section className={sectionClass} style={sectionStyle}>
+        {only === 'font' && (
+          <div className="ob-pick-grid" role="radiogroup" aria-label="Font choices" data-testid="font-picks">
+            {fontPicks.map((option) => {
+              const selected = kit.font?.toLowerCase() === option.family.toLowerCase()
+              return (
+                <button
+                  key={option.family}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`ob-pick ob-pick-text${selected ? ' is-picked' : ''}`}
+                  onClick={() => {
+                    if (findGoogleFont(option.family)) void handleSelectGoogleFont(option.family)
+                    else updateKit({ font: option.family })
+                  }}
+                  data-font={option.family}
+                >
+                  <span className="ob-pick-font" style={{ fontFamily: `"${option.family}", sans-serif` }}>
+                    {brandName || 'Your brand'}: say one thing well.
+                  </span>
+                  <span className="ob-pick-label">
+                    {selected && <Check className="w-3.5 h-3.5" />} {option.label} · {option.family}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div className="space-y-1">
           <h2 className={isStudio ? 'text-sm font-semibold' : 'ob-subhead'}>Font</h2>
           <p className="text-sm" style={mutedStyle}>
@@ -747,8 +834,10 @@ export function BrandKitEditor({
           )}
         </div>
       </section>
+      )}
 
       {/* 4. Product photos */}
+      {show('logo') && (
       <section className={sectionClass} style={sectionStyle}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -806,9 +895,34 @@ export function BrandKitEditor({
           </div>
         )}
       </section>
+      )}
 
       {/* 5. Voice */}
+      {show('voice') && (
       <section className={sectionClass} style={sectionStyle}>
+        {only === 'voice' && (
+          <div className="ob-pick-grid" role="radiogroup" aria-label="Voice choices" data-testid="voice-picks">
+            {voices.map((option) => {
+              const selected = voice.oneLine === option.oneLine
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`ob-pick ob-pick-text${selected ? ' is-picked' : ''}`}
+                  onClick={() => updateKit({ voice: { ...voice, oneLine: option.oneLine } })}
+                  data-voice={option.id}
+                >
+                  <span className="ob-pick-caption">&ldquo;{option.sample}&rdquo;</span>
+                  <span className="ob-pick-label">
+                    {selected && <Check className="w-3.5 h-3.5" />} {option.label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div>
           <h2 className={isStudio ? 'text-sm font-semibold' : 'ob-subhead'}>Voice</h2>
           <p className="text-sm" style={mutedStyle}>
@@ -928,9 +1042,29 @@ export function BrandKitEditor({
           </div>
         </div>
       </section>
+      )}
 
       {/* 6. Do and don't rules */}
+      {show('rules') && (
       <section className={sectionClass} style={sectionStyle}>
+        {only === 'rules' && (
+          <div className="flex flex-wrap gap-2" data-testid="rule-picks">
+            {RULE_SUGGESTIONS.map((rule) => {
+              const on = rules.some((r) => r.toLowerCase() === rule.toLowerCase())
+              return (
+                <button
+                  key={rule}
+                  type="button"
+                  aria-pressed={on}
+                  className={`ob-rule-chip${on ? ' is-picked' : ''}`}
+                  onClick={() => updateKit({ rules: on ? rules.filter((r) => r.toLowerCase() !== rule.toLowerCase()) : [...rules, rule] })}
+                >
+                  {on ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />} {rule}
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div>
           <h2 className={isStudio ? 'text-sm font-semibold' : 'ob-subhead'}>Do and don&apos;t rules</h2>
           <p className="text-sm" style={mutedStyle}>
@@ -989,6 +1123,7 @@ export function BrandKitEditor({
           </ul>
         )}
       </section>
+      )}
 
       {/* Approve */}
       {!hideApprove && <div className="flex flex-wrap items-center justify-between gap-3 pt-2">

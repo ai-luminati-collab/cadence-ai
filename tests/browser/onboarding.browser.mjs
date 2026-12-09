@@ -369,9 +369,45 @@ try {
     // Step 4 -> Step 5
     await clickButton('Continue')
     await cdp.until(`document.querySelector('[data-testid="step-brand-kit"]')`, `step 5 brand kit (${tag})`)
-    await cdp.until(`document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length >= 3`, `drafted colours loaded (${tag})`)
+    // Brand kit is one question per screen: logo, colours, font, voice, rules
+    const kitScreen = (id) => cdp.until(`document.querySelector('[data-testid="step-brand-kit"]')?.dataset.kitScreen === '${id}'`, `kit screen ${id} (${tag})`)
+    await kitScreen('logo')
+    await cdp.until(`document.querySelector('[data-testid="logo-preview-pair"]')`, `drafted logo shown (${tag})`)
+    assert.equal(await cdp.eval(`return Boolean(document.querySelector('[data-testid="brand-kit-colours"]'))`), false, 'one question per screen')
+    // Remove logo and verify it stays removed after reload
+    await clickButton('Remove')
+    await cdp.until(`!document.querySelector('[data-testid="logo-preview-pair"]')`, `logo removed (${tag})`)
+    await clickButton('Next')
 
-    // Pick a font from the searchable dropdown
+    // Colours: pick a ready palette shown on a sample post, then fine-tune
+    await kitScreen('colours')
+    await cdp.until(`document.querySelectorAll('[data-testid="palette-picks"] [data-palette]').length >= 3`, `palette choices shown (${tag})`)
+    await cdp.eval(`document.querySelector('[data-palette="dark"]').click()`)
+    await cdp.until(`document.querySelector('[data-palette="dark"]')?.getAttribute('aria-checked') === 'true'`, `dark palette picked (${tag})`)
+    await cdp.until(`[...document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="text"]')].some(i => i.value.toUpperCase() === '#111111')`, `palette applied to colours (${tag})`)
+    // The hex editor sits under "Fine-tune colours"
+    await cdp.eval(`document.querySelector('[data-testid="colour-fine-tune"] summary').click()`)
+    await cdp.until(`document.querySelector('[data-testid="colour-fine-tune"]').open`, `fine-tune opened (${tag})`)
+    const countBeforeAdd = await cdp.eval(`return document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length`)
+    await clickButton('Add colour')
+    await cdp.until(
+      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd + 1}`,
+      `colour added (${tag})`
+    )
+    const firstHex = await cdp.eval(`return document.querySelector('[data-testid="brand-kit-colours"] input[type="text"]').value`)
+    await clickButton(`Remove ${firstHex}`)
+    await cdp.until(
+      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd}`,
+      `colour removed (${tag})`
+    )
+    await shot(`step5_kit_colours_${tag}`, true)
+    await clickButton('Next')
+
+    // Font: pick a ready font, then search the full list
+    await kitScreen('font')
+    await cdp.until(`document.querySelectorAll('[data-testid="font-picks"] [data-font]').length >= 3`, `font choices shown (${tag})`)
+    await cdp.eval(`document.querySelector('[data-font="Bricolage Grotesque"]').click()`)
+    await cdp.until(`document.querySelector('button[aria-label="Choose brand font"]')?.innerText.includes('Bricolage Grotesque')`, `font pick applied (${tag})`)
     await clickButton('Choose brand font')
     await cdp.until(`document.querySelector('input[aria-label="Search fonts"]')`, `font dropdown open (${tag})`)
     const fontBoxCheck = await cdp.eval(`
@@ -392,44 +428,45 @@ try {
       `[...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.href.includes('Fraunces'))`,
       `chosen Fraunces font stylesheet loaded (${tag})`
     )
+    await shot(`step5_kit_font_${tag}`, true)
 
-    // Add a colour, then remove the first colour AND remove logo to test persistence across reload
-    const countBeforeAdd = await cdp.eval(`return document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length`)
-    await clickButton('Add colour')
-    await cdp.until(
-      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd + 1}`,
-      `colour added (${tag})`
-    )
-    const firstHex = await cdp.eval(`return document.querySelector('[data-testid="brand-kit-colours"] input[type="text"]').value`)
-    await clickButton(`Remove ${firstHex}`)
-    await cdp.until(
-      `document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length === ${countBeforeAdd}`,
-      `colour removed (${tag})`
-    )
-
-    // Remove logo and verify it stays removed after reload
-    await clickButton('Remove')
-    await cdp.until(`!document.querySelector('[data-testid="logo-preview-pair"]')`, `logo removed (${tag})`)
-
-    await shot(`step5_brand_kit_${tag}`, true)
-
-    // Reload IN THE MIDDLE OF STEP 5 and verify everything entered AND removed survives!
+    // Reload IN THE MIDDLE OF STEP 5 and verify the screen and everything entered AND removed survives
     await sleep(400)
     await cdp.eval('window.__beforeReload = true')
     await cdp.send('Page.reload', { ignoreCache: false })
     await cdp.until(
-      `!window.__beforeReload && document.querySelector('[data-testid="step-brand-kit"]') && document.querySelector('button[aria-label="Choose brand font"]')`,
-      `resumed at step 5 after reload (${tag})`,
+      `!window.__beforeReload && document.querySelector('[data-testid="step-brand-kit"]')?.dataset.kitScreen === 'font' && document.querySelector('button[aria-label="Choose brand font"]')`,
+      `resumed at step 5 font screen after reload (${tag})`,
       40000
     )
-    const afterReload = await cdp.eval(`return {
-      font: document.querySelector('button[aria-label="Choose brand font"]')?.innerText || '',
-      hasRemovedHex: document.body.innerText.includes(${JSON.stringify(firstHex)}),
-      hasLogoPreview: Boolean(document.querySelector('[data-testid="logo-preview-pair"]')),
-    }`)
-    assert.match(afterReload.font, /Fraunces/, 'Chosen font must survive reload')
-    assert.equal(afterReload.hasRemovedHex, false, 'Removed colour must stay removed after reload')
-    assert.equal(afterReload.hasLogoPreview, false, 'Removed logo must stay removed after reload')
+    const fontAfterReload = await cdp.eval(`return document.querySelector('button[aria-label="Choose brand font"]')?.innerText || ''`)
+    assert.match(fontAfterReload, /Fraunces/, 'Chosen font must survive reload')
+    await clickButton('Back')
+    await kitScreen('colours')
+    await cdp.eval(`const d = document.querySelector('[data-testid="colour-fine-tune"]'); if (!d.open) d.querySelector('summary').click()`)
+    const coloursAfterReload = await cdp.eval(`return [...document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="text"]')].map(i => i.value.toUpperCase())`)
+    assert.equal(await cdp.eval(`return document.querySelectorAll('[data-testid="brand-kit-colours"] input[type="color"]').length`), countBeforeAdd, 'Colour count must survive reload')
+    assert.equal(coloursAfterReload.includes(firstHex.toUpperCase()), false, 'Removed colour must stay removed after reload')
+    await clickButton('Back')
+    await kitScreen('logo')
+    assert.equal(await cdp.eval(`return Boolean(document.querySelector('[data-testid="logo-preview-pair"]'))`), false, 'Removed logo must stay removed after reload')
+    await clickButton('Next')
+    await clickButton('Next')
+    await clickButton('Next')
+
+    // Voice: pick the sample caption that sounds like you
+    await kitScreen('voice')
+    await cdp.until(`document.querySelectorAll('[data-testid="voice-picks"] [data-voice]').length >= 3`, `voice choices shown (${tag})`)
+    await cdp.eval(`document.querySelector('[data-voice="warm"]').click()`)
+    await cdp.until(`document.querySelector('[data-voice="warm"]')?.getAttribute('aria-checked') === 'true'`, `voice picked (${tag})`)
+    await shot(`step5_kit_voice_${tag}`, true)
+    await clickButton('Next')
+
+    // Rules: tap suggested rules on and off
+    await kitScreen('rules')
+    await clickButton('Never use exclamation marks', `document.querySelector('[data-testid="rule-picks"]')`)
+    await cdp.until(`document.querySelector('[data-testid="rule-picks"] button[aria-pressed="true"]')?.innerText.includes('exclamation')`, `rule picked (${tag})`)
+    await shot(`step5_kit_rules_${tag}`, true)
 
     // Step 5 -> Step 6 (Taste swipe): one button approves the kit and moves on
     await clickButton('Approve and continue')
