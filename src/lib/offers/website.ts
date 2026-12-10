@@ -161,7 +161,7 @@ export function parseProductPage(html: string, page: URL): Offer[] {
   })
 }
 
-export async function readWebsite(site: URL, fetchPage = (url: URL) => publicPage(url), resolve?: typeof lookup) {
+export function siteReader(site: URL, fetchPage = (url: URL) => publicPage(url), resolve?: typeof lookup) {
   const readPage = resolve ? (url: URL) => publicPage(url, resolve) : fetchPage
   const checked = new Map<string, Promise<string>>()
   const sameDomain = (url: URL) => url.protocol === 'https:' && !url.username && !url.password && !url.port && host(url) === host(site)
@@ -186,6 +186,11 @@ export async function readWebsite(site: URL, fetchPage = (url: URL) => publicPag
     if (response.status >= 300 && response.status < 400 && response.redirect && hops < 3) return read(new URL(response.redirect, url), hops + 1)
     return { text: response.text, page: url }
   }
+  return { read, rules }
+}
+
+export async function readWebsite(site: URL, fetchPage = (url: URL) => publicPage(url), resolve?: typeof lookup) {
+  const { read, rules } = siteReader(site, fetchPage, resolve)
   const { text, page } = await read(site)
   if (!text) throw new Error('Can’t read this site. Try photos or paste a spreadsheet.')
   const direct = parseProductPage(text, page)
