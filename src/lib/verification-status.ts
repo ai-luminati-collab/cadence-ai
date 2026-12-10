@@ -202,10 +202,10 @@ export function getVerificationLabel(status: VerificationStatus, _issueCount = 0
 
 export function calendarPostState(post: import('@/stores/brand').CalendarPost) {
   if (post.pendingQuestions?.length || post.needsDetails) return 'Needs your answer'
-  if (post.productionStatus === 'failed') return 'Could not write'
+  if (post.productionStatus === 'failed') return 'Could not finish. Try again'
   if (post.productionStatus === 'queued') return 'Waiting to start'
   if (post.productionStatus === 'producing' || !post.stage2Ready && !post.outerCaption) return 'Writing'
-  if (post.pictureError) return 'Could not make the picture'
+  if (post.pictureError) return 'Could not finish. Try again'
   if (post.pictureStatus === 'making') return 'Making the picture'
   return getVerificationLabel(getVerificationStatus(post))
 }

@@ -4,8 +4,21 @@
  * which the browser sends side by side. Same functions, same sign-in and access checks inside each one.
  */
 export async function parallelCall<T>(route: '/api/onboarding/run' | '/api/studio/run', job: string, ...args: unknown[]): Promise<T> {
+  const timeoutMs = job === 'verifyPostAction' ? 120_000 : 300_000
+  return parallelCallWithOptions<T>(route, job, args, { timeoutMs })
+}
+
+export async function parallelCallWithOptions<T>(
+  route: '/api/onboarding/run' | '/api/studio/run',
+  job: string,
+  args: unknown[],
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<T> {
+  const timeout = options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined
+  const signal = options?.signal && timeout ? AbortSignal.any([options.signal, timeout]) : (options?.signal || timeout)
   const response = await fetch(route, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job, args }),
+    ...(signal ? { signal } : {}),
   })
   const json = await response.json().catch(() => null)
   if (!response.ok || !json || !('result' in json)) throw new Error(json?.error || 'Could not reach BLANC. Try again.')

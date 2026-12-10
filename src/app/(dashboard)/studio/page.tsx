@@ -79,7 +79,6 @@ import {
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
   planPostLayoutAction,
-  produceStage2PostAction,
   runBlancAgentAction,
   verifyPostAction,
   type LearnedInsightProposal,
@@ -99,7 +98,8 @@ import {
 import { describeKeptPosts, mergeAgentCalendar, needsFreshCheck, type CalendarMergeResult } from '@/lib/agent-calendar-merge'
 import { addPlannedPosts, nextFreeDate } from '@/lib/brand-merge'
 import { useStudioTheme } from '@/hooks/useStudioTheme'
-import { runStudioProduction } from '@/lib/studio-production-client'
+import { pollCopyJob, runCopyProduction } from '@/lib/studio-production-client'
+import { BUDGETS, COULD_NOT_FINISH_MESSAGE, hasActiveCopyJob } from '@/lib/copy-jobs'
 import { ProductionQueue } from '@/lib/production-queue'
 import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
@@ -395,8 +395,10 @@ function StudioInner() {
   const [stage2Publishing, setStage2Publishing] = useState(false)
   const [stage2PublishNotice, setStage2PublishNotice] = useState<PublishNoticeBanner | null>(null)
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
-  const productionQueue = useRef(new ProductionQueue())
+  const productionQueue = useRef(new ProductionQueue(3, BUDGETS.overallPostMs))
+  const activePollKeysRef = useRef<Set<string>>(new Set())
   const [bulkBrandId, setBulkBrandId] = useState<string | null>(null)
+  const [retryingFailed, setRetryingFailed] = useState(false)
   const publishLocksRef = useRef<Set<string>>(new Set())
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [hydratingCloud, setHydratingCloud] = useState(true)
@@ -668,6 +670,54 @@ function StudioInner() {
     setOnboardingStage,
     appendNiksMessage,
   ])
+
+  // Resume polling any server-owned copy jobs still running after a page reload.
+  useEffect(() => {
+    const activeBrand = activeBrandId ? brands[activeBrandId] : null
+    const posts = activeBrand?.calendar || []
+    if (!activeBrandId || !posts.length) return
+    for (const post of posts) {
+      if (!hasActiveCopyJob(post) || !post.copyJobId) continue
+      const pollKey = `${activeBrandId}:${post.id}:${post.copyJobId}`
+      if (activePollKeysRef.current.has(pollKey)) continue
+      if (productionQueue.current.has(`${activeBrandId}:${post.id}`)) continue
+      activePollKeysRef.current.add(pollKey)
+      setProducingPostIds(prev => (prev.includes(post.id) ? prev : [...prev, post.id]))
+      void pollCopyJob(activeBrandId, post.id, post.copyJobId, post.copyJobDeadlineAt)
+        .then(outcome => {
+          if (outcome.success && outcome.status === 'done') {
+            updateCalendarPostForBrand(activeBrandId, post.id, {
+              ...outcome.post,
+              stage1Approved: true,
+              stage2Ready: true,
+              productionStatus: 'ready',
+              productionError: null,
+            })
+          } else if (outcome.success && outcome.status === 'questions') {
+            updateCalendarPostForBrand(activeBrandId, post.id, {
+              ...outcome.post,
+              productionStatus: 'queued',
+              pendingQuestions: outcome.questions,
+              pendingQuestionFields: outcome.missingFacts,
+              needsDetails: true,
+            })
+          } else if (!outcome.success && outcome.status !== 'disconnected') {
+            updateCalendarPostForBrand(activeBrandId, post.id, {
+              ...(outcome.post || {}),
+              productionStatus: 'failed',
+              productionError: COULD_NOT_FINISH_MESSAGE,
+              copyJobStatus: 'failed',
+              copyJobDeadlineAt: undefined,
+            })
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          activePollKeysRef.current.delete(pollKey)
+          setProducingPostIds(prev => prev.filter(id => id !== post.id))
+        })
+    }
+  }, [activeBrandId, brands, updateCalendarPostForBrand])
 
   const billing = useBillingStatus(activeBrandId)
   const [inboxBrand, setInboxBrand] = useState<string | null>(null)
@@ -1294,7 +1344,7 @@ function StudioInner() {
         content: `I added ${added.length} new ${added.length === 1 ? 'post' : 'posts'} to your month. Everything already in your calendar is unchanged, and nothing was auto-approved.`,
         createdAt: new Date().toISOString(),
       })
-      void flushBrandSync(useBrandStore.getState().brands)
+      await flushBrandSync(useBrandStore.getState().brands)
     } catch (err) {
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
         setCalendarError(err instanceof Error ? err.message : 'Could not expand full-month calendar right now.')
@@ -1406,6 +1456,7 @@ function StudioInner() {
     }
 
     updateCalendarPostForBrand(targetBrandId, postId, {
+      stage1Approved: true,
       ownerFacts, operationalAlerts,
       ...(updatedOfferSelection !== targetPost.offerSelection ? { offerSelection: updatedOfferSelection } : {}),
       ...(ownerInput ? { verificationReport: markVerificationStale(targetPost.verificationReport), qcPassed: false } : {}),
@@ -1414,61 +1465,84 @@ function StudioInner() {
     })
     setProducingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]))
     setCalendarError(null)
-    let timeout: ReturnType<typeof setTimeout> | undefined
     try {
+      // Ensure the server brand document has the latest kept idea/edits before starting the server job.
+      await withClientTimeout(
+        flushBrandSync(useBrandStore.getState().brands),
+        BUDGETS.saveMs,
+        COULD_NOT_FINISH_MESSAGE,
+      ).catch(() => false)
+
       const lightBrandInfo: BrandInfo = {
         ...brandInfo,
         ...latestBrand?.brandInfo,
         ...(rememberedOffers ? { offers: rememberedOffers } : {}),
         uploadedDocs: undefined,
       }
-      const produce = automatic ? (input: Parameters<typeof produceStage2PostAction>[0]) => runStudioProduction('copy', input) : produceStage2PostAction
-      const res = await Promise.race([
-        produce({
-          brandId: targetBrandId,
-          brandInfo: lightBrandInfo,
-          strategy: latestBrand?.strategy || brand.strategy,
-          deck: resolvedDeck,
-          visualKit: latestBrand?.visualKit || brand.visualKit || null,
-          interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
-          post: { ...targetPost, offerSelection: updatedOfferSelection, ownerFacts, operationalAlerts },
-          claimBank: latestBrand?.claimBank || brand.claimBank || [],
-          inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
-          savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
-          growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
-          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-          revisionInstruction,
-        }),
-        new Promise<{ success: false; error: string }>((resolve) =>
-          (timeout = setTimeout(() => resolve({ success: false, error: 'I could not finish the draft in time. Please retry.' }), 300000))
-        ),
-      ])
+      const outcome = await runCopyProduction({
+        brandId: targetBrandId,
+        brandInfo: lightBrandInfo,
+        strategy: latestBrand?.strategy || brand.strategy,
+        deck: resolvedDeck,
+        visualKit: latestBrand?.visualKit || brand.visualKit || null,
+        interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
+        post: { ...targetPost, stage1Approved: true, offerSelection: updatedOfferSelection, ownerFacts, operationalAlerts },
+        claimBank: latestBrand?.claimBank || brand.claimBank || [],
+        inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
+        savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
+        growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
+        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+        revisionInstruction,
+      }, {
+        onStarted: ({ jobId, deadlineAt }) => {
+          updateCalendarPostForBrand(targetBrandId, postId, {
+            copyJobId: jobId,
+            copyJobStatus: 'running',
+            copyJobDeadlineAt: deadlineAt,
+            productionStatus: 'producing',
+            productionError: null,
+          })
+        },
+      })
 
       const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
-      if (!current || evidenceKey(current) !== evidenceKey({ownerFacts, operationalAlerts})) {
-        if (current) updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
+      if (!current) return
+      if (evidenceKey(current) !== evidenceKey({ ownerFacts, operationalAlerts })) {
+        updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
         return
       }
-      if ('questions' in res && res.questions?.length) {
+      if (outcome.success && outcome.status === 'questions') {
         updateCalendarPostForBrand(targetBrandId, postId, {
+          ...outcome.post,
           productionStatus: 'queued',
-          pendingQuestions: res.questions,
-          pendingQuestionFields: 'missingFacts' in res ? res.missingFacts : undefined,
+          pendingQuestions: outcome.questions,
+          pendingQuestionFields: outcome.missingFacts,
           needsDetails: true,
         })
         return
       }
-      if (!res.success || !('data' in res) || !res.data) {
-        const errMsg = res.error || 'Could not produce Stage 2 content right now. Please retry.'
+      if (!outcome.success) {
+        if (outcome.status === 'disconnected') {
+          // Connection dropped during polling; pull latest server copy in case the server already finished.
+          await syncBrandsFromServer().catch(() => false)
+          const syncedPost = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
+          if (syncedPost?.stage2Ready && syncedPost.productionStatus === 'ready') return
+          if (hasActiveCopyJob(syncedPost)) return
+        }
         updateCalendarPostForBrand(targetBrandId, postId, {
+          ...(outcome.post || {}),
           productionStatus: 'failed',
-          productionError: errMsg,
+          productionError: COULD_NOT_FINISH_MESSAGE,
+          copyJobStatus: 'failed',
+          copyJobDeadlineAt: undefined,
         })
-        setCalendarError(errMsg)
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setCalendarError(COULD_NOT_FINISH_MESSAGE)
+        }
         return
       }
 
-      const produced = res.data
+      const savedPost = outcome.post
       const latestSlotBeforeWrite = (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find(
         (p) => p.id === postId
       )
@@ -1478,28 +1552,17 @@ function StudioInner() {
         latestSlotBeforeWrite?.outerCaption !== targetPost.outerCaption
 
       updateCalendarPostForBrand(targetBrandId, postId, {
+        ...savedPost,
         stage1Approved: true,
         stage2Ready: true,
         productionStatus: 'ready',
         productionError: null,
-        pendingQuestions: [], pendingQuestionFields: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason, automaticMissingFacts: produced.automaticMissingFacts,
-        ...(produced.offerSelection && !latestSlotBeforeWrite?.offerSelection ? { offerSelection: produced.offerSelection } : {}),
-        deliverableMode: produced.deliverableMode,
-        assetBrief: produced.assetBrief,
-        visualLayout: produced.visualLayout,
-        innerCopyHeadline: produced.innerCopyHeadline,
-        innerCopySubcopy: produced.innerCopySubcopy,
-        carouselSlides: produced.carouselSlides,
-        reelShootSheet: produced.reelShootSheet,
-        ...(userEditedCaptionInFlight
-          ? {}
-          : {
-              outerCaption: produced.outerCaption,
-              platformCaptions: produced.platformCaptions,
-              qcScore: produced.qcReport.score,
-              qcPassed: produced.qcReport.passed,
-              verificationReport: produced.verificationReport,
-            }),
+        ...(userEditedCaptionInFlight && latestSlotBeforeWrite
+          ? {
+              outerCaption: latestSlotBeforeWrite.outerCaption,
+              platformCaptions: latestSlotBeforeWrite.platformCaptions,
+            }
+          : {}),
       })
 
       const matchingTask = (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find(
@@ -1511,23 +1574,36 @@ function StudioInner() {
           applyTaskRevision(matchingTask, {
             newPayload: sanitizeObjectNoDashes({
               ...(matchingTask.payload || {}),
-              hook: produced.innerCopyHeadline,
-              caption: produced.outerCaption,
-              visualDirective: produced.innerCopySubcopy,
+              hook: savedPost.innerCopyHeadline,
+              caption: userEditedCaptionInFlight ? latestSlotBeforeWrite?.outerCaption : savedPost.outerCaption,
+              visualDirective: savedPost.innerCopySubcopy,
             }),
             authorRole: 'copywriter',
             changeSummary: revisionInstruction
               ? `BLANC revised post (${revisionInstruction.slice(0, 60)})`
-              : `Stage 2 specialists produced ${produced.format} + Verified Caption (${produced.modelUsed})`,
-            qcReport: produced.qcReport,
+              : `Produced ${savedPost.format} draft`,
+            qcReport: {
+              score: savedPost.qcScore ?? 0,
+              passed: Boolean(savedPost.qcPassed),
+              issues: [],
+              slopHits: [],
+              summary: '',
+              checkedAt: savedPost.verificationReport?.checkedAt || new Date().toISOString(),
+              autoRetryCount: 0,
+              visionChecked: false,
+            },
             nextStatus: 'needs_review',
           })
         )
       }
 
       if (revisionInstruction?.trim() && !automatic && !revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')) {
-        const baseline = baselineForEdit(targetPost, { outerCaption: produced.outerCaption, innerCopyHeadline: produced.innerCopyHeadline,
-          innerCopySubcopy: produced.innerCopySubcopy, platformCaptions: produced.platformCaptions })
+        const baseline = baselineForEdit(targetPost, {
+          outerCaption: savedPost.outerCaption || '',
+          innerCopyHeadline: savedPost.innerCopyHeadline || '',
+          innerCopySubcopy: savedPost.innerCopySubcopy || '',
+          platformCaptions: savedPost.platformCaptions,
+        })
         if (baseline) {
           updateCalendarPostForBrand(targetBrandId, postId, { draftEditBaseline: baseline })
           if (useBrandStore.getState().activeBrandId === targetBrandId) setStage2LearningNotice('BLANC will review this edit after you approve the draft.')
@@ -1535,17 +1611,17 @@ function StudioInner() {
       }
 
       void flushBrandSync(useBrandStore.getState().brands)
-    } catch (err) {
-      const errMsg = stripLongDashes(err instanceof Error ? err.message : 'Could not produce Stage 2 post. Please retry.')
+    } catch {
       updateCalendarPostForBrand(targetBrandId, postId, {
         productionStatus: 'failed',
-        productionError: errMsg,
+        productionError: COULD_NOT_FINISH_MESSAGE,
+        copyJobStatus: 'failed',
+        copyJobDeadlineAt: undefined,
       })
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
-        setCalendarError(errMsg)
+        setCalendarError(COULD_NOT_FINISH_MESSAGE)
       }
     } finally {
-      clearTimeout(timeout)
       setProducingPostIds((prev) => prev.filter((id) => id !== postId))
     }
   }
@@ -1566,8 +1642,12 @@ function StudioInner() {
       // Plan each slide's layout before any picture: many posts are stronger set in type and need no picture at all.
       if (post?.stage2Ready && post.productionStatus !== 'failed' && usesPostPicture(post, live.brandInfo?.industry)
         && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== designSlides(post).length)) {
-        const planned = await planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
-          hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }).catch(() => null)
+        const planned = await withClientTimeout(
+          planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
+            hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }),
+          BUDGETS.layoutMs,
+          COULD_NOT_FINISH_MESSAGE,
+        ).catch(() => null)
         if (planned?.success) {
           updateCalendarPostForBrand(targetBrandId, postId, { designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan })
           live = useBrandStore.getState().brands[targetBrandId]
@@ -1583,11 +1663,11 @@ function StudioInner() {
         if (patch.offerSceneId) await syncBrandsFromServer()
         const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(item => item.id === postId)
         if (current && !current.uploadedPhotoUrl && !current.generatedImageUrl) {
-          updateCalendarPostForBrand(targetBrandId, postId, { ...patch, pictureStatus: 'ready' })
-        } else if (current) updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'ready' })
-      } catch (error) {
+          updateCalendarPostForBrand(targetBrandId, postId, { ...patch, pictureStatus: 'ready', pictureError: undefined })
+        } else if (current) updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'ready', pictureError: undefined })
+      } catch {
         updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: undefined,
-          pictureError: error instanceof Error ? error.message : 'Could not make the picture. Try again.' })
+          pictureError: COULD_NOT_FINISH_MESSAGE })
       } finally {
         void flushBrandSync(useBrandStore.getState().brands)
       }
@@ -1613,9 +1693,17 @@ function StudioInner() {
   }
 
   const handleRetryFailedSlots = async () => {
+    if (retryingFailed) return
     const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
-    await Promise.all(posts.filter(post => post.stage1Approved && needsProduction(post))
-      .map(post => handleProduceSinglePost(post.id, undefined, false, true)))
+    const targets = posts.filter(post => post.stage1Approved && (post.productionStatus === 'failed' || Boolean(post.pictureError) || needsProduction(post)))
+    if (!targets.length) return
+    setRetryingFailed(true)
+    setCalendarError(null)
+    try {
+      await Promise.all(targets.map(post => handleProduceSinglePost(post.id, undefined, false, true)))
+    } finally {
+      setRetryingFailed(false)
+    }
   }
 
   const handleApproveCalendarAndProduce = async () => {
@@ -1710,8 +1798,8 @@ function StudioInner() {
           inhibitedClaims: liveBrandStart.inhibitedClaims || [],
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
         }),
-        150_000,
-        'The check took too long. Please try again.'
+        BUDGETS.verifyMs,
+        COULD_NOT_FINISH_MESSAGE
       )
 
       const liveBrandAfter = useBrandStore.getState().brands[targetBrandId]
@@ -2797,6 +2885,8 @@ function StudioInner() {
                   onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                   onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                  onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                  isRetryingFailed={retryingFailed}
                   onDropIdea={handleDropIdea}
                   onOpenStage2Post={handleOpenStage2Post}
                   onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -2925,6 +3015,8 @@ function StudioInner() {
                         onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                         onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                        onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                        isRetryingFailed={retryingFailed}
                         onDropIdea={handleDropIdea}
                         onOpenStage2Post={handleOpenStage2Post}
                         onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -3235,6 +3327,8 @@ function StudioInner() {
                       onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                       onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                      onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                      isRetryingFailed={retryingFailed}
                       onDropIdea={handleDropIdea}
                       onOpenStage2Post={handleOpenStage2Post}
                       onChatWithBlancOnPost={handleChatWithBlancOnPost}

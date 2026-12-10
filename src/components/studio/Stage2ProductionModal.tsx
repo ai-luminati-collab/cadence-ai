@@ -25,6 +25,7 @@ import { composePostPictures } from '@/lib/post-compositor'
 import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
 import { shouldAutoStartPicture, withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
+import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
 import { missingFactQuestion } from '@/lib/required-fact-copy'
@@ -443,8 +444,12 @@ export function Stage2ProductionModal({
     const timer = setTimeout(() => {
       if (!startOnce(`options:${post.id}:${activeCaption.length}:${activeCaption.slice(0, 40)}`)) return
       setOptionsLoading(true)
-      generateCaptionOptionsAction({ brandId, brandName, industry, tone: info?.tone, platform: activePlatformTab, format: post.format,
-        topic: post.topic, caption: activeCaption })
+      withClientTimeout(
+        generateCaptionOptionsAction({ brandId, brandName, industry, tone: info?.tone, platform: activePlatformTab, format: post.format,
+          topic: post.topic, caption: activeCaption }),
+        BUDGETS.captionOptionsMs,
+        COULD_NOT_FINISH_MESSAGE,
+      )
         .then(res => { if (res.success && res.options?.length) onUpdatePost({ captionOptions: res.options }) })
         .catch(() => undefined)
         .finally(() => setOptionsLoading(false))
@@ -829,7 +834,21 @@ export function Stage2ProductionModal({
                     </label>
                   </div>
                 </div>
-                {(falError || post.pictureError) && <p className="text-xs" style={{ color: 'var(--studio-warn-ink)' }}>{falError || post.pictureError}</p>}
+                {(falError || post.pictureError) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--studio-warn-ink)' }}>
+                    <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                    {!falGenerating && (
+                      <button
+                        type="button"
+                        data-testid="retry-picture-btn"
+                        onClick={() => void handleGenerateFalVisual()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Retry
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>}
@@ -871,6 +890,22 @@ export function Stage2ProductionModal({
                       <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is writing the post...
                       </p>
+                    ) : post.productionStatus === 'failed' ? (
+                      <div className="space-y-2.5" data-testid="post-copy-failed">
+                        <p className="text-xs font-medium" style={{ color: 'var(--studio-warn-ink)' }}>
+                          {COULD_NOT_FINISH_MESSAGE}
+                        </p>
+                        <div>
+                          <button
+                            type="button"
+                            data-testid="retry-copy-btn"
+                            onClick={() => void onProduce()}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 text-black text-xs font-semibold hover:opacity-90"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" /> Retry
+                          </button>
+                        </div>
+                      </div>
                     ) : post.productionStatus === 'queued' ? (
                       <div className="space-y-2.5" data-testid="post-waiting-in-line">
                         <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
@@ -899,13 +934,32 @@ export function Stage2ProductionModal({
                     )}
                   </div>
                 ) : (
-                  <textarea
-                    rows={10}
-                    value={activeCaption}
-                    onChange={(e) => handleCaptionChange(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                  />
+                  <div className="space-y-2">
+                    {post.productionStatus === 'failed' && !isProducing && (
+                      <div
+                        data-testid="post-copy-failed"
+                        className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)', color: 'var(--studio-warn-ink)' }}
+                      >
+                        <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                        <button
+                          type="button"
+                          data-testid="retry-copy-btn"
+                          onClick={() => void onProduce()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Retry
+                        </button>
+                      </div>
+                    )}
+                    <textarea
+                      rows={10}
+                      value={activeCaption}
+                      onChange={(e) => handleCaptionChange(e.target.value)}
+                      className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                    />
+                  </div>
                 )}
 
                 {(isTextOnly || isReel) && captionVersions}

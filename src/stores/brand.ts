@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
 import { mergeBrandThreeWay } from '@/lib/brand-merge'
+import { reconcileStaleBrandPosts } from '@/lib/copy-jobs'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
 
 export interface Strategy {
@@ -323,6 +324,13 @@ export interface CalendarPost {
   stage2Ready?: boolean
   productionStatus?: 'queued' | 'producing' | 'failed' | 'ready'
   productionError?: string | null
+  copyJobId?: string
+  copyJobStatus?: 'queued' | 'running' | 'ready' | 'questions' | 'failed'
+  copyJobStartedAt?: string
+  copyJobDeadlineAt?: string
+  copyJobUpdatedAt?: string
+  copyJobRequestId?: string
+  copyJobInputHash?: string
   deliverableMode?: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
   assetBrief?: string   // For photo_required: exact real food/product/property shot needed
   uploadedPhotoUrl?: string // Founder-uploaded real photo for this post
@@ -1950,11 +1958,21 @@ type PersistedBrands = { state: Pick<BrandState, 'brands' | 'activeBrandId'>; ve
 async function withServerState(local: PersistedBrands | null): Promise<PersistedBrands | null> {
   const localBrands = local?.state?.brands || {}
   const serverBrands = await loadFromServer(localBrands)
-  if (!serverBrands) return local
+  if (!serverBrands) {
+    if (!local?.state?.brands) return local
+    const reconciled: Record<string, BrandData> = {}
+    for (const [id, b] of Object.entries(local.state.brands)) {
+      reconciled[id] = b ? reconcileStaleBrandPosts(b) : b
+    }
+    return { ...local, state: { ...local.state, brands: reconciled } }
+  }
 
   // Also preserve any brand created in memory before hydration resolved
   const liveState: BrandState | null = typeof useBrandStore !== 'undefined' ? useBrandStore.getState() : null
   const mergedBrands = mergeBrandMaps(serverBrands, liveState?.brands || {})
+  for (const id of Object.keys(mergedBrands)) {
+    if (mergedBrands[id]) mergedBrands[id] = reconcileStaleBrandPosts(mergedBrands[id])
+  }
 
   const urlBrandId = getUrlBrandId()
   const onOnboarding = isOnOnboardingRoute()
@@ -2012,6 +2030,9 @@ export async function syncBrandsFromServer(): Promise<boolean> {
     const brand = mergedBrands[id]
     if (brand?.strategy) {
       brand.strategy = normalizeStrategy(brand.strategy) as unknown as Strategy
+    }
+    if (brand) {
+      mergedBrands[id] = reconcileStaleBrandPosts(brand)
     }
   }
 
