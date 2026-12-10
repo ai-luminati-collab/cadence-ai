@@ -1,7 +1,7 @@
 // The layout director: decides how each slide of a post is designed, the way a senior designer would,
 // before any picture is made. It arranges the post's own words; it never writes new claims.
 import { callZdrChat } from './zdr-provider'
-import { DESIGN_LAYOUTS, PHOTO_LAYOUTS, planSlides, type DesignLayout, type LayoutColumn, type SlidePlan } from './post-layouts'
+import { DESIGN_LAYOUTS, PHOTO_LAYOUTS, enforceCarouselVariety, isFakeExploreCta, planSlides, type DesignLayout, type LayoutColumn, type SlidePlan } from './post-layouts'
 import { stripLongDashes } from './text-hygiene'
 
 type Slide = { headline: string; body?: string }
@@ -17,6 +17,8 @@ export interface LayoutPost {
 const LAYOUT_GUIDE: Record<DesignLayout, string> = {
   'cover': 'carousel first slide set in big type, with a swipe cue. Use when the headline itself is the hook.',
   'statement': 'one strong line set large with lots of space. For a single sharp point.',
+  'editorial-card': 'a tinted editorial card frame with an accent bar, bold headline, and supporting note below.',
+  'split-text': 'an asymmetric layout with a vertical accent rail next to the headline and a separated takeaway strip below.',
   'big-number': 'a figure set huge with its meaning underneath. Only when the slide leads with a number written in the post.',
   'quote': 'quoted words set large with who said them. Only for words the post presents as a quote.',
   'comparison': 'two boxes side by side, the old way against the better way, 2 to 4 short points each.',
@@ -27,7 +29,7 @@ const LAYOUT_GUIDE: Record<DesignLayout, string> = {
   'poster': 'the picture fills the frame with the headline large at the top.',
   'split': 'picture on one half, words on the other. Good for wide formats.',
   'framed-photo': 'the picture set inside a frame with the words below it, like a magazine page.',
-  'closing': 'carousel last slide: the takeaway and the call to action as a button.',
+  'closing': 'carousel last slide: the takeaway headline and closing note in clean typography (never a fake button).',
 }
 
 const COLUMN = { type: 'object', additionalProperties: false, required: ['title', 'points'],
@@ -59,7 +61,7 @@ export function layoutRequest(post: LayoutPost, opts: { hasProductPhoto?: boolea
     'Layouts:',
     ...DESIGN_LAYOUTS.map(name => `- ${name}: ${LAYOUT_GUIDE[name]}`),
     'Decide each slide like a senior designer: what should someone understand in the first second, and which layout makes these exact words land.',
-    'Vary the layouts across a carousel. Use a photo layout only when a picture would say more than the words; type-led slides are often stronger and cost nothing.',
+    'Vary the layouts across a carousel: never use the same layout on two slides next to each other, and use at least 3 distinct layouts on a carousel of 4 or more slides. Use a photo layout only when a picture would say more than the words; type-led slides are often stronger and cost nothing.',
     carousel ? 'A carousel has at most one photo layout, and only on slide 1.' : '',
     'Use only words and figures that are in the post. You may shorten a sentence into a row, but never add a fact, number, name or promise.',
     'eyebrow: optional, 1 to 4 words naming the subject, taken from the topic or copy. Column titles and attribution: 1 to 5 words.',
@@ -103,7 +105,7 @@ export function parseLayoutPlan(raw: string, post: LayoutPost, fallback = planSl
     const points = rows(c?.points, 2, 4)
     return title && points ? { title, points } : null
   }
-  return post.slides.map((slide, index): SlidePlan => {
+  const rawPlans = post.slides.map((slide, index): SlidePlan => {
     const item = (data.slides?.[index] || {}) as Record<string, unknown>
     const layout = DESIGN_LAYOUTS.includes(item.layout as DesignLayout) ? item.layout as DesignLayout : null
     const plan: SlidePlan | null = (() => {
@@ -133,13 +135,16 @@ export function parseLayoutPlan(raw: string, post: LayoutPost, fallback = planSl
         return { ...base, ...(attribution ? { attribution } : {}) }
       }
       if (layout === 'closing') {
-        const cta = cleanText(item.cta, 40)
-        return { ...base, ...(cta && grounded(cta, source, sourceWords) ? { cta } : post.cta ? { cta: post.cta } : {}) }
+        const rawCta = cleanText(item.cta, 40)
+        const cta = isFakeExploreCta(rawCta) ? '' : rawCta
+        const fallbackCta = post.cta && !isFakeExploreCta(post.cta) ? post.cta : ''
+        return { ...base, ...(cta && grounded(cta, source, sourceWords) ? { cta } : fallbackCta ? { cta: fallbackCta } : {}) }
       }
       return base
     })()
     return plan || fallback[index]
   })
+  return carousel ? enforceCarouselVariety(rawPlans) : rawPlans
 }
 
 const LAYOUT_TIMEOUT_MS = 30_000

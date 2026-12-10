@@ -6,7 +6,30 @@
  */
 
 import { normalizePublishPlatformKey } from './publish-contract'
+import { stripLongDashes } from './text-hygiene'
 import { markVerificationStale, type VerificationReportLike } from './verification-status'
+
+const ANGLE_LINE = /^\s*(?:angle|approach|strategy|hook\s*angle|note|rationale|direction|option\s*\d+|version\s*\d+)\s*[:\-\u2013\u2014]\s*.*$/i
+const INLINE_ANGLE_LEAD = /^\s*(?:angle|approach|strategy|hook\s*angle|note|rationale|direction|option\s*\d+|version\s*\d+)\s*[:\-\u2013\u2014]\s*[^.\n]{1,48}\s*(?:[\u2014\u2013|]| - |: )\s*/i
+const ANGLE_PREFIX = /^\s*(?:angle|approach|strategy|hook\s*angle|note|option\s*\d+|version\s*\d+)\s*[:\-\u2013\u2014]\s*/i
+
+/** Strip leaked internal "Angle: ..." / strategist notes from a caption option. */
+export function cleanCaptionOption(raw: string): string {
+  const normalized = (raw || '').replace(/\r\n/g, '\n').trim()
+  if (!normalized) return ''
+  const withoutInlineLead = normalized.includes('\n')
+    ? normalized
+    : normalized.replace(INLINE_ANGLE_LEAD, '')
+  const cleaned = stripLongDashes(withoutInlineLead).trim()
+  if (!cleaned) return ''
+  const lines = cleaned.split('\n')
+  while (lines.length > 0 && ANGLE_LINE.test(lines[0])) {
+    lines.shift()
+  }
+  const joined = lines.join('\n').trim()
+  if (!joined || ANGLE_PREFIX.test(joined)) return ''
+  return joined
+}
 
 export interface PublishTextPost {
   platform?: string

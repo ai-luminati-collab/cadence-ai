@@ -144,6 +144,7 @@ export async function selectBrandGoogleFont(params: {
 export async function getTastePlan(params: {
   brandName: string
   industry?: string
+  goal?: string
   firstEightAnswers?: TasteAnswer[]
 }): Promise<TasteCardPlanItem[]> {
   if (isOnboardingFakesEnabled()) {
@@ -157,7 +158,11 @@ export async function getTastePlan(params: {
       fakeUrl: c.url,
     }))
   }
-  return run<Awaited<ReturnType<typeof getTasteCardPlanAction>>>('getTasteCardPlanAction', params)
+  try {
+    return await run<Awaited<ReturnType<typeof getTasteCardPlanAction>>>('getTasteCardPlanAction', params)
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -204,66 +209,73 @@ export async function makeTasteCard(params: {
     }
   }
 
-  const started = await run<Awaited<ReturnType<typeof startTasteCardAction>>>('startTasteCardAction', {
-    brandId: params.brandId,
-    cardId: params.planItem.cardId,
-    firstEightAnswers: params.firstEightAnswers,
-    visualKit: params.visualKit,
-    productPhotoUrls: params.productPhotoUrls,
-  })
+  try {
+    const started = await run<Awaited<ReturnType<typeof startTasteCardAction>>>('startTasteCardAction', {
+      brandId: params.brandId,
+      cardId: params.planItem.cardId,
+      firstEightAnswers: params.firstEightAnswers,
+      visualKit: params.visualKit,
+      productPhotoUrls: params.productPhotoUrls,
+    })
 
-  if (!started.success) {
-    return {
-      ok: false,
-      error: started.error || 'Could not make this picture.',
-      billingBlocked: Boolean(started.error?.endsWith('/studio?tab=billing')),
-    }
-  }
-
-  if (started.status === 'done' && started.url) {
-    return {
-      ok: true,
-      card: {
-        cardId: params.planItem.cardId,
-        url: started.url,
-        cluster: params.planItem.cluster,
-        isContrast: params.planItem.isContrast,
-        tags: params.planItem.tags,
-      },
-    }
-  }
-
-  if (started.status === 'queued' && started.jobToken) {
-    const deadline = Date.now() + 150_000
-    while (Date.now() < deadline) {
-      if (params.signal?.aborted) {
-        return { ok: false, error: 'Cancelled.' }
+    if (!started?.success) {
+      return {
+        ok: false,
+        error: started?.error || 'Could not make this picture.',
+        billingBlocked: Boolean(started?.error?.endsWith('/studio?tab=billing')),
       }
-      await new Promise((r) => setTimeout(r, 2500))
-      const polled = await run<Awaited<ReturnType<typeof pollTasteCardAction>>>('pollTasteCardAction', {
-        brandId: params.brandId,
-        cardId: params.planItem.cardId,
-        jobToken: started.jobToken,
-      })
-      if (!polled.success) {
-        return { ok: false, error: polled.error || 'Could not finish this picture.' }
+    }
+
+    if (started.status === 'done' && started.url) {
+      return {
+        ok: true,
+        card: {
+          cardId: params.planItem.cardId,
+          url: started.url,
+          cluster: params.planItem.cluster,
+          isContrast: params.planItem.isContrast,
+          tags: params.planItem.tags,
+        },
       }
-      if (polled.status === 'done' && polled.url) {
-        return {
-          ok: true,
-          card: {
-            cardId: params.planItem.cardId,
-            url: polled.url,
-            cluster: params.planItem.cluster,
-            isContrast: params.planItem.isContrast,
-            tags: params.planItem.tags,
-          },
+    }
+
+    if (started.status === 'queued' && started.jobToken) {
+      const deadline = Date.now() + 90_000
+      while (Date.now() < deadline) {
+        if (params.signal?.aborted) {
+          return { ok: false, error: 'Cancelled.' }
+        }
+        await new Promise((r) => setTimeout(r, 2500))
+        const polled = await run<Awaited<ReturnType<typeof pollTasteCardAction>>>('pollTasteCardAction', {
+          brandId: params.brandId,
+          cardId: params.planItem.cardId,
+          jobToken: started.jobToken,
+        }).catch(() => ({ success: false as const, error: 'Could not reach the server.' }))
+        if (!polled?.success) {
+          return { ok: false, error: polled?.error || 'Could not finish this picture.' }
+        }
+        if (polled.status === 'done' && polled.url) {
+          return {
+            ok: true,
+            card: {
+              cardId: params.planItem.cardId,
+              url: polled.url,
+              cluster: params.planItem.cluster,
+              isContrast: params.planItem.isContrast,
+              tags: params.planItem.tags,
+            },
+          }
         }
       }
     }
-  }
 
-  return { ok: false, error: 'This picture took too long.' }
+    return { ok: false, error: 'This picture took too long.' }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not load this picture.',
+    }
+  }
 }
 
 /**

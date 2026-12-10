@@ -41,7 +41,7 @@ import {
   markVerificationStale,
 } from '@/lib/verification-status'
 import { computePostTextFingerprint } from '@/lib/verification-status'
-import { getVisibleCaption } from '@/lib/post-copy'
+import { cleanCaptionOption, getVisibleCaption } from '@/lib/post-copy'
 import { downloadPostPictures, type PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
 import { ReelEditor } from '@/components/studio/ReelEditor'
@@ -458,12 +458,17 @@ export function Stage2ProductionModal({
     }
   }
 
+  const displayCaptionOptions = useMemo(
+    () => (post.captionOptions || []).map(cleanCaptionOption).filter(Boolean).slice(0, 2),
+    [post.captionOptions]
+  )
+
   /** Swaps in another version; the current caption becomes one of the options, so nothing is lost. */
   function pickCaptionOption(idx: number) {
-    const options = [...(post.captionOptions || [])]
+    const options = [...displayCaptionOptions]
     const chosen = options[idx]
     if (!chosen) return
-    options[idx] = activeCaption
+    options[idx] = cleanCaptionOption(activeCaption) || activeCaption
     handleCaptionChange(chosen, { captionOptions: options })
   }
 
@@ -523,22 +528,34 @@ export function Stage2ProductionModal({
   }
 
 
-  const captionVersions = produced && activeCaption && (optionsLoading || (post.captionOptions?.length || 0) > 0) && (
-                  <div data-testid="caption-versions" className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
-                    <div className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+  const captionVersions = produced && activeCaption && (optionsLoading || displayCaptionOptions.length > 0) && (
+                  <div data-testid="caption-versions" className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--studio-ink-muted)' }}>
                       {optionsLoading && <Loader2 className="w-3 h-3 animate-spin" />}
-                      {optionsLoading ? 'Writing other versions...' : 'Other versions. Click one to use it.'}
+                      {optionsLoading ? 'Writing other versions...' : 'Other versions'}
                     </div>
-                    {(post.captionOptions || []).map((option, idx) => (
-                      <button
+                    {displayCaptionOptions.map((option, idx) => (
+                      <div
                         key={`${idx}:${option.slice(0, 24)}`}
-                        type="button"
-                        onClick={() => pickCaptionOption(idx)}
-                        className="block w-full text-left rounded-xl border px-3 py-2 text-xs leading-relaxed hover:opacity-85"
+                        data-testid={`caption-version-card-${idx}`}
+                        className="rounded-xl border px-3 py-2.5 space-y-2"
                         style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                       >
-                        <span className="line-clamp-3 whitespace-pre-wrap">{option}</span>
-                      </button>
+                        <p className="text-xs leading-relaxed whitespace-pre-wrap select-text">
+                          {option}
+                        </p>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            data-testid={`use-caption-version-${idx}`}
+                            onClick={() => pickCaptionOption(idx)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85"
+                            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                          >
+                            Use this version
+                          </button>
+                        </div>
+                      </div>
                     ))}
                   </div>
                 )

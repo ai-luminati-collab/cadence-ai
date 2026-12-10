@@ -75,6 +75,55 @@ export function sectorFamilies(text: string): Set<string> {
   return out
 }
 
+const OFF_SECTOR_SUBJECTS: Record<string, RegExp> = {
+  food: /\b(car|cars|electric vehicle|ev\b|automotive|garage|motorcycle|truck|suv|sedan|dashboard|software|saas|fintech|crypto|smartphone app|laptop screen)\b/i,
+  luxury: /\b(car|cars|electric vehicle|automotive|garage|truck|suv|saas|dashboard|spreadsheet|fast food|burger)\b/i,
+  health: /\b(car|cars|electric vehicle|automotive|garage|truck|suv|fast food|cocktail|alcohol)\b/i,
+  home: /\b(car|cars|electric vehicle|automotive|motorcycle|truck|suv|saas|crypto)\b/i,
+  tech: /\b(sourdough|pastry|croissant|bakery|cupcake|lipstick|perfume bottle)\b/i,
+}
+
+/**
+ * Strictly selects Taste Swipe reference entries that fit the brand's industry.
+ * Never returns incompatible-sector entries (e.g. an electric car for a bakery).
+ */
+export function selectIndustryTasteEntries(
+  entries: ReferenceLibraryEntry[],
+  params: { brandName?: string; industry?: string; goal?: string }
+): ReferenceLibraryEntry[] {
+  const brandSignal = [params.industry, params.brandName, params.goal].filter(Boolean).join(' ')
+  const brandFamilies = sectorFamilies(brandSignal)
+  if (brandFamilies.size === 0) return entries
+
+  const matched: ReferenceLibraryEntry[] = []
+  const neutral: ReferenceLibraryEntry[] = []
+
+  for (const entry of entries) {
+    const haystack = [entry.industry, entry.setting, entry.scrollStop, entry.layoutNotes, ...entry.tags].join(' ')
+    // Reject obvious off-sector subjects (e.g. cars/garages for food/bakery)
+    let blockedSubject = false
+    for (const fam of brandFamilies) {
+      const rx = OFF_SECTOR_SUBJECTS[fam]
+      if (rx && rx.test(haystack)) {
+        blockedSubject = true
+        break
+      }
+    }
+    if (blockedSubject) continue
+
+    const entryFamilies = sectorFamilies([entry.industry, entry.setting, ...entry.tags].join(' '))
+    const overlaps = [...entryFamilies].some(f => brandFamilies.has(f))
+    if (overlaps) {
+      matched.push(entry)
+    } else if (entryFamilies.size === 0) {
+      neutral.push(entry)
+    }
+    // Incompatible sector (entryFamilies.size > 0 && !overlaps) is strictly excluded.
+  }
+
+  return [...matched, ...neutral]
+}
+
 function preferredKinds(format?: string, productPhoto?: boolean): Set<ReferenceKind> {
   const f = (format || '').toLowerCase()
   if (f.includes('carousel')) return new Set<ReferenceKind>(['carousel_cover', 'editorial', 'graphic', 'photo'])

@@ -7,7 +7,7 @@ import { normalizePublishPlatformKey } from './publish-contract'
 import { isChannel } from './channels/catalog'
 import { classifyDeliverableMode } from './qc-gate'
 import { fontFileFor } from './google-fonts'
-import type { SlidePlan } from './post-layouts'
+import { computeSlidesWordsHash, enforceCarouselVariety, isFakeExploreCta, planSlides, withPhotoCover, type SlidePlan } from './post-layouts'
 
 type Slide = { headline: string; body?: string }
 export interface PostDesign {
@@ -64,13 +64,31 @@ export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, po
   const profile = imageProfile(info, kit)
   const caption = post.outerCaption || Object.values(post.platformCaptions || {})[0] || ''
   const slides = designSlides(post)
+  const photo = post.generatedImageUrl || post.uploadedPhotoUrl
+  const wordsHash = computeSlidesWordsHash(slides)
+  const rawCta = post.cta && !isFakeExploreCta(post.cta) && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!))
+    ? post.cta
+    : undefined
+  const planMatchesWords = Boolean(
+    post.designPlan?.length
+    && post.designPlan.length === slides.length
+    && (!post.designPlanHash || post.designPlanHash === wordsHash)
+  )
+  const resolvedPlans = planMatchesWords
+    ? (slides.length > 1 ? enforceCarouselVariety(post.designPlan!.slice(0, slides.length)) : post.designPlan!.slice(0, slides.length))
+    : (post.designPlan?.length || post.designPlanHash)
+      ? (() => {
+          const fresh = planSlides({ slides, hasPhoto: Boolean(photo), carousel: slides.length > 1, cta: rawCta })
+          return photo ? withPhotoCover(fresh) : fresh
+        })()
+      : undefined
   return {
-    aspect: postPictureAspect(post), slides, photo: post.generatedImageUrl || post.uploadedPhotoUrl,
+    aspect: postPictureAspect(post), slides, photo,
     palette: profile.palette, font: profile.font, fontUrl: fontFileFor(profile.font, kit?.fontUrl), logo: profile.logos[0],
     brandName: brand.brandInfo?.name || '', placement: post.picturePlacement
       ? { layout: post.picturePlacement.layout, textSpace: post.picturePlacement.textSpace } : undefined,
-    cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: true,
-    ...(post.designPlan?.length ? { plans: post.designPlan.slice(0, slides.length) } : {}),
+    cta: rawCta, keepPhotoIntact: true,
+    ...(resolvedPlans?.length ? { plans: resolvedPlans } : {}),
   }
 }
 

@@ -343,6 +343,8 @@ export interface CalendarPost {
   picturePlacement?: import('@/lib/image-profile').Placement
   /** The designed layout of each slide (lib/post-layouts). Posts without it keep the old photo-and-text look. */
   designPlan?: import('@/lib/post-layouts').SlidePlan[]
+  /** Hash of the slide words `designPlan` was planned for, so changed words get a fresh layout plan. */
+  designPlanHash?: string
   generatedImageUrl?: string
   generatedImageModel?: string
   hybridOverlayEnabled?: boolean // Phase 2 Tier 3: Real/AI photo + pixel-exact code typography overlay

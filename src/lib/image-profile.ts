@@ -54,6 +54,12 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
       : [info.primaryColorHex, info.secondaryColorHex, ...info.additionalColors || []]
   const colours = rawList.map(normHex).filter((x): x is string => Boolean(x))
   const field = (name: string) => patterns.split('; ').find(x => x.startsWith(name + ': '))?.slice(name.length + 2)
+  const rawLogos = [
+    kit?.logoDataUrl,
+    ...(info.brandLogos || []).map(l => l.url),
+    ...(old?.logos || []),
+  ].filter((x): x is string => Boolean(x && x.trim()))
+  const dedupedLogos = Array.from(new Set(rawLogos))
   return {
     ...old,
     palette: {
@@ -62,7 +68,7 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
       ink: jobHex(['text', 'headline']) || colours[2] || old?.palette.ink || DEFAULT_PALETTE.ink,
     },
     font: kit?.font || info.headingFont || old?.font || 'Arial',
-    logos: kit ? (kit.logoDataUrl ? [kit.logoDataUrl] : []) : old?.logos || [],
+    logos: dedupedLogos,
     feel: patterns || kit?.externalBrief || old?.feel || info.visualDirective || '',
     people: field('people') || old?.people || 'Only when the action needs someone',
     settings: field('setting') || old?.settings || info.industry || '',

@@ -662,9 +662,9 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
 
   const conciseCta = (() => {
     const rawCta = (post.cta || '').trim()
-    if (rawCta && rawCta.length <= 48 && !/^build\s+high-trust\s+demand/i.test(rawCta)) return rawCta
-    if (canonicalHost) return `Explore ${canonicalHost}`
-    return `Learn more about ${brandInfo.name}`
+    if (rawCta && rawCta.length <= 48 && !/^build\s+high-trust\s+demand/i.test(rawCta) && !/^explore\s+/i.test(rawCta)) return rawCta
+    if (canonicalHost) return canonicalHost
+    return ''
   })()
 
   const ownerFacts = (post.ownerFacts || []).map(f => f.text)
@@ -702,9 +702,11 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - ZERO literal bracket placeholders like "[link to docs]" or "[URL]" and ZERO literal "\\n" text escapes.
 - NEVER put a long execution brief or paragraph onto an image ("innerCopyHeadline" <= 11 words, "innerCopySubcopy" <= 20 words).
 - ONE unified "outerCaption" (Line 1 IS the hook; never output labels like "Opening Hook:" or "Caption:").
-- ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER end with generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
+- ANSWER THIS POST'S EXACT BRIEF & HOOK: Every line must directly serve THIS post's approved topic, hook, and angle. NEVER paste onboarding setup metadata (such as "No website. Orders come through...", "no domain provided", or raw brand-profile notes) into customer-facing copy.
+- NEVER paste the same repeated product spec sheet or brochure list into every post. Vary the concrete detail, moment, or customer question per post.
+- ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER output fake "Explore [Brand]" button labels or generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
 ${AUDIENCE_REACH_RULE}
-- ZERO em-dashes, zero en-dashes, zero AI slop buzzwords.
+- BANNED PATTERNS (STRICT ZERO TOLERANCE): ZERO "not X, it's Y" contrasts, ZERO one-line mic-drop closers ("Read that again.", "Let that sink in.", "Full stop."), ZERO hype words ("revolutionary", "game-changer", "unleash", "supercharge", "seamless", "effortless", "next-level"), ZERO em-dashes or en-dashes, and ZERO rhythmic lists of three written only for cadence ("No X. No Y. No Z.", "Faster, smarter, better").
 - Return ONLY raw valid JSON.`
 
   const buildUserPrompt = (extraCorrection?: string) => `OWNER WORDS (verbatim, latest corrections win):

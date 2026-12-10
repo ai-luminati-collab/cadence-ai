@@ -413,60 +413,72 @@ export default function GuidedOnboardingV2Page() {
   )
 
   const runTasteGeneration = useCallback(
-    async (targetBrandId: string, wave: 1 | 2, firstEightAnswers?: TasteAnswer[]) => {
-      if (wave === 1 && tasteWave1StartedForRef.current === targetBrandId) return
-      if (wave === 2 && tasteWave2StartedForRef.current === targetBrandId) return
-      if (wave === 1) tasteWave1StartedForRef.current = targetBrandId
-      if (wave === 2) tasteWave2StartedForRef.current = targetBrandId
-
+    async (targetBrandId: string, wave: 1 | 2, firstEightAnswers?: TasteAnswer[], force = false) => {
       const live = useBrandStore.getState().brands[targetBrandId]
       const name = live?.brandInfo?.name || brandName || 'Your Brand'
-      const industry = live?.brandInfo?.industry || 'Brand'
+      const industry = live?.brandInfo?.industry || ''
+      const brandGoal = live?.brandInfo?.primaryGoals?.[0] || goal || ''
+      const wave1Key = `${targetBrandId}:${industry.toLowerCase().trim()}`
+      if (!force && wave === 1 && tasteWave1StartedForRef.current === wave1Key) return
+      if (!force && wave === 2 && tasteWave2StartedForRef.current === targetBrandId) return
+      if (wave === 1) tasteWave1StartedForRef.current = wave1Key
+      if (wave === 2) tasteWave2StartedForRef.current = targetBrandId
 
       setTasteLoadingMore(true)
       try {
         const plan = await getTastePlan({
           brandName: name,
-          industry,
+          industry: industry || undefined,
+          goal: brandGoal || undefined,
           firstEightAnswers,
-        })
+        }).catch(() => [])
         const slice = wave === 1 ? plan.slice(0, 8) : plan.slice(8, 20)
+        if (wave === 1 && (live?.brandInfo?.tasteAnswers?.length || 0) === 0 && slice.length > 0) {
+          setTasteCards([])
+        }
         for (const item of slice) {
           if (cancelledRef.current) {
             if (wave === 1) tasteWave1StartedForRef.current = null
             else tasteWave2StartedForRef.current = null
             return
           }
-          const latestBrand = useBrandStore.getState().brands[targetBrandId]
-          const productPhotoUrls = (latestBrand?.visualKit?.productShots || [])
-            .map((p) => p.dataUrl)
-            .filter((u): u is string => Boolean(u))
-          const res = await makeTasteCard({
-            brandId: targetBrandId,
-            brandName: name,
-            industry,
-            planItem: item,
-            firstEightAnswers,
-            visualKit: latestBrand?.visualKit,
-            productPhotoUrls,
-          })
-          if (cancelledRef.current) return
-          if (!res.ok) {
-            if (res.billingBlocked) {
-              setTasteBillingError(res.error)
-              break
+          try {
+            const latestBrand = useBrandStore.getState().brands[targetBrandId]
+            const productPhotoUrls = (latestBrand?.visualKit?.productShots || [])
+              .map((p) => p.dataUrl)
+              .filter((u): u is string => Boolean(u))
+            const res = await makeTasteCard({
+              brandId: targetBrandId,
+              brandName: name,
+              industry: industry || 'Brand',
+              planItem: item,
+              firstEightAnswers,
+              visualKit: latestBrand?.visualKit,
+              productPhotoUrls,
+            })
+            if (cancelledRef.current) return
+            if (!res.ok) {
+              if (res.billingBlocked) {
+                setTasteBillingError(res.error)
+                break
+              }
+              continue
             }
+            setTasteCards((prev) =>
+              prev.some((c) => c.cardId === res.card.cardId) ? prev : [...prev, res.card]
+            )
+          } catch {
+            // A single failed or timed-out card must never abort the rest of the deck.
             continue
           }
-          setTasteCards((prev) =>
-            prev.some((c) => c.cardId === res.card.cardId) ? prev : [...prev, res.card]
-          )
         }
+      } catch {
+        // Keep any cards already loaded and let the user retry cleanly.
       } finally {
         if (!cancelledRef.current) setTasteLoadingMore(false)
       }
     },
-    [brandName]
+    [brandName, goal]
   )
 
   // Ensure taste cards and brand kit draft are populated when resuming mid-flow
@@ -475,7 +487,9 @@ export default function GuidedOnboardingV2Page() {
     if (step >= 3 && kitDraftStartedForRef.current !== brandId) {
       void draftBrandKitInBackground(brandId, brandInfo.name, brandInfo.website)
     }
-    if (step >= 3 && tasteWave1StartedForRef.current !== brandId) {
+    const wave1Key = `${brandId}:${(brandInfo.industry || '').toLowerCase().trim()}`
+    const canStartTaste = step >= 6 || Boolean((brandInfo.industry || '').trim())
+    if (canStartTaste && tasteWave1StartedForRef.current !== wave1Key && (brandInfo.tasteAnswers?.length || 0) === 0) {
       void runTasteGeneration(brandId, 1)
     }
     if (step >= 6 && tasteWave2StartedForRef.current !== brandId) {
@@ -624,10 +638,9 @@ export default function GuidedOnboardingV2Page() {
 
       const finalId = activeId
       setStep(3)
-      // Kick off background research, brand kit detection, and taste card wave 1
+      // Kick off background research and brand kit detection. Taste cards wait for industry/research or Step 6 so cards fit the brand's sector.
       void startResearchInBackground(finalId, cleanName || cleanSite, cleanSite, goal.trim(), deckFiles)
       void draftBrandKitInBackground(finalId, cleanName || cleanSite, cleanSite || undefined)
-      void runTasteGeneration(finalId, 1)
     } catch (err) {
       setStep2Error(stripLongDashes(err instanceof Error ? err.message : 'Could not save your brand.'))
     } finally {
@@ -1076,6 +1089,14 @@ export default function GuidedOnboardingV2Page() {
             onConfirmSummary={(summary) =>
               handleTasteAnswersChange(brandInfo.tasteAnswers || [], summary)
             }
+            onRetryLoad={() => {
+              const existing = brandInfo.tasteAnswers || []
+              if (existing.length >= 8) {
+                void runTasteGeneration(brandId, 2, existing.slice(0, 8), true)
+              } else {
+                void runTasteGeneration(brandId, 1, undefined, true)
+              }
+            }}
             onBack={() => void goToStep(5)}
             onSkip={() => void goToStep(7, 'taste')}
             onContinue={() => void goToStep(7, 'taste')}

@@ -85,10 +85,57 @@ export const DEFAULT_SLOP_PHRASES: string[] = [
 
 export const SLOP_CADENCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'AI negative parallelism ("Not a X. The Y.")', regex: /\bnot a [^.\n]{2,35}\.\s+(?:the|a)\s+[^.\n]{2,45}\./i },
+  { label: 'AI "not X, it\'s Y" contrast', regex: /\b(?:it(?:'s| is)\s+)?not\s+(?:just\s+)?[^,.!?\n]{2,45}[,.]\s*(?:it(?:'s| is)|that(?:'s| is))\s+[^.!?\n]{2,55}/i },
   { label: 'AI slogan contrast ("It is not about X, it is about Y")', regex: /\bit(?:'s| is) not about [^,.\n]{2,40}[,.]\s*it(?:'s| is) about\b/i },
   { label: 'AI tricolon punchline ("Three X, three Y")', regex: /\b(?:three|two|four)\s+\w+,\s*(?:three|two|four)\s+(?:different\s+)?\w+/i },
+  { label: 'Rhythmic list of three ("No X. No Y. No Z.")', regex: /\b(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\.\s+(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\.\s+(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\./i },
+  { label: 'Rhythmic list of three ("Faster, smarter, better")', regex: /\b(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker),\s+(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker),\s+(?:and\s+)?(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker)\b/i },
+  { label: 'One-line mic-drop closer', regex: /(?:^|\n)\s*(?:read that again|let that sink in|full stop|period|do the math|think about that|that(?:'s| is) the whole game|speed is free now\.\s*proof is the product|every single time)[.!]?\s*$/i },
   { label: 'AI bro-etry ending ("Agree? Thoughts?")', regex: /\b(?:agree\?|thoughts\?|drop a .{1,15} below)\s*$/i },
 ]
+
+export const HYPE_WORDS_REGEX = /\b(?:revolutionary|game[- ]chang(?:er|ing)|unleash(?:ing|ed)?|supercharg(?:e|ed|ing)|skyrocket(?:ing|ed)?|disruptive|next[- ]level|mind[- ]blowing|unmatched|effortless(?:ly)?|seamlessly|transformative|redefin(?:e|ing|ed))\b/gi
+
+export const SETUP_METADATA_LEAK_REGEX = /\b(?:no website\.|orders come through\b|no domain provided|onboarding notes?:|brand profile:)/i
+
+export interface BannedPatternHit {
+  kind: 'not_x_its_y' | 'one_line_closer' | 'hype_word' | 'em_dash' | 'list_of_three' | 'setup_metadata'
+  snippet: string
+  message: string
+}
+
+/** Deterministic banned-pattern scanner for copy quality (Phase 4). */
+export function findBannedCopyPatterns(text: string): BannedPatternHit[] {
+  if (!text || !text.trim()) return []
+  const hits: BannedPatternHit[] = []
+  if (hasLongDash(text)) {
+    hits.push({ kind: 'em_dash', snippet: '\u2014', message: 'Contains em dash or en dash.' })
+  }
+  const metaMatch = text.match(SETUP_METADATA_LEAK_REGEX)
+  if (metaMatch) {
+    hits.push({ kind: 'setup_metadata', snippet: metaMatch[0], message: 'Leaks onboarding setup metadata into customer-facing copy.' })
+  }
+  const notXY = text.match(/\b(?:it(?:'s| is)\s+)?not\s+(?:just\s+)?[^,.!?\n]{2,45}[,.]\s*(?:it(?:'s| is)|that(?:'s| is))\s+[^.!?\n]{2,55}/i)
+  if (notXY) {
+    hits.push({ kind: 'not_x_its_y', snippet: notXY[0].slice(0, 70), message: 'Uses banned "not X, it\'s Y" contrast.' })
+  }
+  const closer = text.match(/(?:^|\n)\s*(?:read that again|let that sink in|full stop|period|do the math|think about that|that(?:'s| is) the whole game|speed is free now\.\s*proof is the product|every single time)[.!]?\s*$/i)
+  if (closer) {
+    hits.push({ kind: 'one_line_closer', snippet: closer[0].trim(), message: 'Ends with a banned one-line slogan closer.' })
+  }
+  const hype = [...text.matchAll(HYPE_WORDS_REGEX)].map(m => m[0])
+  if (hype.length > 0) {
+    hits.push({ kind: 'hype_word', snippet: hype[0], message: `Uses hype word "${hype[0]}".` })
+  }
+  const trio1 = text.match(/\b(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\.\s+(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\.\s+(?:no|zero|less|more)\s+\w+(?:\s+\w+)?\./i)
+  const trio2 = text.match(/\b(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker),\s+(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker),\s+(?:and\s+)?(?:faster|smarter|better|simpler|cleaner|stronger|bolder|deeper|sharper|clearer|easier|quicker)\b/i)
+  const trio3 = text.match(/(?:^|[.!?\n]\s*)(?:clarity|speed|trust|focus|craft|quality|precision|simplicity|consistency|control|privacy|proof),\s+(?:clarity|speed|trust|focus|craft|quality|precision|simplicity|consistency|control|privacy|proof),\s+(?:and\s+)?(?:clarity|speed|trust|focus|craft|quality|precision|simplicity|consistency|control|privacy|proof)\b/i)
+  const trioHit = trio1 || trio2 || trio3
+  if (trioHit) {
+    hits.push({ kind: 'list_of_three', snippet: trioHit[0].trim(), message: 'Uses a rhythmic list of three.' })
+  }
+  return hits
+}
 
 export interface DeterministicQCInput {
   platform?: string
@@ -345,6 +392,25 @@ export function runDeterministicQC(input: DeterministicQCInput): QCReport {
   for (const pat of SLOP_CADENCE_PATTERNS) {
     if (pat.regex.test(combined)) {
       slopHits.push(pat.label)
+    }
+  }
+
+  // 2a. Banned copy patterns (not X it's Y, one-line closers, hype words, rhythmic lists of three, setup metadata leaks)
+  const bannedPatterns = findBannedCopyPatterns(combined)
+  for (const hit of bannedPatterns) {
+    if (hit.kind === 'em_dash') continue // Handled as blocker in 2b below
+    if (hit.kind === 'setup_metadata') {
+      issues.push({
+        code: 'placeholder_leak',
+        severity: 'blocker',
+        message: hit.message,
+        snippet: hit.snippet,
+        suggestedFix: 'Remove internal onboarding metadata and write directly to the customer about the post topic.',
+      })
+      continue
+    }
+    if (!slopHits.includes(hit.snippet) && !slopHits.includes(hit.message)) {
+      slopHits.push(hit.snippet || hit.message)
     }
   }
 

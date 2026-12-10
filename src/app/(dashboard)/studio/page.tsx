@@ -104,7 +104,7 @@ import { ProductionQueue } from '@/lib/production-queue'
 import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
 import { designSlides } from '@/lib/post-design'
-import { planNeedsPhoto, withPhotoCover } from '@/lib/post-layouts'
+import { computeSlidesWordsHash, planNeedsPhoto, planSlides, withPhotoCover } from '@/lib/post-layouts'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
 import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
@@ -583,7 +583,14 @@ function StudioInner() {
     setStrategyApproved(true)
     setVisualKit({
       logoName: 'gist-monogram.svg',
+      logoDataUrl: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="36" viewBox="0 0 120 36"><rect width="36" height="36" rx="8" fill="#1E44A8"/><text x="18" y="25" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="20" fill="#FFFFFF">G</text><text x="48" y="24" font-family="Arial,sans-serif" font-weight="700" font-size="18" fill="#1E44A8">GIST</text></svg>'),
       logoPlacement: 'Bottom-right safe corner (24px margin)',
+      colours: [
+        { hex: '#FFFFFF', job: 'background' },
+        { hex: '#0E1116', job: 'text' },
+        { hex: '#1E44A8', job: 'accent' },
+      ],
+      font: 'Inter',
       productShots: [{ id: 'ps_1', name: 'gist-source-jump-ui.png' }],
       styleScreenshots: [{ id: 'ss_1', name: 'swiss-editorial-card-ref.png' }],
       directionMode: 'prompt',
@@ -666,6 +673,47 @@ function StudioInner() {
     }
     qaTextBase.qcPassed = true
 
+    const qaReadyCarouselSlides = [
+      { slideNum: 1, headline: 'Every bullet jumps back to the source sentence', body: 'How Gist keeps 60-page reports checkable before a client call.', visualNote: '' },
+      { slideNum: 2, headline: 'What breaks in normal summaries', body: '1. Copy a paragraph from your PDF\n2. Paste into a separate chat tab\n3. Re-read the PDF anyway to check the number', visualNote: '' },
+      { slideNum: 3, headline: '30 words on the first pass', body: 'Enough to decide if the section matters, without writing a second report.', visualNote: '' },
+      { slideNum: 4, headline: 'Numbers are verified before you see them', body: 'If a figure drifts from the source paragraph, Gist retries automatically.', visualNote: '' },
+      { slideNum: 5, headline: 'Check the line, keep the meeting moving', body: 'Highlight any text and tap Shift twice.', visualNote: '' },
+    ]
+    const qaReadyCarousel: CalendarPost = {
+      id: 'qa_p7',
+      date: '2026-12-06',
+      platform: 'Instagram',
+      platforms: ['Instagram'],
+      format: 'Carousel',
+      pillar: 'Proof Over Trust',
+      bucketName: 'Source-Verified Carousels',
+      topic: 'How Gist Keeps Every Summary Bullet Checkable',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Every summary bullet in Gist links straight back to the exact sentence it came from. Highlight a PDF paragraph, tap Shift twice, and check any number in one click.',
+      captionOptions: [
+        'Angle: Direct workflow note\nReading a 60-page brief before a meeting should not require trusting a black box. Highlight any section, double-tap Shift, and Gist gives you a 30-word pass with clickable links to the source sentences.',
+        'Angle: Analyst proof\nWhen a summary drops a decimal or swaps a date, you only find out in the meeting. Gist checks every figure against your original text and lets you jump straight to the exact line.',
+      ],
+      carouselSlides: qaReadyCarouselSlides,
+      designPlan: planSlides({ slides: qaReadyCarouselSlides, hasPhoto: false, carousel: true }),
+      designPlanHash: computeSlidesWordsHash(qaReadyCarouselSlides),
+    }
+    qaReadyCarousel.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaReadyCarousel),
+      issues: [],
+    }
+    qaReadyCarousel.qcPassed = true
+
     const demoPosts: CalendarPost[] = [
       {
         id: 'qa_p1',
@@ -706,6 +754,7 @@ function StudioInner() {
         needsDetails: true,
       },
       qaTextBase,
+      qaReadyCarousel,
       qaReelBase,
       { id: 'qa_p5', date: '2026-12-10', platform: 'X', format: 'Thread' as const, pillar: 'Quiet Craft', bucketName: 'Local-First Privacy Notes', topic: 'Why Enterprise Readers Refuse Browser Extension Summarizers', psychTrigger: 'Compliance fear around confidential client decks', usageStory: 'Crisp 4-tweet breakdown of zero-retention verification.' },
       { id: 'qa_p6', date: '2026-12-12', platform: 'LinkedIn', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: 'Tab-Tax Math', topic: 'The Hidden 42-Minute Daily Copy-Paste Tax', psychTrigger: 'Operational waste across PDFs and Slack', usageStory: 'Minimalist monochrome receipt comparing copy-paste vs. Double-Shift.' },
@@ -1756,8 +1805,10 @@ function StudioInner() {
       let live = useBrandStore.getState().brands[targetBrandId]
       let post = live?.calendar?.find(p => p.id === postId)
       // Plan each slide's layout before any picture: many posts are stronger set in type and need no picture at all.
+      const currentSlides = post ? designSlides(post) : []
+      const currentWordsHash = post ? computeSlidesWordsHash(currentSlides) : ''
       if (post?.stage2Ready && post.productionStatus !== 'failed' && usesPostPicture(post, live.brandInfo?.industry)
-        && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== designSlides(post).length)) {
+        && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== currentSlides.length || post.designPlanHash !== currentWordsHash)) {
         const planned = await withClientTimeout(
           planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
             hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }),
@@ -1765,7 +1816,10 @@ function StudioInner() {
           COULD_NOT_FINISH_MESSAGE,
         ).catch(() => null)
         if (planned?.success) {
-          updateCalendarPostForBrand(targetBrandId, postId, { designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan })
+          updateCalendarPostForBrand(targetBrandId, postId, {
+            designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan,
+            designPlanHash: currentWordsHash,
+          })
           live = useBrandStore.getState().brands[targetBrandId]
           post = live?.calendar?.find(p => p.id === postId)
         }

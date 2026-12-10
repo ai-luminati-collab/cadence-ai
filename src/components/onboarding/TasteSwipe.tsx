@@ -22,6 +22,7 @@ export interface TasteSwipeProps {
   initialFeel?: string
   onAnswersChange: (answers: TasteAnswer[], summary: TasteSummary) => void
   onConfirmSummary?: (summary: TasteSummary) => void
+  onRetryLoad?: () => void
   onSkip?: () => void
 }
 
@@ -37,9 +38,11 @@ export function TasteSwipe({
   initialFeel,
   onAnswersChange,
   onConfirmSummary,
+  onRetryLoad,
   onSkip,
 }: TasteSwipeProps) {
   const [answers, setAnswers] = useState<TasteAnswer[]>(initialAnswers)
+  const [brokenCardIds, setBrokenCardIds] = useState<Record<string, true>>({})
   const [drag, setDrag] = useState<{ x: number; y: number; active: boolean }>({ x: 0, y: 0, active: false })
   const [editingTraits, setEditingTraits] = useState(false)
   const [traitOverrides, setTraitOverrides] = useState<Partial<TasteTraits>>(() =>
@@ -48,9 +51,13 @@ export function TasteSwipe({
   const startRef = useRef<{ x: number; y: number; pointerId: number } | null>(null)
 
   const answeredIds = useMemo(() => new Set(answers.map((a) => a.cardId)), [answers])
+  const usableCards = useMemo(
+    () => cards.filter((c) => Boolean(c.url) && !brokenCardIds[c.cardId]),
+    [cards, brokenCardIds]
+  )
   const remainingCards = useMemo(
-    () => cards.filter((c) => !answeredIds.has(c.cardId)),
-    [cards, answeredIds]
+    () => usableCards.filter((c) => !answeredIds.has(c.cardId)),
+    [usableCards, answeredIds]
   )
   const currentCard = remainingCards[0] || null
   const nextCard = remainingCards[1] || null
@@ -60,8 +67,12 @@ export function TasteSwipe({
     [answers, traitOverrides]
   )
 
-  const targetCount = Math.max(cards.length, expectedTotal)
-  const isComplete = answers.length >= expectedTotal || (!loadingMore && cards.length > 0 && remainingCards.length === 0)
+  const targetCount = Math.max(usableCards.length, expectedTotal)
+  const minDeckBeforeSummary = Math.min(expectedTotal, 4)
+  const isComplete =
+    answers.length >= expectedTotal ||
+    (!loadingMore && usableCards.length >= minDeckBeforeSummary && remainingCards.length === 0)
+  const stalledEarly = !loadingMore && !isComplete && remainingCards.length === 0
 
   const recordAnswer = useCallback(
     (value: TasteAnswerValue) => {
@@ -364,6 +375,7 @@ export function TasteSwipe({
                 alt={`Style option ${answers.length + 1}`}
                 className="w-full h-full object-cover select-none pointer-events-none"
                 draggable={false}
+                onError={() => setBrokenCardIds((prev) => ({ ...prev, [currentCard.cardId]: true }))}
               />
 
               {dragIntent && (
@@ -438,6 +450,25 @@ export function TasteSwipe({
             </div>
           )}
         </>
+      ) : stalledEarly ? (
+        <div className="ob-section text-center py-10 space-y-3" data-testid="taste-stalled-fallback">
+          <p className="text-base font-medium">Could not load more style cards right now.</p>
+          <p className="text-sm" style={{ color: 'var(--soft)' }}>
+            Try loading again, or continue with what you have chosen so far.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3 pt-1">
+            {onRetryLoad && (
+              <button type="button" onClick={onRetryLoad} className="s-btn">
+                Try again
+              </button>
+            )}
+            {onSkip && (
+              <button type="button" onClick={onSkip} className="s-btn-line">
+                Continue
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="ob-section text-center py-12 space-y-2">
           <p className="text-base font-medium">Loading pictures...</p>

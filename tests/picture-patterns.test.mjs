@@ -176,7 +176,7 @@ test('other caption versions keep the facts and change the angle', () => {
   const current = 'Fresh sourdough every Saturday from 8am. Come early.'
   const parsed = parseCaptionOptions(JSON.stringify({ thinking: 'x', options: [current, 'Saturday, 8am. The sourdough goes fast, so come early.',
     'short', 'Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.', 'Fourth one that is long enough too.'] }), current)
-  assert.deepEqual(parsed, ['Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.'])
+  assert.deepEqual(parsed, ['Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.'])
   assert.deepEqual(parseCaptionOptions('nope', current), [])
 })
 

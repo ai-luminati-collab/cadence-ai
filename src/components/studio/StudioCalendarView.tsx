@@ -131,10 +131,22 @@ export function StudioCalendarView({
   onDiscussCalendar,
 }: StudioCalendarViewProps) {
   const [viewMode, setViewMode] = useState<'squares' | 'table'>('squares')
+  const [isCompactViewport, setIsCompactViewport] = useState(false)
   const [platformFilter, setPlatformFilter] = useState<string>('All')
   const [formatFilter, setFormatFilter] = useState<string>('All')
   const [stage1ModalPostId, setStage1ModalPostId] = useState<string | null>(null)
   const [showRationale, setShowRationale] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setIsCompactViewport(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  const effectiveViewMode = isCompactViewport ? 'table' : viewMode
 
   const approvedTaskIds = useMemo(() => {
     const set = new Set<string>()
@@ -244,7 +256,7 @@ export function StudioCalendarView({
           {calendarPosts.length > 0 && (
             <>
               <div
-                className="inline-flex rounded-xl border p-0.5"
+                className="hidden md:inline-flex rounded-xl border p-0.5"
                 style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
               >
                 <button
@@ -458,7 +470,26 @@ export function StudioCalendarView({
             {isGenerating ? 'Planning Calendar...' : 'Generate 2-Week Calendar'}
           </button>
         </div>
-      ) : viewMode === 'squares' ? (
+      ) : filteredPosts.length === 0 ? (
+        <div
+          data-testid="calendar-empty-filter"
+          className="rounded-2xl border p-8 text-center space-y-3"
+          style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+        >
+          <p className="text-sm font-medium">No posts match these filters.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setPlatformFilter('All')
+              setFormatFilter('All')
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border text-xs font-medium hover:opacity-85"
+            style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : effectiveViewMode === 'squares' ? (
         /* MON-SUN CALENDAR SQUARES GRID */
         <div
           className="rounded-3xl border overflow-hidden"
@@ -585,8 +616,9 @@ export function StudioCalendarView({
           </div>
         </div>
       ) : (
-        /* COMPACT LIST VIEW */
+        /* COMPACT LIST VIEW (also default on phones < 768px so 375px is always readable) */
         <div
+          data-testid="calendar-list-view"
           className="rounded-2xl border overflow-hidden"
           style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
         >
@@ -602,23 +634,25 @@ export function StudioCalendarView({
                 <div
                   key={post.id}
                   data-post-id={post.id}
-                  className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:opacity-90"
+                  className="w-full px-3.5 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 hover:opacity-90"
                 >
                   <button
                     type="button"
                     onClick={() => handleClickSquare(post)}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 min-w-0 flex-1 text-left"
                   >
-                    <span className="text-xs font-mono opacity-65 shrink-0">{post.date}</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }}>
-                      {plats.map(shortPlatformBadge).join('+')} · {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">{post.topic}</div>
-                      <div className="text-[11px] truncate opacity-65">{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-mono opacity-70 shrink-0">{post.date}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border shrink-0" style={{ borderColor: 'var(--studio-border-strong)' }}>
+                        {plats.map(shortPlatformBadge).join('+')} · {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm sm:text-xs font-semibold leading-snug break-words sm:truncate">{post.topic}</div>
+                      <div className="text-[11px] opacity-65 break-words sm:truncate">{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</div>
                     </div>
                   </button>
-                  <div className="flex items-center gap-2 text-[11px] font-mono shrink-0">
+                  <div className="flex items-center justify-between sm:justify-end gap-2 text-[11px] font-mono shrink-0">
                     {isFailed && onRetryPost && (
                       <button
                         type="button"
