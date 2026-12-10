@@ -48,3 +48,7 @@ test('undo restores removed drafts to their original position and respects occup
   const occupied = {...planned,calendar:[...planned.calendar,post('other','06')]}
   assert.equal(undoAgentItem(occupied,planned.agentItems[0].id,date.toISOString(),locks),null)
 })
+
+await import('./v1-phase3-voice.test.mjs')
+await import('./v1-phase3-weekly-brain.test.mjs')
+await import('./v1-phase3-ideas-panel.test.mjs')
