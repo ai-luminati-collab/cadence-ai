@@ -83,7 +83,10 @@ test('A recurring cross-source split asks once. A single sale, mixed sources or 
   const captions = Array.from({ length: 10 }, (_, i) => ({ type: 'Caption', value: '20% off day ' + i }))
   assert.deepEqual(conflict([...bakery, ...captions]).options, ['Craft', 'Discounts'])
   assert.equal(conflict([...bakery, ...captions.slice(0, 1)]), undefined)
-  assert.equal(conflict([...bakery, ...captions.map((f) => ({ ...f, value: 'Handmade with care' }))]), undefined)
+  assert.equal(
+    conflict([...bakery, ...captions.map((f) => ({ ...f, value: 'Handmade with care' }))]),
+    undefined,
+  )
   assert.equal(
     conflict([
       ...bakery,
@@ -94,6 +97,15 @@ test('A recurring cross-source split asks once. A single sale, mixed sources or 
   )
   assert.equal(conflict([{ type: 'Voice', value: 'Handmade and 20% off today' }, ...captions]), undefined)
   assert.equal(conflict(captions), undefined)
+})
+test('Use the website name before a generic service title, ignoring malformed and product data', () => {
+  const url = new URL('https://example.org/')
+  const title = '<title>Kitchen Design | Auckland Specialists</title>'
+  const script = (s) => '<script type="application/ld+json">' + s + '</script>'
+  const prefix = title + script('{') + script('{"@type":"Product","name":"Sink"}')
+  assert.equal(pageFacts(prefix, url)[0].value, 'Kitchen Design')
+  const site = script('{"@type":"WebSite","name":"Kitchens On Highbrook"}')
+  assert.equal(pageFacts(prefix + site, url)[0].value, 'Kitchens On Highbrook')
 })
 test('Site and public Shopify readings retain their sources and product photos without inventing currencies', () => {
   const url = new URL('https://example.org/')

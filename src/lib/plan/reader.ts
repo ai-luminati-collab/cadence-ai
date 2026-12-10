@@ -7,7 +7,17 @@ import { getConnection } from '@/lib/server/connections'
 import type { Platform } from '@/lib/v1/contract'
 
 export type Fact = {
-  type: 'Name' | 'Logo' | 'Colour' | 'Font' | 'Voice' | 'Caption' | 'Product' | 'Photo' | 'Account' | 'Industry'
+  type:
+    | 'Name'
+    | 'Logo'
+    | 'Colour'
+    | 'Font'
+    | 'Voice'
+    | 'Caption'
+    | 'Product'
+    | 'Photo'
+    | 'Account'
+    | 'Industry'
   value: string
   source: string
   image?: string
@@ -41,6 +51,25 @@ function items(offers: Offer[], source?: string) {
   }
   return facts
 }
+// Page titles often describe a service or location. Prefer the site's own name.
+function siteName(html: string): string | undefined {
+  for (const match of html.matchAll(
+    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+  )) {
+    try {
+      const data = JSON.parse(match[1])
+      const nodes = Array.isArray(data)
+        ? data
+        : [data, ...(Array.isArray(data?.['@graph']) ? data['@graph'] : [])]
+      for (const node of nodes) {
+        if (node?.['@type'] === 'WebSite' && typeof node.name === 'string' && node.name.trim())
+          return node.name
+      }
+    } catch {
+      // Ignore malformed metadata and continue to the next source.
+    }
+  }
+}
 export function pageFacts(html: string, page: URL) {
   const source = page.href
   const facts: Fact[] = []
@@ -56,7 +85,7 @@ export function pageFacts(html: string, page: URL) {
     tags
       .find((t) => t.includes('"' + key + '"') || t.includes("'" + key + "'"))
       ?.match(/content=["']([^"']+)/i)?.[1]
-  const name = meta('og:site_name') || html.match(/<title[^>]*>([^<|–]+)/i)?.[1]
+  const name = meta('og:site_name') || siteName(html) || html.match(/<title[^>]*>([^<|–]+)/i)?.[1]
   if (name) facts.push({ type: 'Name', value: text(name).slice(0, 80), source })
   const logo = safe(
     html.match(/<img\b(?=[^>]*logo)[^>]*?\s(?:data-)?src=["']([^"']+)/i)?.[1] ||
@@ -78,9 +107,9 @@ export function pageFacts(html: string, page: URL) {
 }
 export function styleFacts(css: string, source: string) {
   const facts: Fact[] = []
-  const colours = [...css.matchAll(/(?:color|background|--[\w-]+)\s*:\s*(#[0-9a-f]{6}|#[0-9a-f]{3})\b/gi)].map(
-    (m) => m[1].toUpperCase(),
-  )
+  const colours = [
+    ...css.matchAll(/(?:color|background|--[\w-]+)\s*:\s*(#[0-9a-f]{6}|#[0-9a-f]{3})\b/gi),
+  ].map((m) => m[1].toUpperCase())
   for (const value of [...new Set(colours)].slice(0, 5)) facts.push({ type: 'Colour', value, source })
   const fonts = [...css.matchAll(/font-family\s*:\s*['"]?([\w -]{2,50})['"]?\s*[,;}]/gi)]
     .map((m) => m[1].trim())
@@ -100,7 +129,9 @@ export async function readSite(site: URL, part: string) {
   if (part === 'site') return [...pageFacts(text, page), ...styleFacts(text, page.href)]
   const links = [
     ...new Set(
-      [...text.matchAll(/\bhref=["']([^"']+)["']/gi)].map((m) => safe(m[1], page)).filter((v): v is string => !!v),
+      [...text.matchAll(/\bhref=["']([^"']+)["']/gi)]
+        .map((m) => safe(m[1], page))
+        .filter((v): v is string => !!v),
     ),
   ]
   if (part === 'style') {
@@ -167,4 +198,5 @@ export async function social(brandId: string, profile: string) {
       })
   return facts
 }
-export const shortFetch: typeof fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(8500) })
+export const shortFetch: typeof fetch = (url, init) =>
+  fetch(url, { ...init, signal: AbortSignal.timeout(8500) })

@@ -13,7 +13,8 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     page.setDefaultTimeout(9000)
     let clicks = 0
-    const button = (name, scope = page) => scope.getByRole('button', { name, exact: typeof name === 'string' })
+    const button = (name, scope = page) =>
+      scope.getByRole('button', { name, exact: typeof name === 'string' })
     const click = async (name, scope) => {
       await button(name, scope).first().click()
       clicks++
@@ -61,6 +62,15 @@ try {
         await page.getByLabel('Add your own').fill('No jargon')
         await click('Next')
         await click(/Handmade for our/)
+        const chooser = page.waitForEvent('filechooser')
+        await click('Choose a WebM voice note')
+        const picker = await chooser
+        await picker.setFiles({ name: 'empty.webm', mimeType: 'audio/webm', buffer: Buffer.alloc(0) })
+        await text('Choose a WebM recording up to 3 MB.')
+        await page
+          .getByLabel('Saved voice note')
+          .setInputFiles({ name: 'note.webm', mimeType: 'audio/webm', buffer: Buffer.from('test') })
+        await page.locator('textarea').filter({ hasText: 'We bake fresh bread every morning.' }).waitFor()
         await click('Record a voice note')
         await click('Next')
         if (width === 375) {
