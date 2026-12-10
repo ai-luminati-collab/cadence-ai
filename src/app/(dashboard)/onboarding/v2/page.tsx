@@ -85,21 +85,19 @@ export default function DayOne() {
       const id = pending.current?.url === url.href ? pending.current.id : 'brand_' + Date.now()
       if (pending.current?.id !== id) {
         pending.current = { id, name, url: url.href }
-        useBrandStore
-          .getState()
-          .createBrand(id, {
-            name,
-            website: ig ? undefined : url.href,
-            platformHandles: ig ? { instagram: ig } : {},
-            industry: '',
-            primaryAudiences: [],
-            primaryGoals: [],
-            tone: [],
-            communicationStyle: '',
-            platforms: ig ? ['Instagram'] : [],
-            referenceUrls: [],
-            onboarding: { step: 1, done: [], startedAt: new Date().toISOString() },
-          })
+        useBrandStore.getState().createBrand(id, {
+          name,
+          website: ig ? undefined : url.href,
+          platformHandles: ig ? { instagram: ig } : {},
+          industry: '',
+          primaryAudiences: [],
+          primaryGoals: [],
+          tone: [],
+          communicationStyle: '',
+          platforms: ig ? ['Instagram'] : [],
+          referenceUrls: [],
+          onboarding: { step: 1, done: [], startedAt: new Date().toISOString() },
+        })
       }
       await sync()
       localStorage.removeItem(START_SITE_KEY)
@@ -142,6 +140,7 @@ export default function DayOne() {
     involvement: 'every_post',
     linked: networks.filter((k) => reading?.facts.some((f) => f.platform === k)),
     peers: reading?.peers || [],
+    neverId: reading?.neverId,
   }
   function prepare(data: Reading) {
     const store = useBrandStore.getState()
@@ -155,6 +154,25 @@ export default function DayOne() {
           ...info.platformHandles,
           ...Object.fromEntries(data.facts.filter((f) => f.platform).map((f) => [f.platform, f.value])),
         },
+      })
+    const existing = store.brands[id].visualKit
+    const palette = data.facts.filter((f) => f.type === 'Colour').map((f) => f.value)
+    const font = data.facts.find((f) => f.type === 'Font')?.value
+    const logo = data.facts.find((f) => f.type === 'Logo')?.image
+    if (!existing?.approvedAt)
+      store.setVisualKitForBrand(id, {
+        directionMode: 'prompt',
+        styleScreenshots: [],
+        ...existing,
+        palette: palette.length ? palette : existing?.palette,
+        font: font || existing?.font,
+        logoDataUrl: logo || existing?.logoDataUrl,
+        productShots: [
+          ...data.facts
+            .filter((f) => f.type === 'Product' && f.image && f.productId)
+            .map((f) => ({ id: f.productId!, name: f.value.split(' · ')[0], dataUrl: f.image })),
+          ...(existing?.productShots || []),
+        ],
       })
     set(data)
   }

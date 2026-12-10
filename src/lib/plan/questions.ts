@@ -31,7 +31,7 @@ export function conflict(facts: Fact[]) {
     /\b(the|your|our|with|from|and|for)\b/i.test(site) &&
     site.length > 70 &&
     !/\p{Script=Devanagari}/u.test(site) &&
-    most(/[\u0900-\u097f]{2,}\s+[\u0900-\u097f]{2,}/)
+    most(/(?:^|\s)(?:है|हैं|आप|हम|और|का|के|की|लिए|से|में)(?:\s|[।,.?]|$)/u)
   )
     return {
       prompt: 'Your site is in English and your posts are in Hindi. Which should I write in?',
@@ -64,7 +64,15 @@ export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestio
         savesTo: { plan: 'goal' },
       }
     case 'push': {
-      const products = facts.filter((f) => f.type === 'Product').slice(0, 6)
+      const products = [
+        ...new Map(
+          facts
+            .filter((f) => f.type === 'Product')
+            .sort((a, b) => Number(!!a.image) - Number(!!b.image))
+            .map((f) => [f.value.split(' · ')[0], f]),
+        ).values(),
+      ].slice(0, 6)
+      const photos = facts.filter((f) => f.type === 'Caption' && f.image).slice(0, 6)
       return {
         ...base,
         prompt: 'What should I put first?',
@@ -72,7 +80,9 @@ export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestio
         allowText: true,
         answers: products.length
           ? products.map((f) => ({ value: f.value.split(' · ')[0], label: f.value, imageUrl: f.image }))
-          : chips(['Best sellers', 'New arrivals', 'How we work']),
+          : photos.length
+            ? photos.map((f) => ({ label: f.value.slice(0, 70), value: f.value.slice(0, 70), imageUrl: f.image }))
+            : chips(['Best sellers', 'New arrivals', 'How we work']),
         savesTo: { plan: 'pushProducts' },
       }
     }
@@ -92,20 +102,20 @@ export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestio
         allowText: true,
         savesTo: { belief: { kind: 'rule', polarity: 'avoid' } },
       }
-    case 'story':
+    case 'story': {
+      const lines = facts
+        .filter((f) => f.type === 'Voice' || f.type === 'Caption')
+        .map((f) => f.value)
+        .slice(0, 2)
       return {
         ...base,
         prompt: "Tell me about your place like you'd tell a friend. 30 seconds.",
-        answers: chips(
-          facts
-            .filter((f) => f.type === 'Voice' || f.type === 'Caption')
-            .map((f) => f.value)
-            .slice(0, 2),
-        ),
+        answers: chips(lines.length ? lines : ['We’re all about the details.', 'We like to keep things simple.']),
         allowText: true,
         allowVoice: true,
         savesTo: { belief: { kind: 'fact', polarity: 'neutral' } },
       }
+    }
     case 'competitor':
       return {
         ...base,

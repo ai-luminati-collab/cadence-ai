@@ -19,9 +19,17 @@ export async function api<T>(part: string, body?: unknown, signal?: AbortSignal)
 export async function ask(q: OwnerQuestion, status: OwnerQuestion['status'], answer?: OwnerQuestion['answer']) {
   if (fake) {
     sessionStorage.setItem(q.id, JSON.stringify({ ...q, status, answer }))
+    if (q.savesTo?.belief && status === 'answered')
+      return remember(q.brandId, {
+        ...q.savesTo.belief,
+        status: 'active',
+        origin: 'user',
+        scope: { field: q.savesTo.belief.polarity === 'avoid' ? 'Never' : undefined },
+        statement: [...(answer?.values || []), answer?.text].filter(Boolean).join(', '),
+      })
     return
   }
-  await api('questions', { q, status, answer })
+  return (await api<{ beliefId?: string }>('questions', { q, status, answer })).beliefId
 }
 export async function remember(brandId: string, input: BeliefInput) {
   if (fake) {

@@ -96,13 +96,14 @@ export function Review({
           (facts.find((f) => f.type === 'Name')?.value || 'your work') +
           ' for the first time',
       kind: 'audience_trait',
-      confirmed: false,
+      confirmed: !!answers.conflict?.find((v) => ['Offices', 'Students'].includes(v)),
     },
     {
       label: 'Never',
       value: answers.never?.join(', ') || 'Invent a price or a discount',
       kind: 'rule',
       confirmed: !!answers.never,
+      id: seed.neverId,
     },
     { label: 'Working together', value: involvement[seed.involvement], kind: 'user_preference', confirmed: false },
   ])
@@ -110,7 +111,6 @@ export function Review({
   const [attempt, retry] = useState(0)
   const [jobs] = useState(() => new Map<string, Promise<string>>())
   useEffect(() => {
-    let active = true
     lines.forEach((line, i) => {
       if (line.id || jobs.has(line.label)) return
       const job = remember(seed.brandId, {
@@ -132,10 +132,6 @@ export function Review({
           fail(true)
         })
     })
-    return () => {
-      active = false
-      void active
-    }
   }, [attempt, seed.brandId, facts, lines, jobs])
   function finish() {
     const goal = lines[0].value
@@ -143,9 +139,14 @@ export function Review({
     const key = (Object.keys(involvement) as Seed['involvement'][]).find((k) => involvement[k] === working)
     done({
       ...seed,
+      involvementId: lines[5].id,
       goal: goal === goals[seed.goal] ? seed.goal : 'other',
       goalNote: goal === goals[seed.goal] ? undefined : goal,
-      pushProducts: lines[1].confirmed ? lines[1].value.split(', ').filter(Boolean) : [],
+      pushProducts: lines[1].confirmed
+        ? lines[1].value === seed.pushProducts.join(', ')
+          ? seed.pushProducts
+          : lines[1].value.split(', ').filter(Boolean)
+        : [],
       involvement:
         key ||
         (/week|sunday/i.test(working)

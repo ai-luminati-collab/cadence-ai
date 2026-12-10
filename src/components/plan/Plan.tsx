@@ -1,6 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { useBrandStore, type CompetitorHandle } from '@/stores/brand'
+import { useBrandStore } from '@/stores/brand'
 import {
   type Seed,
   type Limits,
@@ -16,9 +16,10 @@ import {
   recommend,
 } from '@/lib/plan/model'
 import type { BrandPlan, PlanPlatform, PostFormat } from '@/lib/v1/contract'
-import { api, fake, sync, remember } from '@/components/onboarding/owner'
+import { api, fake, sync, remember, revise } from '@/components/onboarding/owner'
 import { findPages } from '@/components/onboarding/onboarding-api'
 import { pageLink } from '@/lib/competitors/scan'
+import { judgeAccount } from '@/lib/competitors/audit'
 import { Connect } from './Connect'
 import './plan.css'
 
@@ -85,13 +86,20 @@ function Stepper({
 function Editor({ seed, plan, limits, finish }: Props & Loaded) {
   const [p, set] = useState(() => plan || suggest(seed, limits))
   const [peers, keep] = useState(seed.peers)
+  const [editedPeers, mark] = useState(false)
   const [name, type] = useState('')
   const [busy, wait] = useState(false)
   const [message, say] = useState('')
   const t = totals(p.platforms)
   const error = issue(p, limits)
   const patch = (update: Partial<BrandPlan>) => {
-    set({ ...p, ...update })
+    const next = { ...p, ...update }
+    const reels = totals(next.platforms).reel / 4
+    if (!reels) {
+      next.clipsPerWeek = 0
+      next.reelSource = 'photos'
+    } else next.clipsPerWeek = Math.min(reels, next.clipsPerWeek)
+    set(next)
     say('')
   }
   function change(row: PlanPlatform, delta: number, f: PostFormat) {
@@ -109,6 +117,7 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
       const value = name.trim()
       const instagram = /^@|instagram\.com\//i.test(value) ? pageLink('instagram', value) : null
       const found = instagram ? { name: value, handles: { instagram } } : await findPages(seed.brandId, value)
+      mark(true)
       keep([
         ...peers,
         { ...(found || { name: value, handles: {} }), id: crypto.randomUUID(), addedAt: new Date().toISOString() },
@@ -134,14 +143,17 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
       if (!info) throw Error()
       const now = new Date().toISOString()
       const competitorHandles = peers.map((c) => ({ ...c, approvedAt: c.approvedAt || now }))
-      store.setBrandInfoForBrand(brandId, {
-        ...info,
-        competitorHandles,
-        platforms: p.platforms.map((r) => names[r.platform]),
-        primaryGoals: [p.goalNote || goals[p.goal]],
-      })
-      await sync()
-      if (!plan || p.involvement !== plan.involvement)
+      if (finish || editedPeers)
+        store.setBrandInfoForBrand(brandId, {
+          ...info,
+          competitorHandles,
+          ...(finish
+            ? { platforms: p.platforms.map((r) => names[r.platform]), primaryGoals: [p.goalNote || goals[p.goal]] }
+            : {}),
+        })
+      if (finish || editedPeers) await sync()
+      if (seed.involvementId) await revise(seed.involvementId, 'Working together · ' + involvement[p.involvement])
+      else if (!plan || p.involvement !== plan.involvement)
         await remember(brandId, {
           kind: 'user_preference',
           statement: involvement[p.involvement],
@@ -169,9 +181,22 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
             <div>
               <b>{c.name}</b>
               <small>{c.why || c.website || c.handles.instagram}</small>
+              {c.posts?.length ? (
+                <small>
+                  {c.posts.length} recent posts.{' '}
+                  {judgeAccount({ side: 'competitor', name: c.name, platform: 'instagram' }, c.posts, new Date())
+                    .tryThis[0] || 'I’ll keep watching for a pattern.'}
+                </small>
+              ) : null}
               {!Object.keys(c.handles).length && <small>I need a profile link to follow this one.</small>}
             </div>
-            <button aria-label={'Remove ' + c.name} onClick={() => keep(peers.filter((v) => v !== c))}>
+            <button
+              aria-label={'Remove ' + c.name}
+              onClick={() => {
+                mark(true)
+                keep(peers.filter((v) => v !== c))
+              }}
+            >
               Remove
             </button>
           </div>
@@ -198,7 +223,7 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
         </p>
         {networks.map((k) => {
           const row = p.platforms.find((r) => r.platform === k)
-          const pick = recommend({ ...seed, peers }, k, limits.reelsPerMonth - t.reel)
+          const pick = recommend({ ...seed, goal: p.goal, peers }, k, limits.reelsPerMonth - t.reel)
           return (
             <div key={k}>
               <div className="line">
@@ -313,6 +338,7 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
               <Stepper
                 n={p.clipsPerWeek}
                 label="clips"
+                max={t.reel / 4}
                 change={(d) => patch({ clipsPerWeek: p.clipsPerWeek + d })}
               />
             </div>

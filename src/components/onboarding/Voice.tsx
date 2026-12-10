@@ -3,17 +3,19 @@ import { useEffect, useRef, useState } from 'react'
 import { fake } from './owner'
 export function Voice({ value, onChange }: { value: string; onChange: (s: string) => void }) {
   const current = useRef<MediaRecorder | null>(null)
+  const live = useRef(true)
   const [state, set] = useState('idle')
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
       const r = current.current
       if (r) {
         r.onstop = null
         r.stream.getTracks().forEach((t) => t.stop())
       }
-    },
-    [],
-  )
+    }
+  }, [])
   async function record() {
     if (state === 'recording') {
       current.current?.stop()
@@ -25,7 +27,12 @@ export function Voice({ value, onChange }: { value: string; onChange: (s: string
     }
     let stream: MediaStream | undefined
     try {
+      set('requesting')
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!live.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
       const r = new MediaRecorder(stream)
       current.current = r
       const chunks: Blob[] = []
@@ -73,12 +80,14 @@ export function Voice({ value, onChange }: { value: string; onChange: (s: string
         placeholder="Type it here"
         onChange={(e) => onChange(e.target.value)}
       />
-      <button type="button" disabled={state === 'sending'} onClick={record}>
-        {state === 'recording'
-          ? 'Stop recording'
-          : state === 'sending'
-            ? 'I’m writing it down. About 30 seconds.'
-            : 'Record a voice note'}
+      <button type="button" disabled={state === 'sending' || state === 'requesting'} onClick={record}>
+        {state === 'requesting'
+          ? 'Allow the microphone to record.'
+          : state === 'recording'
+            ? 'Stop recording'
+            : state === 'sending'
+              ? 'I’m writing it down. About 30 seconds.'
+              : 'Record a voice note'}
       </button>
       {state === 'error' && <p role="alert">I couldn’t hear that. Try again or type it here.</p>}
     </div>

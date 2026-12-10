@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { access } from '@/lib/plan/server'
 import { ownerSite } from '@/lib/offers/website'
 import { readSite, social, shortFetch } from '@/lib/plan/reader'
@@ -18,16 +19,24 @@ export async function POST(req: Request) {
     if (part === 'peer')
       return Response.json((await readApifyPosts(apifyToken(), 'instagram', url, shortFetch))?.posts || [])
     const facts = part === 'social' ? await social(brandId, url) : await readSite(ownerSite(url), part)
+    const unique = new Map(
+      facts.map((f) => [
+        'v1:' +
+          createHash('sha256')
+            .update(JSON.stringify([f.type, f.source, f.value, f.image]))
+            .digest('hex'),
+        f,
+      ]),
+    )
     const saved = await Promise.all(
-      facts.map(async (f) => {
-        const key = ['v1', f.type, f.source, f.value].join('|').slice(0, 1200)
+      [...unique].map(async ([key, f]) => {
         const { data } = await supabase
           .from('beliefs')
-          .select('id,status')
+          .select('id,status,valid_to')
           .eq('brand_id', brandId)
           .eq('origin_key', key)
           .maybeSingle()
-        if (data) return data.status === 'retired' ? null : { ...f, id: data.id }
+        if (data) return data.status === 'retired' || data.valid_to ? null : { ...f, id: data.id }
         const r = await createBelief(brandId, {
           kind: 'fact',
           statement: f.type + ' · ' + (f.type === 'Photo' ? f.image : f.value),

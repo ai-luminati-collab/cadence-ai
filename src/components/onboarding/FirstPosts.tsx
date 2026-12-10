@@ -1,4 +1,6 @@
 'use client'
+// Keep remote source photos whole, including hosts that aren't on the Next image allowlist.
+/* eslint-disable @next/next/no-img-element */
 import { useEffect, useState } from 'react'
 import { makeBrief, type Answers } from '@/lib/plan/questions'
 import type { Fact } from '@/lib/plan/reader'
@@ -110,6 +112,7 @@ export function FirstPosts({
       const req = makeBrief(brandId, platform, format, facts, answers)
       const { postId } = await adapter.request(req)
       const photo =
+        facts.find((f) => f.type === 'Caption' && f.image && answers.push?.includes(f.value.slice(0, 70))) ||
         facts.find((f) => f.image && f.productId && req.brief.productIds?.includes(f.productId)) ||
         facts.find((f) => f.image && f.type !== 'Logo')
       const title = req.brief.topic
@@ -178,6 +181,7 @@ export function FirstPosts({
       ['Bold', 'Meet ' + topic + '. Take a closer look.'],
       ['Calm', 'A quiet moment with ' + topic + '.'],
     ],
+    // Ask about length when we already know how hard to sell. Otherwise learn the call to action.
     reactions.some((r) => r === 'Too salesy') || answers.never?.includes('Talk discounts')
       ? [
           ['Short', topic + '.'],

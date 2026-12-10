@@ -71,6 +71,8 @@ export function issue(p: BrandPlan, limit: Limits) {
   )
     return 'Check the split for each channel.'
   if (totals(p.platforms).reel > limit.reelsPerMonth) return 'Take out a reel to fit your plan.'
+  if (p.clipsPerWeek > totals(p.platforms).reel / 4 || (p.reelSource === 'photos' && p.clipsPerWeek))
+    return 'Check how many clips you need each week.'
   if (p.topicMix.reduce((n, t) => n + t.share, 0) !== 100) return 'Your topics need to add up to 100%.'
   if (!schema.safeParse(p).success) return 'Check your topics and numbers.'
   return ''
@@ -86,6 +88,8 @@ export function pace(peers: CompetitorHandle[]) {
   return rates.length ? rates[Math.floor(rates.length / 2)] : null
 }
 export type Seed = {
+  neverId?: string
+  involvementId?: string
   brandId: string
   goal: BrandPlan['goal']
   goalNote?: string
@@ -98,13 +102,16 @@ export type Seed = {
 }
 export function recommend(s: Seed, platform: Platform, room: number) {
   const peer = pace(s.peers)
-  const local = /bakery|café|restaurant|food|fashion|shoe/i.test(s.industry)
+  const local = /bakery|baker|café|restaurant|food|fashion|shoe|sneaker|footwear/i.test(s.industry)
   const growth = s.goal === 'more_followers' || s.goal === 'launch'
   const n = Math.min(
     7,
     Math.max(2, (peer ?? (local ? 4 : 3)) + (growth ? 1 : 0) - (platform === 'linkedin' ? 1 : 0)),
   )
-  const reel = Math.min(Math.floor(room / 4), platform === 'linkedin' || platform === 'x' ? 0 : growth ? 2 : 1)
+  const reel = Math.min(
+    Math.max(0, Math.floor(room / 4)),
+    platform === 'linkedin' || platform === 'x' ? 0 : growth ? 2 : 1,
+  )
   const text = platform === 'linkedin' ? Math.ceil(n / 3) : 0
   const carousel = Math.min(n - text - reel, s.goal === 'more_orders' ? 1 : Math.ceil(n / 3))
   const row: PlanPlatform = {

@@ -1,4 +1,6 @@
 'use client'
+// Keep remote source photos whole, including hosts that aren't on the Next image allowlist.
+/* eslint-disable @next/next/no-img-element */
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { question, conflict, type Answers, type Key } from '@/lib/plan/questions'
 import type { Fact } from '@/lib/plan/reader'
@@ -11,7 +13,7 @@ import { Voice } from './Voice'
 import { Connect } from '@/components/plan/Connect'
 import { pageLink } from '@/lib/competitors/scan'
 
-export type Reading = { facts: Fact[]; answers: Answers; peers: CompetitorHandle[] }
+export type Reading = { neverId?: string; facts: Fact[]; answers: Answers; peers: CompetitorHandle[] }
 type Props = { id: string; url: string; name: string; done: (r: Reading) => void }
 function One({
   id,
@@ -22,14 +24,14 @@ function One({
   id: string
   field: Key
   facts: Fact[]
-  answer: (v?: string[]) => void
+  answer: (v?: string[], beliefId?: string) => void
 }) {
   const [q] = useState(() => question(id, field, facts))
   const [chosen, pick] = useState<string[]>([])
   const [text, type] = useState('')
   const [error, fail] = useState(false)
   const [busy, wait] = useState(false)
-  const opening = useRef<Promise<void> | null>(null)
+  const opening = useRef<Promise<string | undefined> | null>(null)
   useEffect(() => {
     opening.current ??= ask(q, 'open')
     void opening.current.catch(() => fail(true))
@@ -40,8 +42,22 @@ function One({
       if (error) opening.current = ask(q, 'open')
       await opening.current
       const extra = text.trim()
-      await ask(q, skip ? 'skipped' : 'answered', skip ? undefined : { values: chosen, text: extra || undefined })
-      answer(skip ? undefined : [...chosen, ...(extra ? [extra] : [])])
+      const valid = chosen.filter(
+        (v) =>
+          field !== 'push' ||
+          !q.answers.find((a) => a.value === v)?.imageUrl ||
+          facts.some(
+            (f) =>
+              (f.type === 'Product' && f.value.split(' · ')[0] === v) ||
+              (f.type === 'Caption' && f.value.slice(0, 70) === v),
+          ),
+      )
+      const beliefId = await ask(
+        q,
+        skip ? 'skipped' : 'answered',
+        skip ? undefined : { values: valid, text: extra || undefined },
+      )
+      answer(skip ? undefined : [...valid, ...(extra ? [extra] : [])], beliefId)
     } catch {
       fail(true)
       wait(false)
@@ -52,25 +68,27 @@ function One({
       <h2>{q.prompt}</h2>
       <fieldset disabled={busy}>
         <div className="buttons">
-          {q.answers.map((a) => (
-            <button
-              key={a.value}
-              aria-pressed={chosen.includes(a.value)}
-              onClick={() => {
-                pick(
-                  q.multi
-                    ? chosen.includes(a.value)
-                      ? chosen.filter((v) => v !== a.value)
-                      : [...chosen, a.value]
-                    : [a.value],
-                )
-                if (!q.multi) type('')
-              }}
-            >
-              {a.imageUrl && <img className="product" src={a.imageUrl} alt="" />}
-              {a.label}
-            </button>
-          ))}
+          {q.answers
+            .filter((a) => field !== 'push' || !a.imageUrl || facts.some((f) => f.image === a.imageUrl))
+            .map((a) => (
+              <button
+                key={a.value}
+                aria-pressed={chosen.includes(a.value)}
+                onClick={() => {
+                  pick(
+                    q.multi
+                      ? chosen.includes(a.value)
+                        ? chosen.filter((v) => v !== a.value)
+                        : [...chosen, a.value]
+                      : [a.value],
+                  )
+                  if (!q.multi) type('')
+                }}
+              >
+                {a.imageUrl && <img className="product" src={a.imageUrl} alt="" />}
+                {a.label}
+              </button>
+            ))}
         </div>
         {q.allowVoice ? (
           <Voice
@@ -134,15 +152,23 @@ export function Read({ id, url, name, done }: Props) {
   const [answers, save] = useState<Answers>({})
   const [answered, advance] = useState<Key[]>([])
   const [error, fail] = useState('')
+  const [neverId, recordNever] = useState<string>()
   const [pending, wait] = useState(false)
+  const connectedProfile = useRef('')
   const ig = pageLink('instagram', url)
   const append = useCallback(
     (items: Fact[]) =>
-      show((prev) => [...new Map([...prev, ...items].map((f) => [f.type + '|' + f.value, f])).values()]),
+      show((prev) => [
+        ...new Map(
+          [...prev, ...items].map((f) => [f.type + '|' + (f.type === 'Caption' ? f.source : f.value), f]),
+        ).values(),
+      ]),
     [],
   )
   const linked = useCallback(
     (profile: string) => {
+      if (connectedProfile.current === profile) return
+      connectedProfile.current = profile
       if (!fake)
         void api<Fact[]>('read', { brandId: id, part: 'social', url: profile })
           .then(append)
@@ -174,6 +200,10 @@ export function Read({ id, url, name, done }: Props) {
       if (!active || signal.aborted) return
       if (r.status === 'none' || (fake && url.includes('empty.'))) {
         setEmpty(true)
+        return
+      }
+      if (r.status === 'failed') {
+        fail('I couldn’t check similar brands. You can add them to your plan.')
         return
       }
       const found = r.competitors.map((c) => ({
@@ -240,11 +270,10 @@ export function Read({ id, url, name, done }: Props) {
     wait(true)
     try {
       if (f.id) await revise(f.id)
-      const others = facts.filter((v) => v !== f && !(f.productId && v.productId === f.productId))
       if (f.productId)
         for (const linked of facts.filter((v) => v !== f && v.productId === f.productId))
           if (linked.id) await revise(linked.id)
-      show(others)
+      show((prev) => prev.filter((v) => v.id !== f.id && !(f.productId && v.productId === f.productId)))
       if (f.productId) save({ ...answers, push: answers.push?.filter((v) => v !== f.value.split(' · ')[0]) })
     } catch {
       fail('I couldn’t remove that. Try again.')
@@ -271,7 +300,7 @@ export function Read({ id, url, name, done }: Props) {
         },
       ]
     }
-    done({ facts, answers, peers: competitors })
+    done({ facts, answers, peers: competitors, neverId })
   }
   return (
     <>
@@ -285,7 +314,8 @@ export function Read({ id, url, name, done }: Props) {
               id={id}
               field={field}
               facts={facts}
-              answer={(v) => {
+              answer={(v, beliefId) => {
+                if (field === 'never') recordNever(beliefId)
                 if (v) save({ ...answers, [field]: v })
                 advance([...answered, field])
               }}

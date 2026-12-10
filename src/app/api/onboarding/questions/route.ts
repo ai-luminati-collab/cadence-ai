@@ -53,6 +53,7 @@ export async function POST(req: Request) {
     if (!row || row.status !== 'open') throw Error('Closed')
     const dest = row.saves_to as typeof q.savesTo
     const values = answer?.values || []
+    let beliefId: string | undefined
     if (status === 'answered') {
       if (
         !answer ||
@@ -71,18 +72,17 @@ export async function POST(req: Request) {
           originKey: 'question:' + q.id,
           evidence: [{ sourceType: 'user', sourceRef: q.id }],
         })
-        if (
-          !r.ok &&
-          !(
-            await admin
-              .from('beliefs')
-              .select('id')
-              .eq('brand_id', q.brandId)
-              .eq('origin_key', 'question:' + q.id)
-              .maybeSingle()
-          ).data
-        )
-          throw Error('Could not save')
+        beliefId = r.ok
+          ? r.data.id
+          : (
+              await admin
+                .from('beliefs')
+                .select('id')
+                .eq('brand_id', q.brandId)
+                .eq('origin_key', 'question:' + q.id)
+                .maybeSingle()
+            ).data?.id
+        if (!beliefId) throw Error('Could not save')
       }
     }
     const { error } = await table()
@@ -99,7 +99,7 @@ export async function POST(req: Request) {
       .select('id')
       .single()
     if (error) throw error
-    return Response.json({ ok: true })
+    return Response.json({ ok: true, beliefId })
   } catch {
     return Response.json({ error: 'I couldn’t save that answer. Try again.' }, { status: 400 })
   }
