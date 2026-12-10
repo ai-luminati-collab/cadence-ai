@@ -35,8 +35,8 @@ import {
 import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
 import { contactCopyCleaner } from './contact-copy'
-import { offerFacts, readOffers, type Offer } from './offers/catalog'
-import { autoOfferFor, autoOfferSelection, hasOfferClaims, offerOnPost, offerWriterContext, pickOfferQuestion, postOfferText, unlinkedOfferHold } from './offers/checks'
+import { offerFacts, readOffers } from './offers/catalog'
+import { offerOnPost, offerWriterContext } from './offers/checks'
 import { runPostVerificationAudit } from './post-audit'
 import { AUDIENCE_REACH_RULE, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -469,13 +469,6 @@ YOUR MANDATE:
  * - Carousel: 5 structured slides (Slide 1..5, tight word caps) + ONE Outer Caption
  * - Reel: 1-Page Shoot & Edit Sheet (verified refs only, shots, specs, audio) + ONE Outer Caption
  */
-/** Re-runs production once with the Offer card BLANC picked, and hands the pick back so it is saved on the post. */
-async function withAutoOffer(params: Parameters<typeof produceStage2PostSpecialist>[0], offer: Offer) {
-  const offerSelection = autoOfferSelection(offer)
-  const result = await produceStage2PostSpecialist({ ...params, post: { ...params.post, offerSelection } })
-  return result.ok ? { ...result, data: { ...result.data, offerSelection } } : result
-}
-
 export async function produceStage2PostSpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -493,16 +486,27 @@ export async function produceStage2PostSpecialist(params: {
   const { post, brandInfo } = params
   const moment = post.momentContext
   const offer = offerOnPost(readOffers(brandInfo), post)
-  if (params.interactive === true && !post.offerSelection &&
-      (post.verificationReport?.mediaHasOfferClaims ||
-        hasOfferClaims([postOfferText(post), params.revisionInstruction, ...(post.ownerFacts || []).map(fact => fact.text)].join('\n')))) {
-    const picked = autoOfferFor(readOffers(brandInfo), post)
-    if (!picked) return { ok: false, error: '', questions: [pickOfferQuestion] }
-    return withAutoOffer(params, picked)
-  }
-  const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []
+  const onboardingProducts = [
+    ...(brandInfo.coreProducts || []),
+    ...(brandInfo.onboardingOfferDrafts || []).map(item =>
+      [item.name, item.importedOffer?.price, ...(item.importedOffer?.claimsAllowed || [])].filter(Boolean).join(' - ')
+    ),
+  ].filter(Boolean)
+  const catalogFacts = [
+    ...(offer ? offerFacts(offer, post.offerSelection?.variantId) : []),
+    ...onboardingProducts,
+  ]
   const momentFacts = [...catalogFacts, ...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
-  const details = await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
+  // When the owner submits a revision instruction on an existing draft ("Tell BLANC what to change"),
+  // rewrite the draft directly instead of trapping the post in an "on hold" questioning loop.
+  const isDirectEditRequest = Boolean(
+    params.revisionInstruction?.trim() &&
+    (post.stage2Ready || post.outerCaption?.trim()) &&
+    !post.pendingQuestions?.length
+  )
+  const details = isDirectEditRequest
+    ? { needsDetails: false, questions: [] as string[], missingFacts: [] as string[] }
+    : await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
   if (details.questions.length) return { ok: false, error: '', questions: details.questions, missingFacts: details.missingFacts }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
   const format = normalized.format
@@ -866,11 +870,6 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   // MAX 1 AUTOMATIC PREFRONTAL SURGICAL REWRITE if blockers were caught
   const blockers = audit.verificationReport.issues.filter((i) => i.severity === 'blocker')
-  if (!post.offerSelection && blockers.some(issue => issue.reason === unlinkedOfferHold)) {
-    const picked = autoOfferFor(readOffers(brandInfo), post)
-    if (picked) return withAutoOffer(params, picked)
-    if (params.interactive === true) return { ok: false, error: '', questions: [pickOfferQuestion] }
-  }
   const checkedHold = blockers.find(i => i.category === 'regulated_risk' && i.phrase.trim())?.reason
   if (blockers.length > 0) {
     const correctionNotes = blockers

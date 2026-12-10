@@ -113,7 +113,7 @@ test('production plans layouts first and skips the picture when no slide needs o
   assert.match(studio, /planPostLayoutAction\(/)
   assert.match(studio, /!planNeedsPhoto\(post\.designPlan\)/)
   const modal = fs.readFileSync('src/components/studio/Stage2ProductionModal.tsx', 'utf8')
-  assert.equal((modal.match(/withPhotoCover\(post\.designPlan\)/g) || []).length, 4, 'every way an owner adds a photo puts it on slide 1')
+  assert.equal((modal.match(/withPhotoCover\(post\.designPlan\)/g) || []).length, 2, 'every way an owner adds a photo puts it on slide 1')
 })
 
 test('opening a draft respects queued picture work and type-only plans', async () => {

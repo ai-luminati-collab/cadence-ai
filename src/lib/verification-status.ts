@@ -8,6 +8,7 @@
 import { isChannel } from './channels/catalog'
 import { normalizePublishPlatformKey } from './publish-contract'
 import { extractArtboardText } from './image-text'
+import { hasOpenPostQuestions, isLegacyOfferCardIssue } from './post-questions'
 
 export type VerificationStatus = 'passed' | 'blocked' | 'unavailable' | 'stale'
 
@@ -147,9 +148,19 @@ export function getVerificationStatus(post?: VerifiablePostLike | null): Verific
     }
   }
 
+  const realIssues = Array.isArray(report.issues)
+    ? report.issues.filter(issue => !isLegacyOfferCardIssue(issue))
+    : []
+
   if (report.status === 'unavailable') return 'unavailable'
-  if (report.status === 'blocked') return 'blocked'
-  if (report.issues?.some(issue => issue.severity === 'blocker')) return 'blocked'
+  if (report.status === 'blocked') {
+    // Legacy saved posts that were ONLY blocked on a retired Offer card are no longer blocked.
+    if (Array.isArray(report.issues) && report.issues.length > 0 && realIssues.length === 0) {
+      return report.modelUsed && report.checkedTextHash ? 'passed' : 'stale'
+    }
+    return 'blocked'
+  }
+  if (realIssues.some(issue => issue.severity === 'blocker')) return 'blocked'
   if (report.status === 'passed') {
     if (report.passed !== true || !report.modelUsed || !report.modelUsed.trim()) {
       return 'unavailable'
@@ -197,11 +208,11 @@ export function hasActionableVerificationIssues(report?: VerificationReportLike 
 
 export function getVerificationLabel(status: VerificationStatus, _issueCount = 0): string {
   void _issueCount
-  return status === 'passed' ? 'Ready to approve' : status === 'blocked' ? 'Needs your answer' : 'Writing'
+  return status === 'passed' ? 'Ready to approve' : status === 'blocked' ? 'Needs review' : 'Writing'
 }
 
 export function calendarPostState(post: import('@/stores/brand').CalendarPost) {
-  if (post.pendingQuestions?.length || post.needsDetails) return 'Needs your answer'
+  if (hasOpenPostQuestions(post)) return 'Needs your answer'
   if (post.productionStatus === 'failed') return 'Could not finish. Try again'
   if (post.productionStatus === 'queued') return 'Waiting to start'
   if (post.productionStatus === 'producing' || !post.stage2Ready && !post.outerCaption) return 'Writing'

@@ -1,4 +1,5 @@
 import type { CalendarPost } from '@/stores/brand'
+import { hasOpenPostQuestions } from '@/lib/post-questions'
 import { calendarPostState, getVerificationStatus } from '@/lib/verification-status'
 
 /**
@@ -15,7 +16,7 @@ export function isPosted(post: CalendarPost): boolean {
 export function postStage(post: CalendarPost, approvedIds: Set<string>): PostStage {
   if (isPosted(post)) return 'posted'
   if (!post.stage1Approved) return 'idea'
-  if (post.pendingQuestions?.length || post.needsDetails || post.productionStatus === 'failed' || post.pictureError) return 'attention'
+  if (hasOpenPostQuestions(post) || post.productionStatus === 'failed' || post.pictureError) return 'attention'
   const made = Boolean(post.stage2Ready || post.outerCaption)
   if (!made || post.productionStatus === 'queued' || post.productionStatus === 'producing' || post.pictureStatus === 'making') return 'making'
   const checked = getVerificationStatus(post) === 'passed'

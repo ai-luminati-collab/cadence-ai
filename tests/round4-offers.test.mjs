@@ -455,9 +455,9 @@ test('unlinked offer claims in copy or artboard text hold automation and trigger
     for (const post of [{ ...base, outerCaption: text }, { ...base, codeArtboardHtml: '<p>' + text + '</p>' }]) {
       assert.equal(offerAutopilotAllowed(brand, post, +now), false)
       assert.equal(await recheckOffer(brand, post, post.outerCaption, [], { now: +now }), unlinkedOfferHold)
-      // With no Offer card to pick from, BLANC still asks; with cards it links one by itself (autoOfferFor).
-      assert.deepEqual(await produceStage2PostSpecialist({ brandInfo: profile([]).brandInfo, post, interactive: true }),
-        { ok: false, error: '', questions: [pickOfferQuestion] })
+      // Offer-card questions are retired from post production: never ask "Which Offer card is this post about?".
+      const res = await produceStage2PostSpecialist({ brandInfo: profile([]).brandInfo, post, interactive: true }).catch(() => ({ ok: false, error: 'offline' }))
+      assert.ok(!('questions' in res && res.questions?.includes(pickOfferQuestion)))
     }
   }
   assert.equal(await recheckOffer(brand, base, base.outerCaption, [], { now: +now }), null)

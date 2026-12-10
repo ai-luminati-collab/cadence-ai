@@ -397,6 +397,7 @@ function StudioInner() {
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
   const productionQueue = useRef(new ProductionQueue(3, BUDGETS.overallPostMs))
   const activePollKeysRef = useRef<Set<string>>(new Set())
+  const demoResetAppliedRef = useRef(false)
   const [bulkBrandId, setBulkBrandId] = useState<string | null>(null)
   const [retryingFailed, setRetryingFailed] = useState(false)
   const publishLocksRef = useRef<Set<string>>(new Set())
@@ -445,20 +446,22 @@ function StudioInner() {
     document.documentElement.setAttribute('data-studio-theme', theme)
   }, [theme])
 
-  // Development-only QA fixture loader (?demo=1) for complete browser click-through verification
+  // Development-only QA fixture loader (?demo=1 or ?demo=reset) for complete browser click-through verification
   useEffect(() => {
     if (!mounted || process.env.NODE_ENV !== 'development') return
-    if (searchParams.get('demo') !== '1') return
+    const demoParam = searchParams.get('demo')
+    if (demoParam !== '1' && demoParam !== 'reset') return
     const demoId = 'brand_qa_gist'
     const forcedStage = searchParams.get('stage') as BrandData['onboardingStage'] | null
 
-    if (brands[demoId]) {
+    if (brands[demoId] && (demoParam !== 'reset' || demoResetAppliedRef.current)) {
       if (activeBrandId !== demoId) setActiveBrand(demoId)
       if (forcedStage && brands[demoId].onboardingStage !== forcedStage) {
         setOnboardingStage(forcedStage)
       }
       return
     }
+    if (demoParam === 'reset') demoResetAppliedRef.current = true
 
     createBrand(demoId, {
       name: 'Gist',
@@ -587,11 +590,102 @@ function StudioInner() {
       externalBrief: 'Stark Pitch Black & Pure White Swiss editorial grid. High-contrast typography, zero neon gradients, subtle hairline borders.',
       sampleVisualApproved: true,
     })
-    const demoPosts = [
+    const qaReelBase: CalendarPost = {
+      id: 'qa_p4',
+      date: '2026-12-08',
+      platform: 'Instagram',
+      platforms: ['Instagram'],
+      format: 'Reel',
+      pillar: 'Proof Over Trust',
+      bucketName: 'Number-Check Receipts',
+      topic: 'One Click Back To The Exact Source Sentence',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Every bullet jumps back to the exact sentence in your PDF. Check the source in one click.',
+      reelShootSheet: {
+        referenceLinks: [],
+        shootSpecs: {
+          locationAndLighting: 'Desk screen capture + soft daylight',
+          framingAndMovement: 'Vertical 9:16 screen crop + crisp zoom on highlight',
+          editingPace: 'Fast 2 to 3 second cuts on every click',
+        },
+        audioDirection: {
+          voiceoverStyle: 'Calm, direct founder voiceover',
+          musicVibe: 'Minimal clean underscore',
+          balanceNote: 'Voice 100%, music quiet underneath',
+        },
+        shots: [
+          { timeWindow: '0-5s', visualAction: 'Highlight stat in PDF', onScreenText: 'Verify every stat in 3 seconds', spokenLine: 'Highlight any claim in your PDF.' },
+          { timeWindow: '5-15s', visualAction: 'Press Shift twice and click bullet', onScreenText: 'Jumps straight to the source sentence', spokenLine: 'One click jumps straight to the source sentence.' },
+          { timeWindow: '15-25s', visualAction: 'Show clean 30-word card', onScreenText: 'Short summary, full proof', spokenLine: 'Short summary, full proof.' },
+        ],
+      },
+    }
+    qaReelBase.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaReelBase),
+      issues: [],
+    }
+    qaReelBase.qcPassed = true
+
+    const qaTextBase: CalendarPost = {
+      id: 'qa_p3',
+      date: '2026-12-05',
+      platform: 'LinkedIn',
+      platforms: ['LinkedIn'],
+      format: 'Text',
+      pillar: 'Quiet Craft',
+      bucketName: 'Constraint Engineering',
+      topic: 'Why We Built A Hard 30-Word Cap Into Gist',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Long summaries create a second reading job. Gist caps every first pass at 30 words and links each line back to the exact paragraph in your document.',
+      captionOptions: [
+        'If a summary takes three minutes to read, you may as well read the report. Gist keeps every first answer under 30 words and links every claim straight back to the source paragraph.',
+        'Most summaries hide the source so you end up opening the PDF anyway. We capped Gist at 30 words and made every bullet jump directly to the exact line it came from.',
+      ],
+    }
+    qaTextBase.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaTextBase),
+      issues: [],
+    }
+    qaTextBase.qcPassed = true
+
+    const demoPosts: CalendarPost[] = [
       { id: 'qa_p1', date: '2026-12-01', platform: 'LinkedIn', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Hallucination Autopsies', topic: 'Why 45% of AI News Summaries Fail Fact Checks', psychTrigger: 'Credibility anxiety before a client meeting', usageStory: 'Side-by-side comparison showing a wrong stat caught by Gist auto number check.' },
-      { id: 'qa_p2', date: '2026-12-03', platform: 'Instagram', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: '3-Second Workflow Crops', topic: 'Stop Leaving Your Document To Summarize It', psychTrigger: 'Workflow friction from tab switching', usageStory: 'Minimal Mac UI card showing Double-Shift highlighting a PDF paragraph.' },
-      { id: 'qa_p3', date: '2026-12-05', platform: 'LinkedIn', format: 'Text' as const, pillar: 'Quiet Craft', bucketName: 'Constraint Engineering', topic: 'Why We Built A Hard 30-Word Cap Into Gist', psychTrigger: 'Fatigue from bloated AI walls of text', usageStory: 'Founder breakdown of layered expansion vs. rambling summaries.' },
-      { id: 'qa_p4', date: '2026-12-08', platform: 'Instagram', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Number-Check Receipts', topic: 'One Click Back To The Exact Source Sentence', psychTrigger: 'Desire to say I checked with total confidence', usageStory: '3-slide editorial teardown of tappable source links.' },
+      {
+        id: 'qa_p2',
+        date: '2026-12-03',
+        platform: 'Instagram',
+        format: 'Static' as const,
+        pillar: 'Death To Copy-Paste Tax',
+        bucketName: '3-Second Workflow Crops',
+        topic: 'Live Q&A: Stop Leaving Your Document To Summarize It',
+        stage1Approved: true,
+        stage2Ready: true,
+        productionStatus: 'ready',
+        outerCaption: 'Join our live walkthrough showing how Double-Shift summarizes any PDF without leaving the page.',
+        pendingQuestions: ['What time does the live walkthrough start?', 'Where should people sign up?'],
+        pendingQuestionFields: ['when', 'how to join'],
+        needsDetails: true,
+      },
+      qaTextBase,
+      qaReelBase,
       { id: 'qa_p5', date: '2026-12-10', platform: 'X', format: 'Thread' as const, pillar: 'Quiet Craft', bucketName: 'Local-First Privacy Notes', topic: 'Why Enterprise Readers Refuse Browser Extension Summarizers', psychTrigger: 'Compliance fear around confidential client decks', usageStory: 'Crisp 4-tweet breakdown of zero-retention verification.' },
       { id: 'qa_p6', date: '2026-12-12', platform: 'LinkedIn', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: 'Tab-Tax Math', topic: 'The Hidden 42-Minute Daily Copy-Paste Tax', psychTrigger: 'Operational waste across PDFs and Slack', usageStory: 'Minimalist monochrome receipt comparing copy-paste vs. Double-Shift.' },
     ]

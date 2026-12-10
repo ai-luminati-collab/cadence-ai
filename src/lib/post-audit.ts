@@ -9,7 +9,7 @@
 
 import { learnedRuleIssues } from './learning/owner-edits'
 import { readOffers, type OfferSelection } from './offers/catalog'
-import { hasOfferClaims, offerCopyIssues, offerOnPost, offerWriterContext, unlinkedOfferHold } from './offers/checks'
+import { hasOfferClaims, offerCopyIssues, offerOnPost, offerWriterContext } from './offers/checks'
 import { savedFacts } from './required-facts'
 import { isAllowlistOrCatalogRule, runDeterministicQC, type QCReport } from './qc-gate'
 import { runAdversarialVerificationAgent, type RunVerificationJsonFn } from './verification-agent'
@@ -221,10 +221,10 @@ export async function runPostVerificationAudit(params: {
     .filter(date => !sources.some(s => s.toLowerCase().includes(date.toLowerCase())))
     .map(phrase => ({ severity: 'blocker', category: 'unsupported_claim', phrase,
       reason: 'The owner and saved facts do not give this date.', suggestedFix: 'Remove the date.' }))
-  const offerIssues: VerificationIssue[] = (!content.offerSelection && hasOfferClaims(copy) ? [unlinkedOfferHold] : offer ? offerCopyIssues(offer, content.offerSelection, copy,
+  const offerIssues: VerificationIssue[] = (offer ? offerCopyIssues(offer, content.offerSelection, copy,
     content.reel?.sourceUrls ?? [content.uploadedPhotoUrl, content.generatedImageUrl].filter((url): url is string => Boolean(url)))
-    : content.offerSelection ? ['Select an offer that is still in the catalog.'] : []).map(reason => ({
-    severity: 'blocker', category: 'guardrail_violation', phrase: 'Offer card', reason, suggestedFix: 'Use the confirmed Offer card for this post.',
+    : []).map(reason => ({
+    severity: 'blocker', category: 'guardrail_violation', phrase: 'Offer card', reason, suggestedFix: 'Match the confirmed product price and details.',
   }))
   const learnedIssues: VerificationIssue[] = learnedRuleIssues(brandInfo.learnedEditRules, {
     copy, captions: [content.outerCaption, ...Object.values(allPlatformCaptions)], format: content.format,
