@@ -77,6 +77,12 @@ export function planNeedsPhoto(plan?: SlidePlan[]) {
   return !plan?.length || plan.some(slide => PHOTO_LAYOUTS.has(slide.layout))
 }
 
+// The queue owns photo generation through layout planning. Stored artwork still
+// requires a source photo even when the queue skips a type-only plan.
+export function shouldAutoStartPicture(plan: SlidePlan[] | undefined, needsStored: boolean, hasJob: boolean) {
+  return planNeedsPhoto(plan) ? !hasJob : needsStored
+}
+
 /** After the owner makes or uploads a picture, the first slide shows it. */
 export function withPhotoCover(plan?: SlidePlan[]): SlidePlan[] | undefined {
   if (!plan?.length || PHOTO_LAYOUTS.has(plan[0].layout)) return plan

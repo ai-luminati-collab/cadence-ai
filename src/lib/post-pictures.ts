@@ -17,7 +17,7 @@ export async function makePostPicture(input: { brandId?: string; info: Partial<B
   const subject = [post.assetBrief || post.topic, direction && 'Owner direction: ' + direction].filter(Boolean).join('\n')
   const profile = imageProfile(info, visualKit)
   if (brandId && offerOnPost(readOffers(info), post)) {
-    await input.sync?.()
+    if (await input.sync?.() === false) throw new Error('Could not save the draft. Try again.')
     const request = async (action: string, sceneId?: string) => {
       const timeout = AbortSignal.timeout(240_000)
       const response = await fetch('/api/offers/scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' },

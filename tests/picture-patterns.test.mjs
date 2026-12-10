@@ -409,3 +409,30 @@ test('screen-product brand visualDirective UI/brand leaks are scrubbed before hi
   assert.match(prompt, /Warm daylight on timber/)
   assert.match(prompt, /Calm natural grain\./)
 })
+
+test('a settled production job releases its key before an immediate retry', async () => {
+  const { ProductionQueue } = await import('../src/lib/production-queue.ts')
+  const queue = new ProductionQueue(1)
+  let runs = 0
+  try {
+    await queue.add('brand:p', async () => { throw new Error('dropped') })
+    assert.fail('expected rejection')
+  } catch (error) {
+    assert.equal(error.message, 'dropped')
+    assert.equal(queue.has('brand:p'), false)
+  }
+  await queue.add('brand:p', async () => { runs++ })
+  assert.equal(queue.has('brand:p'), false)
+  assert.equal(runs, 1)
+})
+
+test('a failed brand save stops offer picture generation before any request', async t => {
+  const { makePostPicture } = await import('../src/lib/post-pictures.ts')
+  const request = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected request') })
+  await assert.rejects(makePostPicture({
+    brandId: 'brand', info: { offers: [{ id: 'offer', name: 'Tea' }] },
+    post: { id: 'p', topic: 'Tea', offerSelection: { offerId: 'offer' } },
+    sync: async () => false,
+  }), /save the draft/i)
+  assert.equal(request.mock.callCount(), 0)
+})

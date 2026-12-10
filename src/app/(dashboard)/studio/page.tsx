@@ -3292,6 +3292,7 @@ function StudioInner() {
             claimBank={brand.claimBank || []}
             approved={Boolean(isApproved)}
             isProducing={producingPostIds.includes(activeStage2Post.id)}
+            hasProductionJob={() => productionQueue.current.has(brand.id + ':' + activeStage2Post.id)}
             isVerifying={verifyingPostIds.includes(activeStage2Post.id)}
             isPublishing={stage2Publishing}
             publishNotice={stage2PublishNotice}

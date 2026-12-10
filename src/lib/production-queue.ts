@@ -28,11 +28,11 @@ export class ProductionQueue {
     const job = new Promise<void>((resolve, reject) => {
       const start = () => {
         this.running++
-        Promise.resolve().then(run).then(resolve, reject).finally(() => {
+        Promise.resolve().then(run).finally(() => {
           this.running--
           this.jobs.delete(key)
           this.drain()
-        })
+        }).then(resolve, reject)
       }
       if (options.front) this.pending.unshift({ key, start })
       else this.pending.push({ key, start })

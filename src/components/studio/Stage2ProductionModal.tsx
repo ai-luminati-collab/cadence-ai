@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { composePostPictures } from '@/lib/post-compositor'
 import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
-import { withPhotoCover } from '@/lib/post-layouts'
+import { shouldAutoStartPicture, withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
@@ -71,6 +71,7 @@ interface Stage2ProductionModalProps {
   claimBank?: VerifiedClaimItem[]
   approved: boolean
   isProducing: boolean
+  hasProductionJob: () => boolean
   isVerifying?: boolean
   isPublishing?: boolean
   publishNotice?: PublishNoticeBanner | null
@@ -114,6 +115,7 @@ export function Stage2ProductionModal({
   visualKit,
   approved,
   isProducing,
+  hasProductionJob,
   isVerifying = false,
   isPublishing = false,
   publishNotice = null,
@@ -350,7 +352,7 @@ export function Stage2ProductionModal({
       const key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(designBinding))),
         byte => byte.toString(16).padStart(2, '0')).join('')
       if (controller.signal.aborted) return []
-      await flushBrandSync(useBrandStore.getState().brands)
+      if (!await flushBrandSync(useBrandStore.getState().brands)) throw new Error('Could not save the draft. Try again.')
       if (controller.signal.aborted) return []
       const response = await fetch('/api/studio/pictures', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, postId }),
@@ -412,9 +414,10 @@ export function Stage2ProductionModal({
   // 2. A made post gets its picture without anyone asking.
   useEffect(() => {
     if (!produced || post.needsDetails || post.pendingQuestions?.length || isReel || isTextOnly || finalPhoto || post.codeArtboardHtml || falGenerating || isProducing || post.pictureStatus || post.pictureError) return
+    if (!shouldAutoStartPicture(post.designPlan, needsStored, hasProductionJob())) return
     if (startOnce(`picture:${post.id}`)) void handleGenerateFalVisual()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per post; the handler reads the latest post itself
-  }, [produced, isReel, isTextOnly, finalPhoto, post.codeArtboardHtml, falGenerating, isProducing, post.id, post.pictureStatus, post.pictureError, post.needsDetails, post.pendingQuestions])
+  }, [produced, isReel, isTextOnly, finalPhoto, post.codeArtboardHtml, falGenerating, isProducing, post.id, post.pictureStatus, post.pictureError, post.needsDetails, post.pendingQuestions, post.designPlan, needsStored, hasProductionJob])
 
   // 3. BLANC checks the post itself, and fixes what the check finds (twice at most), once the text stops changing.
   useEffect(() => {
