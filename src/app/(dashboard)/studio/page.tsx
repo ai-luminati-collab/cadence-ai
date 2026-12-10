@@ -78,6 +78,7 @@ import {
   generatePresentationStrategyAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
+  planPostLayoutAction,
   produceStage2PostAction,
   runBlancAgentAction,
   verifyPostAction,
@@ -102,6 +103,8 @@ import { runStudioProduction } from '@/lib/studio-production-client'
 import { ProductionQueue } from '@/lib/production-queue'
 import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
+import { designSlides } from '@/lib/post-design'
+import { planNeedsPhoto, withPhotoCover } from '@/lib/post-layouts'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
 import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
@@ -1558,10 +1561,21 @@ function StudioInner() {
     // A post the owner opened or clicked goes to the front of the line; automatic batch jobs keep their place.
     return productionQueue.current.add(key, async () => {
       if (!before.stage2Ready || before.productionStatus === 'failed' || !automatic || revisionInstruction) await writePost(postId, revisionInstruction, ownerInput, automatic)
-      const live = useBrandStore.getState().brands[targetBrandId]
-      const post = live?.calendar?.find(p => p.id === postId)
+      let live = useBrandStore.getState().brands[targetBrandId]
+      let post = live?.calendar?.find(p => p.id === postId)
+      // Plan each slide's layout before any picture: many posts are stronger set in type and need no picture at all.
+      if (post?.stage2Ready && post.productionStatus !== 'failed' && usesPostPicture(post, live.brandInfo?.industry)
+        && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== designSlides(post).length)) {
+        const planned = await planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
+          hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }).catch(() => null)
+        if (planned?.success) {
+          updateCalendarPostForBrand(targetBrandId, postId, { designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan })
+          live = useBrandStore.getState().brands[targetBrandId]
+          post = live?.calendar?.find(p => p.id === postId)
+        }
+      }
       if (!post?.stage2Ready || post.productionStatus === 'failed' || !usesPostPicture(post, live.brandInfo?.industry)
-        || post.generatedImageUrl || post.uploadedPhotoUrl || post.codeArtboardHtml || post.pendingQuestions?.length || post.needsDetails) return
+        || !planNeedsPhoto(post.designPlan) || post.generatedImageUrl || post.uploadedPhotoUrl || post.codeArtboardHtml || post.pendingQuestions?.length || post.needsDetails) return
       updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'making', pictureError: undefined })
       try {
         const patch = await makePostPicture({ brandId: targetBrandId, info: live.brandInfo || brandInfo, visualKit: live.visualKit, post, background: automatic,
@@ -1581,7 +1595,7 @@ function StudioInner() {
   }
 
   const needsProduction = (post: CalendarPost) => !post.pendingQuestions?.length && !post.needsDetails && (
-    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry)
+    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry) && planNeedsPhoto(post.designPlan)
       && !post.generatedImageUrl && !post.uploadedPhotoUrl && !post.codeArtboardHtml
   )
   const handleApproveConcept = (postId: string) => {

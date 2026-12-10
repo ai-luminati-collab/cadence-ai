@@ -7,6 +7,7 @@ import { normalizePublishPlatformKey } from './publish-contract'
 import { isChannel } from './channels/catalog'
 import { classifyDeliverableMode } from './qc-gate'
 import { fontFileFor } from './google-fonts'
+import type { SlidePlan } from './post-layouts'
 
 type Slide = { headline: string; body?: string }
 export interface PostDesign {
@@ -21,6 +22,9 @@ export interface PostDesign {
   placement?: Placement
   cta?: string
   keepPhotoIntact?: boolean
+  /** One designed layout per slide. Absent on posts made before layouts, which keep their old look. */
+  plans?: SlidePlan[]
+  headlineWeight?: 400 | 700
 }
 
 export function usesPostPicture(post: CalendarPost, industry?: string) {
@@ -41,30 +45,37 @@ export function needsSavedArtwork(brand: Pick<BrandData, 'brandInfo'>, post: Cal
   )
 }
 
+/** The words on each picture: carousel slides, or one headline with its supporting line. */
+export function designSlides(post: CalendarPost): Slide[] {
+  const caption = post.outerCaption || Object.values(post.platformCaptions || {})[0] || ''
+  const rawFallbackHeadline = (caption.split('\n').find(Boolean) || post.topic || '').trim()
+  const fallbackHeadline = rawFallbackHeadline.length > 110
+    ? (rawFallbackHeadline.match(/^[^.!?]{12,110}[.!?]/)?.[0] || rawFallbackHeadline.slice(0, 108).replace(/\s+\S*$/, '') + '…')
+    : rawFallbackHeadline
+  return post.format === 'Carousel' && post.carouselSlides?.length
+    ? post.carouselSlides.map(({ headline, body }) => ({ headline, body }))
+    : [{ headline: post.innerCopyHeadline || fallbackHeadline, body: post.innerCopySubcopy || '' }]
+}
+
 /** Only include fields that change the pixels, so a caption-only edit can reuse the PNGs. */
 export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, post: CalendarPost): PostDesign {
   const info = brand.brandInfo || {}
   const kit = brand.visualKit
   const profile = imageProfile(info, kit)
   const caption = post.outerCaption || Object.values(post.platformCaptions || {})[0] || ''
-  const rawFallbackHeadline = (caption.split('\n').find(Boolean) || post.topic || '').trim()
-  const fallbackHeadline = rawFallbackHeadline.length > 110
-    ? (rawFallbackHeadline.match(/^[^.!?]{12,110}[.!?]/)?.[0] || rawFallbackHeadline.slice(0, 108).replace(/\s+\S*$/, '') + '…')
-    : rawFallbackHeadline
-  const slides = post.format === 'Carousel' && post.carouselSlides?.length
-    ? post.carouselSlides.map(({ headline, body }) => ({ headline, body }))
-    : [{ headline: post.innerCopyHeadline || fallbackHeadline, body: post.innerCopySubcopy || '' }]
+  const slides = designSlides(post)
   return {
     aspect: postPictureAspect(post), slides, photo: post.generatedImageUrl || post.uploadedPhotoUrl,
     palette: profile.palette, font: profile.font, fontUrl: fontFileFor(profile.font, kit?.fontUrl), logo: profile.logos[0],
     brandName: brand.brandInfo?.name || '', placement: post.picturePlacement
       ? { layout: post.picturePlacement.layout, textSpace: post.picturePlacement.textSpace } : undefined,
     cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: Boolean(post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)),
+    ...(post.designPlan?.length ? { plans: post.designPlan.slice(0, slides.length) } : {}),
   }
 }
 
 export function pictureInputs(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, post: CalendarPost) {
-  return JSON.stringify(['post-artwork-v2', postDesign(brand, post)])
+  return JSON.stringify(['post-artwork-v3', postDesign(brand, post)])
 }
 
 export function channelArtworkUrls(urls: string[], platform?: string) {

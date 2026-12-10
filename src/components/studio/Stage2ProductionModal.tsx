@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { composePostPictures } from '@/lib/post-compositor'
 import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
+import { withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
@@ -192,7 +193,7 @@ export function Stage2ProductionModal({
     const photo = picked.photos.find(item => item.id === selection.photoId)
     onUpdatePost({
       offerSelection: selection,
-      ...(photo && !post.uploadedPhotoUrl ? { uploadedPhotoUrl: photo.url } : {}),
+      ...(photo && !post.uploadedPhotoUrl ? { uploadedPhotoUrl: photo.url, designPlan: withPhotoCover(post.designPlan) } : {}),
       ...(post.pendingQuestions?.includes(pickOfferQuestion) ? { pendingQuestions: post.pendingQuestions.filter(q => q !== pickOfferQuestion) } : {}),
     }, `Linked to ${picked.name}`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,7 +227,7 @@ export function Stage2ProductionModal({
     setFalGenerating(false)
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
     onUpdatePost(
-      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' },
+      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial', designPlan: withPhotoCover(post.designPlan) },
       'Uploaded real brand photo'
     )
 
@@ -313,7 +314,7 @@ export function Stage2ProductionModal({
       }), 250_000, 'The picture took too long. Try again.')
       if (controller.signal.aborted || photoVersionRef.current !== startVersion || startPostId !== post.id) return
       if (patch.offerSceneId) await syncBrandsFromServer()
-      onUpdatePost({ ...patch, pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
+      onUpdatePost({ ...patch, designPlan: withPhotoCover(post.designPlan), pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
     } catch (err) {
       if (controller.signal.aborted) return
       setFalError(err instanceof Error ? err.message : 'Could not make the picture. Try again.')
@@ -937,7 +938,7 @@ export function Stage2ProductionModal({
                     if (!option || option.id === post.offerSelection?.offerId) return
                     const selection = autoOfferSelection(option)
                     const photo = option.photos.find(item => item.id === selection.photoId)
-                    onUpdatePost({ offerSelection: selection, ...(photo ? { uploadedPhotoUrl: photo.url } : {}),
+                    onUpdatePost({ offerSelection: selection, ...(photo ? { uploadedPhotoUrl: photo.url, designPlan: withPhotoCover(post.designPlan) } : {}),
                       pendingQuestions: [], stage1Approved: false, verificationReport: undefined })
                   }}>
                     {!post.offerSelection && <option value="">Select an offer</option>}

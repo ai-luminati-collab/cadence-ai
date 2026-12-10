@@ -53,6 +53,11 @@ function fakeReply(body) {
     if (lastUser.includes('DRAFT')) return toolCall('draft_and_qc_post', { postId: 'post_3', hook: 'Read the source, not the summary.', caption: 'Gist shows where every line came from.', hashtags: '#Gist' })
     return { role: 'assistant', content: 'Hello.' }
   }
+  if (system.startsWith("You are BLANC's senior designer")) {
+    // Odd topics need a photo, even topics are set in type: both production paths get exercised.
+    const n = Number(lastUser.match(/Seed Topic (\d+)/)?.[1] || 1)
+    return { role: 'assistant', content: JSON.stringify({ thinking: 'Fit the layout to the words.', slides: [{ layout: n % 2 ? 'photo-hero' : 'statement' }] }) }
+  }
   if (system.startsWith("You are BLANC's art director")) {
     return { role: 'assistant', content: JSON.stringify({ thinking: 'Give the headline a clear visual anchor.',
       copyIdea: 'Small preparation steps make for a better cup.', connection: 'A close-up holds attention on the preparation.',
@@ -485,7 +490,12 @@ try {
       llmDelay.draft = 15
       await cdp.until('!document.body.innerText.includes("Keep this tab open.")', 'batch completed', 90000)
       const done = await readBrand()
-      assert.equal(done.calendar.filter(p => p.generatedImageUrl).length, 12)
+      assert.equal(done.calendar.filter(p => p.designPlan?.length).length, 12, 'every post gets a layout plan')
+      const photoPosts = done.calendar.filter(p => p.designPlan?.[0]?.layout === 'photo-hero')
+      assert.equal(photoPosts.length, 6)
+      assert.ok(photoPosts.every(p => p.generatedImageUrl), 'posts planned with a photo get one')
+      assert.ok(done.calendar.filter(p => p.designPlan?.[0]?.layout === 'statement').every(p => !p.generatedImageUrl && !p.pictureStatus?.startsWith('mak')),
+        'posts set in type make no picture and cost nothing')
     },
     '17 success': async () => {
       await openPost(1)

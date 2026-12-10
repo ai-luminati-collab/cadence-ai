@@ -2166,3 +2166,19 @@ export async function buildImageProfileAction(brandId: string, info: Partial<Bra
     return { success: true as const, profile: imageProfile(info, kit, await readStylePatterns(refs)) }
   })
 }
+
+/** Plans how each slide of a post is designed (lib/layout-director). Never writes new words. */
+export async function planPostLayoutAction(params: { brandId: string; industry: string; post: CalendarPost; hasProductPhoto?: boolean }) {
+  return withOwnerAi(params.brandId, async () => {
+    await guardAI()
+    const { post } = params
+    const { directLayouts } = await import('@/lib/layout-director')
+    const { designSlides } = await import('@/lib/post-design')
+    const { isScreenProductBrand } = await import('@/lib/fal-visual-router')
+    const result = await directLayouts(
+      { platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption, cta: post.cta, slides: designSlides(post) },
+      { hasProductPhoto: params.hasProductPhoto, screenBrand: isScreenProductBrand(params.industry) },
+    )
+    return { success: true as const, ...result }
+  })
+}

@@ -333,6 +333,8 @@ export interface CalendarPost {
   pictureStatus?: 'making' | 'ready'
   pictureError?: string
   picturePlacement?: import('@/lib/image-profile').Placement
+  /** The designed layout of each slide (lib/post-layouts). Posts without it keep the old photo-and-text look. */
+  designPlan?: import('@/lib/post-layouts').SlidePlan[]
   generatedImageUrl?: string
   generatedImageModel?: string
   hybridOverlayEnabled?: boolean // Phase 2 Tier 3: Real/AI photo + pixel-exact code typography overlay
