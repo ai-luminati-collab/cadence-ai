@@ -239,6 +239,164 @@
 .day [role='alert'] {
   color: #9a3b2f;
 }
+.day fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+/* Questions */
+.day .ask .progress {
+  color: #5d7173;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  margin: 0 0 10px;
+}
+.day .ask .why {
+  margin-top: -4px;
+}
+.day .options {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.day .options button {
+  text-align: left;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.day .ask input:not([type]) {
+  margin-top: 4px;
+}
+/* What I understood */
+.day .brief {
+  margin: 0;
+}
+.day .brief > div {
+  padding: 10px 0;
+  border-bottom: 1px solid #dce5dc;
+}
+.day .brief > div:last-child {
+  border-bottom: 0;
+}
+.day .brief dt {
+  font-size: 13px;
+  color: #5d7173;
+  margin-bottom: 2px;
+}
+.day .brief dd {
+  margin: 0;
+}
+.day .brief .buttons {
+  margin: 8px 0 0;
+}
+.day .finding.look {
+  align-items: center;
+  gap: 16px;
+}
+.day .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.day .swatches span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgb(39 57 69 / 0.18);
+}
+/* First posts: a finished-looking creative, then the caption under it */
+.day .cards .note {
+  font-size: 14px;
+  margin: 2px 0 12px;
+}
+.day .creative {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 18px;
+  margin-bottom: 12px;
+}
+.day .creative.reel {
+  aspect-ratio: 9 / 14;
+}
+.day .creative.waiting {
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-size: 15px;
+  opacity: 0.92;
+}
+.day .creative img.picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  border-radius: 0;
+  margin: 0;
+}
+.day .creative.photo::after {
+  content: '';
+  position: absolute;
+  inset: 40% 0 0;
+  background: linear-gradient(to top, rgb(16 28 36 / 0.62), rgb(16 28 36 / 0));
+}
+.day .creative.photo,
+.day .creative.photo h3 {
+  color: #fff;
+}
+.day .creative img.logo {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: auto;
+  height: 30px;
+  max-width: 40%;
+  object-fit: contain;
+  border-radius: 6px;
+  margin: 0;
+  z-index: 1;
+}
+.day .creative h3 {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-size: clamp(20px, 2.2vw, 26px);
+  color: inherit;
+}
+.day .creative .badge,
+.day .creative .making {
+  position: absolute;
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.9);
+  color: #244453;
+}
+.day .creative .badge {
+  top: 14px;
+  right: 14px;
+}
+.day .creative .making {
+  bottom: 14px;
+  right: 14px;
+}
+.day .cards .caption {
+  color: #273945;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0 0 10px;
+}
 @media (max-width: 760px) {
   .day .cards,
   .day .reading {

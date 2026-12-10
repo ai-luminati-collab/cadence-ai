@@ -1,9 +1,11 @@
-import type { OwnerQuestion, BrandPlan, PostRequest, PostFormat, Platform } from '@/lib/v1/contract'
+import type { OwnerQuestion, PostRequest, PostFormat, Platform } from '@/lib/v1/contract'
 import type { Fact } from './reader'
 import { goals } from './model'
+import { clean, labelFor, type AskKey, type Understanding } from './understanding'
 
 export type Answers = Partial<Record<Key, string[]>>
-export type Key = 'goal' | 'push' | 'never' | 'story' | 'competitor' | 'conflict'
+export type Key = AskKey | 'conflict'
+type Template = 'goal' | 'push' | 'never' | 'story' | 'competitor' | 'conflict'
 export function conflict(facts: Fact[]) {
   const site = facts
     .filter((f) => f.type === 'Voice')
@@ -39,7 +41,7 @@ export function conflict(facts: Fact[]) {
     }
 }
 const chips = (labels: string[]) => labels.map((label) => ({ label, value: label }))
-export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestion {
+export function question(brandId: string, key: Template, facts: Fact[]): OwnerQuestion {
   const base: OwnerQuestion = {
     brandId,
     id: crypto.randomUUID(),
@@ -109,7 +111,7 @@ export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestio
         .slice(0, 2)
       return {
         ...base,
-        prompt: "Tell me about your place like you'd tell a friend. 30 seconds.",
+        prompt: 'In your own words, what should people know about you?',
         answers: chips(lines.length ? lines : ['We’re all about the details.', 'We like to keep things simple.']),
         allowText: true,
         allowVoice: true,
@@ -136,22 +138,47 @@ export function question(brandId: string, key: Key, facts: Fact[]): OwnerQuestio
     }
   }
 }
+const slot: Record<PostFormat, number> = { static: 0, carousel: 1, reel: 2, text: 0 }
+
+/** Sample posts go on the next free-looking days (tomorrow, then every other day), never all on today. */
+export function sampleDate(index: number, now = new Date()) {
+  const d = new Date(now)
+  d.setDate(d.getDate() + 1 + index * 2)
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+}
+
+/**
+ * The brief for one of the first three posts. It is built from what the owner chose and what Claude read,
+ * in plain words. Question text never ends up in a post.
+ */
 export function makeBrief(
   brandId: string,
   platform: Platform,
   format: PostFormat,
   facts: Fact[],
   a: Answers,
+  u?: Understanding,
 ): PostRequest {
-  const chosen = facts.filter((f) => f.type === 'Product' && a.push?.includes(f.value.split(' · ')[0]))
-  const topic = a.push?.join(', ') || facts.find((f) => f.type === 'Name')?.value || 'Meet the team'
-  const sample = a.story?.[0] || facts.find((f) => f.type === 'Voice' || f.type === 'Caption')?.value
-  const goal = goals[a.goal?.[0] as BrandPlan['goal']]
+  const i = slot[format] ?? 0
+  const ideas = [...new Set([...(a.push || []), ...(u?.asks.push.options.map((o) => o.label) || [])])]
+  const name = u?.name || facts.find((f) => f.type === 'Name')?.value
+  const topic = clean(ideas[i] || ideas[0] || name || 'Meet the team', 200)
+  const productName = (f: Fact) => f.value.split(' · ')[0]
+  const chosen = facts.filter(
+    (f) => f.type === 'Product' && [topic, ...(a.push || [])].some((t) => t === productName(f) || t.includes(productName(f))),
+  )
+  const audience = labelFor(u, 'audience', a.audience).join(', ') || u?.who
+  const goal = labelFor(u, 'goal', a.goal)[0]
+  const voice = labelFor(u, 'voice', a.voice)[0] || u?.voice
+  const proof = labelFor(u, 'proof', a.proof).slice(0, 2)
+  const sample = a.story?.[0] || u?.sounds[0] || facts.find((f) => f.type === 'Voice')?.value
   const angle = [
-    goal,
+    audience && 'For ' + audience,
+    goal && 'Goal: ' + goal,
     a.conflict?.join(' '),
-    format === 'static' ? 'One detail' : format === 'carousel' ? 'A short guide' : 'A look behind the scenes',
-    sample && 'Voice sample: ' + sample,
+    format === 'static' ? 'One clear point' : format === 'carousel' ? 'A short guide, one idea per slide' : 'A look behind the scenes',
+    voice && 'Sound: ' + voice,
+    sample && 'In the owner’s words: ' + clean(sample, 300),
   ]
     .filter(Boolean)
     .join('. ')
@@ -161,6 +188,13 @@ export function makeBrief(
     platform,
     source: 'onboarding',
     lane: 'now',
-    brief: { topic, angle, avoid: a.never, productIds: chosen.flatMap((f) => (f.productId ? [f.productId] : [])) },
+    scheduledFor: sampleDate(i),
+    brief: {
+      topic,
+      angle,
+      avoid: a.never,
+      ...(proof.length ? { mustUse: proof } : {}),
+      productIds: chosen.flatMap((f) => (f.productId ? [f.productId] : [])),
+    },
   }
 }

@@ -5,6 +5,7 @@ import { readSite, social, shortFetch } from '@/lib/plan/reader'
 import { readApifyPosts, apifyToken } from '@/lib/competitors/apify'
 import { createBelief } from '@/actions/beliefs'
 import { z } from 'zod'
+import { clean, readable } from '@/lib/plan/understanding'
 
 export const maxDuration = 45
 const input = z.object({
@@ -18,7 +19,11 @@ export async function POST(req: Request) {
     const { supabase } = await access(brandId, true)
     if (part === 'peer')
       return Response.json((await readApifyPosts(apifyToken(), 'instagram', url, shortFetch))?.posts || [])
-    const facts = part === 'social' ? await social(brandId, url) : await readSite(ownerSite(url), part)
+    const found = part === 'social' ? await social(brandId, url) : await readSite(ownerSite(url), part)
+    // Menus, footers and cut-off fragments used to show up as the brand's "voice". Keep only real sentences.
+    const facts = found
+      .filter((f) => f.type !== 'Voice' || readable(f.value))
+      .map((f) => (f.type === 'Voice' || f.type === 'Name' || f.type === 'Industry' ? { ...f, value: clean(f.value, 220) } : f))
     const unique = new Map(
       facts.map((f) => [
         'v1:' +

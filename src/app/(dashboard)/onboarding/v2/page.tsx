@@ -5,9 +5,9 @@ import { Logo } from '@/components/site/chrome'
 import { START_SITE_KEY } from '@/lib/site-config'
 import { isOnboardingComplete } from '@/lib/brand-kit'
 import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
-import { pageLink } from '@/lib/competitors/scan'
 import { Plan } from '@/components/plan/Plan'
-import { networks, type Seed } from '@/lib/plan/model'
+import { goals, networks, type Seed } from '@/lib/plan/model'
+import { labelFor } from '@/lib/plan/understanding'
 import { Read, type Reading } from '@/components/onboarding/Read'
 import { FirstPosts } from '@/components/onboarding/FirstPosts'
 import { Review } from '@/components/onboarding/Review'
@@ -16,6 +16,8 @@ import { fake, sync } from '@/components/onboarding/owner'
 import '@/components/plan/plan.css'
 
 type Brand = { id: string; url: string; name: string }
+// The first screen takes a website. Social pages are found from it, so the flow works for brands without Instagram.
+const SOCIAL = /(^|\.)(instagram|facebook|linkedin|tiktok|x|twitter|youtube|threads)\.com$/i
 export default function DayOne() {
   const router = useRouter()
   const [site, type] = useState('')
@@ -26,6 +28,7 @@ export default function DayOne() {
   const [finished, end] = useState<boolean>()
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
+  const [shown, rename] = useState('')
   const started = useRef(false)
   const pending = useRef<Brand | null>(null)
   useEffect(() => {
@@ -46,7 +49,8 @@ export default function DayOne() {
         else router.replace('/studio?tab=calendar&brandId=' + encodeURIComponent(brandId))
         return
       }
-      const url = target.brandInfo.website || target.brandInfo.platformHandles?.instagram
+      // Onboarding reads a website. A brand saved with only a social link starts at the website box instead.
+      const url = target.brandInfo.website
       if (url) start({ id: brandId, url, name: target.brandInfo.name })
     }
     void resume().catch(() => fail('I couldn’t open that brand. Try again.'))
@@ -55,46 +59,38 @@ export default function DayOne() {
     let url: URL
     try {
       const value = site.trim()
-      url = new URL(
-        value.startsWith('@')
-          ? 'https://www.instagram.com/' + value.slice(1) + '/'
-          : /^https?:\/\//i.test(value)
-            ? value
-            : 'https://' + value,
-      )
-      if (
-        !url.hostname.includes('.') ||
-        url.username ||
-        url.password ||
-        url.port ||
-        url.protocol !== 'https:' ||
-        (/(^|\.)instagram\.com$/.test(url.hostname) && !pageLink('instagram', url.href))
-      )
+      if (value.startsWith('@')) throw Error('social')
+      url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value)
+      if (SOCIAL.test(url.hostname)) throw Error('social')
+      if (!url.hostname.includes('.') || url.username || url.password || url.port || url.protocol !== 'https:')
         throw Error()
       url.search = ''
       url.hash = ''
-    } catch {
-      fail('Paste a website link or an Instagram @handle.')
+    } catch (e) {
+      fail(
+        e instanceof Error && e.message === 'social'
+          ? 'Paste your website, like yourcompany.com. I’ll find your social pages from there.'
+          : 'That doesn’t look like a website link. Try something like yourcompany.com.',
+      )
       return
     }
     wait(true)
     fail('')
     try {
-      const ig = pageLink('instagram', url.href)
-      const name = ig ? new URL(ig).pathname.split('/')[1] : url.hostname.replace(/^www\./, '').split('.')[0]
+      const name = url.hostname.replace(/^www\./, '').split('.')[0]
       const id = pending.current?.url === url.href ? pending.current.id : 'brand_' + Date.now()
       if (pending.current?.id !== id) {
         pending.current = { id, name, url: url.href }
         useBrandStore.getState().createBrand(id, {
           name,
-          website: ig ? undefined : url.href,
-          platformHandles: ig ? { instagram: ig } : {},
+          website: url.href,
+          platformHandles: {},
           industry: '',
           primaryAudiences: [],
           primaryGoals: [],
           tone: [],
           communicationStyle: '',
-          platforms: ig ? ['Instagram'] : [],
+          platforms: [],
           referenceUrls: [],
           onboarding: { step: 1, done: [], startedAt: new Date().toISOString() },
         })
@@ -113,7 +109,7 @@ export default function DayOne() {
     if (started.current || !brand || !reading || fake) return
     started.current = true
     void runBackgroundResearch({
-      brandName: reading.facts.find((f) => f.type === 'Name')?.value || brand.name,
+      brandName: reading.understanding.name || reading.facts.find((f) => f.type === 'Name')?.value || brand.name,
       website: brand.url,
       goal: reading.answers.goal?.[0],
       extractedProducts: reading.answers.push,
@@ -125,16 +121,20 @@ export default function DayOne() {
       .catch(() => console.warn('Background research did not finish'))
   }, [brand, reading])
   const id = brand?.id || ''
+  const goalId = reading?.answers.goal?.find((v): v is Seed['goal'] => v in goals)
+  const goalWords = reading?.answers.goal?.filter((v) => !(v in goals)).join('. ')
   const seed: Seed = {
     brandId: id,
     industry:
+      reading?.understanding.industry ||
       reading?.facts.find((f) => f.type === 'Industry')?.value ||
       reading?.facts
         .filter((f) => f.type === 'Voice' || f.type === 'Product')
         .map((f) => f.value)
         .join(' ') ||
       '',
-    goal: (reading?.answers.goal?.[0] as Seed['goal']) || 'stay_consistent',
+    goal: goalId || (goalWords ? 'other' : 'stay_consistent'),
+    goalNote: goalWords || undefined,
     pushProducts: reading?.answers.push || [],
     direction: reading?.answers.story?.join(' '),
     involvement: 'every_post',
@@ -145,11 +145,32 @@ export default function DayOne() {
   function prepare(data: Reading) {
     const store = useBrandStore.getState()
     const info = store.brands[id].brandInfo
+    const u = data.understanding
+    const a = data.answers
+    const audience = labelFor(u, 'audience', a.audience)
+    const goal = labelFor(u, 'goal', a.goal)
+    // Everything the writer should know, in the owner's words where we have them.
+    const notes = [
+      u.what && 'What we do: ' + u.what,
+      u.who && 'Who it is for: ' + u.who,
+      (a.proof?.length || u.proof.length) && 'What we can say: ' + (labelFor(u, 'proof', a.proof).join('; ') || u.proof.join('; ')),
+      a.coming?.length && 'Coming up: ' + labelFor(u, 'coming', a.coming).join('; '),
+      a.story?.length && 'In the owner’s words: ' + a.story.join(' '),
+      a.never?.length && 'Never: ' + a.never.join('; '),
+      u.sounds.length && 'Lines from our site: ' + u.sounds.join(' / '),
+    ].filter(Boolean)
     if (info)
       store.setBrandInfoForBrand(id, {
         ...info,
-        name: data.facts.find((f) => f.type === 'Name')?.value || info.name,
-        industry: data.facts.find((f) => f.type === 'Industry')?.value || info.industry,
+        name: u.name || data.facts.find((f) => f.type === 'Name')?.value || info.name,
+        industry: u.industry || data.facts.find((f) => f.type === 'Industry')?.value || info.industry,
+        usp: u.why || info.usp,
+        primaryAudiences: audience.length ? audience : u.who ? [u.who] : info.primaryAudiences,
+        primaryGoals: goal.length ? goal : info.primaryGoals,
+        tone: u.tone.length ? u.tone : info.tone,
+        communicationStyle: labelFor(u, 'voice', a.voice)[0] || u.voice || info.communicationStyle,
+        competitors: a.competitor?.join(', ') || info.competitors,
+        extraNotes: notes.length ? notes.join('\n') : info.extraNotes,
         platformHandles: {
           ...info.platformHandles,
           ...Object.fromEntries(data.facts.filter((f) => f.platform).map((f) => [f.platform, f.value])),
@@ -207,7 +228,7 @@ export default function DayOne() {
         <header>
           <Logo width={115} />
           <small>
-            {brand ? brand.name : 'Your first month'} · {step + 1} of 6
+            {shown || (brand ? brand.name : 'Your first month')} · Step {step + 1} of 6
           </small>
         </header>
         {!brand ? (
@@ -219,15 +240,15 @@ export default function DayOne() {
             }}
           >
             <h1>
-              <label htmlFor="site">Your website or Instagram.</label>
+              <label htmlFor="site">Your website.</label>
             </h1>
-            <p>I’ll read your pages and show you three posts. You can change anything.</p>
+            <p>I’ll read it, ask you a few sharp questions, then show you three posts. You can change anything.</p>
             <div className="buttons">
               <input
                 id="site"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="yourwebsite.com or @yourname"
+                placeholder="yourcompany.com"
                 value={site}
                 onChange={(e) => type(e.target.value)}
               />
@@ -238,11 +259,25 @@ export default function DayOne() {
             {error && <p role="alert">{error}</p>}
           </form>
         ) : !reading ? (
-          <Read {...brand} done={prepare} />
+          <Read {...brand} done={prepare} onName={rename} />
         ) : !tone ? (
-          <FirstPosts brandId={id} facts={reading.facts} answers={reading.answers} onReady={deep} onDone={tune} />
+          <FirstPosts
+            brandId={id}
+            facts={reading.facts}
+            answers={reading.answers}
+            understanding={reading.understanding}
+            onReady={deep}
+            onDone={tune}
+          />
         ) : !plan ? (
-          <Review facts={reading.facts} seed={seed} tone={tone} answers={reading.answers} done={edit} />
+          <Review
+            facts={reading.facts}
+            seed={seed}
+            tone={tone}
+            answers={reading.answers}
+            understanding={reading.understanding}
+            done={edit}
+          />
         ) : finished === undefined ? (
           <Plan seed={plan} finish={finish} />
         ) : (

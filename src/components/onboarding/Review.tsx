@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { BeliefInput } from '@/actions/beliefs'
 import { goals, involvement, type Seed } from '@/lib/plan/model'
 import type { Answers } from '@/lib/plan/questions'
+import { labelFor, type Understanding } from '@/lib/plan/understanding'
 import type { Fact } from '@/lib/plan/reader'
 import { remember, revise } from './owner'
 import { Voice } from './Voice'
@@ -63,16 +64,20 @@ export function Review({
   answers,
   tone,
   facts,
+  understanding: u,
   done,
 }: {
   seed: Seed
   answers: Answers
   tone: string[]
   facts: Fact[]
+  understanding?: Understanding
   done: (s: Seed) => void
 }) {
+  const goalLabel = seed.goalNote || labelFor(u, 'goal', answers.goal)[0] || goals[seed.goal]
+  const audience = labelFor(u, 'audience', answers.audience).join(', ')
   const [lines, set] = useState<Line[]>(() => [
-    { label: 'Goal', value: goals[seed.goal], kind: 'plan_rationale', confirmed: !!answers.goal },
+    { label: 'Goal', value: goalLabel, kind: 'plan_rationale', confirmed: !!answers.goal },
     {
       label: 'What to push',
       value:
@@ -84,23 +89,30 @@ export function Review({
     },
     {
       label: 'Voice',
-      value: tone.join(', ') || answers.story?.[0]?.slice(0, 100) || 'Friendly and direct',
+      value:
+        labelFor(u, 'voice', answers.voice)[0] ||
+        tone.join(', ') ||
+        u?.voice ||
+        answers.story?.[0]?.slice(0, 100) ||
+        'Friendly and direct',
       kind: 'lesson',
-      confirmed: !!tone.length,
+      confirmed: !!answers.voice || !!tone.length,
     },
     {
       label: 'Audience',
       value:
+        audience ||
         answers.conflict?.find((v) => ['Offices', 'Students'].includes(v)) ||
+        u?.who ||
         'People discovering ' +
           (facts.find((f) => f.type === 'Name')?.value || 'your work') +
           ' for the first time',
       kind: 'audience_trait',
-      confirmed: !!answers.conflict?.find((v) => ['Offices', 'Students'].includes(v)),
+      confirmed: !!audience || !!answers.conflict?.find((v) => ['Offices', 'Students'].includes(v)),
     },
     {
       label: 'Never',
-      value: answers.never?.join(', ') || 'Invent a price or a discount',
+      value: answers.never?.join(', ') || 'Make claims we can’t back up',
       kind: 'rule',
       confirmed: !!answers.never,
       id: seed.neverId,
@@ -140,8 +152,8 @@ export function Review({
     done({
       ...seed,
       involvementId: lines[5].id,
-      goal: goal === goals[seed.goal] ? seed.goal : 'other',
-      goalNote: goal === goals[seed.goal] ? undefined : goal,
+      goal: goal === goalLabel ? seed.goal : 'other',
+      goalNote: goal === goalLabel ? seed.goalNote || (goal !== goals[seed.goal] ? goal : undefined) : goal,
       pushProducts: lines[1].confirmed
         ? lines[1].value === seed.pushProducts.join(', ')
           ? seed.pushProducts

@@ -14,12 +14,14 @@ import { normalizeProducedPostForFormat } from './formats'
 import {
   claimPostJob,
   completePostJob,
+  computeJobInputHash,
+  enqueuePostJob,
   failPostJob,
   JOB_DEADLINE_MS,
 } from './jobs'
 import { createOwnerQuestion } from './questions'
 import { getPostRow, updatePostRowVersioned } from './store'
-import { calendarPostFromRow, type PostJobRow } from './types'
+import { calendarPostFromRow, type PostJobRow, type PostRow } from './types'
 
 async function runWithTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -190,7 +192,34 @@ async function executeCopyJob(
     db,
   )
 
+  // Queue the picture before closing this job, so the post never looks finished while its picture is still coming.
+  await queueSamplePicture(job, postLookup.row, nextContent, db)
   await completePostJob(job.id, { outcome: 'ready', format: nextContent.format }, db)
+}
+
+/**
+ * Onboarding samples are the owner's first look at BLANC, so each gets a finished picture, not only words.
+ * One picture per sample: a rewrite keeps the picture it has, and a failed picture is not retried on its own.
+ */
+async function queueSamplePicture(job: PostJobRow, row: PostRow, content: CalendarPost, db: SupabaseClient) {
+  if (row.source !== 'onboarding' || content.generatedImageUrl || content.uploadedPhotoUrl) return
+  try {
+    const picture = await enqueuePostJob(
+      {
+        brandId: job.brand_id,
+        postId: job.post_id,
+        kind: 'picture',
+        lane: 'now',
+        inputHash: computeJobInputHash(job.post_id, 'picture', { sample: true }),
+        payload: { aspect: row.format === 'reel' ? '9:16' : '4:5' },
+        maxAttempts: 1,
+      },
+      db,
+    )
+    if (picture.ok && !picture.reused) dispatchPostJob(picture.job.id, { db })
+  } catch (error) {
+    console.warn('[posts] sample picture not queued', error instanceof Error ? error.message : error)
+  }
 }
 
 async function executePictureJob(

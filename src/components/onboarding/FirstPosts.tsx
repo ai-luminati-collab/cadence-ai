@@ -1,91 +1,171 @@
 'use client'
 // Keep remote source photos whole, including hosts that aren't on the Next image allowlist.
 /* eslint-disable @next/next/no-img-element */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { makeBrief, type Answers } from '@/lib/plan/questions'
 import type { Fact } from '@/lib/plan/reader'
-import type { PostView, Platform, PostRequest } from '@/lib/v1/contract'
+import type { Platform, PostRequest } from '@/lib/v1/contract'
 import { notes } from '@/lib/plan/model'
-import { isSettled, liveAdapter, previewAdapter, type FirstPostAdapter } from './post-preview'
+import { labelFor, type Understanding } from '@/lib/plan/understanding'
+import { isSettled, liveAdapter, previewAdapter, type FirstPostAdapter, type FirstPostRead } from './post-preview'
 import { fake, remember } from './owner'
 import { Voice } from './Voice'
 
-type Draft = { view: PostView; req: PostRequest; caption: string; fallback: string; image?: string }
+const FORMATS = ['static', 'carousel', 'reel'] as const
+type Format = (typeof FORMATS)[number]
+type Draft = { format: Format; req?: PostRequest; postId?: string; read?: FirstPostRead; failed?: string }
 const labels = { static: 'Static', carousel: 'Carousel', reel: 'Reel', text: 'Text' }
+
+function eta(seconds?: number) {
+  if (!seconds || seconds <= 20) return 'Almost done.'
+  if (seconds < 60) return 'About ' + Math.round(seconds / 10) * 10 + ' seconds left.'
+  const minutes = Math.round(seconds / 60)
+  return 'About ' + minutes + (minutes === 1 ? ' minute' : ' minutes') + ' left.'
+}
+
+/** A light brand colour gets dark words, a dark one gets white words. Anything that isn't a hex colour is replaced. */
+function paint(colour?: string) {
+  const hex = colour && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(colour.trim()) ? colour.trim() : '#244453'
+  const full = hex.length === 4 ? '#' + [...hex.slice(1)].map((c) => c + c).join('') : hex
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(full.slice(i, i + 2), 16))
+  const light = 0.299 * r + 0.587 * g + 0.114 * b > 160
+  return { background: full, color: light ? '#1d2b33' : '#ffffff' }
+}
+
+/** Put a label mid-sentence: "The 5am bake" becomes "the 5am bake", but names like "Gist for Mac" keep their capitals. */
+const COMMON = /^(The|A|An|Our|Your|Their|Why|How|What|When|Where|Who|People|Parents|Office|Small|Busy|New|Local|Weekend|Teams|Founders|Students|Families|Anyone|Everyone|Customers|Buyers|Owners|Managers|Developers|Designers|Marketers|Freelancers|Agencies|Companies|Businesses|Behind|Inside|Meet)\b/
+function inline(label: string) {
+  return COMMON.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label
+}
+
+/** Start one sample post and read it once. Errors stay on that card and never stop the others. */
+async function begin(adapter: FirstPostAdapter, req: PostRequest, update: (change: Partial<Draft>) => void) {
+  update({ req, postId: undefined, read: undefined, failed: undefined })
+  try {
+    const { postId } = await adapter.request(req)
+    update({ postId })
+    const first = await adapter.read(postId).catch(() => null)
+    if (first) update({ read: first })
+  } catch (e) {
+    update({ failed: e instanceof Error && e.message ? e.message : 'I couldn’t start this one.' })
+  }
+}
+
 function Card({
   draft,
-  onReact,
+  platform,
+  brandId,
+  logo,
+  colour,
+  why,
   onRetry,
+  onChange,
+  onLike,
 }: {
   draft: Draft
-  onReact: (s: string) => void
+  platform: Platform
+  brandId: string
+  logo?: string
+  colour?: string
+  why: string
   onRetry: () => Promise<void>
+  onChange: (note: string) => Promise<void>
+  onLike: () => Promise<void>
 }) {
   const [mode, set] = useState('')
-  const [edit, type] = useState('')
+  const [note, type] = useState('')
   const [busy, wait] = useState(false)
-  const [error, fail] = useState(false)
-  const { req, view, caption, image } = draft
+  const [error, fail] = useState('')
+  const { format, read, failed, postId, req } = draft
+  const view = read?.view
+  const making = view?.state === 'being_made'
+  const words = Boolean(read?.headline || read?.caption)
+  const look = paint(colour)
   async function react(reason: string, avoid = false) {
+    if (!postId) return
     wait(true)
-    fail(false)
+    fail('')
     try {
-      await remember(req.brandId, {
+      await remember(brandId, {
         kind: avoid ? 'rule' : 'lesson',
         polarity: avoid ? 'avoid' : 'do',
-        statement: labels[view.format] + ' · ' + req.brief.topic + ' · ' + reason,
-        scope: { format: view.format, caption },
-        evidence: [{ sourceType: 'reaction', sourceRef: view.postId, note: reason }],
+        statement: labels[format] + ' · ' + (req?.brief.topic || '') + ' · ' + reason,
+        scope: { format, caption: read?.caption },
+        evidence: [{ sourceType: 'reaction', sourceRef: postId, note: reason }],
       })
+      // A liked sample stays on the calendar if onboarding runs again.
+      if (!avoid) await onLike().catch(() => undefined)
       set('saved')
-      onReact(reason)
     } catch {
-      fail(true)
+      fail('I couldn’t save that. Try again.')
+    } finally {
+      wait(false)
+    }
+  }
+  async function rewrite() {
+    const text = note.trim()
+    if (!postId || !text) return
+    wait(true)
+    fail('')
+    try {
+      await onChange(text)
+      void remember(brandId, {
+        kind: 'lesson',
+        polarity: 'do',
+        statement: labels[format] + ' · ' + (req?.brief.topic || '') + ' · Change requested: ' + text,
+        scope: { format },
+        evidence: [{ sourceType: 'reaction', sourceRef: postId, note: text }],
+      }).catch(() => undefined)
+      set('rewriting')
+      type('')
+    } catch (e) {
+      fail(e instanceof Error && e.message ? e.message : 'I couldn’t send that change. Try again.')
+    } finally {
+      wait(false)
+    }
+  }
+  async function retry() {
+    wait(true)
+    fail('')
+    try {
+      await onRetry()
+    } catch {
+      fail('I couldn’t restart it. Try again in a minute.')
     } finally {
       wait(false)
     }
   }
   return (
     <article>
-      <strong>{labels[view.format]}</strong>
-      <p>{notes[view.platform][view.format]}</p>
-      {view.state === 'being_made' ? (
-        <p>
-          {view.etaSeconds
-            ? 'About ' + view.etaSeconds + (view.etaSeconds === 1 ? ' second' : ' seconds') + ' left.'
-            : 'Writing this one now.'}
-        </p>
-      ) : view.state === 'couldnt_finish' ? (
+      <strong>{labels[format]}</strong>
+      <p className="note">{notes[platform][format]}</p>
+      {failed || view?.state === 'couldnt_finish' ? (
         <>
-          <p role="alert">{view.plainError || 'I couldn’t finish this one.'}</p>
-          <button
-            disabled={busy}
-            onClick={async () => {
-              wait(true)
-              fail(false)
-              try {
-                await onRetry()
-              } catch {
-                fail(true)
-              } finally {
-                wait(false)
-              }
-            }}
-          >
+          <p role="alert">{failed || view?.plainError || 'I couldn’t finish this one.'}</p>
+          <button disabled={busy} onClick={retry}>
             Try again
           </button>
-          {error && <p role="alert">I couldn’t restart it. Try again in a minute.</p>}
+          {error && <p role="alert">{error}</p>}
         </>
+      ) : !words ? (
+        <div className={'creative waiting ' + format} style={look}>
+          <span>{making && view?.etaSeconds ? 'Writing this one. ' + eta(view.etaSeconds) : 'Writing this one now.'}</span>
+        </div>
       ) : (
         <>
-          {image && <img src={image} alt={req.brief.topic} />}
-          <h3>{caption}</h3>
-          {view.state === 'needs_you' && <p>I have one question about this post. It’s waiting on your calendar.</p>}
-          <small>
-            I used {req.brief.topic}. {req.brief.angle}
-            {req.brief.avoid?.length ? ' · I left out ' + req.brief.avoid.join(', ') : ''}
-          </small>
-          <fieldset disabled={busy}>
+          <div className={'creative ' + format + (read?.image ? ' photo' : '')} style={look}>
+            {read?.image && <img className="picture" src={read.image} alt="" />}
+            {logo && <img className="logo" src={logo} alt="" />}
+            {format === 'carousel' && read?.slides ? <span className="badge">1/{read.slides}</span> : null}
+            {format === 'reel' && <span className="badge">Cover</span>}
+            {read?.headline && <h3>{read.headline}</h3>}
+            {making && (
+              <span className="making">{mode === 'rewriting' ? 'Rewriting with your note…' : 'Making the picture…'}</span>
+            )}
+          </div>
+          {read?.caption && <p className="caption">{read.caption}</p>}
+          <small>{why}</small>
+          <fieldset disabled={busy || making}>
             <div className="buttons">
               <button onClick={() => react("I'd post this")}>I’d post this</button>
               <button onClick={() => set('edit')}>Change something</button>
@@ -93,16 +173,15 @@ function Card({
             </div>
             {mode === 'edit' && (
               <>
-                <Voice value={edit} onChange={type} />
-                <button disabled={!edit.trim()} onClick={() => react('Change requested: ' + edit)}>
-                  Save edit request
+                <Voice value={note} onChange={type} />
+                <button className="primary" disabled={!note.trim()} onClick={rewrite}>
+                  Rewrite it
                 </button>
-                <p>I can save your note. This sample won’t redraw.</p>
               </>
             )}
             {mode === 'reason' && (
               <div className="buttons">
-                {['Too salesy', 'Too formal', 'Wrong product', 'Not our look'].map((r) => (
+                {['Too salesy', 'Too formal', 'Wrong topic', 'Not our look'].map((r) => (
                   <button key={r} onClick={() => react(r, true)}>
                     {r}
                   </button>
@@ -110,207 +189,150 @@ function Card({
               </div>
             )}
             {mode === 'saved' && <p>Got it. I’ll remember that.</p>}
-            {error && <p role="alert">I couldn’t save that. Try again.</p>}
+            {error && <p role="alert">{error}</p>}
           </fieldset>
         </>
       )}
     </article>
   )
 }
+
 export function FirstPosts({
   brandId,
   facts,
   answers,
+  understanding,
   onReady,
   onDone,
 }: {
   brandId: string
   facts: Fact[]
   answers: Answers
+  understanding?: Understanding
   onReady: () => void
   onDone: (tone: string[]) => void
 }) {
-  const [drafts, show] = useState<Draft[]>([])
-  const [round, next] = useState(-1)
-  const [tone, choose] = useState<string[]>([])
-  const [reactions, add] = useState<string[]>([])
-  const [busy, wait] = useState(false)
-  const [error, fail] = useState(false)
-  const [attempt, retry] = useState(0)
+  const [drafts, show] = useState<Draft[]>(() => FORMATS.map((format) => ({ format })))
+  const rows = useRef<Draft[]>(FORMATS.map((format) => ({ format })))
   const adapterRef = useRef<FirstPostAdapter | null>(null)
-  const rowsRef = useRef<Draft[]>([])
+  const started = useRef(false)
+  const readyCalled = useRef(false)
+  const platform: Platform = facts.find((f) => f.platform)?.platform || 'instagram'
+  const patch = useCallback((format: Format, change: Partial<Draft>) => {
+    rows.current = rows.current.map((d) => (d.format === format ? { ...d, ...change } : d))
+    show(rows.current)
+  }, [])
+  // Make the three samples once. Re-renders must never start more posts: every post costs a picture.
   useEffect(() => {
-    let active = true
+    if (started.current) return
+    started.current = true
+    const adapter = (adapterRef.current ??= fake ? previewAdapter() : liveAdapter(brandId))
+    void (async () => {
+      // Running onboarding again replaces the earlier samples instead of stacking them on the calendar.
+      await adapter.clear().catch(() => undefined)
+      await Promise.allSettled(
+        FORMATS.map((format) =>
+          begin(adapter, makeBrief(brandId, platform, format, facts, answers, understanding), (c) => patch(format, c)),
+        ),
+      )
+    })()
+  }, [brandId, platform, facts, answers, understanding, patch])
+  // Keep reading posts that are still being written or getting their picture.
+  useEffect(() => {
     let polling = false
-    let readyCalled = false
-    const adapter = fake ? previewAdapter() : liveAdapter(brandId)
-    adapterRef.current = adapter
-    rowsRef.current = []
-    const platform: Platform = facts.find((f) => f.platform)?.platform || 'instagram'
-    const jobs = (['static', 'carousel', 'reel'] as const).map(async (format) => {
-      const req = makeBrief(brandId, platform, format, facts, answers)
-      const { postId } = await adapter.request(req)
-      const photo =
-        facts.find((f) => f.type === 'Caption' && f.image && answers.push?.includes(f.value.slice(0, 70))) ||
-        facts.find((f) => f.image && f.productId && req.brief.productIds?.includes(f.productId)) ||
-        facts.find((f) => f.image && f.type !== 'Logo')
-      const title = req.brief.topic
-      const fallback =
-        format === 'static'
-          ? 'Take a closer look at ' + title + '.'
-          : format === 'carousel'
-            ? 'A quick guide to ' + title + '.'
-            : 'Behind the scenes with ' + title + '.'
-      const first = await adapter.read(postId).catch(() => null)
-      if (!active) return
-      rowsRef.current = [
-        ...rowsRef.current,
-        {
-          view: first?.view || { postId, platform, format, state: 'being_made' },
-          req,
-          caption: first?.caption || fallback,
-          fallback,
-          image: photo?.image,
-        },
-      ]
-    })
     const timer = setInterval(async () => {
-      if (!active || polling || !rowsRef.current.length) return
-      polling = true
-      try {
-        const pending = rowsRef.current.filter((d) => !isSettled(d.view))
-        const updates = await Promise.all(
-          pending.map(async (d) => {
-            const r = await adapter.read(d.view.postId).catch(() => null)
-            return r ? { ...d, view: r.view, caption: r.caption || d.fallback } : d
-          }),
-        )
-        if (!active) return
-        rowsRef.current = rowsRef.current.map((d) => updates.find((u) => u.view.postId === d.view.postId) || d)
-        show(rowsRef.current)
-        if (!readyCalled && rowsRef.current.length === 3 && rowsRef.current.every((d) => isSettled(d.view))) {
-          readyCalled = true
+      const adapter = adapterRef.current
+      if (!adapter || polling) return
+      const pending = rows.current.filter((d) => d.postId && !d.failed && (!d.read || !isSettled(d.read.view)))
+      if (!pending.length) {
+        if (!readyCalled.current && rows.current.every((d) => d.failed || (d.read && isSettled(d.read.view)))) {
+          readyCalled.current = true
           onReady()
         }
+        return
+      }
+      polling = true
+      try {
+        const reads = await Promise.all(
+          pending.map(async (d) => ({ d, r: await adapter.read(d.postId!).catch(() => null) })),
+        )
+        for (const { d, r } of reads) if (r) patch(d.format, { read: r })
       } finally {
         polling = false
       }
-    }, adapter.pollMs)
-    void Promise.allSettled(jobs).then((results) => {
-      if (active && results.some((r) => r.status === 'rejected')) fail(true)
-    })
-    return () => {
-      active = false
-      clearInterval(timer)
-    }
-  }, [answers, facts, brandId, onReady, attempt])
-  async function retryDraft(postId: string) {
+    }, fake ? 250 : 2000)
+    return () => clearInterval(timer)
+  }, [onReady, patch])
+  // After a retry or a change, show the card as busy straight away so polling picks it up again.
+  const making = (d: Draft) => {
+    const read = rows.current.find((r) => r.format === d.format)?.read
+    if (read) patch(d.format, { read: { ...read, view: { ...read.view, state: 'being_made', plainError: undefined } } })
+  }
+  async function retry(d: Draft) {
     const adapter = adapterRef.current
     if (!adapter) return
-    await adapter.retry(postId)
-    rowsRef.current = rowsRef.current.map((d) =>
-      d.view.postId === postId ? { ...d, view: { ...d.view, state: 'being_made', plainError: undefined } } : d,
-    )
-    show(rowsRef.current)
-  }
-  const settled = drafts.length === 3 && drafts.every((d) => isSettled(d.view))
-  const usable = drafts.filter((d) => d.view.state !== 'couldnt_finish')
-  if (round < 0)
-    return (
-      <>
-        <h1>Here’s what I’d post this week.</h1>
-        <p>These are sample drafts. Nothing goes live.</p>
-        <div className="cards" aria-live="polite">
-          {drafts.map((d) => (
-            <Card
-              draft={d}
-              key={d.view.postId}
-              onReact={(r) => add((prev) => [...prev, r])}
-              onRetry={() => retryDraft(d.view.postId)}
-            />
-          ))}
-        </div>
-        {error && (
-          <button
-            onClick={() => {
-              fail(false)
-              retry(attempt + 1)
-            }}
-          >
-            Try again
-          </button>
-        )}
-        <button
-          className="primary"
-          disabled={!settled || !usable.length}
-          onClick={() => next(0)}
-        >
-          Tune the captions
-        </button>
-      </>
-    )
-  const { req, view, image } = usable[0] || drafts[0]
-  const topic = req.brief.topic
-  const pairs = [
-    [
-      ['Warm', 'We’d love to show you ' + topic + '.'],
-      ['Witty', topic + '. We may be a little obsessed.'],
-    ],
-    [
-      ['Bold', 'Meet ' + topic + '. Take a closer look.'],
-      ['Calm', 'A quiet moment with ' + topic + '.'],
-    ],
-    // Ask about length when we already know how hard to sell. Otherwise learn the call to action.
-    reactions.some((r) => r === 'Too salesy') || answers.never?.includes('Talk discounts')
-      ? [
-          ['Short', topic + '.'],
-          ['Conversational', 'What would you like to know about ' + topic + '?'],
-        ]
-      : [
-          ['Direct', 'Ask us about ' + topic + '.'],
-          ['Curious', 'What goes into ' + topic + '?'],
-        ],
-  ]
-  async function pick(label?: string) {
-    wait(true)
-    fail(false)
-    try {
-      const chosen = label ? [...tone, label] : tone
-      if (label)
-        await remember(brandId, {
-          kind: 'lesson',
-          statement: 'Use a ' + label.toLowerCase() + ' caption for ' + topic,
-          polarity: 'do',
-          evidence: [{ sourceType: 'reaction', sourceRef: view.postId, note: label }],
-        })
-      choose(chosen)
-      if (round === 2) onDone(chosen)
-      else next(round + 1)
-    } catch {
-      fail(true)
-    } finally {
-      wait(false)
+    if (!d.postId) {
+      const req = d.req || makeBrief(brandId, platform, d.format, facts, answers, understanding)
+      await begin(adapter, req, (c) => patch(d.format, c))
+      return
     }
+    await adapter.retry(d.postId)
+    making(d)
+  }
+  async function change(d: Draft, note: string) {
+    const adapter = adapterRef.current
+    if (!adapter || !d.postId) return
+    await adapter.change(d.postId, note)
+    making(d)
+  }
+  async function like(d: Draft) {
+    if (d.postId) await adapterRef.current?.like(d.postId)
+  }
+  const written = drafts.every(
+    (d) => d.failed || d.read?.headline || d.read?.caption || d.read?.view.state === 'couldnt_finish',
+  )
+  const usable = drafts.some((d) => d.read?.headline || d.read?.caption)
+  const logo = facts.find((f) => f.type === 'Logo' && f.image)?.image
+  const colour = facts.find((f) => f.type === 'Colour')?.value
+  const audience = labelFor(understanding, 'audience', answers.audience)[0] || understanding?.who
+  const voice = labelFor(understanding, 'voice', answers.voice)
+  const why = (d: Draft) => {
+    const topic = d.req?.brief.topic && inline(d.req.brief.topic)
+    const reader = audience && inline(audience)
+    if (topic && reader) return 'About ' + topic + ', written for ' + reader + '.'
+    if (topic) return 'About ' + topic + '.'
+    return ''
   }
   return (
-    <section>
-      <small>
-        {round + 1} of 3 · {labels[view.format]}
-      </small>
-      <h1>Which sounds like you?</h1>
-      {image && <img className="sample" src={image} alt={topic} />}
-      <div className="buttons">
-        {pairs[round].map(([label, line]) => (
-          <button disabled={busy} key={label} onClick={() => pick(label)}>
-            <b>{label}</b>
-            <small>{line}</small>
-          </button>
+    <>
+      <h1>Here’s what I’d post this week.</h1>
+      <p>
+        Three drafts from what you told me. They sit on your calendar over the next few days. Nothing goes live
+        unless you approve it.
+      </p>
+      <div className="cards" aria-live="polite">
+        {drafts.map((d) => (
+          <Card
+            key={d.format}
+            draft={d}
+            platform={platform}
+            brandId={brandId}
+            logo={logo}
+            colour={colour}
+            why={why(d)}
+            onRetry={() => retry(d)}
+            onChange={(note) => change(d, note)}
+            onLike={() => like(d)}
+          />
         ))}
       </div>
-      <button disabled={busy} onClick={() => pick()}>
-        Skip
+      <button
+        className="primary"
+        disabled={!written || !usable}
+        onClick={() => onDone(voice.length ? voice : understanding?.tone || [])}
+      >
+        {written ? 'Looks good. Next' : 'Writing your posts…'}
       </button>
-      {error && <p role="alert">I couldn’t save that. Try again.</p>}
-    </section>
+    </>
   )
 }

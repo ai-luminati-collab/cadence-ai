@@ -284,8 +284,8 @@ function Editor({ seed, plan, limits, finish }: Props & Loaded) {
       <section>
         <h2>What should I talk about?</h2>
         <p>
-          I’ve left room for useful tips alongside {p.pushProducts.join(', ') || 'your work'}. Adjust the shares to
-          add up to 100%.
+          I’ve left room for useful tips alongside {p.pushProducts.length ? 'the topics you picked' : 'your work'}.
+          Adjust the shares to add up to 100%.
         </p>
         {p.topicMix.map((v, i) => (
           <div key={i} className="line">

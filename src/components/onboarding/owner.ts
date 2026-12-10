@@ -13,7 +13,10 @@ export async function api<T>(part: string, body?: unknown, signal?: AbortSignal)
     body: body ? JSON.stringify(body) : undefined,
     signal: signal || AbortSignal.timeout(20000),
   })
-  if (!response.ok) throw Error('Could not save')
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null
+    throw Object.assign(Error(body?.error || 'Could not save'), { status: response.status })
+  }
   return response.json()
 }
 export async function ask(q: OwnerQuestion, status: OwnerQuestion['status'], answer?: OwnerQuestion['answer']) {
@@ -29,7 +32,16 @@ export async function ask(q: OwnerQuestion, status: OwnerQuestion['status'], ans
       })
     return
   }
-  return (await api<{ beliefId?: string }>('questions', { q, status, answer })).beliefId
+  // One quiet retry: a cold server or a dropped connection shouldn't stop the owner mid-answer.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await api<{ beliefId?: string }>('questions', { q, status, answer })).beliefId
+    } catch (e) {
+      const code = (e as { status?: number }).status
+      if (attempt >= 1 || (code && code < 500)) throw e
+      await new Promise((r) => setTimeout(r, 1200))
+    }
+  }
 }
 export async function remember(brandId: string, input: BeliefInput) {
   if (fake) {

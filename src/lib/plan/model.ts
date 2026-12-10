@@ -132,7 +132,9 @@ export function recommend(s: Seed, platform: Platform, room: number) {
         : growth
           ? 'I’d post more often to reach new people.'
           : s.goal === 'more_orders'
-            ? 'I’d lead with individual products.'
+            ? local
+              ? 'I’d lead with individual products.'
+              : 'I’d lead with what people get from you.'
             : 'I’d mix quick updates with stories.',
     ].join(' '),
   }
