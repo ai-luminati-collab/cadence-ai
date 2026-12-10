@@ -40,6 +40,7 @@ import {
 import {
   useBrandStore,
   syncBrandsFromServer,
+  flushBrandSettingsSync as flushBrandSync,
   type AgencySchedule,
   type BrandChatThread,
   type BrandData,
@@ -52,7 +53,6 @@ import {
   type WorkspaceConnector,
 } from '@/stores/brand'
 import {
-  flushBrandSync,
   subscribeSyncStatus,
   getSyncStatus,
   type SyncStatusSnapshot,
@@ -99,11 +99,13 @@ import {
   approveSinglePostRow,
   deleteSinglePostRow,
   fetchBrandPostsSnapshot,
+  replaceDroppedIdeaSlot,
   retrySinglePostJob,
   saveSinglePostRow,
   startPostCopyJob,
+  upsertStudioPostRows,
 } from '@/lib/studio-production-client'
-import { calendarPostFromRow, type PostJobKind, type PostJobRow, type PostRow, type ScheduledPostSummary } from '@/lib/posts/types'
+import { calendarPostFromRow, normalizePlatform, type PostJobKind, type PostJobRow, type PostRow, type ScheduledPostSummary } from '@/lib/posts/types'
 import { useBrandPostsRealtime } from '@/lib/posts/realtime'
 import type { OwnerQuestion } from '@/lib/v1/contract'
 import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
@@ -384,6 +386,7 @@ function StudioInner() {
     appendMessageToChatThread,
     deleteChatThreadForBrand,
     deleteBrand,
+    markBrandPostsMigratedForBrand,
   } = useBrandStore()
 
   // Single light look across the app (no dark mode / black theme).
@@ -391,6 +394,8 @@ function StudioInner() {
   const [postJobsByPostId, setPostJobsByPostId] = useState<Record<string, PostJobRow[]>>({})
   const [openQuestionsByPostId, setOpenQuestionsByPostId] = useState<Record<string, OwnerQuestion[]>>({})
   const [postsMigrated, setPostsMigrated] = useState(false)
+  const [postsTableAvailable, setPostsTableAvailable] = useState(false)
+  const [connectedPlatforms, setConnectedPlatforms] = useState<Record<string, boolean> | null>(null)
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
@@ -854,6 +859,8 @@ function StudioInner() {
       setPostJobsByPostId({})
       setOpenQuestionsByPostId({})
       setPostsMigrated(false)
+      setPostsTableAvailable(false)
+      setConnectedPlatforms(null)
       return
     }
     const controller = new AbortController()
@@ -863,6 +870,9 @@ function StudioInner() {
       for (const r of snap.rows || []) rowsMap[r.id] = r
       setPostRowsById(rowsMap)
       setPostsMigrated(Boolean(snap.migrated))
+      setPostsTableAvailable(Boolean(snap.tableAvailable))
+      if (snap.connectedPlatforms) setConnectedPlatforms(snap.connectedPlatforms)
+      if (snap.migrated) markBrandPostsMigratedForBrand(activeBrandId)
 
       const jobsMap: Record<string, PostJobRow[]> = {}
       for (const j of snap.jobs || []) {
@@ -886,7 +896,7 @@ function StudioInner() {
       }
     })
     return () => controller.abort()
-  }, [activeBrandId, setCalendarForBrand])
+  }, [activeBrandId, setCalendarForBrand, markBrandPostsMigratedForBrand])
 
   // Live updates via Supabase Realtime on `posts`, `post_jobs`, and `owner_questions` (zero brand polling).
   useBrandPostsRealtime(activeBrandId, {
@@ -907,6 +917,7 @@ function StudioInner() {
       if (!row) return
       setPostRowsById((prev) => ({ ...prev, [row.id]: row }))
       setPostsMigrated(true)
+      markBrandPostsMigratedForBrand(activeBrandId)
       const projected = calendarPostFromRow(row)
       const current = useBrandStore.getState().brands[activeBrandId]?.calendar || []
       const exists = current.some((p) => p.id === row.id)
@@ -1292,8 +1303,24 @@ function StudioInner() {
         return
       }
       const posts = res.data
-      const kept = describeKeptPosts(applyAgentCalendar(targetBrandId, baseCalendar, posts))
+      const mergedResult = applyAgentCalendar(targetBrandId, baseCalendar, posts)
+      const kept = describeKeptPosts(mergedResult)
       if (targetStage !== 'live') setOnboardingStageForBrand(targetBrandId, 'calendar')
+
+      if (postsTableAvailable || postsMigrated) {
+        const syncedRows = await upsertStudioPostRows(targetBrandId, mergedResult.calendar, 'plan')
+        if (syncedRows.ok && syncedRows.rows?.length) {
+          markBrandPostsMigratedForBrand(targetBrandId)
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setPostsMigrated(true)
+            setPostRowsById((prev) => {
+              const next = { ...prev }
+              for (const r of syncedRows.rows || []) next[r.id] = r
+              return next
+            })
+          }
+        }
+      }
 
       appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_cal_${Date.now()}`,
@@ -1314,7 +1341,7 @@ function StudioInner() {
         setCalendarError(msg)
       }
     }
-  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, applyAgentCalendar, setOnboardingStageForBrand, appendNiksMessageForBrand])
+  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, applyAgentCalendar, setOnboardingStageForBrand, appendNiksMessageForBrand, markBrandPostsMigratedForBrand, postsMigrated, postsTableAvailable])
 
   // Honor ?kickoff=fork or ?kickoff=briefing ONLY for brand-new brands, then strip stale ?kickoff= from URL immediately
   useEffect(() => {
@@ -1624,6 +1651,20 @@ function StudioInner() {
       setCalendarForBrand(targetBrandId, calendar)
       setAgencyTasksForBrand(targetBrandId, reconcilePostTasks(targetBrandId, liveBrand.agencyTasks || [], calendar, []))
       setCalendarExpandedToMonthForBrand(targetBrandId, true)
+      if ((postsTableAvailable || postsMigrated) && added.length > 0) {
+        const syncedRows = await upsertStudioPostRows(targetBrandId, added, 'plan')
+        if (syncedRows.ok && syncedRows.rows?.length) {
+          markBrandPostsMigratedForBrand(targetBrandId)
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setPostsMigrated(true)
+            setPostRowsById((prev) => {
+              const next = { ...prev }
+              for (const r of syncedRows.rows || []) next[r.id] = r
+              return next
+            })
+          }
+        }
+      }
       appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_fullmonth_${Date.now()}`,
         mode: 'normal',
@@ -1967,31 +2008,52 @@ function StudioInner() {
     const post = useBrandStore.getState().brands[brand.id]?.calendar?.find(item => item.id === postId)
     if (!post) return
     updateCalendarPostForBrand(brand.id, postId, { stage1Approved: true, stage1Reviewed: true })
+    if (postsMigrated || postRowsById[postId]) {
+      void saveSinglePostRow(brand.id, postId, { stage1Approved: true, stage1Reviewed: true })
+    } else {
+      void flushBrandSync(useBrandStore.getState().brands)
+    }
     if (needsProduction(post)) void handleProduceSinglePost(postId, undefined, false, true)
-    void flushBrandSync(useBrandStore.getState().brands)
   }
 
   const handleDropIdea = (postId: string) => {
-    const liveBrand = useBrandStore.getState().brands[brand.id]
+    const targetBrandId = brand.id
+    const liveBrand = useBrandStore.getState().brands[targetBrandId]
     const posts = liveBrand?.calendar || []
+    const droppedPost = posts.find((post) => post.id === postId)
     const nextPosts = posts.filter(post => post.id !== postId)
-    setCalendarForBrand(brand.id, nextPosts)
+    setCalendarForBrand(targetBrandId, nextPosts)
     if (liveBrand?.agencyTasks?.length) {
       setAgencyTasksForBrand(
-        brand.id,
+        targetBrandId,
         liveBrand.agencyTasks.filter(t => t.linkedPostId !== postId && String(t.payload?.postId || '') !== postId)
       )
     }
     if (liveBrand?.approvals?.length) {
       setApprovalsForBrand(
-        brand.id,
+        targetBrandId,
         liveBrand.approvals.filter(a => a.refId !== postId && a.id !== `post_signoff_${postId}`)
       )
     }
     if (postsMigrated || postRowsById[postId]) {
-      void deleteSinglePostRow(brand.id, postId)
+      void deleteSinglePostRow(targetBrandId, postId)
     } else {
       void flushBrandSync(useBrandStore.getState().brands)
+    }
+    // Gate 1 (BLA-110): Drop asks BLANC for a replacement idea in the exact same slot.
+    if (droppedPost && !droppedPost.stage1Approved) {
+      const existingTopics = nextPosts.map((p) => p.topic).filter(Boolean)
+      void replaceDroppedIdeaSlot(targetBrandId, droppedPost, existingTopics).then((res) => {
+        if (!res.ok || !res.post) return
+        const latest = useBrandStore.getState().brands[targetBrandId]?.calendar || []
+        if (!latest.some((p) => p.id === res.post!.id)) {
+          const updatedCal = [...latest, res.post].sort((a, b) => a.date.localeCompare(b.date))
+          setCalendarForBrand(targetBrandId, updatedCal)
+        }
+        if (res.row && useBrandStore.getState().activeBrandId === targetBrandId) {
+          setPostRowsById((prev) => ({ ...prev, [res.row!.id]: res.row! }))
+        }
+      })
     }
   }
 
@@ -2013,10 +2075,15 @@ function StudioInner() {
     const targetBrandId = brand.id
     const posts = useBrandStore.getState().brands[targetBrandId]?.calendar || []
     if (!posts.length || isProducingBatch) return
-    for (const post of posts) updateCalendarPostForBrand(targetBrandId, post.id, { stage1Approved: true })
+    for (const post of posts) {
+      updateCalendarPostForBrand(targetBrandId, post.id, { stage1Approved: true })
+      if (postsMigrated || postRowsById[post.id]) {
+        void saveSinglePostRow(targetBrandId, post.id, { stage1Approved: true, stage1Reviewed: true })
+      }
+    }
     setCalendarPhaseForBrand(targetBrandId, 'production')
     const jobs = posts.filter(needsProduction).map(post => handleProduceSinglePost(post.id, undefined, false, true))
-    void flushBrandSync(useBrandStore.getState().brands)
+    if (!postsMigrated) void flushBrandSync(useBrandStore.getState().brands)
     if (!jobs.length) return
     setBulkBrandId(targetBrandId)
     try { await Promise.all(jobs) }
@@ -3667,6 +3734,7 @@ function StudioInner() {
             postRow={postRowsById[activeStage2Post.id]}
             postJobs={postJobsByPostId[activeStage2Post.id] || []}
             ownerQuestions={openQuestionsByPostId[activeStage2Post.id] || []}
+            isPlatformConnected={connectedPlatforms ? Boolean(connectedPlatforms[normalizePlatform(activeStage2Post.platform)]) : undefined}
             onAnswerOwnerQuestion={async (questionId, answer) => {
               const res = await answerSingleOwnerQuestion(brand.id, activeStage2Post.id, questionId, answer)
               if (res.ok) {

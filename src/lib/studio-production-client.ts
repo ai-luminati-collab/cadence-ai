@@ -103,6 +103,7 @@ export interface BrandPostsSnapshot {
   ok: boolean
   migrated: boolean
   tableAvailable: boolean
+  connectedPlatforms?: Record<string, boolean>
   rows: PostRow[]
   posts: CalendarPost[]
   jobs: PostJobRow[]
@@ -216,6 +217,43 @@ export async function deleteSinglePostRow(brandId: string, postId: string): Prom
     { method: 'DELETE' },
   )
   return res.ok
+}
+
+/** Upsert a batch of generated calendar posts into per-row `public.posts`. */
+export async function upsertStudioPostRows(
+  brandId: string,
+  posts: CalendarPost[],
+  source: PostRequest['source'] = 'plan',
+): Promise<{ ok: boolean; rows?: PostRow[]; missingTable?: boolean }> {
+  if (!brandId || !posts.length) return { ok: true, rows: [] }
+  try {
+    const res = await fetch('/api/studio/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'upsert_many', brandId, posts, source }),
+    })
+    return (await res.json().catch(() => ({ ok: false }))) as { ok: boolean; rows?: PostRow[]; missingTable?: boolean }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** Gate 1 Drop: ask BLANC for a replacement idea in the exact same slot. */
+export async function replaceDroppedIdeaSlot(
+  brandId: string,
+  droppedPost: CalendarPost,
+  existingTopics?: string[],
+): Promise<{ ok: boolean; post?: CalendarPost; row?: PostRow | null }> {
+  try {
+    const res = await fetch('/api/studio/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'replace_idea', brandId, droppedPost, existingTopics }),
+    })
+    return (await res.json().catch(() => ({ ok: false }))) as { ok: boolean; post?: CalendarPost; row?: PostRow | null }
+  } catch {
+    return { ok: false }
+  }
 }
 
 /** Start picture generation (and wait for fal visual completion if needed). */

@@ -34,8 +34,16 @@ export async function updateBrandDocumentVersioned(
     const { data: row } = await db.from('brand_documents').select('data, version').eq('brand_id', brandId).maybeSingle()
     if (!row) return { ok: false }
     const currentData = { ...(row.data as BrandData), id: brandId }
-    const next = change(currentData)
-    if (!next) return { ok: true, version: row.version as number, data: currentData }
+    const rawNext = change(currentData)
+    if (!rawNext) return { ok: true, version: row.version as number, data: currentData }
+    // Phase 1, Item A: once a brand has migrated to per-row `posts`, nothing writes posts into `brand_documents` again.
+    const migrated = Boolean(
+      (currentData as BrandData & { postsMigratedAt?: string }).postsMigratedAt ||
+      (rawNext as BrandData & { postsMigratedAt?: string }).postsMigratedAt,
+    )
+    const next = migrated && Array.isArray(rawNext.calendar) && rawNext.calendar.length > 0
+      ? { ...rawNext, calendar: [] }
+      : rawNext
     const nextVersion = (row.version as number) + 1
     const { data: saved } = await db
       .from('brand_documents')

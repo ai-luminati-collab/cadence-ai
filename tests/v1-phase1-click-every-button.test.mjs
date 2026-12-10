@@ -76,4 +76,19 @@ test('Unified Post Screen (Gate 2) wires every control cleanly: Approve, Tell BL
 
   // No black overlays or dark badges
   assert.doesNotMatch(src, /bg-black/)
+  assert.match(src, /flushBrandSettingsSync as flushBrandSync/)
+})
+
+test('Studio workspace wires Gate 1 Drop replacement idea, per-row upsert_many, connectedPlatforms, and settings-only brand sync', () => {
+  const studioSrc = readFileSync(path.join(ROOT, 'src/app/(dashboard)/studio/page.tsx'), 'utf8')
+  const routeSrc = readFileSync(path.join(ROOT, 'src/app/api/studio/posts/route.ts'), 'utf8')
+
+  assert.match(studioSrc, /flushBrandSettingsSync as flushBrandSync/)
+  assert.match(studioSrc, /replaceDroppedIdeaSlot\(/)
+  assert.match(studioSrc, /upsertStudioPostRows\(/)
+  assert.match(studioSrc, /isPlatformConnected=\{connectedPlatforms/)
+
+  assert.match(routeSrc, /connectedPlatforms/)
+  assert.match(routeSrc, /body\.action === 'upsert_many'/)
+  assert.match(routeSrc, /body\.action === 'replace_idea'/)
 })

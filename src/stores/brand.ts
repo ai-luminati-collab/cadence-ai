@@ -3,7 +3,7 @@ import type { Offer, OfferSelection } from '@/lib/offers/catalog'
 export type { Offer } from '@/lib/offers/catalog'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
+import { loadFromServer, scheduleSave, flushBrandSync, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
 import { mergeBrandThreeWay } from '@/lib/brand-merge'
 import { reconcileStaleBrandPosts } from '@/lib/copy-jobs'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
@@ -588,6 +588,8 @@ export interface BrandData {
   niksMessages?: NiksChatMessage[]
   chatThreads?: BrandChatThread[]
   activeChatThreadId?: string | null
+  /** Set once this brand's posts live in per-row `public.posts`; prevents `brand_documents` calendar writes. */
+  postsMigratedAt?: string
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)
@@ -704,6 +706,7 @@ interface BrandState {
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
   appendNiksMessage: (msg: NiksChatMessage) => void
+  markBrandPostsMigratedForBrand: (brandId: string, iso?: string) => void
 }
 
 const initialBrandData = (): Omit<BrandData, 'id'> => ({
@@ -1822,6 +1825,17 @@ export const useBrandStore = create<BrandState>()(
         if (!brand) return state
         return { brands: { ...state.brands, [brandId]: { ...brand, growthIntelDigest: digest } } }
       }),
+
+      markBrandPostsMigratedForBrand: (brandId, iso) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand || brand.postsMigratedAt) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, postsMigratedAt: iso || new Date().toISOString() },
+          },
+        }
+      }),
     }),
     {
       name: 'cadence-brand-storage',
@@ -1861,7 +1875,7 @@ export const useBrandStore = create<BrandState>()(
           const key = await getUserStorageKey(name)
           if (!key) return
           await set(key, JSON.stringify(value)) // local cache
-          scheduleSave(value.state.brands || {}) // server (source of truth)
+          scheduleSave(brandsForServerDocumentSave(value.state.brands || {})) // server settings (never posts once migrated)
         },
         removeItem: async (name) => {
           if (typeof window === 'undefined') return
@@ -1997,14 +2011,41 @@ async function withServerState(local: PersistedBrands | null): Promise<Persisted
 
 // A teammate's concurrent edit was merged on save: show the merged copy.
 // `snapshot` is what was being saved, so edits made since then are kept as well.
+// For migrated brands (`postsMigratedAt`), keep the in-memory `posts`-table calendar intact.
 onRemoteBrand((id, data, snapshot) => {
-  useBrandStore.setState((state) => ({
-    brands: {
-      ...state.brands,
-      [id]: state.brands[id] ? mergeBrandThreeWay(snapshot, state.brands[id], data) : data,
-    },
-  }))
+  useBrandStore.setState((state) => {
+    const live = state.brands[id]
+    const merged = live ? mergeBrandThreeWay(snapshot, live, data) : data
+    const keepLivePosts = Boolean((live?.postsMigratedAt || data?.postsMigratedAt) && live?.calendar?.length)
+    return {
+      brands: {
+        ...state.brands,
+        [id]: keepLivePosts ? { ...merged, calendar: live!.calendar } : merged,
+      },
+    }
+  })
 })
+
+/**
+ * Strip `calendar` from migrated brands before syncing to `brand_documents`,
+ * enforcing Phase 1 Item A: once migrated, nothing writes posts into the brand record again.
+ */
+export function brandsForServerDocumentSave(brands: Record<string, BrandData>): Record<string, BrandData> {
+  const out: Record<string, BrandData> = {}
+  for (const [id, brand] of Object.entries(brands || {})) {
+    if (!brand) continue
+    out[id] = brand.postsMigratedAt && brand.calendar?.length
+      ? { ...brand, calendar: [] }
+      : brand
+  }
+  return out
+}
+
+/** Flush brand settings to `brand_documents` while stripping `calendar` for migrated brands. */
+export async function flushBrandSettingsSync(brands?: Record<string, BrandData>): Promise<boolean> {
+  const source = brands ?? useBrandStore.getState().brands
+  return flushBrandSync(brandsForServerDocumentSave(source || {}))
+}
 
 /**
  * Explicitly pull all brands from Supabase Postgres and merge any local unsynced
@@ -2030,11 +2071,15 @@ export async function syncBrandsFromServer(): Promise<boolean> {
 
   for (const id of Object.keys(mergedBrands)) {
     const brand = mergedBrands[id]
-    if (brand?.strategy) {
-      brand.strategy = normalizeStrategy(brand.strategy) as unknown as Strategy
+    const live = latestLive.brands?.[id]
+    if (brand && (brand.postsMigratedAt || live?.postsMigratedAt) && live?.calendar?.length) {
+      mergedBrands[id] = { ...brand, postsMigratedAt: brand.postsMigratedAt || live.postsMigratedAt, calendar: live.calendar }
     }
-    if (brand) {
-      mergedBrands[id] = reconcileStaleBrandPosts(brand)
+    if (mergedBrands[id]?.strategy) {
+      mergedBrands[id].strategy = normalizeStrategy(mergedBrands[id].strategy) as unknown as Strategy
+    }
+    if (mergedBrands[id]) {
+      mergedBrands[id] = reconcileStaleBrandPosts(mergedBrands[id])
     }
   }
 

@@ -532,3 +532,61 @@ test('I & J: calendar lays out 4 weeks from BrandPlan and posted metrics format 
     '1,240 reach, 3 saves',
   )
 })
+
+test('A (hardening): once postsMigratedAt is set, neither client brandSync nor server updateBrandDocumentVersioned can write posts back into brand_documents', async () => {
+  const { updateBrandDocumentVersioned } = await import('../src/lib/server/brand-document.ts')
+  const { brandsForServerDocumentSave } = await import('../src/stores/brand.ts')
+
+  const samplePost = {
+    id: 'p_leak_check',
+    date: '2026-12-20',
+    platform: 'Instagram',
+    format: 'Static',
+    pillar: 'Craft',
+    topic: 'Sourdough',
+  }
+
+  // 1. Client sync filter strips calendar ONLY for migrated brands
+  const clientPayload = brandsForServerDocumentSave({
+    migrated_brand: {
+      id: 'migrated_brand',
+      postsMigratedAt: '2026-12-10T00:00:00.000Z',
+      calendar: [samplePost],
+    },
+    legacy_brand: {
+      id: 'legacy_brand',
+      calendar: [samplePost],
+    },
+  })
+  assert.deepEqual(clientPayload.migrated_brand.calendar, [])
+  assert.equal(clientPayload.legacy_brand.calendar.length, 1)
+
+  // 2. Server versioned brand document updater enforces calendar: [] when postsMigratedAt is set
+  const db = makeFakeSupabase({
+    brand_documents: [
+      {
+        brand_id: 'migrated_brand',
+        version: 4,
+        data: {
+          id: 'migrated_brand',
+          postsMigratedAt: '2026-12-10T00:00:00.000Z',
+          brandInfo: { name: 'Audit Bakery' },
+          calendar: [],
+        },
+      },
+    ],
+  })
+
+  const res = await updateBrandDocumentVersioned(
+    'migrated_brand',
+    (doc) => ({
+      ...doc,
+      brandInfo: { ...doc.brandInfo, name: 'Audit Bakery Updated' },
+      calendar: [samplePost],
+    }),
+    db,
+  )
+  assert.equal(res.ok, true)
+  assert.deepEqual(db.tables.brand_documents[0].data.calendar, [])
+  assert.equal(db.tables.brand_documents[0].data.brandInfo.name, 'Audit Bakery Updated')
+})

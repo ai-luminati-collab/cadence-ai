@@ -739,11 +739,47 @@ async function generateTwoWeekSprintCalendarActionImpl(
 ): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
   await guardAI()
   try {
-    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const [beliefRes, brandPlan] = await Promise.all([
+      listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' })),
+      readBrandPlan(brandId).catch(() => null),
+    ])
     const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
     const cartridge = detectSectorCartridge(brandInfo.industry, strategy.oneLineStrategy || brandInfo.usp)
 
     const today = new Date()
+    const todayYmd = today.toISOString().split('T')[0]
+
+    // Phase 1, Item I: When a saved BrandPlan exists in `brand_plans`, lay out the month from the plan.
+    // Old brands with no plan keep today's builder below.
+    if (brandPlan?.platforms?.length) {
+      const plannedSlots = buildCalendarSlotsFromPlan(brandPlan, { startDate: todayYmd, weeks: 4 })
+      const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
+      const plannedPosts: CalendarPost[] = plannedSlots.map((slot) => {
+        const format = slot.formatLabel as CalendarPost['format']
+        const platform = slot.platformLabel
+        return sanitizeObjectNoDashes({
+          id: slot.id,
+          date: slot.date,
+          platform,
+          platforms: [platform],
+          format,
+          deliverableMode: format === 'Text'
+            ? 'text_only'
+            : classifyDeliverableMode({ platform, format, industry: brandInfo.industry }),
+          pillar: slot.topic,
+          topic: slot.productHint ? `${slot.topic}: ${slot.productHint}` : slot.topic,
+          conceptSummary: slot.productHint
+            ? `Focused on ${slot.productHint} under ${slot.topic}.`
+            : `Planned ${format.toLowerCase()} for ${platform} on ${slot.topic}.`,
+          cta: conciseDefaultCta,
+          stage1Reviewed: false,
+          stage1Approved: false,
+          stage2Ready: false,
+        })
+      })
+      return { success: true, data: plannedPosts }
+    }
+
     const offsets = [1, 3, 5, 6, 8, 10, 12, 13]
     const dates = offsets.map((d) => {
       const dt = new Date(today.getTime() + d * 86400000)
@@ -1215,6 +1251,74 @@ export async function runTaskQCGate(
     imageDataUrl: latestImage,
     visualDirective: typeof p.visualDirective === 'string' ? p.visualDirective : undefined,
     brandName: brandInfo.name,
+  })
+}
+
+/**
+ * GATE 1 IDEA REPLACEMENT (BLA-110):
+ * When the owner drops an idea on the calendar, ask BLANC for one fresh replacement idea
+ * in the exact same date / platform / format slot.
+ */
+export async function replaceDroppedIdeaAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  droppedPost: CalendarPost
+  existingTopics?: string[]
+}): Promise<{ success: boolean; data?: CalendarPost; error?: string }> {
+  return withOwnerAi(params.brandId, async () => {
+    await guardAI()
+    const newId = `post_rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    const baseSlot: CalendarPost = {
+      id: newId,
+      date: params.droppedPost.date,
+      platform: params.droppedPost.platform,
+      platforms: params.droppedPost.platforms?.length ? params.droppedPost.platforms : [params.droppedPost.platform],
+      format: params.droppedPost.format,
+      deliverableMode: classifyDeliverableMode({
+        platform: params.droppedPost.platform,
+        format: params.droppedPost.format,
+        industry: params.brandInfo.industry,
+      }),
+      pillar: params.droppedPost.pillar || 'Core',
+      topic: `Fresh angle on ${params.brandInfo.coreProducts?.[0] || params.brandInfo.name}`,
+      conceptSummary: `A different angle for ${params.droppedPost.platform} (${params.droppedPost.format.toLowerCase()}).`,
+      stage1Reviewed: false,
+      stage1Approved: false,
+      stage2Ready: false,
+    }
+    try {
+      const avoidList = [params.droppedPost.topic, ...(params.existingTopics || []).slice(0, 12)].filter(Boolean).join('; ')
+      const prompt = `Suggest ONE replacement social post idea for "${params.brandInfo.name}" (${params.brandInfo.industry}) on ${params.droppedPost.platform} (${params.droppedPost.format}) scheduled for ${params.droppedPost.date}.
+${ANTI_SLOP_CONSTITUTION}
+${NO_DASH_SYSTEM_RULE}
+DO NOT repeat or resemble these topics: ${avoidList}
+Verified products/facts: ${(params.brandInfo.coreProducts || []).join(', ') || params.brandInfo.name}
+
+Return ONLY raw JSON:
+{
+  "pillar": "short pillar label",
+  "topic": "specific plain-English post idea under 90 chars",
+  "conceptSummary": "2 short sentences explaining what this post covers"
+}`
+      const res = await withRetry(() => askFastStructuredAgent(prompt))
+      if (res.success && res.data) {
+        const parsed = requireParseJSON(extractJsonBlock(res.data)) as { pillar?: string; topic?: string; conceptSummary?: string }
+        if (parsed?.topic?.trim()) {
+          return {
+            success: true,
+            data: sanitizeObjectNoDashes({
+              ...baseSlot,
+              pillar: parsed.pillar?.trim() || baseSlot.pillar,
+              topic: parsed.topic.trim(),
+              conceptSummary: parsed.conceptSummary?.trim() || baseSlot.conceptSummary,
+            }),
+          }
+        }
+      }
+      return { success: true, data: sanitizeObjectNoDashes(baseSlot) }
+    } catch {
+      return { success: true, data: sanitizeObjectNoDashes(baseSlot) }
+    }
   })
 }
 

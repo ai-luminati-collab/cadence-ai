@@ -1,6 +1,6 @@
 'use client'
 
-import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
+import { flushBrandSettingsSync as flushBrandSync, syncBrandsFromServer, useBrandStore } from '@/stores/brand'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
 import { applyUploadedPhotoToOffer } from '@/lib/offers/remember'
 import { explainIssue } from '@/lib/owner-facts'
@@ -43,7 +43,6 @@ import type { FinishedPictures } from '@/lib/post-artwork'
 import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
-import { flushBrandSync } from '@/lib/sync/brandSync'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import {
   displayPlatformName,
