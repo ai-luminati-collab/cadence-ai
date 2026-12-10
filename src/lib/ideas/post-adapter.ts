@@ -1,10 +1,11 @@
-// Fake RequestPost + PostView adapter following src/lib/v1/contract.ts verbatim.
-// Used by Phase 3 until Phase 1's post engine lands in v1/integration.
-// Never spends picture credits and never schedules or publishes to a real social account.
+// RequestPost + PostView adapters following src/lib/v1/contract.ts verbatim.
+// `createLivePostAdapter` uses Phase 1's real post engine (src/lib/posts) and is the default.
+// `createFakePostAdapter` stays for tests. Neither spends picture credits (requestPost only
+// starts a copy job) and neither schedules or publishes to a real social account.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Lane, Platform, PostFormat, PostRequest, PostView, RequestPost, ScreenState } from '@/lib/v1/contract'
-import { isMissingTable } from '@/lib/server/admin'
+import { getAdmin, isMissingTable } from '@/lib/server/admin'
 
 export interface FakeDraftRecord {
   postId: string
@@ -24,6 +25,8 @@ export interface PostAdapter {
   retryPost: (postId: string) => Promise<PostView | null>
   failForTest: (postId: string, plainError: string) => void
   reset: () => void
+  /** Live engine only: views of recent unapproved posts made from ideas, read from `posts`. */
+  listIdeaPostViews?: (brandId: string, db?: SupabaseClient | null) => Promise<Record<string, PostView>>
 }
 
 const DEFAULT_DELAY_MS: Record<PostFormat, number> = {
@@ -254,4 +257,102 @@ export function createFakePostAdapter(options: {
   }
 }
 
-export const defaultPostAdapter = createFakePostAdapter()
+const OPEN_DRAFT_STATES: ScreenState[] = ['being_made', 'needs_you', 'ready', 'couldnt_finish']
+const IDEA_POST_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
+
+/**
+ * Phase 1's real post engine behind the Phase 3 adapter shape.
+ * The engine is imported lazily so tests that only use the fake never load it.
+ */
+export function createLivePostAdapter(options: { db?: SupabaseClient | null } = {}): PostAdapter {
+  const dbFor = (override?: SupabaseClient | null) => override ?? options.db ?? getAdmin()
+
+  async function brandOfPost(postId: string, db: SupabaseClient): Promise<string | null> {
+    const { data, error } = await db.from('posts').select('brand_id').eq('id', postId).maybeSingle()
+    if (error || !data) return null
+    return (data as { brand_id: string }).brand_id
+  }
+
+  const requestPost: RequestPost = async (req) => {
+    const db = dbFor()
+    if (!db) throw new Error('Database is not available.')
+    const { requestPostWithOptions } = await import('@/lib/posts')
+    return requestPostWithOptions(req, { client: db })
+  }
+
+  async function getPostView(postId: string, dbOverride?: SupabaseClient | null): Promise<PostView | null> {
+    const db = dbFor(dbOverride)
+    if (!db) return null
+    const brandId = await brandOfPost(postId, db)
+    if (!brandId) return null
+    const engine = await import('@/lib/posts')
+    return engine.getPostView(brandId, postId, db)
+  }
+
+  async function retryPost(postId: string): Promise<PostView | null> {
+    const db = dbFor()
+    if (!db) return null
+    const brandId = await brandOfPost(postId, db)
+    if (!brandId) return null
+    const { data: lastJob } = await db
+      .from('post_jobs')
+      .select('kind')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    const engine = await import('@/lib/posts')
+    const kind = ((lastJob as { kind?: import('@/lib/posts').PostJobKind } | null)?.kind) || 'copy'
+    const enqueued = await engine.enqueuePostJob(
+      {
+        brandId,
+        postId,
+        kind,
+        lane: 'now',
+        inputHash: engine.computeJobInputHash(postId, kind, { retryAt: Date.now() }),
+      },
+      db,
+    )
+    if (!enqueued.ok) return null
+    if (!enqueued.reused) engine.dispatchPostJob(enqueued.job.id, { db })
+    return engine.getPostView(brandId, postId, db)
+  }
+
+  async function listIdeaPostViews(brandId: string, dbOverride?: SupabaseClient | null): Promise<Record<string, PostView>> {
+    const db = dbFor(dbOverride)
+    if (!db) return {}
+    const since = new Date(Date.now() - IDEA_POST_WINDOW_MS).toISOString()
+    const { data, error } = await db
+      .from('posts')
+      .select('id')
+      .eq('brand_id', brandId)
+      .eq('source', 'idea')
+      .is('approved_at', null)
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .limit(12)
+    if (error || !data?.length) return {}
+    const engine = await import('@/lib/posts')
+    const views = await Promise.all(
+      (data as Array<{ id: string }>).map((row) => engine.getPostView(brandId, row.id, db).catch(() => null)),
+    )
+    const out: Record<string, PostView> = {}
+    for (const view of views) {
+      if (view && OPEN_DRAFT_STATES.includes(view.state)) out[view.postId] = view
+    }
+    return out
+  }
+
+  return {
+    requestPost,
+    getPostView,
+    getPostViewSync: () => null,
+    listRequested: () => [],
+    retryPost,
+    failForTest: () => {},
+    reset: () => {},
+    listIdeaPostViews,
+  }
+}
+
+export const defaultPostAdapter = createLivePostAdapter()

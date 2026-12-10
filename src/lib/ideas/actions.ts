@@ -96,7 +96,9 @@ export async function listOpenIdeasAndNotesForAdmin(
 
   const items = ((res.data || []) as OwnerQuestionRow[]).map(toOwnerQuestion)
   const adapter = options.adapter ?? defaultPostAdapter
-  const posts: Record<string, PostView> = {}
+  const posts: Record<string, PostView> = adapter.listIdeaPostViews
+    ? await adapter.listIdeaPostViews(brandId, admin).catch(() => ({}))
+    : {}
   for (const draft of adapter.listRequested(brandId)) {
     const view = adapter.getPostViewSync(draft.postId)
     if (view) posts[draft.postId] = view
@@ -423,12 +425,20 @@ export async function actOnOwnerItem(
   return executeOwnerItemAction({ admin: auth.admin, userId: auth.userId }, parsed.data)
 }
 
+async function postBelongsToBrand(admin: SupabaseClient, brandId: string, postId: string): Promise<boolean> {
+  const { data, error } = await admin.from('posts').select('id').eq('id', postId).eq('brand_id', brandId).maybeSingle()
+  return !error && Boolean(data)
+}
+
 export async function checkIdeaPostStatus(
   brandId: string,
   postId: string,
 ): Promise<{ ok: true; view: PostView } | { ok: false; error: string }> {
   const auth = await authorizeBrand(brandId, false)
   if ('error' in auth) return { ok: false, error: auth.error }
+  if (!(await postBelongsToBrand(auth.admin, brandId, postId))) {
+    return { ok: false, error: "I couldn't find that post draft. Try making it again." }
+  }
   const view = await defaultPostAdapter.getPostView(postId, auth.admin)
   if (!view) {
     return { ok: false, error: "I couldn't find that post draft. Try making it again." }
@@ -442,6 +452,9 @@ export async function retryIdeaPost(
 ): Promise<{ ok: true; view: PostView } | { ok: false; error: string }> {
   const auth = await authorizeBrand(brandId, true)
   if ('error' in auth) return { ok: false, error: auth.error }
+  if (!(await postBelongsToBrand(auth.admin, brandId, postId))) {
+    return { ok: false, error: "I couldn't restart that draft. Try making it again." }
+  }
   const view = await defaultPostAdapter.retryPost(postId)
   if (!view) {
     return { ok: false, error: "I couldn't restart that draft. Try making it again." }

@@ -21,6 +21,7 @@ import {
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { CalendarPost } from '@/stores/brand'
 import type { OwnerQuestion } from '@/lib/v1/contract'
+import { IdeasPanel } from '@/components/ideas/IdeasPanel'
 import {
   formatMetricsOneLine,
   postState,
@@ -36,6 +37,8 @@ import {
 } from '@/lib/posts/types'
 
 interface StudioCalendarViewProps {
+  /** When set (and not onboarding), shows this week's ideas and learning notes above the calendar. */
+  brandId?: string
   brandName: string
   industry?: string
   calendarPosts: CalendarPost[]
@@ -149,6 +152,7 @@ export function StudioCalendarView({
   onExpandFullMonth,
   onApproveCalendarLaunch,
   onDiscussCalendar,
+  brandId,
 }: StudioCalendarViewProps) {
   const [viewMode, setViewMode] = useState<'squares' | 'table'>('squares')
   const [isCompactViewport, setIsCompactViewport] = useState(false)
@@ -396,6 +400,11 @@ export function StudioCalendarView({
           )}
         </div>
       </div>
+
+      {/* Phase 3: ideas from trends and competitors, plus weekly learning notes */}
+      {brandId && !onboardingMode && (
+        <IdeasPanel brandId={brandId} pollIntervalMs={3000} onOpenPost={onOpenStage2Post} />
+      )}
 
       {/* Live Batch Production Progress & Persisted Retry Banner */}
       {isProducingBatch ? (

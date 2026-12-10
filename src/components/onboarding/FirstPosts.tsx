@@ -1,18 +1,26 @@
 'use client'
 // Keep remote source photos whole, including hosts that aren't on the Next image allowlist.
 /* eslint-disable @next/next/no-img-element */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { makeBrief, type Answers } from '@/lib/plan/questions'
 import type { Fact } from '@/lib/plan/reader'
 import type { PostView, Platform, PostRequest } from '@/lib/v1/contract'
 import { notes } from '@/lib/plan/model'
-import { previewAdapter } from './post-preview'
-import { remember } from './owner'
+import { isSettled, liveAdapter, previewAdapter, type FirstPostAdapter } from './post-preview'
+import { fake, remember } from './owner'
 import { Voice } from './Voice'
 
-type Draft = { view: PostView; req: PostRequest; caption: string; image?: string }
+type Draft = { view: PostView; req: PostRequest; caption: string; fallback: string; image?: string }
 const labels = { static: 'Static', carousel: 'Carousel', reel: 'Reel', text: 'Text' }
-function Card({ draft, onReact }: { draft: Draft; onReact: (s: string) => void }) {
+function Card({
+  draft,
+  onReact,
+  onRetry,
+}: {
+  draft: Draft
+  onReact: (s: string) => void
+  onRetry: () => Promise<void>
+}) {
   const [mode, set] = useState('')
   const [edit, type] = useState('')
   const [busy, wait] = useState(false)
@@ -42,11 +50,37 @@ function Card({ draft, onReact }: { draft: Draft; onReact: (s: string) => void }
       <strong>{labels[view.format]}</strong>
       <p>{notes[view.platform][view.format]}</p>
       {view.state === 'being_made' ? (
-        <p>About {view.etaSeconds} seconds left.</p>
+        <p>
+          {view.etaSeconds
+            ? 'About ' + view.etaSeconds + (view.etaSeconds === 1 ? ' second' : ' seconds') + ' left.'
+            : 'Writing this one now.'}
+        </p>
+      ) : view.state === 'couldnt_finish' ? (
+        <>
+          <p role="alert">{view.plainError || 'I couldn’t finish this one.'}</p>
+          <button
+            disabled={busy}
+            onClick={async () => {
+              wait(true)
+              fail(false)
+              try {
+                await onRetry()
+              } catch {
+                fail(true)
+              } finally {
+                wait(false)
+              }
+            }}
+          >
+            Try again
+          </button>
+          {error && <p role="alert">I couldn’t restart it. Try again in a minute.</p>}
+        </>
       ) : (
         <>
           {image && <img src={image} alt={req.brief.topic} />}
           <h3>{caption}</h3>
+          {view.state === 'needs_you' && <p>I have one question about this post. It’s waiting on your calendar.</p>}
           <small>
             I used {req.brief.topic}. {req.brief.angle}
             {req.brief.avoid?.length ? ' · I left out ' + req.brief.avoid.join(', ') : ''}
@@ -103,11 +137,16 @@ export function FirstPosts({
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
   const [attempt, retry] = useState(0)
+  const adapterRef = useRef<FirstPostAdapter | null>(null)
+  const rowsRef = useRef<Draft[]>([])
   useEffect(() => {
     let active = true
-    const adapter = previewAdapter()
+    let polling = false
+    let readyCalled = false
+    const adapter = fake ? previewAdapter() : liveAdapter(brandId)
+    adapterRef.current = adapter
+    rowsRef.current = []
     const platform: Platform = facts.find((f) => f.platform)?.platform || 'instagram'
-    const ids: Draft[] = []
     const jobs = (['static', 'carousel', 'reel'] as const).map(async (format) => {
       const req = makeBrief(brandId, platform, format, facts, answers)
       const { postId } = await adapter.request(req)
@@ -116,23 +155,47 @@ export function FirstPosts({
         facts.find((f) => f.image && f.productId && req.brief.productIds?.includes(f.productId)) ||
         facts.find((f) => f.image && f.type !== 'Logo')
       const title = req.brief.topic
-      const caption =
+      const fallback =
         format === 'static'
           ? 'Take a closer look at ' + title + '.'
           : format === 'carousel'
             ? 'A quick guide to ' + title + '.'
             : 'Behind the scenes with ' + title + '.'
-      ids.push({ view: adapter.view(postId), req, caption, image: photo?.image })
+      const first = await adapter.read(postId).catch(() => null)
+      if (!active) return
+      rowsRef.current = [
+        ...rowsRef.current,
+        {
+          view: first?.view || { postId, platform, format, state: 'being_made' },
+          req,
+          caption: first?.caption || fallback,
+          fallback,
+          image: photo?.image,
+        },
+      ]
     })
-    const timer = setInterval(() => {
-      if (!active || !ids.length) return
-      const rows = ids.map((d) => ({ ...d, view: adapter.view(d.view.postId) }))
-      show(rows)
-      if (rows.length === 3 && rows.every((d) => d.view.state === 'ready')) {
-        clearInterval(timer)
-        onReady()
+    const timer = setInterval(async () => {
+      if (!active || polling || !rowsRef.current.length) return
+      polling = true
+      try {
+        const pending = rowsRef.current.filter((d) => !isSettled(d.view))
+        const updates = await Promise.all(
+          pending.map(async (d) => {
+            const r = await adapter.read(d.view.postId).catch(() => null)
+            return r ? { ...d, view: r.view, caption: r.caption || d.fallback } : d
+          }),
+        )
+        if (!active) return
+        rowsRef.current = rowsRef.current.map((d) => updates.find((u) => u.view.postId === d.view.postId) || d)
+        show(rowsRef.current)
+        if (!readyCalled && rowsRef.current.length === 3 && rowsRef.current.every((d) => isSettled(d.view))) {
+          readyCalled = true
+          onReady()
+        }
+      } finally {
+        polling = false
       }
-    }, 250)
+    }, adapter.pollMs)
     void Promise.allSettled(jobs).then((results) => {
       if (active && results.some((r) => r.status === 'rejected')) fail(true)
     })
@@ -141,6 +204,17 @@ export function FirstPosts({
       clearInterval(timer)
     }
   }, [answers, facts, brandId, onReady, attempt])
+  async function retryDraft(postId: string) {
+    const adapter = adapterRef.current
+    if (!adapter) return
+    await adapter.retry(postId)
+    rowsRef.current = rowsRef.current.map((d) =>
+      d.view.postId === postId ? { ...d, view: { ...d.view, state: 'being_made', plainError: undefined } } : d,
+    )
+    show(rowsRef.current)
+  }
+  const settled = drafts.length === 3 && drafts.every((d) => isSettled(d.view))
+  const usable = drafts.filter((d) => d.view.state !== 'couldnt_finish')
   if (round < 0)
     return (
       <>
@@ -148,7 +222,12 @@ export function FirstPosts({
         <p>These are sample drafts. Nothing goes live.</p>
         <div className="cards" aria-live="polite">
           {drafts.map((d) => (
-            <Card draft={d} key={d.view.postId} onReact={(r) => add((prev) => [...prev, r])} />
+            <Card
+              draft={d}
+              key={d.view.postId}
+              onReact={(r) => add((prev) => [...prev, r])}
+              onRetry={() => retryDraft(d.view.postId)}
+            />
           ))}
         </div>
         {error && (
@@ -163,14 +242,14 @@ export function FirstPosts({
         )}
         <button
           className="primary"
-          disabled={drafts.length !== 3 || drafts.some((d) => d.view.state !== 'ready')}
+          disabled={!settled || !usable.length}
           onClick={() => next(0)}
         >
           Tune the captions
         </button>
       </>
     )
-  const { req, view, image } = drafts[0]
+  const { req, view, image } = usable[0] || drafts[0]
   const topic = req.brief.topic
   const pairs = [
     [

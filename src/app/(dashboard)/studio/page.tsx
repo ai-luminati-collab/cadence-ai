@@ -3217,6 +3217,7 @@ function StudioInner() {
 
               {effectiveStage === 'calendar' && (
                 <StudioCalendarView
+                  brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
                   calendarPosts={brand.calendar || []}
@@ -3353,6 +3354,7 @@ function StudioInner() {
                     {/* Full-Width Autonomous Calendar Squares */}
                     <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
                       <StudioCalendarView
+                        brandId={brand.id}
                         brandName={brandInfo.name}
                         industry={brandInfo.industry}
                         calendarPosts={brand.calendar || []}

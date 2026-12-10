@@ -15,7 +15,7 @@ module.registerHooks({
       : /^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file://')
         ? path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier)
         : null
-    if (base && !fs.existsSync(base)) {
+    if (base && (!fs.existsSync(base) || fs.statSync(base).isDirectory())) {
       for (const ext of EXTS) {
         if (fs.existsSync(base + ext)) return { url: pathToFileURL(base + ext).href, shortCircuit: true }
       }

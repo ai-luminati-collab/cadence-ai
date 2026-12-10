@@ -161,9 +161,9 @@ test('Questions keep their destinations and the first drafts use the selected pr
     assert.match(req.brief.angle, /Just baked/)
     assert.deepEqual(req.brief.avoid, ['Show prices'])
     const { postId } = await adapter.request(req)
-    assert.equal(adapter.view(postId).state, 'being_made')
+    assert.equal((await adapter.read(postId)).view.state, 'being_made')
     t.mock.timers.tick(3500)
-    assert.equal(adapter.view(postId).state, 'ready')
+    assert.equal((await adapter.read(postId)).view.state, 'ready')
   }
 })
 test('The additive migration isolates workspace reads, allows only server writes and leaves approved content alone', async () => {
