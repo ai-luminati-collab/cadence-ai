@@ -691,10 +691,29 @@ export default function GuidedOnboardingV2Page() {
       setVisualKitForBrand(brandId, synced)
       const live = useBrandStore.getState().brands[brandId]
       if (live?.brandInfo) {
-        setBrandInfoForBrand(brandId, {
+        const kitHexes = synced.colours?.length
+          ? synced.colours.map((c) => c.hex).filter(Boolean)
+          : synced.palette || []
+        const bgHex = synced.colours?.find((c) => c.job === 'background')?.hex || kitHexes[0]
+        const accentHex = synced.colours?.find((c) => c.job === 'accent')?.hex || kitHexes[1]
+        const extraHexes = kitHexes.filter((h) => h && h !== bgHex && h !== accentHex)
+        const nextLogos = synced.logoDataUrl
+          ? [
+              { id: 'kit_logo', name: synced.logoName || 'Brand logo', url: synced.logoDataUrl, type: 'image' as const, addedAt: new Date().toISOString() },
+              ...(live.brandInfo.brandLogos || []).filter((l) => l.url !== synced.logoDataUrl && l.id !== 'kit_logo'),
+            ]
+          : live.brandInfo.brandLogos
+        const nextInfo = {
           ...live.brandInfo,
           headingFont: synced.font || live.brandInfo.headingFont,
-          imageProfile: imageProfile(live.brandInfo, synced),
+          ...(bgHex ? { primaryColorHex: bgHex } : {}),
+          ...(accentHex ? { secondaryColorHex: accentHex } : {}),
+          ...(extraHexes.length ? { additionalColors: extraHexes } : {}),
+          ...(nextLogos ? { brandLogos: nextLogos } : {}),
+        }
+        setBrandInfoForBrand(brandId, {
+          ...nextInfo,
+          imageProfile: imageProfile(nextInfo, synced),
         })
       }
       void flushBrandSync(useBrandStore.getState().brands).catch(() => {})

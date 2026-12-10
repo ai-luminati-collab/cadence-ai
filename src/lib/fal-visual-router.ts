@@ -118,9 +118,12 @@ export function compileAntiSlopVisualPrompt(params: {
       .trim()
   }
 
+  const kitHexes = params.visualKit?.colours?.length
+    ? params.visualKit.colours.map(c => c.hex).filter(Boolean)
+    : params.visualKit?.palette || []
   const paletteHint =
-    params.visualKit?.palette && params.visualKit.palette.length > 0
-      ? `Color palette anchored to ${params.visualKit.palette.slice(0, 6).join(', ')}.`
+    kitHexes.length > 0
+      ? `Color palette anchored to ${kitHexes.slice(0, 6).join(', ')}.`
       : ''
   const rawKitBrief = formatBrandKitForAgent(params.visualKit, { scope: 'art' })
   const rawStyleBrief = rawKitBrief

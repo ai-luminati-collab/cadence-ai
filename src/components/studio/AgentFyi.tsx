@@ -126,7 +126,7 @@ export function AgentFyi({ brandId, onOpenPost, onMakePost, menuId, hideMenus = 
     const buttons: Array<[MomentChoice, string]> = [['add','Add to calendar'], ['campaign','Build a campaign'], ['skip','Skip'], ['next','Next time']]
     return <div className="space-y-3">{Boolean(item.momentMenu.focusReview?.length) && <div><strong>Still your focus?</strong><ul>{item.momentMenu.focusReview?.map(offer => <li key={offer.id}>{offer.text}{offer.stillSelling && <span className="ml-2 inline-flex gap-2">
       <button type="button" className="underline" disabled={busy !== null} onClick={() => void confirmSelling(item.id, offer.id, true)}>Yes</button>
-      <button type="button" className="underline" disabled={busy !== null} onClick={() => void confirmSelling(item.id, offer.id, false)}>No, mark Rest</button></span>}</li>)}</ul><a className="underline" href="/offers">Review your offers</a></div>}<ul className="space-y-3">{item.momentMenu.cards.map(card => {
+      <button type="button" className="underline" disabled={busy !== null} onClick={() => void confirmSelling(item.id, offer.id, false)}>No, mark Rest</button></span>}</li>)}</ul></div>}<ul className="space-y-3">{item.momentMenu.cards.map(card => {
       const stateKey = item.id + ':' + card.key
       const source = card.moment.source.match(/https:\/\/[^\s)]+/u)?.[0]
       return <li className="rounded border p-3" key={card.key}>

@@ -1,8 +1,6 @@
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import type { ArtboardAspect } from './code-visual-utils'
 import { imageProfile, type Placement } from './image-profile'
-import { offerOnPost } from './offers/checks'
-import { readOffers } from './offers/catalog'
 import { normalizePublishPlatformKey } from './publish-contract'
 import { isChannel } from './channels/catalog'
 import { classifyDeliverableMode } from './qc-gate'
@@ -40,8 +38,7 @@ export function postPictureAspect(post: CalendarPost) {
 /** These channels already review and bind the exact stored media before sending. */
 export function needsSavedArtwork(brand: Pick<BrandData, 'brandInfo'>, post: CalendarPost) {
   return usesPostPicture(post, brand.brandInfo?.industry) && Boolean(
-    post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)
-      || [post.platform, ...post.platforms || []].some(platform => isChannel(normalizePublishPlatformKey(platform))),
+    [post.platform, ...post.platforms || []].some(platform => isChannel(normalizePublishPlatformKey(platform))),
   )
 }
 

@@ -2072,8 +2072,11 @@ async function generateFalVisualActionImpl(params: {
     const { styleReferenceUrls, post, ...rest } = params
     const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
     const stylePatterns = learned || rest.imageProfile?.feel || ''
+    const kitPalette = rest.visualKit?.colours?.length
+      ? rest.visualKit.colours.map(c => c.hex).filter(Boolean)
+      : rest.visualKit?.palette
     const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-      stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+      stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: kitPalette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
     const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
     const res = await generateFalVisual({ ...rest, stylePatterns: combinedHints, scene })
     if (!res.ok) {
@@ -2100,8 +2103,11 @@ export async function startFalVisualAction(params: Parameters<typeof generateFal
       const { styleReferenceUrls, post, ...rest } = params
       const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
       const stylePatterns = learned || rest.imageProfile?.feel || ''
+      const kitPalette = rest.visualKit?.colours?.length
+        ? rest.visualKit.colours.map(c => c.hex).filter(Boolean)
+        : rest.visualKit?.palette
       const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-        stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
+        stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: kitPalette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
       const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
       const started = await startFalVisualJob({ ...rest, stylePatterns: combinedHints, scene })
       if (!started.ok) return { success: false, error: started.error, needsApiKey: started.needsApiKey }

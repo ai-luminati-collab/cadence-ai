@@ -47,7 +47,7 @@ export function VisualKitStage({
     setKit(update)
   }
 
-  const option1HuntPrompt = `Act as a senior Art Director helping me assemble a visual reference moodboard for my brand "${brandName}" (${industry}).
+  const option1HuntPrompt = `Help me assemble a visual reference moodboard for my brand "${brandName}" (${industry}).
 
 BRAND CONTEXT:
 - Positioning / North Star: ${deck?.northStar || brandName}
@@ -68,7 +68,7 @@ For EVERY link, give me:
 
 Rules: Avoid generic corporate templates, cheesy stock photos, and glowing neon AI brains. Zero em-dashes or en-dashes.`
 
-  const option2BriefPrompt = `I am setting up my dedicated AI creative agency team on BLANC (Creative Director, Art Director, Copywriter, and QC Gate) for "${brandName}" (${industry}).
+  const option2BriefPrompt = `I am setting up my brand visual direction on BLANC for "${brandName}" (${industry}).
 
 Using EVERYTHING you already know about me, my taste, our previous conversations, my brand's positioning, and how I like things to look and sound, write a comprehensive, agency-grade Visual & Creative Direction Bible that I can paste straight into BLANC's 3D Brand Brain.
 
@@ -79,7 +79,7 @@ Cover ALL 8 sections with brutal specificity (no generic buzzwords):
 4. PHOTOGRAPHY, UI CROPS & DIAGRAM GRAMMAR: How should product screenshots, real photography, and conceptual diagrams be framed, lit, and textured?
 5. LOGO & BRAND MARK DISCIPLINE: Exact logo placement rules, minimum clear space, monochrome usage, and when to leave the logo off completely.
 6. FORMAT-BY-FORMAT ART DIRECTION: Instagram Carousel Cover + Inner Slides, LinkedIn Proof Cards, and X Visual Anchors.
-7. HARD VISUAL GUARDRAILS ("NEVER DO THIS"): List 8 specific visual cliches, stock tropes, and AI-generated slop tells in ${industry} that Art Director and QC Gate must reject.
+7. VISUAL GUARDRAILS ("NEVER DO THIS"): List 8 specific visual cliches, stock tropes, and generic looks in ${industry} to avoid.
 8. 5 REAL REFERENCE BRANDS OR CREATORS: Name 5 real brands, publications, or design accounts whose visual craft matches my taste, and state the EXACT single element to borrow from each.
 
 Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or en-dashes.`
@@ -317,7 +317,7 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
                     : 'Optional Accuracy Boost: Upload 1 to 3 Visual Style Screenshots'}
                 </div>
                 <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-ink-muted)' }}>
-                  Instagram and LinkedIn block automated scrapers behind login walls. Uploading 2 to 4 actual screenshots lets fal.ai multi-reference /edit models (Nano Banana 2 &amp; FLUX.2 Pro) lock your exact framing, lighting, and visual aesthetic.
+                  Instagram and LinkedIn block automated scrapers behind login walls. Uploading 2 to 4 actual screenshots helps BLANC match your framing, lighting, and visual style.
                 </p>
               </div>
               <label
@@ -352,8 +352,8 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
               onChange={(e) => editKit((prev) => ({ ...prev, externalBrief: e.target.value }))}
               placeholder={
                 kit.directionMode === 'hunt'
-                  ? 'Paste shortlisted Instagram/Pinterest links or notes on what you want Art Director to borrow...'
-                  : 'Paste the full 8-part Visual & Creative Direction Bible here so BLANC locks it into your 3D Brand Brain...'
+                  ? 'Paste shortlisted Instagram/Pinterest links or notes on the visual feel you want to match...'
+                  : 'Paste your visual direction notes here so BLANC saves them to your Brand Brain...'
               }
               className="w-full rounded-xl border p-3 text-xs leading-relaxed focus:outline-none"
               style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}

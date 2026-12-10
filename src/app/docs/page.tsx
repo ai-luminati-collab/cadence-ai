@@ -162,11 +162,11 @@ export default function DocsPage() {
             <h2 id="models">The models</h2>
             <ul>
               <li>
-                <strong>Writing and checks.</strong> By default Blanc uses open-weight models hosted by Scaleway. It sends the
+                <strong>Writing and checks.</strong> By default Blanc uses open-weight AI models. It sends only the
                 brand details a task needs, not your whole account.
               </li>
               <li>
-                <strong>Pictures.</strong> When you ask for an AI picture, the brief goes to fal.ai.
+                <strong>Pictures.</strong> When you ask for an AI picture, only the visual brief is sent to our image generator.
               </li>
               <li>
                 <strong>Learning from you.</strong> Blanc watches how you edit. After several edits it may propose one rule

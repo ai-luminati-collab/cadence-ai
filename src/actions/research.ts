@@ -3,7 +3,7 @@
 import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 // Server-side error message sanitizer for action return values
-function sanitizeActionError(msg: any): string {
+function sanitizeActionError(msg: unknown): string {
   if (!msg || typeof msg !== 'string') return 'An unexpected error occurred.';
   const patterns = [
     [/credit balance is too low/i, 'AI service temporarily unavailable.'],
@@ -26,12 +26,12 @@ function sanitizeActionError(msg: any): string {
   return msg;
 }
 
-import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
+import { requireParseJSON, withRetry } from '@/lib/ai-resilience'
 
 
 import { askExpertAgent, askExpertAgentPremium } from '@/lib/openai-agent'
 import { getZdrConfig } from '@/lib/zdr-provider'
-import { extractWebsiteContent, extractWebsiteDeep } from '@/lib/jina'
+import { extractWebsiteDeep } from '@/lib/jina'
 import { extractWebsiteContentWithApify } from '@/lib/apify-scraper'
 import { startDeepResearch, checkDeepResearchStatus } from '@/lib/deep-research'
 
@@ -205,9 +205,9 @@ Make EVERY field specific to "${brandName}" — reference their actual products,
       resultText = resultText.substring(firstBrace, lastBrace + 1);
     }
     return { success: true, data: requireParseJSON(resultText) }
-  } catch (error: any) {
+  } catch (error: unknown) {
     safeLog('failed')
-    return { success: false, error: sanitizeActionError(error.message) || "Failed to synthesize research" }
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : String(error)) || "Failed to synthesize research" }
   }
 }
 
@@ -269,12 +269,12 @@ ${truncated}
   const hasLiveWebsite = Boolean(scrapedWebsiteContext.trim())
   const todayIso = new Date().toISOString().slice(0, 10)
   const groundingBlock = hasLiveWebsite
-    ? `GROUNDING RULE: Keep every product spec, pricing claim, and feature strictly anchored to the scraped website or founder brief. Label any market or audience inference NOT directly stated on the site with "[Hypothesis - verify]". NEVER invent customer stories, fake metrics, unstated certifications, or competitor pricing.`
+    ? `GROUNDING RULE: Keep every product spec, pricing claim, and feature strictly anchored to the scraped website or founder brief. NEVER invent customer stories, fake metrics, unstated certifications, or competitor pricing. Never add bracketed internal tags like "[Hypothesis - verify]".`
     : `STRICT EVIDENCE-GAP GROUNDING RULE (NO LIVE WEBSITE DATA WAS RETRIEVED):
 - Do NOT pretend you visited a live website or read customer interviews.
 - Preserve ONLY the exact facts supplied in the founder brief as verified facts.
 - NEVER invent buyer age/gender demographics (e.g. "male, aged 35-55"), NEVER invent competitor pricing or "lower cost" claims, NEVER invent metrics or customer anecdotes, and NEVER spin a stated absence (like "no certifications claimed") into an ideology (like "anti-bureaucracy").
-- Prefix every market, ICP, competitor, or positioning inference with "[Hypothesis - verify]".
+- Write in plain language without bracketed tags like "[Hypothesis - verify]".
 - Populate "evidenceGaps" with 3 to 5 crisp, specific missing facts the founder should confirm before launching campaigns.`
 
   const prompt = `You are an elite brand research analyst. Today's date is ${todayIso}. Conduct a strictly grounded research briefing on this brand.
@@ -362,34 +362,25 @@ Be specific, not generic. Output must be 100% valid JSON.`
     }
     const parsed = requireParseJSON(resultText) as BrandResearch
     parsed.websiteScraped = hasLiveWebsite
-    if (!hasLiveWebsite) {
-      const ensureHyp = (txt?: string) => {
-        const t = (txt || '').trim()
-        if (!t) return ''
-        return /\[Hypothesis\s*-\s*verify\]/i.test(t) ? t : `[Hypothesis - verify] ${t}`
-      }
-      parsed.audienceInsight = ensureHyp(parsed.audienceInsight)
-      parsed.competitorAnalysis = ensureHyp(parsed.competitorAnalysis)
-      parsed.uspHypothesis = ensureHyp(parsed.uspHypothesis)
-      if (Array.isArray(parsed.discoveredAudiences)) {
-        parsed.discoveredAudiences = parsed.discoveredAudiences.map((aud) =>
-          /\b(?:aged?|years?|gen\s*z|millennials?|\d{2}\s*-\s*\d{2})\b/i.test(aud) && !/\[Hypothesis/i.test(aud)
-            ? `[Hypothesis - verify] ${aud}`
-            : aud
-        )
-      }
+    const stripHypothesisTag = (txt?: string) => (txt || '').replace(/\[Hypothesis\s*-\s*verify\]\s*/gi, '').trim()
+    parsed.summary = stripHypothesisTag(parsed.summary)
+    parsed.audienceInsight = stripHypothesisTag(parsed.audienceInsight)
+    parsed.competitorAnalysis = stripHypothesisTag(parsed.competitorAnalysis)
+    parsed.uspHypothesis = stripHypothesisTag(parsed.uspHypothesis)
+    if (Array.isArray(parsed.discoveredAudiences)) {
+      parsed.discoveredAudiences = parsed.discoveredAudiences.map(stripHypothesisTag).filter(Boolean)
     }
     if (!Array.isArray(parsed.evidenceGaps) || parsed.evidenceGaps.length === 0) {
       parsed.evidenceGaps = hasLiveWebsite
         ? []
         : [
-            'No live website could be retrieved for this brand; review every [Hypothesis - verify] note carefully before approving.',
-            'Confirm exact pricing, target buyer quotes, and verified direct competitors before publishing comparative claims.',
+            'No live website could be read for this brand; review the details below before continuing.',
+            'Confirm exact pricing, target buyer quotes, and direct competitors before publishing comparative claims.',
           ]
     }
     return { success: true, data: parsed }
-  } catch (error: any) {
+  } catch (error: unknown) {
     safeLog('failed')
-    return { success: false, error: sanitizeActionError(error.message) || "Failed to research brand" }
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : String(error)) || "Failed to research brand" }
   }
 }

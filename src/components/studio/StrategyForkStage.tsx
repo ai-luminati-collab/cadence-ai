@@ -106,7 +106,7 @@ export function StrategyForkStage({
             style={{ borderColor: 'var(--studio-ink)' }}
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-            {mode === 'exact' ? 'Lock Exact Strategy -> Logo & Visual Kit' : 'Send To BLANC For Review'}
+            {mode === 'exact' ? 'Lock Exact Strategy -> Calendar' : 'Send To BLANC For Review'}
           </button>
         </div>
 
@@ -121,7 +121,7 @@ export function StrategyForkStage({
             </div>
             <h2 className="text-lg font-semibold">Build a content strategy presentation for me</h2>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-              BLANC debriefs your calibrated Planner, Copywriter, Art Director, and QC Gate on the approved research and delivers an interactive 6-slide presentation.
+              BLANC reads your saved brand research and builds a 6-slide strategy presentation for you to review.
             </p>
 
             <div className="rounded-xl border p-4 space-y-1.5 text-xs" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>

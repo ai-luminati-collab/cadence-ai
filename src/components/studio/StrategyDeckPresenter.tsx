@@ -1165,7 +1165,7 @@ export function StrategyDeckPresenter({
                 <div className="text-center max-w-xl mx-auto space-y-6">
                   <div className="space-y-2">
                     <div className="text-xs uppercase tracking-[0.16em]" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {approved ? 'Strategy Locked Into 3D Brand Brain' : 'Next Step: Logo & Visual Kit'}
+                      {approved ? 'Strategy Saved' : 'Next Step: Calendar'}
                     </div>
                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
                       {approved && hasCalendar

@@ -1,14 +1,23 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Check, Trash2, Users, Cpu, ShieldCheck, Globe } from 'lucide-react'
-import type { BrandData, BrandInfo } from '@/stores/brand'
+import { Check, Trash2, Palette, ShieldCheck, Globe } from 'lucide-react'
+import type { BrandData, BrandInfo, BrandVisualKit } from '@/stores/brand'
 import type { SectorCartridge } from '@/lib/sector-cartridges'
+import { BrandKitEditor } from '@/components/onboarding/BrandKitEditor'
+import { syncVisualKitPalette } from '@/lib/brand-kit'
+
+const EMPTY_VISUAL_KIT: BrandVisualKit = {
+  productShots: [],
+  styleScreenshots: [],
+  directionMode: 'hunt',
+}
 
 interface StudioSettingsViewProps {
   brand: BrandData
   cartridge: SectorCartridge
   onSaveBrandInfo: (nextInfo: BrandInfo) => void
+  onSaveVisualKit?: (nextKit: BrandVisualKit) => void
   onDeleteBrand: () => void
 }
 
@@ -16,6 +25,7 @@ export function StudioSettingsView({
   brand,
   cartridge,
   onSaveBrandInfo,
+  onSaveVisualKit,
   onDeleteBrand,
 }: StudioSettingsViewProps) {
   const info = brand.brandInfo
@@ -26,6 +36,7 @@ export function StudioSettingsView({
   const [instagram, setInstagram] = useState(info?.platformHandles?.instagram || '')
   const [linkedin, setLinkedin] = useState(info?.platformHandles?.linkedin || '')
   const [saved, setSaved] = useState(false)
+  const [kitSaved, setKitSaved] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const handleSave = (e: React.FormEvent) => {
@@ -50,14 +61,21 @@ export function StudioSettingsView({
     setTimeout(() => setSaved(false), 2000)
   }
 
+  const handleVisualKitUpdate = (nextKit: BrandVisualKit) => {
+    const synced = syncVisualKitPalette(nextKit)
+    onSaveVisualKit?.(synced)
+    setKitSaved(true)
+    setTimeout(() => setKitSaved(false), 2000)
+  }
+
   return (
     <div className="max-w-4xl mx-auto py-6 px-5 sm:px-8 space-y-6">
       <div>
         <div className="text-xs uppercase tracking-[0.14em]" style={{ color: 'var(--studio-ink-muted)' }}>
-          Workspace Configuration
+          Workspace Settings
         </div>
         <h1 className="text-2xl font-semibold tracking-tight mt-0.5">
-          Team &amp; Brand Settings
+          Brand Settings
         </h1>
       </div>
 
@@ -69,7 +87,7 @@ export function StudioSettingsView({
       >
         <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--studio-border)' }}>
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Globe className="w-4 h-4" /> Brand Identity &amp; Product Anchors
+            <Globe className="w-4 h-4" /> Brand Identity &amp; Products
           </div>
           {saved && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
@@ -136,7 +154,7 @@ export function StudioSettingsView({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium">Verified Products / Offers (comma separated)</label>
+            <label className="text-xs font-medium">Products (comma separated)</label>
             <input
               type="text"
               value={products}
@@ -158,38 +176,43 @@ export function StudioSettingsView({
         </div>
       </form>
 
-      {/* Active Specialist Team Calibration */}
+      {/* Logo, Colours, Font & Reference Pictures */}
       <div
+        data-testid="brand-settings-visual-kit"
         className="rounded-3xl border p-6 space-y-4"
         style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
       >
         <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--studio-border)' }}>
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Users className="w-4 h-4" /> Calibrated BLANC Team ({cartridge.label})
+            <Palette className="w-4 h-4" /> Logo, Colours &amp; Font
           </div>
-          <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
-            <Cpu className="w-3.5 h-3.5" /> Scaleway Primary / OpenAI Fallback
-          </span>
+          {kitSaved && (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+              <Check className="w-3.5 h-3.5" /> Saved
+            </span>
+          )}
         </div>
+        <BrandKitEditor
+          brandId={brand.id}
+          brandName={info?.name || 'Your Brand'}
+          kit={brand.visualKit || EMPTY_VISUAL_KIT}
+          variant="studio"
+          onChange={handleVisualKitUpdate}
+          onApprove={handleVisualKitUpdate}
+        />
+      </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          {[
-            ['Creative Director', cartridge.specialistTitles.niks],
-            ['Calendar Strategist', cartridge.specialistTitles.planner],
-            ['Brand Copywriter', cartridge.specialistTitles.copywriter],
-            ['Visual Systems', cartridge.specialistTitles.artDirector],
-            ['Quality Assurance', 'QC Gate (Zero Slop, Zero Long Dashes, Fact Check)'],
-          ].map(([role, title]) => (
-            <div key={role} className="rounded-xl border p-3.5" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
-              <div className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--studio-ink-muted)' }}>{role}</div>
-              <div className="font-semibold mt-0.5">{title}</div>
-            </div>
-          ))}
+      {/* Brand Standards */}
+      <div
+        className="rounded-3xl border p-6 space-y-3"
+        style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
+      >
+        <div className="text-sm font-semibold">
+          Brand Standards ({cartridge.label})
         </div>
-
-        <div className="flex items-center gap-2 text-xs pt-1" style={{ color: 'var(--studio-ink-muted)' }}>
+        <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>Zero-long-dash guard and Brand Brain compliance are enforced across all generated deliverables.</span>
+          <span>Every post is checked against your saved facts, products, and Brand Brain rules before you approve it.</span>
         </div>
       </div>
 

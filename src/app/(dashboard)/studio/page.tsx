@@ -34,7 +34,6 @@ import {
   Radar,
   CalendarPlus,
   Presentation,
-  Palette,
   Settings,
   BarChart3,
   Plus,
@@ -122,10 +121,11 @@ import { findConflictingRule, type BrainRuleEntry } from '@/lib/brain-curator'
 import { createBelief } from '@/actions/beliefs'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { withClientTimeout } from '@/lib/client-timeout'
+import { computeLiveCalendarStats } from '@/lib/calendar-stats'
+import { syncVisualKitPalette } from '@/lib/brand-kit'
 import { TeamBriefingStage } from '@/components/studio/TeamBriefingStage'
 import { StrategyDeckPresenter } from '@/components/studio/StrategyDeckPresenter'
 import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
-import { VisualKitStage } from '@/components/studio/VisualKitStage'
 import { StudioCalendarView } from '@/components/studio/StudioCalendarView'
 import { Stage2ProductionModal, type PublishNoticeBanner } from '@/components/studio/Stage2ProductionModal'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
@@ -140,7 +140,7 @@ import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
 type LiveWorkspaceTab = 'help' | 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding'
-type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
+type OnboardingSubTab = 'fork' | 'strategy' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
 
@@ -150,7 +150,7 @@ function defaultSchedules(brandName: string): AgencySchedule[] {
       id: 'sch_monthly_cal',
       name: 'Monthly Content Calendar Drop',
       cadence: '20th of every month',
-      owner: 'Planner + BLANC',
+      owner: 'BLANC',
       nextRun: 'Paused (opt-in)',
       active: false,
       pipeline: 'Compile 30-day calendar -> Stage 1 Approval -> Stage 2 Production -> Publish',
@@ -781,7 +781,7 @@ function StudioInner() {
         id: 'app_post_1',
         kind: 'Post Sign-Off',
         title: 'Approve Dec 01 LinkedIn Carousel: Why 45% of AI News Summaries Fail Fact Checks',
-        detail: 'Copywriter drafted full copy and QC Gate passed verification. Zero auto-approval enabled; awaiting your click.',
+        detail: 'Draft is ready and passed checks. Waiting for your approval.',
         actionType: 'post',
         refId: spawned[0].id,
         resolved: false,
@@ -890,12 +890,14 @@ function StudioInner() {
     if (!activeBrandId) return
     const controller = new AbortController()
     const query = new URLSearchParams({ brandId: activeBrandId, mode: 'capability' })
-    void fetch('/api/inbox?' + query, { signal: controller.signal }).then(response => {
-      if (!controller.signal.aborted) setInboxBrand(response.ok ? activeBrandId : null)
-    }).catch(() => undefined)
+    void fetch('/api/inbox?' + query, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!controller.signal.aborted) setInboxBrand(result?.enabled ? activeBrandId : null)
+      }).catch(() => undefined)
     return () => controller.abort()
   }, [activeBrandId])
   const inboxAvailable = Boolean(activeBrandId && inboxBrand === activeBrandId)
+  void inboxAvailable
   const [boostsBrand, setBoostsBrand] = useState<string | null>(null)
   useEffect(() => {
     if (!activeBrandId) return
@@ -908,6 +910,7 @@ function StudioInner() {
     return () => controller.abort()
   }, [activeBrandId])
   const boostsAvailable = Boolean(activeBrandId && boostsBrand === activeBrandId)
+  void boostsAvailable
 
   const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
 
@@ -1016,7 +1019,9 @@ function StudioInner() {
     if (returningFromOAuth && (brand.onboardingStage === 'live' || postTasks.length > 0 || Boolean(resolvedDeck))) {
       return 'live'
     }
-    if (brand.onboardingStage) return brand.onboardingStage
+    if (brand.onboardingStage) {
+      return brand.onboardingStage === 'visual_kit' ? 'calendar' : brand.onboardingStage
+    }
     if (brand.strategyApproved && postTasks.length > 0) return 'live'
     if (resolvedDeck) return 'strategy'
     return 'fork'
@@ -1042,12 +1047,21 @@ function StudioInner() {
     () => (brand?.trendRadar?.length ? brand.trendRadar : []),
     [brand?.trendRadar]
   )
+  const liveCalendarStats = useMemo(
+    () => computeLiveCalendarStats(brand?.calendar, postTasks, brandInfo?.industry),
+    [brand?.calendar, postTasks, brandInfo?.industry]
+  )
   const approvals = useMemo<PendingApproval[]>(() => brand?.approvals || [], [brand?.approvals])
   const unifiedApprovals = useMemo<PendingApproval[]>(() => {
-    const explicit = approvals
+    const liveIds = new Set(liveCalendarStats.livePosts.map((p) => p.id))
+    const liveTaskIds = new Set(liveCalendarStats.liveTasks.map((t) => t.id))
+    const explicit = approvals.filter((a) => {
+      if (a.actionType !== 'post' || !a.refId) return true
+      return liveIds.has(a.refId) || liveTaskIds.has(a.refId)
+    })
     const existingRefIds = new Set(explicit.filter((a) => a.refId).map((a) => a.refId as string))
-    const approvedTaskIds = new Set(postTasks.filter((t) => t.status === 'approved').map((t) => String(t.payload?.postId || t.id)))
-    const pendingPosts: PendingApproval[] = (brand?.calendar || [])
+    const { approvedTaskIds } = liveCalendarStats
+    const pendingPosts: PendingApproval[] = liveCalendarStats.livePosts
       .filter((p) => (p.stage2Ready || Boolean(p.outerCaption)) && !approvedTaskIds.has(p.id) && !existingRefIds.has(p.id))
       .map((p) => {
         const verifStatus = getVerificationStatus(p)
@@ -1058,8 +1072,8 @@ function StudioInner() {
           kind: `${p.platform} ${p.format}`,
           title: `${p.date}: ${p.topic}`,
           detail: isBlocked
-            ? `${getVerificationLabel(verifStatus, issueCount)}. Open this post and run verification before approving.`
-            : (p.outerCaption || p.conceptSummary || 'Draft ready for founder sign-off.').slice(0, 180),
+            ? `${getVerificationLabel(verifStatus, issueCount)}. Open this post to review before approving.`
+            : (p.outerCaption || p.conceptSummary || 'Draft ready for your sign-off.').slice(0, 180),
           actionType: 'post' as const,
           refId: p.id,
           blockedByVerification: isBlocked,
@@ -1067,7 +1081,7 @@ function StudioInner() {
         }
       })
     return [...explicit, ...pendingPosts]
-  }, [approvals, brand?.calendar, postTasks])
+  }, [approvals, liveCalendarStats])
 
   // Keep postTasks hydrated into agencyTasks if calendar existed from legacy store
   useEffect(() => {
@@ -1147,7 +1161,7 @@ function StudioInner() {
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${targetBrandInfo.name}. Your 6-slide Strategy Presentation with Content Pillars and Content Buckets is ready.`,
+        content: `Your 6-slide strategy deck for ${targetBrandInfo.name} is ready to review.`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
@@ -1193,7 +1207,7 @@ function StudioInner() {
         ),
       ])
       if (!res.success || !('data' in res) || !res.data || res.data.length === 0) {
-        const msg = res.error || 'Planner could not build the calendar. Please retry.'
+        const msg = res.error || 'Could not build the calendar. Please retry.'
         if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setBriefingError(msg)
           setCalendarError(msg)
@@ -1209,7 +1223,7 @@ function StudioInner() {
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `Planner has built your Calendar Squares (${posts.length} posts) with zero auto-approvals. Click any date square to inspect, comment, or approve.${kept ? ` ${kept}` : ''}`,
+        content: `Your calendar is ready (${posts.length} posts). Click any post to inspect, edit, or approve.${kept ? ` ${kept}` : ''}`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
@@ -1331,7 +1345,7 @@ function StudioInner() {
     chatThreads.find((t) => t.id === brand.activeChatThreadId) || chatThreads[0] || null
   const messages = activeChatThread ? activeChatThread.messages : legacyMessages
   const pendingApprovalCount = unifiedApprovals.filter((a) => !a.resolved).length
-  const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
+  const unapprovedPostsCount = liveCalendarStats.unapprovedCount
 
   /** Every way into a post opens the same post screen: the one on the calendar. */
   const handleOpenPost = (taskOrPostId: string) => {
@@ -1419,7 +1433,7 @@ function StudioInner() {
       })
       if (mode === 'exact') {
         setStrategyApprovedForBrand(targetBrandId, true)
-        setOnboardingStageForBrand(targetBrandId, 'visual_kit')
+        setOnboardingStageForBrand(targetBrandId, 'calendar')
       } else {
         setStrategyApprovedForBrand(targetBrandId, false)
         setOnboardingStageForBrand(targetBrandId, 'strategy')
@@ -1435,24 +1449,56 @@ function StudioInner() {
 
   const isProducingBatch = bulkBrandId === brand.id
 
-  const handleSaveVisualKit = async (kit: BrandVisualKit) => {
+  const handleSaveVisualKit = async (kit: BrandVisualKit, opts?: { navigate?: boolean }) => {
     const targetBrandId = brand.id
-    setVisualKitForBrand(targetBrandId, sanitizeObjectNoDashes(kit))
-    const result = await buildImageProfileAction(targetBrandId, brandInfo, kit).catch(() => null)
+    const synced = syncVisualKitPalette(sanitizeObjectNoDashes(kit))
+    setVisualKitForBrand(targetBrandId, synced)
+    const result = await buildImageProfileAction(targetBrandId, brandInfo, synced).catch(() => null)
     useBrandStore.setState(state => {
       const live = state.brands[targetBrandId]
       if (!live?.brandInfo) return state
-      return { brands: { ...state.brands, [targetBrandId]: {
-        ...live, brandInfo: { ...live.brandInfo, imageProfile: result?.success ? result.profile : imageProfile(live.brandInfo, kit),
-          visualDirective: kit.externalBrief || live.brandInfo.visualDirective },
-      } } }
+      const kitHexes = synced.colours?.length
+        ? synced.colours.map((c) => c.hex).filter(Boolean)
+        : synced.palette || []
+      const bgHex = synced.colours?.find((c) => c.job === 'background')?.hex || kitHexes[0]
+      const accentHex = synced.colours?.find((c) => c.job === 'accent')?.hex || kitHexes[1]
+      const extraHexes = kitHexes.filter((h) => h && h !== bgHex && h !== accentHex)
+      const nextLogos = synced.logoDataUrl
+        ? [
+            { id: 'kit_logo', name: synced.logoName || 'Brand logo', url: synced.logoDataUrl, type: 'image' as const, addedAt: new Date().toISOString() },
+            ...(live.brandInfo.brandLogos || []).filter((l) => l.url !== synced.logoDataUrl && l.id !== 'kit_logo'),
+          ]
+        : live.brandInfo.brandLogos
+      const nextInfo = {
+        ...live.brandInfo,
+        headingFont: synced.font || live.brandInfo.headingFont,
+        ...(bgHex ? { primaryColorHex: bgHex } : {}),
+        ...(accentHex ? { secondaryColorHex: accentHex } : {}),
+        ...(extraHexes.length ? { additionalColors: extraHexes } : {}),
+        ...(nextLogos ? { brandLogos: nextLogos } : {}),
+        visualDirective: synced.externalBrief || live.brandInfo.visualDirective,
+      }
+      return {
+        brands: {
+          ...state.brands,
+          [targetBrandId]: {
+            ...live,
+            brandInfo: {
+              ...nextInfo,
+              imageProfile: result?.success ? result.profile : imageProfile(nextInfo, synced),
+            },
+          },
+        },
+      }
     })
-    if (postTasks.length === 0) {
-      await runCalendarBriefing()
-    } else if (effectiveStage !== 'live') {
-      setOnboardingStageForBrand(targetBrandId, 'calendar')
-    } else {
-      setActiveTab('calendar')
+    if (opts?.navigate !== false) {
+      if (liveCalendarStats.totalPosts === 0) {
+        await runCalendarBriefing()
+      } else if (effectiveStage !== 'live') {
+        setOnboardingStageForBrand(targetBrandId, 'calendar')
+      } else {
+        setActiveTab('calendar')
+      }
     }
     void flushBrandSync(useBrandStore.getState().brands)
   }
@@ -1494,7 +1540,7 @@ function StudioInner() {
         'The full month took longer than 5 minutes. Nothing was changed. Please retry.'
       )
       if (!res.success || !res.data?.length) {
-        throw new Error(res.error || 'Planner could not build the full month. Nothing was changed. Please retry.')
+        throw new Error(res.error || 'Could not build the full month. Nothing was changed. Please retry.')
       }
       const liveBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
       const { calendar, added } = addPlannedPosts(liveBrand.calendar || [], res.data, localIsoDate())
@@ -1857,8 +1903,22 @@ function StudioInner() {
   }
 
   const handleDropIdea = (postId: string) => {
-    const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
-    setCalendarForBrand(brand.id, posts.filter(post => post.id !== postId))
+    const liveBrand = useBrandStore.getState().brands[brand.id]
+    const posts = liveBrand?.calendar || []
+    const nextPosts = posts.filter(post => post.id !== postId)
+    setCalendarForBrand(brand.id, nextPosts)
+    if (liveBrand?.agencyTasks?.length) {
+      setAgencyTasksForBrand(
+        brand.id,
+        liveBrand.agencyTasks.filter(t => t.linkedPostId !== postId && String(t.payload?.postId || '') !== postId)
+      )
+    }
+    if (liveBrand?.approvals?.length) {
+      setApprovalsForBrand(
+        brand.id,
+        liveBrand.approvals.filter(a => a.refId !== postId && a.id !== `post_signoff_${postId}`)
+      )
+    }
     void flushBrandSync(useBrandStore.getState().brands)
   }
 
@@ -2537,7 +2597,7 @@ function StudioInner() {
                     visualDirective: drafted.visualDirective,
                   },
                   authorRole: 'copywriter' as SpecialistRole,
-                  changeSummary: 'BLANC Agent drafted post and ran QC Gate',
+                  changeSummary: 'Drafted post and ran checks',
                   qcReport: drafted.qcReport,
                   nextStatus: 'needs_review',
                 })
@@ -2640,8 +2700,8 @@ function StudioInner() {
   }> = [
     { id: 'calendar', label: 'Calendar', icon: Calendar },
     { id: 'today', label: 'Today & Queue', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
-    ...(boostsAvailable ? [{ id: 'boosts' as const, label: 'Boosts', icon: CheckSquare }] : []),
-    ...(inboxAvailable ? [{ id: 'inbox' as const, label: 'Inbox', icon: Inbox }] : []),
+    { id: 'boosts', label: 'Boosts', icon: CheckSquare },
+    { id: 'inbox', label: 'Inbox', icon: Inbox },
     { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
     { id: 'brain', label: 'Brand Brain', icon: Brain },
     { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
@@ -2735,8 +2795,7 @@ function StudioInner() {
               {([
                 ['fork', '01. Strategy Fork'],
                 ['strategy', '02. Strategy Deck'],
-                ['visual_kit', '03. Logo & Visual Kit'],
-                ['calendar', '04. Calendar Squares'],
+                ['calendar', '03. Calendar'],
               ] as const).map(([stageKey, label]) => {
                 const active = effectiveStage === stageKey
                 return (
@@ -2882,7 +2941,7 @@ function StudioInner() {
         <div className="p-4 border-t text-[11px] space-y-1.5" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold" style={{ color: 'var(--studio-ink)' }}>
-              BLANC Autonomous OS
+              BLANC
             </span>
             <button
               type="button"
@@ -2894,18 +2953,18 @@ function StudioInner() {
                   ? 'border-emerald-500/30 text-emerald-400'
                   : 'border-white/20'
               }`}
-              title={syncSnap.lastError || 'Click to sync brand state to cloud database'}
+              title={syncSnap.lastError || 'Save changes'}
             >
               {syncSnap.state === 'syncing'
                 ? 'Saving...'
                 : syncSnap.state === 'saved'
-                ? 'Cloud Saved'
+                ? 'Saved'
                 : syncSnap.state === 'error'
-                ? 'Retry Sync'
-                : 'Sync'}
+                ? 'Retry Save'
+                : 'Save'}
             </button>
           </div>
-          <div>Zero auto-approvals · 3D Brain Active</div>
+          <div>Nothing posts without your click</div>
         </div>
       </aside>
 
@@ -2995,11 +3054,12 @@ function StudioInner() {
                   onDiscussSlide={(slide) => openChatWithScope(slide)}
                   onApproveAndContinue={() => {
                     setStrategyApprovedForBrand(brand.id, true)
-                    // The logo, colours, font and taste were set in onboarding, so approving goes straight to the
-                    // calendar; the Logo & Visual Kit page stays in the sidebar for anyone who wants to change them.
-                    if (brand.visualKit) void handleSaveVisualKit(brand.visualKit)
-                    else {
-                      setOnboardingStageForBrand(brand.id, 'visual_kit')
+                    if (brand.visualKit) {
+                      void handleSaveVisualKit(brand.visualKit)
+                    } else if (liveCalendarStats.totalPosts === 0) {
+                      void runCalendarBriefing()
+                    } else {
+                      setOnboardingStageForBrand(brand.id, 'calendar')
                       void flushBrandSync(useBrandStore.getState().brands)
                     }
                   }}
@@ -3022,17 +3082,6 @@ function StudioInner() {
                   </button>
                 </div>
               ))}
-
-              {effectiveStage === 'visual_kit' && (
-                <VisualKitStage
-                  brandId={brand.id}
-                  brandName={brandInfo.name}
-                  industry={brandInfo.industry}
-                  deck={resolvedDeck}
-                  initialKit={brand.visualKit}
-                  onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
-                />
-              )}
 
               {effectiveStage === 'calendar' && (
                 <StudioCalendarView
@@ -3299,7 +3348,7 @@ function StudioInner() {
                   brandName={brandInfo.name}
                   approvals={unifiedApprovals}
                   unapprovedPostCount={unapprovedPostsCount}
-                  totalPostCount={postTasks.length}
+                  totalPostCount={liveCalendarStats.totalPosts}
                   onApproveItem={(id, resolution) => {
                     if (id.startsWith('post_signoff_')) {
                       const postId = id.replace('post_signoff_', '')
@@ -3371,9 +3420,9 @@ function StudioInner() {
                 />
               </>)}
 
-              {activeTab === 'boosts' && boostsAvailable && <BoostsView key={brand.id} brandId={brand.id}
+              {activeTab === 'boosts' && <BoostsView key={brand.id} brandId={brand.id}
                 startingPostId={searchParams.get('boostPost') || undefined} startingPlatform={searchParams.get('boostPlatform') || undefined} />}
-              {activeTab === 'inbox' && inboxAvailable && <InboxView key={brand.id} brandId={brand.id} />}
+              {activeTab === 'inbox' && <InboxView key={brand.id} brandId={brand.id} />}
 
               {activeTab === 'connectors' && (
                 <>
@@ -3400,9 +3449,8 @@ function StudioInner() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {([
                         ['strategy', 'Strategy Deck', Presentation],
-                        ['visual_kit', 'Logo & Visual Kit', Palette],
                         ['fork', 'Strategy Fork', Sparkles],
-                        ['calendar', 'Calendar Grid', Calendar],
+                        ['calendar', 'Calendar', Calendar],
                         ['performance', 'Performance', BarChart3],
                         ['settings', 'Brand Settings', Settings],
                       ] as const).map(([subKey, label, Icon]) => (
@@ -3437,7 +3485,7 @@ function StudioInner() {
                       onUpdateDeck={handleUpdateDeck}
                       onProposedInsight={handleProposedInsight}
                       onDiscussSlide={(slide) => openChatWithScope(slide)}
-                      onApproveAndContinue={() => setOnboardingSubTab('visual_kit')}
+                      onApproveAndContinue={() => setOnboardingSubTab('calendar')}
                       onOpenCalendar={() => setActiveTab('calendar')}
                     />
                   ) : (
@@ -3457,17 +3505,6 @@ function StudioInner() {
                       </button>
                     </div>
                   ))}
-
-                  {onboardingSubTab === 'visual_kit' && (
-                    <VisualKitStage
-                      brandId={brand.id}
-                      brandName={brandInfo.name}
-                      industry={brandInfo.industry}
-                      deck={resolvedDeck}
-                      initialKit={brand.visualKit}
-                      onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
-                    />
-                  )}
 
                   {onboardingSubTab === 'fork' && (
                     <StrategyForkStage
@@ -3521,6 +3558,7 @@ function StudioInner() {
                       brand={brand}
                       cartridge={cartridge}
                       onSaveBrandInfo={handleSaveSettings}
+                      onSaveVisualKit={(kit) => void handleSaveVisualKit(kit, { navigate: false })}
                       onDeleteBrand={handleDeleteCurrentBrand}
                     />
                   )}

@@ -120,12 +120,6 @@ export default function DashboardPage() {
             className="rounded-md border border-white/15"
           />
           <span className="text-base font-semibold tracking-[0.14em] uppercase">BLANC</span>
-          <span
-            className="text-[11px] font-mono px-2 py-0.5 rounded-full border"
-            style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
-          >
-            Agency OS
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -146,12 +140,12 @@ export default function DashboardPage() {
               style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}
             >
               <RefreshCw className="w-3 h-3 animate-spin" />
-              Syncing Cloud DB...
+              Saving...
             </span>
           ) : syncSnap.state === 'saved' ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-[11px] font-mono">
               <Cloud className="w-3 h-3" />
-              Cloud Saved
+              Saved
             </span>
           ) : (
             <button
@@ -221,7 +215,7 @@ export default function DashboardPage() {
           )}
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Your Brands</h1>
           <p className="text-sm" style={{ color: 'var(--studio-ink-muted)' }}>
-            Every brand, strategy deck, Brand Brain rule, and calendar post syncs automatically to your cloud database.
+            Every brand, strategy deck, Brand Brain rule, and calendar post saves automatically.
           </p>
         </div>
 
@@ -231,7 +225,7 @@ export default function DashboardPage() {
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border)' }}
           >
             <RefreshCw className="w-5 h-5 mx-auto animate-spin opacity-60" />
-            <div className="text-sm font-medium">Loading your saved brands from cloud database...</div>
+            <div className="text-sm font-medium">Loading your brands...</div>
           </div>
         ) : brandList.length === 0 ? (
           <div
