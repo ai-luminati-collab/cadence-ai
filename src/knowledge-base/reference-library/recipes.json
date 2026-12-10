@@ -1,0 +1,6698 @@
+{
+ "about": "Design recipes for the reference library pictures, read by eye in BLANC design words. Keys are reference library ids. The pictures themselves are never stored here.",
+ "version": 1,
+ "readBy": "Claude, by eye, 10 Dec 2026",
+ "skipped": [
+  {
+   "id": "bff42bf42f89af16",
+   "why": "broken page capture"
+  }
+ ],
+ "recipes": {
+  "0027fc0720c5a5ee": {
+   "layout": "other",
+   "layoutGap": "photo collage",
+   "headline": {
+    "weight": "regular",
+    "case": "mixed",
+    "size": "medium",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "white",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "food",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "bold-claim",
+   "anchors": [
+    "casual comic-style headline stacked centred across the top",
+    "the figure line picked out alone in red",
+    "four cut-out product shots scattered at offset heights in the middle",
+    "two smaller behind-the-scenes photos side by side along the bottom"
+   ],
+   "topic": "record product launch thank you",
+   "confidence": "medium"
+  },
+  "01d17e8370e624fa": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "tall metal sculpture centred and filling most of the frame",
+    "soft daylight on a green lawn behind",
+    "no type at all",
+    "dark tree trunks framing the top edge"
+   ],
+   "topic": "outdoor sculpture",
+   "confidence": "high"
+  },
+  "024eeb3608ed57e3": {
+   "layout": "steps",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "gradient",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "interface",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "list-promise",
+   "anchors": [
+    "headline centred in white at the top with the key words in a red slanted band",
+    "phone held at an angle filling the lower left",
+    "three rounded glass cards with icons stacked on the right",
+    "deep navy ground with red light streaks"
+   ],
+   "topic": "how to report spam calls",
+   "confidence": "medium"
+  },
+  "03048bdfe9ece1c4": {
+   "layout": "statement",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "huge",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "one huge white word centred mid-frame",
+    "a small line of white text right under it",
+    "soft blue glowing arcs above and below on near black",
+    "a lot of empty dark space"
+   ],
+   "topic": "year in review",
+   "confidence": "high"
+  },
+  "03155161cfcc12f6": {
+   "layout": "quote",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "quote",
+   "anchors": [
+    "large white quote in curly marks bottom left",
+    "short name line under the quote",
+    "person walking on stage on the right",
+    "stage spotlights cutting down from the top on deep blue"
+   ],
+   "topic": "founder quote",
+   "confidence": "high"
+  },
+  "035115802c985e30": {
+   "layout": "statement",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "mono",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "dark",
+    "palette": "mono",
+    "accent": "lots",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "small typewriter-style title two lines top left",
+    "a block of small body text in the lower half",
+    "solid deep red ground edge to edge",
+    "wide empty band between title and body"
+   ],
+   "topic": "holiday giveaway",
+   "confidence": "high"
+  },
+  "0391fe599ce53a8b": {
+   "layout": "big-number",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "huge",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "clear-area"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "huge rounded heavy caps with the money figure on top",
+    "washed-out aqua photo of swimmers' legs at the top edge",
+    "small spaced caps details in three lines lower down",
+    "all type white and centred"
+   ],
+   "topic": "in-store prize event",
+   "confidence": "high"
+  },
+  "04b73d8e3e7a2664": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "two hands stitching a leather bag close up",
+    "warm brown tones fill the frame",
+    "needle and thread lead the eye from top right",
+    "workshop table blurred behind"
+   ],
+   "topic": "leather craft",
+   "confidence": "high"
+  },
+  "0544743a1fc15c4f": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "green glass columns standing in a row across the lower half",
+    "deep blue sky filling the top two thirds",
+    "low camera angle from the grass",
+    "bright midday light with hard shadows"
+   ],
+   "topic": "outdoor art installation",
+   "confidence": "high"
+  },
+  "070cb32e1c2abbce": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman rolling her eyes holding a phone fills the frame",
+    "two-word line low right with the second word in yellow",
+    "a drawn tick box next to the first word",
+    "thin teal gradient border round the photo"
+   ],
+   "topic": "reassuring tip",
+   "confidence": "high"
+  },
+  "0851a8da04c4e9e6": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "chairs hanging from the ceiling across the top",
+    "maker sitting small in the lower left looking at camera",
+    "warm brown wood fills the frame",
+    "soft window light from the side"
+   ],
+   "topic": "craftsman workshop portrait",
+   "confidence": "high"
+  },
+  "0b82b0b70a82bd18": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "mixed",
+    "size": "large",
+    "typeface": "mixed",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "flat-illustration",
+    "textOnImage": "clear-area"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "top-down pool water as the whole ground",
+    "cut-out summer objects floating spaced apart",
+    "script word over a heavy yellow caps word bottom left",
+    "small italic line under the title"
+   ],
+   "topic": "summer moodboard",
+   "confidence": "high"
+  },
+  "0d8a399938ab6c55": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "top-down flat lay of watch and accessories on dark wood",
+    "warm low light from the top left",
+    "objects spread to the edges with space between",
+    "cream silk square as the one light shape"
+   ],
+   "topic": "men's accessories flat lay",
+   "confidence": "high"
+  },
+  "0e23201bb11a2a4f": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "model looking straight into the camera",
+    "black jacket against a pale grey studio wall",
+    "head in the top third, cropped at the chest",
+    "flat soft studio light"
+   ],
+   "topic": "fashion portrait",
+   "confidence": "high"
+  },
+  "0ea75c69c25a1e9b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "straight top-down view of a maker at a bench",
+    "tan bags and tools scattered across the lower half",
+    "warm beige floor tiles behind",
+    "work table cutting the frame across the middle"
+   ],
+   "topic": "leather bag making",
+   "confidence": "high"
+  },
+  "10b3ebdf629d2d6f": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "open jet engine cowl filling the frame",
+    "worker standing inside the engine checking a tablet",
+    "metal stairs in the foreground",
+    "flat grey overcast light"
+   ],
+   "topic": "aircraft engine maintenance",
+   "confidence": "high"
+  },
+  "10c6be40c1d6dc3b": {
+   "layout": "other",
+   "layoutGap": "colour block with product stage",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "framed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "red block fills the top and left like a folded wall",
+    "small white box set in it as a stage for one red chair",
+    "thin white caps headline top left with a smaller line under it",
+    "tiny spaced red caps words beside the chair"
+   ],
+   "topic": "event registration",
+   "confidence": "high"
+  },
+  "1170dae771ac73e7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands tapping a card on a payment screen in the middle",
+    "coffee cup and cake behind on the table",
+    "hard warm sunlight with sharp shadows",
+    "close crop from above at an angle"
+   ],
+   "topic": "card payment at a cafe",
+   "confidence": "high"
+  },
+  "1267ba55a42c98f4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "one dark bottle low in the frame",
+    "slatted window shadows across a deep blue wall",
+    "the whole picture in one blue family",
+    "empty upper half"
+   ],
+   "topic": "fragrance product shot",
+   "confidence": "high"
+  },
+  "141091d173689a5b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "small",
+    "typeface": "mono",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "cropped arm carrying a green croc bag fills the right",
+    "small typewriter caps line low in the centre",
+    "dark warm tones with grain",
+    "no faces, only hands and bag"
+   ],
+   "topic": "handbag lifestyle",
+   "confidence": "high"
+  },
+  "1712ff833dfb79e5": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "rider and bike sharp in the centre with motion blur behind",
+    "red rock wall on the left",
+    "road lines leading to the bottom right",
+    "low tracking camera angle"
+   ],
+   "topic": "motorbike on the road",
+   "confidence": "high"
+  },
+  "1877bc230284e11d": {
+   "layout": "list",
+   "headline": {
+    "weight": "regular",
+    "case": "title",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "list-promise",
+   "anchors": [
+    "centred title with the key words in bold",
+    "four rows each with a small line icon on the left",
+    "thin white rules between rows",
+    "deep navy with glowing blue waves at the corners"
+   ],
+   "topic": "year in review highlights",
+   "confidence": "high"
+  },
+  "19608160238d8f13": {
+   "layout": "other",
+   "layoutGap": "screenshot of a mock poster",
+   "headline": {
+    "weight": "heavy",
+    "case": "mixed",
+    "size": "large",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "lots",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "framed",
+    "subject": "person",
+    "treatment": "collage",
+    "textOnImage": "busy"
+   },
+   "device": "humour",
+   "anchors": [
+    "old film poster with the product pasted over the star's head",
+    "bright pink title in heavy condensed type",
+    "app screenshot frame around it",
+    "crowd of people at the bottom"
+   ],
+   "topic": "parody film poster",
+   "confidence": "medium"
+  },
+  "1df3f779725a19d9": {
+   "layout": "other",
+   "layoutGap": "vertical photo strips",
+   "headline": {
+    "weight": "regular",
+    "case": "lower",
+    "size": "huge",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "black",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "grid",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "three tall photo strips of skin and gold side by side",
+    "one huge white lowercase word across all the strips mid-frame",
+    "tiny issue-style text top left",
+    "small two-line tagline bottom left and a ring cut-out bottom right"
+   ],
+   "topic": "jewellery collection",
+   "confidence": "high"
+  },
+  "1e83eb77ed2d36d2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "bearded maker in a leather apron looking down at his work",
+    "warm cafe or workshop blurred behind",
+    "soft window light from the left",
+    "subject sits left of centre"
+   ],
+   "topic": "craftsman at work",
+   "confidence": "high"
+  },
+  "1ea7c315f8024b43": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "three bottles stacked at tilted angles in the middle",
+    "plain grey to white studio ground",
+    "hard light with crisp shadows on a white ledge",
+    "clean white labels as the only text"
+   ],
+   "topic": "fragrance bottles",
+   "confidence": "high"
+  },
+  "1f9a6be50315c130": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "blurred golden grass filling the lower two thirds",
+    "trees smeared by motion across the top",
+    "faded film colours",
+    "no clear subject"
+   ],
+   "topic": "landscape mood",
+   "confidence": "medium"
+  },
+  "228bd20d723337f1": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "pair of black sandals leaning against a cream wall",
+    "bright red straps as the one strong colour",
+    "straight-on shot filling the frame",
+    "soft shadow on the right"
+   ],
+   "topic": "sandals product shot",
+   "confidence": "high"
+  },
+  "24731d0c52850569": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "red jewellery box open in the centre with the piece shown upright",
+    "snowy rooftop set built around it",
+    "warm lit city windows behind",
+    "soft falling snow"
+   ],
+   "topic": "luxury holiday gift",
+   "confidence": "high"
+  },
+  "24f0835906f2eddd": {
+   "layout": "framed-photo",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "white",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "framed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "photo set on a white ground with a margin",
+    "the card sits right of centre",
+    "warm wood tones"
+   ],
+   "topic": "refill service",
+   "confidence": "low"
+  },
+  "258b3e287e44c1a3": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "bright green shelving fills the back",
+    "two women wrapping gifts at a counter in the foreground",
+    "large lettering cut off at the top edge",
+    "daylight, candid moment"
+   ],
+   "topic": "in-store gift wrapping",
+   "confidence": "high"
+  },
+  "25bc80acb75a16a8": {
+   "layout": "statement",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "mono",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "small typewriter-style title two lines top left",
+    "a block of small body text in the lower half",
+    "solid near-black ground",
+    "wide empty band between title and body"
+   ],
+   "topic": "holiday giveaway",
+   "confidence": "high"
+  },
+  "263abfe02cabb976": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "white bike leaning on a tree in the lower half",
+    "dark pine forest filling the background",
+    "bright green moss in the foreground",
+    "the light bike frame as the one bright shape"
+   ],
+   "topic": "mountain bike in the forest",
+   "confidence": "high"
+  },
+  "29c2e95a0a538fc1": {
+   "layout": "other",
+   "layoutGap": "riddle puzzle card",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "mid",
+    "palette": "trio",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "picture sum of drawn icons with a question mark in the middle",
+    "heavy black caps headline above it",
+    "rope-like drawn border round a red card",
+    "small doodle stars and fruit in the corners"
+   ],
+   "topic": "comment to win puzzle",
+   "confidence": "high"
+  },
+  "2a6e5313820f183b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "scientist in white coat and mask writing at a bench",
+    "blurred machine edge across the top foreground",
+    "cool grey tones with one orange glove",
+    "shallow focus on the hands"
+   ],
+   "topic": "lab work",
+   "confidence": "high"
+  },
+  "2a78847f2eb6817e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "serif",
+    "align": "right"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "maker stitching a tan bag at a wooden bench",
+    "rows of leather bags hanging on the wall behind",
+    "one short cream serif word with a full stop bottom right",
+    "soft window light from the left"
+   ],
+   "topic": "leather workshop",
+   "confidence": "high"
+  },
+  "2ffd9723534c74cd": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "group of people seated in two rows smiling at the camera",
+    "green plants behind them",
+    "flat daylight",
+    "wide crop with people filling the width"
+   ],
+   "topic": "team photo",
+   "confidence": "high"
+  },
+  "36a423ee1c9fc3ba": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "steering wheel seen through a blurred gap in the foreground",
+    "dark grey tones",
+    "shallow focus on the wheel centre",
+    "wide crop"
+   ],
+   "topic": "car interior detail",
+   "confidence": "high"
+  },
+  "371acd4ea19a3de2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "camera monitor on a stand in a dusk field showing the portrait being shot",
+    "dry grass filling the lower half",
+    "yellow bag hanging off the rig",
+    "dusky blue sky"
+   ],
+   "topic": "behind the scenes of a shoot",
+   "confidence": "high"
+  },
+  "38151cc8338d6ee7": {
+   "layout": "other",
+   "layoutGap": "colour panel bleeding off the edge",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "tease",
+   "anchors": [
+    "blurred forest photo as the ground",
+    "bright orange panel set low right and running off the edge",
+    "white text in the panel cut off to make you swipe",
+    "a list of countries with small flags"
+   ],
+   "topic": "company reach by country",
+   "confidence": "medium"
+  },
+  "382bec27f9437858": {
+   "layout": "other",
+   "layoutGap": "two-tone colour swap",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "huge",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "mid",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "frame cut in two halves top and bottom",
+    "same huge condensed word in each half",
+    "the two neon colours swap between ground and type",
+    "tiny colour codes under each word"
+   ],
+   "topic": "colour palette showcase",
+   "confidence": "high"
+  },
+  "39915a4250e84aa7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman scanning a QR stand at a wooden counter",
+    "smiling barista behind the counter",
+    "warm wood shelves and plants behind",
+    "soft daylight"
+   ],
+   "topic": "paying by QR code in a cafe",
+   "confidence": "high"
+  },
+  "3aac5d2ad7c19d03": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "engine parts and tools spread across a rough wooden table",
+    "warm low side light",
+    "pine cone and greenery as props",
+    "high angle filling the frame"
+   ],
+   "topic": "motorbike parts flat lay",
+   "confidence": "high"
+  },
+  "3d6d387d4966ea89": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "high view down into a large workshop",
+    "one person small in the centre working on a big engine",
+    "tall shelves of plants and parts on both sides",
+    "cool blue light with warm lamp spots"
+   ],
+   "topic": "engineering workshop",
+   "confidence": "high"
+  },
+  "3d788f5150f1af74": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "bottles and tube grouped low in the centre",
+    "soft beige curved walls behind",
+    "warm even light",
+    "plenty of empty ground above"
+   ],
+   "topic": "skincare range",
+   "confidence": "high"
+  },
+  "3df970920b3b2199": {
+   "layout": "framed-photo",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "serif",
+    "align": "left"
+   },
+   "textAmount": "dense",
+   "colour": {
+    "background": "texture",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "framed",
+    "subject": "place",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "a long quote in serif type filling the top half",
+    "a snapshot photo taped below with tape at the top",
+    "linen paper texture as the ground",
+    "small caps series line at the bottom"
+   ],
+   "topic": "customer travel story",
+   "confidence": "high"
+  },
+  "3f1a374398a56619": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "black-white",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "black and white picture of a bike half hidden by a tree",
+    "dark forest filling the frame",
+    "the bike frame as the one bright shape",
+    "deep shadow in the foreground"
+   ],
+   "topic": "mountain bike in the forest",
+   "confidence": "high"
+  },
+  "40a615e244cabadf": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "person blurred in motion behind a white counter",
+    "rows of bottles on shelves behind",
+    "amber bottles in the foreground right",
+    "bright soft daylight"
+   ],
+   "topic": "small business backroom",
+   "confidence": "medium"
+  },
+  "41aa35fb3fea2ce6": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "team of eight posed at different heights in a workshop",
+    "one person standing on a table at the top",
+    "muted earthy clothes against white walls",
+    "wide flat daylight"
+   ],
+   "topic": "team in the workshop",
+   "confidence": "high"
+  },
+  "42436551d417b661": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "small",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "white",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "cutout",
+    "subject": "food",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "tall glass of bright green drink cut off at the left edge",
+    "melting ice on the right with a lot of white between",
+    "tiny caps product name bottom left",
+    "soft shadow on a white ground"
+   ],
+   "topic": "new drink flavour",
+   "confidence": "high"
+  },
+  "42f9ff2cf476dab9": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "high angle down a long white desk of screens",
+    "four people working along the diagonal",
+    "dark clothes against white desk",
+    "soft daylight from above"
+   ],
+   "topic": "team at work",
+   "confidence": "high"
+  },
+  "4335849580d026e9": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands lifting a large sheet of brown leather",
+    "dark leather apron filling the top half",
+    "warm lamp glow in the blurred workshop behind",
+    "small brand mark in the corner"
+   ],
+   "topic": "leather craft",
+   "confidence": "high"
+  },
+  "43742390b30a6617": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "rider and bike sharp left of centre with motion blur",
+    "red rock wall across the top",
+    "grey road filling the lower half",
+    "low tracking camera angle"
+   ],
+   "topic": "motorbike on the road",
+   "confidence": "high"
+  },
+  "49eaf9d01bf8a9ee": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "gold animal bangle curving across the frame",
+    "red gift box beneath it",
+    "soft snowy blurred ground",
+    "giant paw print shadow in the top corner"
+   ],
+   "topic": "luxury bangle",
+   "confidence": "high"
+  },
+  "4aa36aae5f117ee2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "clear-area"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "older man stretching in warm street light",
+    "large white figure headline mid left",
+    "a second bold line and small body under it",
+    "brand mark bottom left"
+   ],
+   "topic": "health ambition",
+   "confidence": "high"
+  },
+  "4ab9c1c691be4010": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "brown bag on a rough stone block low in the frame",
+    "plain warm beige wall filling the rest",
+    "soft even light",
+    "lots of empty space above"
+   ],
+   "topic": "handbag product shot",
+   "confidence": "high"
+  },
+  "4d7945d0ea37484e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "silver suitcase standing on a wooden floor right of centre",
+    "old bust on a stool beside it",
+    "stained plaster wall behind",
+    "soft daylight with film grain"
+   ],
+   "topic": "suitcase in a home",
+   "confidence": "high"
+  },
+  "4e8e43f768c70d37": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "front wheel and red fork cropped tight",
+    "bright green grass filling the background",
+    "red as the one strong colour",
+    "angle from just above"
+   ],
+   "topic": "bike part detail",
+   "confidence": "high"
+  },
+  "5232ded5931a2d9c": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "baker sliding a tray of buns into an oven",
+    "blurred warm shapes in the foreground framing him",
+    "steel oven fills the right",
+    "warm amber tones"
+   ],
+   "topic": "bakery at work",
+   "confidence": "high"
+  },
+  "557b29ed3e97c776": {
+   "layout": "closing",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "right"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "white",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "white frame with a thin orange to red band low down",
+    "brand name in white caps on a red bar",
+    "web address in grey under it",
+    "empty top two thirds"
+   ],
+   "topic": "brand end card",
+   "confidence": "medium"
+  },
+  "56c99a89976d5357": {
+   "layout": "other",
+   "layoutGap": "type woven with cut-out product",
+   "headline": {
+    "weight": "regular",
+    "case": "title",
+    "size": "huge",
+    "typeface": "serif",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "white",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "huge tightly stacked serif words filling the middle",
+    "two gold rings cut out and tucked between the letters",
+    "small justified body text at the bottom right of the type",
+    "plain white ground with wide margins"
+   ],
+   "topic": "jewellery love message",
+   "confidence": "high"
+  },
+  "578487519fb42dc7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "table of herbs, bottles and a wooden mortar from above",
+    "hand pouring yellow oil top right",
+    "white cloth table with soft daylight",
+    "dark dropper bottles in the foreground"
+   ],
+   "topic": "natural remedies workshop",
+   "confidence": "high"
+  },
+  "58b803ca2996f4b4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "four pairs of glasses on stacked paper shapes",
+    "soft peach studio ground",
+    "shapes in cream, rust and terracotta",
+    "even soft light"
+   ],
+   "topic": "eyewear range",
+   "confidence": "high"
+  },
+  "5ace5bedb92ce78e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "high view of a bright woodshop with four makers",
+    "cabinets along the back wall",
+    "light wood tones throughout",
+    "big window light at the top"
+   ],
+   "topic": "furniture workshop",
+   "confidence": "high"
+  },
+  "5b181a522d43fe15": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "view from the back seat over the driver's shoulder",
+    "dashboard screen with a map on the left",
+    "sunny street seen through the windscreen",
+    "hands on the wheel in the centre"
+   ],
+   "topic": "driving a new car",
+   "confidence": "high"
+  },
+  "5ceaf508c862896e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "high-contrast",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "black watch cropped huge from the right edge",
+    "pure black ground",
+    "thin rim light picking out the edges",
+    "no colour at all"
+   ],
+   "topic": "watch detail",
+   "confidence": "high"
+  },
+  "5e61cfb9ff77abc5": {
+   "layout": "other",
+   "layoutGap": "posters shown as mock-ups",
+   "headline": {
+    "weight": "regular",
+    "case": "lower",
+    "size": "large",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "mid",
+    "palette": "trio",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "framed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "clear-area"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "two small posters placed on a flat slate blue ground",
+    "each poster has a big rounded script word over a photo",
+    "lime and lilac poster colours against the blue",
+    "serif tagline under each word"
+   ],
+   "topic": "drink brand posters",
+   "confidence": "high"
+  },
+  "5f306994c88c65a4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "rider coming toward the camera on a winding road",
+    "orange road lines curving through the frame",
+    "rocky hills filling the top",
+    "golden late light"
+   ],
+   "topic": "motorbike on a mountain road",
+   "confidence": "high"
+  },
+  "613e88409f06253d": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "worker in hi-vis standing under an aircraft belly",
+    "low sun flaring bottom left",
+    "dark silhouetted plane filling the top",
+    "warm orange glow"
+   ],
+   "topic": "airport ground crew at sunrise",
+   "confidence": "high"
+  },
+  "614558c4ac85a793": {
+   "layout": "big-number",
+   "headline": {
+    "weight": "light",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "thin number in a thin white ring in the centre",
+    "small dot above the number",
+    "near-black ground",
+    "nothing else in the frame"
+   ],
+   "topic": "countdown",
+   "confidence": "high"
+  },
+  "63abd6be9b02054e": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "three-line question headline across the top in two colours",
+    "cut-out woman lying on airport seats with a white sticker outline",
+    "gift box and suitcase in front",
+    "pale blue ground"
+   ],
+   "topic": "holiday travel quiz",
+   "confidence": "high"
+  },
+  "63d3f4300cb55a24": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "small",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "high-contrast",
+    "textOnImage": "clear-area"
+   },
+   "device": "tease",
+   "anchors": [
+    "dark car silhouette low in the frame with a thin rim light",
+    "orange glow behind the car",
+    "small wide-spaced caps and date centred at the top",
+    "mostly black frame"
+   ],
+   "topic": "car launch date",
+   "confidence": "high"
+  },
+  "6426a52a884a4ac3": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands guiding fabric under a sewing machine needle",
+    "machine arm and lamp at the top right",
+    "shoulder blurred in the left foreground",
+    "warm soft low light"
+   ],
+   "topic": "sewing at the machine",
+   "confidence": "high"
+  },
+  "65039738e08bc0ff": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "rear wheel and frame on a stand on autumn grass",
+    "red shock spring as the one bright accent",
+    "stone wall and trees blurred behind",
+    "fallen leaves in the foreground"
+   ],
+   "topic": "bike on a stand",
+   "confidence": "high"
+  },
+  "65b99931657c770b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands pinning a camel coat on a model",
+    "tight crop with no faces of the model",
+    "warm golden tones",
+    "stylist's profile on the right edge"
+   ],
+   "topic": "fashion fitting backstage",
+   "confidence": "high"
+  },
+  "677c80452badca19": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "centred headline with the key phrase in a second colour",
+    "short line with a figure in a filled pill shape",
+    "cut-out man packing a bag on airport seats in the lower half",
+    "small source line at the bottom"
+   ],
+   "topic": "travel packing habit",
+   "confidence": "high"
+  },
+  "6884662378350792": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "four people standing in a row smiling at the camera",
+    "brick building and windows behind",
+    "plain phone-camera daylight look",
+    "cropped at the knees"
+   ],
+   "topic": "community thank you photo",
+   "confidence": "high"
+  },
+  "68ba0e0509bc5c53": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "car boot open and packed with wrapped toys",
+    "lit trees on both sides",
+    "red tail light bar across the middle",
+    "dark green studio wall behind"
+   ],
+   "topic": "holiday gifts in a car",
+   "confidence": "high"
+  },
+  "68bfbae524243768": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "white fork cut off at the right edge",
+    "soft green forest blur filling the rest",
+    "very shallow focus"
+   ],
+   "topic": "bike handlebar detail",
+   "confidence": "high"
+  },
+  "6951d99f1deeceb9": {
+   "layout": "statement",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "bold-claim",
+   "anchors": [
+    "short lead-in line over a bigger bold line in the centre",
+    "soft blue glowing arcs top and bottom",
+    "deep navy ground with grain",
+    "wide empty space round the text"
+   ],
+   "topic": "year in review message",
+   "confidence": "high"
+  },
+  "69a37aa3475a800d": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "wide-eyed woman holding an egg basket out to the camera",
+    "three-line saying low with the first words in yellow",
+    "a drawn tick box after the last word",
+    "thin teal border round the photo"
+   ],
+   "topic": "money tip",
+   "confidence": "high"
+  },
+  "6d6350ead10aae39": {
+   "layout": "poster",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "3d-render",
+    "textOnImage": "scrim"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman in sunglasses holding up a phone at the camera",
+    "floating red spam-call cards behind her",
+    "question line with key words in a red band",
+    "big italic shout line at the bottom"
+   ],
+   "topic": "fight spam calls",
+   "confidence": "high"
+  },
+  "7368e41693aaea42": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "large",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "tinted",
+    "textOnImage": "busy"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "close crop of a pink garment with bold printed lettering",
+    "orange-red print colour",
+    "soft folds of fabric",
+    "screenshot cut with app menu on the left"
+   ],
+   "topic": "merchandise detail",
+   "confidence": "low"
+  },
+  "748746be4900a360": {
+   "layout": "poster",
+   "headline": {
+    "weight": "bold",
+    "case": "title",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "mid",
+    "palette": "trio",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "two-line headline set in white boxes at the top",
+    "group of staff cut out and filling the lower two thirds",
+    "deep purple ground",
+    "brand box top right"
+   ],
+   "topic": "staff appreciation day",
+   "confidence": "high"
+  },
+  "754a28edfda79c90": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "high-contrast",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "person on a ladder in silhouette under a huge jet engine",
+    "cloudy pale sky filling the frame",
+    "engine round shape at the top",
+    "flat horizon at the bottom"
+   ],
+   "topic": "aircraft engine check",
+   "confidence": "high"
+  },
+  "757bc3085b44e2e4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "high-contrast",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "close top view of fork clamps and cables",
+    "dark metal with blue and gold accents",
+    "hard spot light on the parts",
+    "crop filling every edge"
+   ],
+   "topic": "motorbike engineering detail",
+   "confidence": "high"
+  },
+  "762119ac040a2e5e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands marking navy cloth with chalk and a wooden ruler",
+    "chalk lines across the fabric",
+    "shallow focus with blurred edges",
+    "warm cuff and skin tones against navy"
+   ],
+   "topic": "tailoring",
+   "confidence": "high"
+  },
+  "76a84a3a02ecbdb2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "open luggage case showing organiser pockets",
+    "wrapped gifts with bows in front",
+    "stone patio and wood behind",
+    "warm soft light"
+   ],
+   "topic": "gift accessories",
+   "confidence": "high"
+  },
+  "775c3edbcfa6f395": {
+   "layout": "closing",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "centred four-line ask with the first line in a second colour",
+    "three small emoji in a speech bubble above",
+    "brand logo centred near the bottom",
+    "pale blue ground with wide margins"
+   ],
+   "topic": "share the quiz",
+   "confidence": "high"
+  },
+  "796104e918edbd35": {
+   "layout": "other",
+   "layoutGap": "stacked film strips",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "seven thin horizontal photo strips stacked edge to edge",
+    "red running track repeating in each strip",
+    "golden evening light",
+    "crops jump from wide to close detail"
+   ],
+   "topic": "athletics training film",
+   "confidence": "high"
+  },
+  "7a8c38be04a19c6d": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "small",
+    "typeface": "serif",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman in a white suit smiling on a stadium balcony",
+    "green pitch and stands behind",
+    "small italic caps line with emoji in the sky at the top",
+    "phone-camera daylight look"
+   ],
+   "topic": "personal match day post",
+   "confidence": "high"
+  },
+  "7ab5915f0ed38efe": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "rider in the lower half with motion blur on the road",
+    "sunlit rock face filling the top half",
+    "warm orange light on the rocks",
+    "low tracking camera angle"
+   ],
+   "topic": "motorbike on the road",
+   "confidence": "high"
+  },
+  "7af66da8587b04fc": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands passing a paper bag over a steel counter",
+    "card terminal printing a receipt in front",
+    "green tiles and apron",
+    "warm side light"
+   ],
+   "topic": "takeaway order handover",
+   "confidence": "high"
+  },
+  "7b2bbd046d7164ae": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "woman reading a tablet on the right third",
+    "blurred glass and lab shapes on the left",
+    "cool grey tones",
+    "wide letterbox crop with black bars"
+   ],
+   "topic": "scientist at work",
+   "confidence": "high"
+  },
+  "7db4d46898ff572c": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "mono",
+    "align": "mixed"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "glove laid over a sandal from above on pale grey",
+    "deep red leather as the one colour",
+    "tiny typewriter labels in the bottom corners",
+    "soft even light"
+   ],
+   "topic": "holiday gift product",
+   "confidence": "high"
+  },
+  "7df5ab40700b96df": {
+   "layout": "steps",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "gradient",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "interface",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "list-promise",
+   "anchors": [
+    "headline with the key words in a red slanted band",
+    "phone angled on the left showing the app",
+    "five glass rows with icons on the right",
+    "dark blue night city ground"
+   ],
+   "topic": "how to raise a complaint",
+   "confidence": "high"
+  },
+  "7e47921a1ccbb6b7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "team in a line on a stage holding a trophy",
+    "big event sign filling the top",
+    "crowd of backs filling the lower half",
+    "bright flat daylight"
+   ],
+   "topic": "winning team on the podium",
+   "confidence": "high"
+  },
+  "7e5beef91f2abf6b": {
+   "layout": "other",
+   "layoutGap": "notes-app page",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "dense",
+   "colour": {
+    "background": "white",
+    "palette": "mono",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "phone notes page with app icons kept top and bottom",
+    "three short paragraphs of plain text in the middle",
+    "off-white paper texture",
+    "gold app accent colour"
+   ],
+   "topic": "founder reflection",
+   "confidence": "high"
+  },
+  "7f555971bdf0b8af": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "black-white",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "identical tubes standing in a row across the middle",
+    "black and white with blurred light streaks behind",
+    "wet reflective floor",
+    "row cut off at the right edge"
+   ],
+   "topic": "product row",
+   "confidence": "high"
+  },
+  "833c3137af94059d": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "red rock hill glowing low in the frame",
+    "thin trees in silhouette in front",
+    "soft dusk sky filling the top",
+    "wide letterbox crop"
+   ],
+   "topic": "outback landscape at dusk",
+   "confidence": "high"
+  },
+  "835bb91d2b840941": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "tight crop of frame, chain and drive",
+    "red spring shock as the one bright accent",
+    "green grass and autumn leaves blurred behind",
+    "sharp product detail"
+   ],
+   "topic": "bike frame detail",
+   "confidence": "high"
+  },
+  "839a8fc2b98ff5e7": {
+   "layout": "other",
+   "layoutGap": "tap-to-choose buttons",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "small",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "small spaced caps day counter at the top",
+    "a big cross button on the left and a tick in a dashed ring on the right",
+    "near-black ground",
+    "soft grey shapes only"
+   ],
+   "topic": "daily challenge",
+   "confidence": "high"
+  },
+  "8550cd30ba97b793": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "high-contrast",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "gloved hands pouring liquid into a glass flask",
+    "white lab coat filling the top half",
+    "steel bench with small dishes of powder",
+    "hard top light on black"
+   ],
+   "topic": "lab testing",
+   "confidence": "high"
+  },
+  "85cdac645eed036a": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "fork cut off at the bottom left edge",
+    "soft green forest blur filling the rest",
+    "very shallow focus"
+   ],
+   "topic": "bike handlebar detail",
+   "confidence": "high"
+  },
+  "85cfbf6f041a337c": {
+   "layout": "quote",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "dense",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "quote",
+   "anchors": [
+    "long quote in purple text filling the top two thirds",
+    "huge pale quote marks behind the text",
+    "cut-out portrait of the speaker bottom right",
+    "bold name and title bottom left"
+   ],
+   "topic": "leader statement",
+   "confidence": "high"
+  },
+  "86ac4b0163106d98": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "person in headphones lit entirely in red",
+    "dark background with a red neon shape",
+    "face turned away holding something to the mouth",
+    "one colour across the whole frame"
+   ],
+   "topic": "music fan moment",
+   "confidence": "high"
+  },
+  "86e9c6ae2753a621": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "suitcases standing between towers of clay bricks",
+    "bricks stacked like city buildings",
+    "grey studio wall behind",
+    "soft even light"
+   ],
+   "topic": "luggage with building bricks",
+   "confidence": "high"
+  },
+  "875fe1b5fb9751e1": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "blurred painterly flowers in a thin strip",
+    "wide black band above",
+    "muted pink and green tones",
+    "video still crop"
+   ],
+   "topic": "painted flower field",
+   "confidence": "low"
+  },
+  "8a0e9eb135df9ffc": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "two people in white clean suits working on a machine",
+    "foil-wrapped bench edge in the middle",
+    "plastic curtains behind",
+    "bright even light"
+   ],
+   "topic": "space hardware assembly",
+   "confidence": "high"
+  },
+  "8a23469b0759f509": {
+   "layout": "poster",
+   "headline": {
+    "weight": "heavy",
+    "case": "lower",
+    "size": "huge",
+    "typeface": "sans",
+    "align": "mixed"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "thin blue grid lines over a cream ground",
+    "red chair cut out in the centre",
+    "two heavy blue lowercase words placed top right and bottom left",
+    "tiny mono notes in the corners"
+   ],
+   "topic": "furniture brand poster",
+   "confidence": "high"
+  },
+  "8c332684c0ad31d2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "two baristas in aprons with one blurred in motion",
+    "warm plaster wall with a sun patch",
+    "coffee machine on the right edge",
+    "soft amber tones"
+   ],
+   "topic": "cafe staff at work",
+   "confidence": "high"
+  },
+  "8c988b461a45bcbf": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "black",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "framed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands feeding leather under a machine foot",
+    "close crop on the needle and wheel",
+    "dark background with warm skin and metal",
+    "framed with black borders"
+   ],
+   "topic": "leather stitching",
+   "confidence": "high"
+  },
+  "8d914aa1aa1e50c7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "five people standing in a row behind a long white drone",
+    "clear blue sky filling the top half",
+    "runway and hills on the horizon",
+    "wide crop with black bars"
+   ],
+   "topic": "team with a new aircraft",
+   "confidence": "high"
+  },
+  "8dbf8fc0557993de": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "white bike on moss in the lower half",
+    "dark forest with warm light slits behind",
+    "dark moss mound in the foreground",
+    "the white frame as the one bright shape"
+   ],
+   "topic": "mountain bike in the forest",
+   "confidence": "high"
+  },
+  "8f4d72e4febff08c": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "hand pulling a drink from ice inside a bike pannier",
+    "cans sunk in crushed ice",
+    "warm sunlight on the arm",
+    "high angle looking down"
+   ],
+   "topic": "motorbike storage as a cooler",
+   "confidence": "high"
+  },
+  "934763df8c3f47c2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "gold chain laid in a circle on teal silk",
+    "fine drawn birds and branches in the corners",
+    "soft folds in the fabric",
+    "necklace fills the middle"
+   ],
+   "topic": "gold necklace",
+   "confidence": "high"
+  },
+  "9412df328ee115c1": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "rear of a red motorbike with black bags strapped on",
+    "stone paving and plants behind",
+    "high angle close crop",
+    "warm evening light"
+   ],
+   "topic": "motorbike luggage",
+   "confidence": "high"
+  },
+  "946663f37dff6fb4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "six people round a white table looking at papers",
+    "stone wall and pendant lamp behind",
+    "all dressed in black",
+    "soft daylight"
+   ],
+   "topic": "team planning session",
+   "confidence": "high"
+  },
+  "947e412ce39ea7e5": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman raising one finger at the camera",
+    "three-line saying low with the first words in yellow",
+    "a drawn tick box beside the text",
+    "thin blue border round the photo"
+   ],
+   "topic": "money tip",
+   "confidence": "high"
+  },
+  "949eba8750216c4f": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "silver suitcase standing in a corner of an old room",
+    "antique side tables on both sides",
+    "pale walls and a framed picture",
+    "soft daylight"
+   ],
+   "topic": "suitcase in a home",
+   "confidence": "high"
+  },
+  "98128c6f8e40c9ca": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "crowd seated at an event with one man holding a microphone",
+    "yellow paintings on the wall behind",
+    "candid smiles and laughing faces",
+    "phone-video still look"
+   ],
+   "topic": "community event",
+   "confidence": "high"
+  },
+  "9932b899b8cf09d6": {
+   "layout": "other",
+   "layoutGap": "stacked film strips",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "three photo bands stacked top to bottom",
+    "runner resting on a red track in the top two",
+    "shoes, shirt and can close up in the bottom band",
+    "golden low evening light"
+   ],
+   "topic": "athlete after training",
+   "confidence": "high"
+  },
+  "9a10fa324411201d": {
+   "layout": "closing",
+   "headline": {
+    "weight": "heavy",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "dark",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "short heavy condensed question low left",
+    "two-line ask under it in the same white",
+    "brand mark top left",
+    "deep navy ground with a soft blob shape top right"
+   ],
+   "topic": "guessing game reply",
+   "confidence": "high"
+  },
+  "9a7fce5fd17d2882": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "centred headline with the key phrase in a second colour",
+    "short line with a figure in a filled pill shape",
+    "cut-out woman reading on airport seats in the lower half",
+    "small source line at the bottom"
+   ],
+   "topic": "AI travel planning habit",
+   "confidence": "high"
+  },
+  "9f03b1b73391f886": {
+   "layout": "other",
+   "layoutGap": "geometric colour blocks",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "mid",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "frame cut into big peach and maroon blocks like a checker",
+    "three short italic heavy caps lines on one maroon block mid left",
+    "the last word set in a darker tone",
+    "no picture, shapes only"
+   ],
+   "topic": "year in review",
+   "confidence": "high"
+  },
+  "a350c1b5c7cc3ba6": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "shiny chrome looped sculpture filling the centre",
+    "blue sky with white clouds behind",
+    "green lawn in the lower third",
+    "low camera angle"
+   ],
+   "topic": "outdoor sculpture",
+   "confidence": "high"
+  },
+  "a5cbd9829773f09b": {
+   "layout": "statement",
+   "headline": {
+    "weight": "heavy",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "dark",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "question",
+   "anchors": [
+    "two-line heavy condensed question in white mid left",
+    "answer prompt in bright blue under it",
+    "brand mark top left",
+    "deep navy ground with a lighter blue curve"
+   ],
+   "topic": "guessing game",
+   "confidence": "high"
+  },
+  "a6a802518d6bd4e0": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "shell sitting on a carved dark pedestal",
+    "pedestal fills the centre top to bottom",
+    "soft blurred old room behind",
+    "muted warm tones"
+   ],
+   "topic": "interior object",
+   "confidence": "high"
+  },
+  "a731e540a0472afa": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands holding chrome parts in crumpled tissue paper",
+    "rust sweater with big printed letters behind",
+    "close crop at chest height",
+    "warm soft light"
+   ],
+   "topic": "gift unwrapping",
+   "confidence": "high"
+  },
+  "a86e8c3f30c3bc5b": {
+   "layout": "statement",
+   "headline": {
+    "weight": "light",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "serif",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "dark",
+    "palette": "mono",
+    "accent": "lots",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "thin serif title in the upper third",
+    "a small block of body text below the middle",
+    "deep red paper-like ground",
+    "small brand mark centred at the bottom"
+   ],
+   "topic": "holiday giveaway",
+   "confidence": "high"
+  },
+  "ac4174309378fa78": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "phone tapped on a card reader in two hands",
+    "half-eaten dessert in the foreground",
+    "speckled stone table",
+    "bright blue card on the phone screen as accent"
+   ],
+   "topic": "tap to pay at a restaurant",
+   "confidence": "high"
+  },
+  "ae7336cb5816490a": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "suitcases of three sizes standing among brick towers",
+    "bricks stacked like city buildings",
+    "grey studio wall and floor",
+    "soft even light"
+   ],
+   "topic": "luggage with building bricks",
+   "confidence": "high"
+  },
+  "af395958e204eaed": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman looking straight into the camera",
+    "two-line caption low in the centre with the second line faded",
+    "teal to blue gradient border round the photo",
+    "round arrow button bottom right"
+   ],
+   "topic": "encouraging tip",
+   "confidence": "high"
+  },
+  "af81fe82f7ce49c0": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "black wallet on olive cloth in the centre",
+    "pen and gold pieces around it",
+    "dark moody low light",
+    "shallow focus edges"
+   ],
+   "topic": "leather wallet flat lay",
+   "confidence": "high"
+  },
+  "b3215cd6d681d721": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "four people at a cafe table smiling at the camera",
+    "leaf-pattern wallpaper behind",
+    "framed fish pictures on the wall",
+    "phone-camera flash look"
+   ],
+   "topic": "volunteers at a cafe",
+   "confidence": "high"
+  },
+  "b46afa908114fbc7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "framed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "maker shaping a wooden chair at a bench",
+    "stacked firewood wall behind",
+    "light wood chairs in the foreground",
+    "black bars on both sides"
+   ],
+   "topic": "furniture maker",
+   "confidence": "high"
+  },
+  "b68b5f704326bd65": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "gold necklace draped over stacked teal gift boxes",
+    "teal boxes and baubles fill the frame",
+    "warm bokeh lights in the dark top corner",
+    "one colour family with gold accent"
+   ],
+   "topic": "holiday necklace gift",
+   "confidence": "high"
+  },
+  "b7214e4231539d2f": {
+   "layout": "other",
+   "layoutGap": "giant cropped type behind product",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "huge",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "mid",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "busy"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "giant heavy yellow letters on hot pink cropped off every edge",
+    "tin cut out and sitting in the bottom right",
+    "the same type repeated on the tin label",
+    "neon pink and yellow only"
+   ],
+   "topic": "spice launch",
+   "confidence": "high"
+  },
+  "b755fd44ac7bfc0b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman in a yoga pose looking at the camera",
+    "two-line caption low with the second line faded",
+    "glass block wall behind",
+    "thin teal border round the photo"
+   ],
+   "topic": "retirement planning tip",
+   "confidence": "high"
+  },
+  "b8e7071789a02def": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "hand holding a tray of treats and products from above",
+    "snowy ground all round",
+    "small white caption at the top",
+    "pinks and reds against the grey snow"
+   ],
+   "topic": "seasonal product bundle",
+   "confidence": "high"
+  },
+  "ba132587ff8bb135": {
+   "layout": "steps",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "gradient",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "interface",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "list-promise",
+   "anchors": [
+    "headline with the second line in a red slanted band",
+    "phone angled on the left showing the call list",
+    "four glass rows with icons on the right",
+    "dark blue with red light streaks"
+   ],
+   "topic": "how to report a spam call",
+   "confidence": "high"
+  },
+  "ba95e80b67ba898d": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "two cyclists and a lit truck small at the bottom",
+    "starry night sky filling the top two thirds",
+    "dark rock shapes on both sides",
+    "headlight glow on the road"
+   ],
+   "topic": "night ride adventure",
+   "confidence": "high"
+  },
+  "baa9c2ca4053b108": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "black-white",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "black and white, bike rear wheel cut off at the left edge",
+    "big tree trunk in the centre",
+    "light on the forest floor",
+    "deep shadows"
+   ],
+   "topic": "mountain bike in the forest",
+   "confidence": "high"
+  },
+  "bab8d7d77c8d6533": {
+   "layout": "closing",
+   "headline": {
+    "weight": "bold",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "mid",
+    "palette": "many",
+    "accent": "lots",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "humour",
+   "anchors": [
+    "small trophy icon beside a bold short heading top left",
+    "a few lines of body text under it",
+    "drawn board-game path with a pawn and a finish flag at the bottom",
+    "bright yellow ground"
+   ],
+   "topic": "game finish message",
+   "confidence": "high"
+  },
+  "baeaedb982ec0001": {
+   "layout": "other",
+   "layoutGap": "person holding a sign board",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "large",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "gradient",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "smiling man peeking from behind a big white board he holds",
+    "two heavy condensed caps lines in black then two in green on the board",
+    "small body line low on the board",
+    "teal studio ground with small disclaimer text"
+   ],
+   "topic": "preventive health check",
+   "confidence": "high"
+  },
+  "bf3f7e6bacc33ebf": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "crowd in aprons cooking at a long counter",
+    "warm wood ceiling beams at the top",
+    "pink signs along the counter",
+    "phone-video still look"
+   ],
+   "topic": "cooking class event",
+   "confidence": "medium"
+  },
+  "bf688a4ce06daeef": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "top-down view of an orange bag stuffed with trainers, notebook and keys",
+    "dark trainers with white stripes in the centre",
+    "concrete floor all round",
+    "soft even light"
+   ],
+   "topic": "everyday bag contents",
+   "confidence": "high"
+  },
+  "c03bf4ddfc16abcd": {
+   "layout": "other",
+   "layoutGap": "photo quad with centred product",
+   "headline": {
+    "weight": "regular",
+    "case": "title",
+    "size": "small",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "food",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "four square photos of nuts, leaves, tree and pie filling the frame",
+    "product bottle cut out over the centre where they meet",
+    "small white line at the top and bottom",
+    "warm autumn browns and oranges"
+   ],
+   "topic": "seasonal scent launch",
+   "confidence": "high"
+  },
+  "c0c8b2830eb388fd": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "mono",
+    "align": "mixed"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "long gloves holding a croc wallet laid flat from above",
+    "pale grey ground",
+    "tiny typewriter labels in the bottom corners",
+    "soft even light"
+   ],
+   "topic": "holiday gift product",
+   "confidence": "high"
+  },
+  "c161aaab7aaeaa07": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "light",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "centred headline with the key word in a second colour",
+    "short line with a figure in a filled pill shape",
+    "cut-out man with a laptop on airport seats in the lower half",
+    "small source line at the bottom"
+   ],
+   "topic": "working while travelling habit",
+   "confidence": "high"
+  },
+  "c224b80c9f72e7b3": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "grey truck parked on the right on stone paving",
+    "man walking toward it on the left",
+    "modern concrete building behind",
+    "bright flat daylight"
+   ],
+   "topic": "new pickup truck",
+   "confidence": "high"
+  },
+  "c2f95d9d5cc80fcf": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "large team standing in rows behind a long white drone",
+    "clear blue sky filling the top half",
+    "runway centre line leading into the frame",
+    "bright flat daylight"
+   ],
+   "topic": "whole team with the aircraft",
+   "confidence": "high"
+  },
+  "c4188333f8f72e24": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "very low angle looking up at the front wheel",
+    "truck fills the frame at a tilt",
+    "blue sky and tree top right",
+    "hard sunlight on stone paving"
+   ],
+   "topic": "pickup truck detail",
+   "confidence": "high"
+  },
+  "c6490a24ff90a0bd": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman leaning into the camera over a laptop",
+    "open wardrobe with pink dress behind",
+    "wide-angle close crop with hands in front",
+    "soft daylight"
+   ],
+   "topic": "creator at the laptop",
+   "confidence": "high"
+  },
+  "c7fecb27edcf7af6": {
+   "layout": "other",
+   "layoutGap": "caption with app proof",
+   "headline": {
+    "weight": "regular",
+    "case": "lower",
+    "size": "medium",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "white",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "food",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "casual comic-style caption across the top with the result line in red caps",
+    "app voting bar under the caption",
+    "close photo of the dessert in the middle",
+    "chat screenshot overlapping on the right"
+   ],
+   "topic": "flavour voting results",
+   "confidence": "high"
+  },
+  "c98aad356348e09b": {
+   "layout": "other",
+   "layoutGap": "stacked film strips",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "grid",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "two close crops of the white frame stacked top and bottom",
+    "dark green forest blur behind both",
+    "the white frame as the one bright shape",
+    "lettering on the frame cut off by the crop"
+   ],
+   "topic": "bike frame details",
+   "confidence": "high"
+  },
+  "ca04f5de68c97cd2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "close crop of a face in profile showing a dark stone earring",
+    "hand at the neck",
+    "soft warm skin tones",
+    "bright soft light"
+   ],
+   "topic": "earring on a model",
+   "confidence": "high"
+  },
+  "ca7340bcc446a944": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "full bike side on, standing on autumn grass",
+    "red fork and shock as bright accents",
+    "autumn trees behind",
+    "soft daylight"
+   ],
+   "topic": "bike on a stand",
+   "confidence": "high"
+  },
+  "caf483f3358c973c": {
+   "layout": "other",
+   "layoutGap": "meme caption over photo",
+   "headline": {
+    "weight": "regular",
+    "case": "upper",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "white",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "framed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "humour",
+   "anchors": [
+    "short black caps title at the top",
+    "photo of a skeleton and pumpkins in a white frame",
+    "three-line joke punchline under the photo",
+    "plain white ground"
+   ],
+   "topic": "seasonal joke",
+   "confidence": "high"
+  },
+  "cb66760b89d81dba": {
+   "layout": "statement",
+   "headline": {
+    "weight": "bold",
+    "case": "title",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "humour",
+   "anchors": [
+    "big bold phrase in quote marks across the middle",
+    "small heading above and a one-line joke below",
+    "green tick icon above the heading",
+    "deep navy with glowing blue waves top and bottom"
+   ],
+   "topic": "year in review joke",
+   "confidence": "high"
+  },
+  "cbe68464892f211f": {
+   "layout": "other",
+   "layoutGap": "question and answer bubbles",
+   "headline": {
+    "weight": "regular",
+    "case": "lower",
+    "size": "medium",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "dense",
+   "colour": {
+    "background": "white",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "humour",
+   "anchors": [
+    "three questions in black speech-pill boxes down the frame",
+    "a short cheeky answer under each in plain black",
+    "casual comic-style lowercase type",
+    "plain white ground"
+   ],
+   "topic": "product FAQ joke",
+   "confidence": "high"
+  },
+  "cd1c71052adaa627": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands adjusting a watch at the wrist",
+    "tweed sleeve and cloth samples around",
+    "dark warm moody light",
+    "high angle close crop"
+   ],
+   "topic": "watch and tailoring",
+   "confidence": "high"
+  },
+  "cd9bdcf3935629da": {
+   "layout": "closing",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "three-line message centred with the year in bold",
+    "brand logo box under the message",
+    "glowing blue pill-shaped rings round the text",
+    "deep navy ground"
+   ],
+   "topic": "new year sign-off",
+   "confidence": "high"
+  },
+  "ce6825c9e1387d90": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "bright green shelves full of white bottles",
+    "three rows of shelves filling the frame",
+    "straight-on view",
+    "even bright light"
+   ],
+   "topic": "in-store product display",
+   "confidence": "high"
+  },
+  "cea009cadd05cdbb": {
+   "layout": "closing",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "serif",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "light",
+    "palette": "duo",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "large QR code in a white box in the centre",
+    "thin red line running in from both sides",
+    "two-line serif ask under it with the second line bold",
+    "pale grey ground"
+   ],
+   "topic": "scan to read more",
+   "confidence": "high"
+  },
+  "cefb3167d2dda1a0": {
+   "layout": "split",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "serif",
+    "align": "right"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "texture",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "framed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "quote",
+   "anchors": [
+    "snapshot portrait taped on the left",
+    "quote in serif type right-aligned on the right half",
+    "linen paper texture as the ground",
+    "small caps series line at the bottom"
+   ],
+   "topic": "customer travel story",
+   "confidence": "high"
+  },
+  "cf7c42fdd2e4f583": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "three friends looking under the bonnet of an old white van",
+    "palm trees behind",
+    "football perched on the van roof",
+    "bright saturated colours with film look"
+   ],
+   "topic": "friends fixing a van",
+   "confidence": "high"
+  },
+  "d265de1043a04724": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "watch parts floating apart in a vertical stack",
+    "pure black ground",
+    "thin silver highlights on each part",
+    "tall narrow column in the centre"
+   ],
+   "topic": "watch exploded view",
+   "confidence": "high"
+  },
+  "d2c345f9a3f300c3": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "covered motorbike filling the frame behind",
+    "bucket wash kit standing in front",
+    "small potted trees on the right",
+    "warm porch light on stone floor"
+   ],
+   "topic": "bike care kit",
+   "confidence": "high"
+  },
+  "d3d508d1bbd4072c": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "front wheel and red fork cropped from the left edge",
+    "autumn trees and hedge blurred behind",
+    "green lawn with fallen leaves",
+    "soft daylight"
+   ],
+   "topic": "bike front wheel",
+   "confidence": "high"
+  },
+  "d3e5fcc695f989ca": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "low"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "big potted fern on a wooden stand",
+    "frames leaning against a white wall on the right",
+    "wooden floor",
+    "soft daylight"
+   ],
+   "topic": "lived-in interior",
+   "confidence": "high"
+  },
+  "d57d3dca209477f4": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "three pairs of sunglasses on white steps",
+    "sage green studio wall behind",
+    "steps cut off at the bottom edge",
+    "soft even light"
+   ],
+   "topic": "sunglasses range",
+   "confidence": "high"
+  },
+  "d5ed51ed628fb65b": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "man sitting on the tailgate of a dark truck",
+    "stormy dark sky filling the top half",
+    "wet empty car park",
+    "truck small in the centre of a wide crop"
+   ],
+   "topic": "truck lifestyle",
+   "confidence": "high"
+  },
+  "d5f46bbb3f456aad": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "white bottles laid in snow from above",
+    "red knitted scarf across the top",
+    "blue mittens on the right",
+    "snowballs as props"
+   ],
+   "topic": "holiday product range",
+   "confidence": "high"
+  },
+  "d784a597da4b2e6f": {
+   "layout": "quote",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "medium",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "mid",
+    "palette": "many",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "quote",
+   "anchors": [
+    "quote in red text inside a big white rounded blob",
+    "bright red ground round the blob",
+    "playful coloured circles peeking at the top left",
+    "numbered progress bar at the bottom"
+   ],
+   "topic": "expert health advice",
+   "confidence": "high"
+  },
+  "d7db281dc97939e4": {
+   "layout": "big-number",
+   "headline": {
+    "weight": "light",
+    "case": "sentence",
+    "size": "huge",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "3d-render",
+    "textOnImage": "clear-area"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "huge glowing glass-like figure across the top behind the car",
+    "dark red SUV in the centre on a shiny floor",
+    "two-line line low centre with key words in bold",
+    "soft sunset sky and hills"
+   ],
+   "topic": "sales milestone",
+   "confidence": "high"
+  },
+  "d971aba23b72ccc8": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "person climbing an old van to load the roof rack",
+    "surfboards, suitcase and bikes on the roof",
+    "palm trees behind",
+    "bright saturated colours with film look"
+   ],
+   "topic": "road trip packing",
+   "confidence": "high"
+  },
+  "db4c57a335bc0cce": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "white frame and black fork cropped tight from the top",
+    "dark forest and mossy trunk behind",
+    "front wheel cut off at the bottom left",
+    "hard side light on the fork"
+   ],
+   "topic": "bike fork detail",
+   "confidence": "high"
+  },
+  "dc368b92fb2e8d8e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "place",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "calm-space",
+   "anchors": [
+    "red rock gorge with green trees",
+    "still pool reflecting the rocks in the foreground",
+    "golden low sun",
+    "wide letterbox crop"
+   ],
+   "topic": "gorge landscape",
+   "confidence": "high"
+  },
+  "dcc6be6113c9c2ae": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "tinted",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "legs of a runner stretching against a dark truck",
+    "grey stormy sky on the left",
+    "wet tarmac",
+    "cool dark tones with white socks and shoes"
+   ],
+   "topic": "athlete and truck",
+   "confidence": "high"
+  },
+  "dd308cda1e23e4a3": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "woman standing behind a cafe counter looking off to the side",
+    "shelves of cups and jars behind",
+    "card machine on the counter",
+    "warm soft light"
+   ],
+   "topic": "cafe owner moment",
+   "confidence": "medium"
+  },
+  "de14d0f2199aaac7": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "white rocket lit up small in the centre at night",
+    "tall dark towers on both sides",
+    "floodlights in a row",
+    "tree branches on the right edge"
+   ],
+   "topic": "rocket on the launch pad",
+   "confidence": "high"
+  },
+  "deef64ad7c08ae56": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "regular",
+    "case": "lower",
+    "size": "small",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "clear-area"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "man holding a branded microphone smiling to the side",
+    "subtitle line low in the centre",
+    "purple curtain behind",
+    "warm interview lighting"
+   ],
+   "topic": "celebrity interview clip",
+   "confidence": "high"
+  },
+  "dff9db2f592b7b3a": {
+   "layout": "other",
+   "layoutGap": "comment screenshot proof",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "small",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "dense",
+   "colour": {
+    "background": "black",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "tease",
+   "anchors": [
+    "notes-app text cut off on the left half",
+    "social comment thread on a dark panel on the right",
+    "like and comment counts under the thread",
+    "screenshot of app screens side by side"
+   ],
+   "topic": "founder story reactions",
+   "confidence": "low"
+  },
+  "e05516e1005ead94": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hands opening a box with a chrome emblem in striped tissue",
+    "warm fire glow blurred behind",
+    "close crop from above",
+    "orange and silver tones"
+   ],
+   "topic": "gift unboxing",
+   "confidence": "high"
+  },
+  "e08630a2ca362e73": {
+   "layout": "big-number",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "gradient",
+    "palette": "duo",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "airy",
+   "image": {
+    "role": "none",
+    "subject": "none",
+    "treatment": "none",
+    "textOnImage": "no"
+   },
+   "device": "huge-number",
+   "anchors": [
+    "two-line line opening with a bold figure in the centre",
+    "a smaller line under it",
+    "soft blue glowing arcs top and bottom",
+    "deep navy ground"
+   ],
+   "topic": "year in review stat",
+   "confidence": "high"
+  },
+  "e251fa95f3b9b55c": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "sentence",
+    "size": "large",
+    "typeface": "sans",
+    "align": "left"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "list-promise",
+   "anchors": [
+    "four-line headline top left with one phrase in yellow",
+    "a drawn tick box beside the second line",
+    "woman cut out with a thick white sticker outline in the lower half",
+    "faded room photo behind"
+   ],
+   "topic": "retirement checklist",
+   "confidence": "high"
+  },
+  "e3a554b999b3cf57": {
+   "layout": "other",
+   "layoutGap": "giant word behind cut-out person",
+   "headline": {
+    "weight": "heavy",
+    "case": "upper",
+    "size": "huge",
+    "typeface": "display",
+    "align": "left"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "lots",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "giant cream condensed letters filling the frame",
+    "athlete cut out and leaping in front of the letters",
+    "bright blue sky ground",
+    "small body text in the corners"
+   ],
+   "topic": "running event",
+   "confidence": "high"
+  },
+  "e3a717e05aa50279": {
+   "layout": "poster",
+   "headline": {
+    "weight": "regular",
+    "case": "title",
+    "size": "large",
+    "typeface": "script",
+    "align": "center"
+   },
+   "textAmount": "headline",
+   "colour": {
+    "background": "mid",
+    "palette": "many",
+    "accent": "lots",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "cutout",
+    "subject": "product",
+    "treatment": "3d-render",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "two shiny baubles hanging from the top with words on them",
+    "row of products lined up along the bottom",
+    "red dripping-paint ground",
+    "ribbon with the store name top right"
+   ],
+   "topic": "holiday giveaway",
+   "confidence": "high"
+  },
+  "e4da6a384559b239": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "woman laughing at a busy bakery counter",
+    "bread on shelves behind",
+    "people blurred in the foreground right",
+    "bright daylight"
+   ],
+   "topic": "bakery staff at work",
+   "confidence": "medium"
+  },
+  "e6112bccdd0c4f88": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "many",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "audience in white chairs watching dancers on a stage",
+    "big event banner and flag behind the stage",
+    "high angle over the rows",
+    "colourful costumes as accents"
+   ],
+   "topic": "community event",
+   "confidence": "medium"
+  },
+  "e89268a8c70dbe19": {
+   "layout": "split",
+   "headline": {
+    "weight": "regular",
+    "case": "title",
+    "size": "large",
+    "typeface": "serif",
+    "align": "center"
+   },
+   "textAmount": "paragraph",
+   "colour": {
+    "background": "light",
+    "palette": "many",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "half",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "eye-contact",
+   "anchors": [
+    "top half of type on a pale gradient with a logo, serif title and lines",
+    "thin rule between title and body",
+    "team photo with a flag filling the bottom half",
+    "title cut off at the right edge"
+   ],
+   "topic": "company milestone",
+   "confidence": "high"
+  },
+  "e8d195c7a2fcb84e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "colour-pop",
+   "anchors": [
+    "products in snow with blue mittens from above",
+    "red knit at the top corner",
+    "screenshot with caption and comments on the right",
+    "white snow as the ground"
+   ],
+   "topic": "holiday product launch",
+   "confidence": "low"
+  },
+  "eacfb27511f98c05": {
+   "layout": "poster",
+   "headline": {
+    "weight": "bold",
+    "case": "title",
+    "size": "large",
+    "typeface": "sans",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "white",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "cutout",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "bold blue title with a black second line in the middle",
+    "rocket on the pad cut in from the left",
+    "satellite in a round badge on the right",
+    "blue diagonal bands in the corners"
+   ],
+   "topic": "mission livestream",
+   "confidence": "medium"
+  },
+  "f7508449073e1367": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "tall carved dark column beside a silver suitcase",
+    "white panelled wall behind",
+    "old gilded frame on the floor",
+    "soft daylight"
+   ],
+   "topic": "suitcase in a home",
+   "confidence": "high"
+  },
+  "f7a147f42865fa64": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "brown bag balanced on stacked clay bricks",
+    "bricks filling the lower half",
+    "flat grey wall behind",
+    "soft even studio light"
+   ],
+   "topic": "bag with building bricks",
+   "confidence": "high"
+  },
+  "f8d0c07d9fc9d6f1": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "some",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "team in white suits and yellow hard hats working on a machine",
+    "big logo on the wall behind",
+    "blue stands and gantry",
+    "bright even light"
+   ],
+   "topic": "spacecraft assembly",
+   "confidence": "high"
+  },
+  "f8ff6b3db3a1dab2": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "trio",
+    "accent": "touch",
+    "contrast": "medium"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "red fork and red spring as accents",
+    "green grass and stone wall blurred behind",
+    "soft daylight"
+   ],
+   "topic": "bike cockpit detail",
+   "confidence": "high"
+  },
+  "fb4656075eebe698": {
+   "layout": "poster",
+   "headline": {
+    "weight": "heavy",
+    "case": "title",
+    "size": "large",
+    "typeface": "display",
+    "align": "center"
+   },
+   "textAmount": "headline-and-line",
+   "colour": {
+    "background": "photo",
+    "palette": "mono",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "person",
+    "treatment": "flat-illustration",
+    "textOnImage": "clear-area"
+   },
+   "device": "quote",
+   "anchors": [
+    "two-line heavy headline across the top",
+    "grey drawn caricature in a chair filling the middle",
+    "name and years in heavy type at the bottom",
+    "rising bar chart drawn behind"
+   ],
+   "topic": "tribute to a famous investor",
+   "confidence": "high"
+  },
+  "fb516698c86d6a80": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "hands",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "hand at a wooden desk with a paper roll",
+    "coffee cup in the bottom corner",
+    "hard warm light and deep shadow",
+    "ribbon trailing across the table"
+   ],
+   "topic": "workshop desk moment",
+   "confidence": "medium"
+  },
+  "fb6feafe01142514": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "tight",
+   "image": {
+    "role": "full-bleed",
+    "subject": "product",
+    "treatment": "warm-film",
+    "textOnImage": "no"
+   },
+   "device": "close-detail",
+   "anchors": [
+    "watch dial cropped huge filling the frame",
+    "rose gold face with black sub-dials",
+    "dark background with warm light on the bezel",
+    "shallow focus at the edges"
+   ],
+   "topic": "watch dial close-up",
+   "confidence": "high"
+  },
+  "fe97968ce506cd2e": {
+   "layout": "photo-hero",
+   "headline": {
+    "weight": "none",
+    "case": "none",
+    "size": "none",
+    "typeface": "none",
+    "align": "none"
+   },
+   "textAmount": "none",
+   "colour": {
+    "background": "photo",
+    "palette": "duo",
+    "accent": "none",
+    "contrast": "high"
+   },
+   "whitespace": "balanced",
+   "image": {
+    "role": "full-bleed",
+    "subject": "object",
+    "treatment": "natural",
+    "textOnImage": "no"
+   },
+   "device": "odd-object",
+   "anchors": [
+    "tall sculpture of broken white and black face masks",
+    "soft violet dusk sky behind",
+    "trees and houses small at the bottom",
+    "low camera angle"
+   ],
+   "topic": "outdoor sculpture",
+   "confidence": "high"
+  }
+ }
+}
