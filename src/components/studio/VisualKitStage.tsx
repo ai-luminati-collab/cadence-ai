@@ -70,7 +70,7 @@ Rules: Avoid generic corporate templates, cheesy stock photos, and glowing neon 
 
   const option2BriefPrompt = `I am setting up my brand visual direction on BLANC for "${brandName}" (${industry}).
 
-Using EVERYTHING you already know about me, my taste, our previous conversations, my brand's positioning, and how I like things to look and sound, write a comprehensive, agency-grade Visual & Creative Direction Bible that I can paste straight into BLANC's 3D Brand Brain.
+Using EVERYTHING you already know about me, my taste, our previous conversations, my brand's positioning, and how I like things to look and sound, write a clear visual direction note that I can paste into BLANC.
 
 Cover ALL 8 sections with brutal specificity (no generic buzzwords):
 1. CORE VISUAL TERRITORY: What exact visual world should ${brandName} live in? Describe the mood, restraint level, and emotional impression in 2 seconds on a mobile feed.
@@ -211,14 +211,14 @@ Tone: Senior Creative Director brief. Zero fluff, zero filler, zero em-dashes or
               </span>
               {kit.sampleVisualApproved && <span className="text-emerald-500 font-semibold">Style Approved</span>}
             </div>
-            <div className="rounded-xl border p-5 bg-black text-white border-zinc-800 space-y-4">
-              <div className="text-[10px] font-mono uppercase tracking-widest text-zinc-400">
+            <div className="rounded-xl border p-5 bg-slate-50 text-slate-900 border-slate-200 space-y-4">
+              <div className="text-[10px] font-mono uppercase tracking-widest text-slate-500">
                 {brandName} · SAMPLE POST PREVIEW
               </div>
               <div className="text-lg font-semibold leading-snug">
-                {deck?.sampleGoodLine || `Built around ${brandName}'s verified market proof.`}
+                {deck?.sampleGoodLine || `Built around ${brandName}'s confirmed facts.`}
               </div>
-              <div className="pt-3 border-t border-zinc-800 flex items-center justify-between text-[10px] font-mono text-zinc-400">
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500">
                 <span>Brand Kit Active</span>
                 <span>{kit.logoName ? `[Logo: ${kit.logoName}]` : '[Upload Logo Above]'}</span>
               </div>

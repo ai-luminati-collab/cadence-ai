@@ -262,7 +262,7 @@ test('ProductionQueue enforces time budget so a hung job releases its slot', asy
   assert.equal(BUDGETS.copyTotalMs, 240_000)
 })
 
-test('runCopyProduction starts durable job and recovers finished post across transient poll failures', async () => {
+test('runCopyProduction starts durable post_jobs copy_start once without copy_poll loop', async () => {
   const originalFetch = globalThis.fetch
   let callCount = 0
   const stepsSeen = []
@@ -270,33 +270,15 @@ test('runCopyProduction starts durable job and recovers finished post across tra
     callCount++
     const body = JSON.parse(String(init?.body || '{}'))
     stepsSeen.push(body.step)
-    if (body.step === 'copy_start') {
-      return new Response(JSON.stringify({
-        success: true,
-        status: 'running',
-        jobId: 'copy_job_42',
-        deadlineAt: new Date(Date.now() + 60_000).toISOString(),
-      }), { status: 202 })
-    }
-    if (body.step === 'copy_poll' && callCount === 2) {
-      // Simulate dropped connection / 502 mid-write
+    if (body.step === 'copy_start' && callCount === 1) {
       return new Response('gateway timeout', { status: 502 })
-    }
-    if (body.step === 'copy_poll' && callCount === 3) {
-      return new Response(JSON.stringify({ success: true, status: 'running', jobId: 'copy_job_42' }), { status: 200 })
     }
     return new Response(JSON.stringify({
       success: true,
-      status: 'done',
+      status: 'running',
       jobId: 'copy_job_42',
-      post: {
-        id: 'p1',
-        stage1Approved: true,
-        stage2Ready: true,
-        productionStatus: 'ready',
-        outerCaption: 'Saved safely on the server.',
-      },
-    }), { status: 200 })
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+    }), { status: 202 })
   }
 
   try {
@@ -304,12 +286,12 @@ test('runCopyProduction starts durable job and recovers finished post across tra
       brandId: 'brand_test',
       brandInfo: { name: 'Audit Bakery', industry: 'Bakery', primaryAudiences: [], primaryGoals: [], tone: [], communicationStyle: '', platforms: ['Instagram'], referenceUrls: [] },
       post: { id: 'p1', date: '2026-12-15', platform: 'Instagram', format: 'Static', pillar: 'Craft', topic: 'Sourdough' },
-    }, { pollIntervalMs: 10 })
+    })
 
     assert.equal(outcome.success, true)
-    assert.equal(outcome.status, 'done')
-    assert.equal(outcome.post.outerCaption, 'Saved safely on the server.')
-    assert.deepEqual(stepsSeen, ['copy_start', 'copy_poll', 'copy_poll', 'copy_poll'])
+    assert.equal(outcome.status, 'running')
+    assert.equal(outcome.jobId, 'copy_job_42')
+    assert.deepEqual(stepsSeen, ['copy_start', 'copy_start'])
   } finally {
     globalThis.fetch = originalFetch
   }

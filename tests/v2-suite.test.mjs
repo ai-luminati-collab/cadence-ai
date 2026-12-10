@@ -886,7 +886,7 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   // The 75s copy timeout lived in the old second post screen, removed when every post opened in one screen.
   assert.ok(!studioSrc.includes('StudioPostWorkbench'), 'one post screen only')
   assert.match(calSrc, /const readyStage2Count/, 'StudioCalendarView must compute mutually exclusive ready/failed/queued counts')
-  assert.match(calSrc, /Keep this tab open/, 'StudioCalendarView explains that the queue runs in the open tab')
+  assert.match(calSrc, /close this tab and come back anytime/, 'StudioCalendarView explains that durable jobs survive closing the tab')
   assert.match(calSrc, /cell\.posts\.length > 1/, 'Calendar date cells must omit stray count badge when only 1 post is scheduled')
 
   // AUD-29: Concise default CTA + deck-bound platform formats

@@ -58,6 +58,7 @@ import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/k
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 import { ANTI_SLOP_CONSTITUTION, AUDIENCE_REACH_RULE, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { runBlancAgent, type AgentProposedRule, type AgentToolStep } from '@/lib/blanc-agent'
+import { buildCalendarSlotsFromPlan, readBrandPlan } from '@/lib/posts/plan-calendar'
 import {
   draftCommunityReplySpecialist,
   extractImportedBrandMemory,
@@ -75,14 +76,14 @@ import type { BrandResearch } from '@/actions/research'
 function sanitizeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (/Scaleway returned 403|GenerativeApisModelAccess|Open-Source Models Only/i.test(msg)) {
-    return stripLongDashes(msg)
+    return stripLongDashes(msg).replace(/!+/g, '.')
   }
-  if (/credit|billing/i.test(msg)) return 'AI service temporarily unavailable.'
-  if (/rate.?limit|overloaded|too many/i.test(msg)) return 'AI engine is busy. Please try again in a moment.'
-  if (/api.?key|auth|permission|insufficient/i.test(msg)) return 'AI service configuration error. Check your Scaleway IAM permissions and API key.'
-  if (/timeout|ETIMEDOUT/i.test(msg)) return 'Request timed out. Please try again.'
-  if (!msg || msg.length > 260 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
-  return stripLongDashes(msg)
+  if (/credit|billing/i.test(msg)) return "I couldn't reach the writing service right now. Try again in a minute."
+  if (/rate.?limit|overloaded|too many/i.test(msg)) return 'Things are busy right now. Try again in a minute.'
+  if (/api.?key|auth|permission|insufficient/i.test(msg)) return 'The writing service needs to be reconnected.'
+  if (/timeout|ETIMEDOUT/i.test(msg)) return 'That took too long. Try again.'
+  if (!msg || msg.length > 260 || msg.startsWith('{')) return "I couldn't finish that just now. Try again."
+  return stripLongDashes(msg).replace(/!+/g, '.')
 }
 
 function extractJsonBlock(raw: string): string {
@@ -262,7 +263,7 @@ INSTRUCTIONS:
 2. NEVER invent unverified features, stats, or roadmap items that the founder did not mention.
 3. Keep the length tight and appropriate for this exact section.
 4. Set "clarifyingQuestion" to null in almost all cases. NEVER ask pedantic questions about omitted things (e.g. never ask whether to explicitly mention something the user left out) and NEVER question or second-guess claims you just wrote in "proposedContent". Only include a question if the user's request is genuinely contradictory.
-5. SELF-LEARNING INSIGHT: Extract ONE reusable brand taste, audience, or positioning insight implied by the founder's feedback (if any) into "learnedInsight" so BLANC can ask the founder to confirm and save it to the 3D Brand Brain. If the feedback is purely a tiny typo fix with no lasting rule, set "learnedInsight" to null.
+5. SELF-LEARNING RULE: Extract ONE reusable brand taste, audience, or positioning preference implied by the owner's feedback (if any) into "learnedInsight" so BLANC can ask the owner to confirm and save it to what BLANC knows about them. If the feedback is purely a tiny typo fix with no lasting rule, set "learnedInsight" to null.
 
 Return ONLY raw JSON:
 {
@@ -418,7 +419,7 @@ SLIDE-SPECIFIC RULE:
 ${spec.rule}
 
 SELF-LEARNING INSIGHT:
-Also extract ONE reusable strategic preference, audience rule, or tone guardrail implied by the founder's instruction into "learnedInsight" so BLANC can propose it in Today & Approvals for confirmation into the 3D Brand Brain (or null if purely cosmetic).
+Also extract ONE reusable strategic preference, audience rule, or tone guardrail implied by the owner's instruction into "learnedInsight" so BLANC can ask to confirm it into what BLANC knows about them (or null if purely cosmetic).
 
 Return ONLY raw JSON containing the complete updated slide fields inside "slidePatch", a 1-sentence "explanation", 2 to 4 short bullet strings in "previewHighlights", and "learnedInsight":
 {
@@ -1233,9 +1234,46 @@ async function generateFullMonthCalendarActionImpl(
 ): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
   await guardAI()
   try {
-    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const [beliefRes, brandPlan] = await Promise.all([
+      listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' })),
+      readBrandPlan(brandId).catch(() => null),
+    ])
     const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
     const today = new Date()
+    const todayYmd = today.toISOString().split('T')[0]
+
+    // Phase 1, Item I: When a saved BrandPlan exists in `brand_plans`, lay out the month
+    // strictly from the plan (platforms, posts a week, split, topic mix).
+    // Old brands with no plan keep today's builder below.
+    if (brandPlan?.platforms?.length) {
+      const plannedSlots = buildCalendarSlotsFromPlan(brandPlan, { startDate: todayYmd, weeks: 4 })
+      const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
+      const plannedPosts: CalendarPost[] = plannedSlots.map((slot) => {
+        const format = slot.formatLabel as CalendarPost['format']
+        const platform = slot.platformLabel
+        return sanitizeObjectNoDashes({
+          id: slot.id,
+          date: slot.date,
+          platform,
+          platforms: [platform],
+          format,
+          deliverableMode: format === 'Text'
+            ? 'text_only'
+            : classifyDeliverableMode({ platform, format, industry: brandInfo.industry }),
+          pillar: slot.topic,
+          topic: slot.productHint ? `${slot.topic}: ${slot.productHint}` : slot.topic,
+          conceptSummary: slot.productHint
+            ? `Focused on ${slot.productHint} under ${slot.topic}.`
+            : `Planned ${format.toLowerCase()} for ${platform} on ${slot.topic}.`,
+          cta: conciseDefaultCta,
+          stage1Reviewed: false,
+          stage1Approved: false,
+          stage2Ready: false,
+        })
+      })
+      return { success: true, data: plannedPosts }
+    }
+
     const offsets = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 26, 28]
     const dates = offsets.map((d) => new Date(today.getTime() + d * 86400000).toISOString().split('T')[0])
     const platformNames = brandInfo.platforms?.length
@@ -1484,7 +1522,7 @@ Return ONLY raw JSON:
       typeof parsed?.blancNote === 'string' && parsed.blancNote
         ? parsed.blancNote
         : params.mode === 'exact'
-          ? 'Locked your exact strategy verbatim into your 3D Brand Brain.'
+          ? 'Saved your exact strategy into what BLANC knows about you.'
           : 'I read your strategy and kept what is sharp intact. Tell me which angle you want to refine together.'
     )
 

@@ -45,6 +45,7 @@ export interface SchedulerDeps {
   now?: () => number
   prepareText?: (brandId: string, offer: Offer | undefined, postId: string, platform: string, text: string, catalog: Offer[]) => Promise<{ text: string; link?: string }>
   afterPublished?: (row: DueRow, post: CalendarPost, result: Extract<PublishResult, { status: 'published' }>, sentText?: string) => Promise<string | null>
+  askReconnect?: (brandId: string, provider: 'meta' | 'linkedin', postId: string) => Promise<void>
 }
 
 export const scheduleHash = (post: CalendarPost, platform: string) => sha256(post.format === 'Reel' || isChannel(normalizePublishPlatformKey(platform)) ? JSON.stringify([getPublishText(post, platform), post.reel?.id, computePostTextFingerprint(post)]) : getPublishText(post, platform))
@@ -118,7 +119,22 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
     await deps.finishRow(row.id, { status: 'scheduled', run_at: nextYouTubeQuotaWindow(new Date(now)), note: result.message, url: null })
     return 'queued'
   }
-  if (result.status === 'not_connected' || result.status === 'needs_media') return stop(result.message)
+  if (result.status === 'not_connected') {
+    const provider = channel === 'linkedin' ? 'linkedin' : channel === 'instagram' || channel === 'facebook' ? 'meta' : null
+    if (provider && deps.askReconnect) {
+      await deps.askReconnect(row.brand_id, provider, row.post_id).catch(() => {})
+      // Hold the post waiting (re-check in 30m) instead of failing when login expired.
+      await deps.finishRow(row.id, {
+        status: 'scheduled',
+        run_at: new Date(now + 30 * 60_000).toISOString(),
+        note: 'Waiting for you to reconnect your account.',
+        url: null,
+      })
+      return 'waiting_reconnect'
+    }
+    return stop(result.message)
+  }
+  if (result.status === 'needs_media') return stop(result.message)
 
   const status = result.status === 'processing' ? 'unknown' : result.status
   const entry: CalendarPublishEntry =

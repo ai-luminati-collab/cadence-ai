@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import {
   Calendar as CalendarIcon,
   ArrowRight,
@@ -19,14 +20,30 @@ import {
 } from 'lucide-react'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 import type { CalendarPost } from '@/stores/brand'
-import { postStage, postStageLabel, type PostStage } from '@/lib/post-stage'
-import { COULD_NOT_FINISH_MESSAGE, hasActiveCopyJob } from '@/lib/copy-jobs'
+import type { OwnerQuestion } from '@/lib/v1/contract'
+import {
+  formatMetricsOneLine,
+  postState,
+  screenStateLabel,
+  type PostStateResult,
+} from '@/lib/posts/state'
+import {
+  normalizeFormat,
+  normalizePlatform,
+  type PostJobRow,
+  type PostRow,
+  type ScheduledPostSummary,
+} from '@/lib/posts/types'
 
 interface StudioCalendarViewProps {
   brandName: string
   industry?: string
   calendarPosts: CalendarPost[]
   postTasks: AgencyTask[]
+  postRowsById?: Record<string, PostRow>
+  postJobsByPostId?: Record<string, PostJobRow[]>
+  openQuestionsByPostId?: Record<string, OwnerQuestion[]>
+  schedulesByPostId?: Record<string, ScheduledPostSummary>
   producingPostIds?: string[]
   isGenerating: boolean
   isProducingBatch?: boolean
@@ -106,9 +123,12 @@ function buildMonthGrid(posts: CalendarPost[]) {
 
 export function StudioCalendarView({
   brandName,
-  industry,
   calendarPosts,
   postTasks,
+  postRowsById,
+  postJobsByPostId,
+  openQuestionsByPostId,
+  schedulesByPostId,
   producingPostIds = [],
   isGenerating,
   isProducingBatch = false,
@@ -192,28 +212,65 @@ export function StudioCalendarView({
     [stage1ModalPostId, calendarPosts]
   )
 
-  // Only kept posts are being made, so only they count toward ready / failed / still waiting.
-  const keptPosts = calendarPosts.filter((p) => p.stage1Approved)
-  const readyStage2Count = keptPosts.filter(
-    (p) => (p.stage2Ready || Boolean(p.outerCaption)) && p.productionStatus !== 'failed' && !p.pictureError
-  ).length
-  const failedStage2Count = keptPosts.filter((p) => p.productionStatus === 'failed').length
-  const pictureFailures = keptPosts.filter(p => Boolean(p.pictureError)).length
-  const activeProducingSet = new Set(producingPostIds)
-  const queuedStage2Count = keptPosts.filter(p =>
-    !p.stage2Ready &&
-    !p.outerCaption &&
-    p.productionStatus !== 'failed' &&
-    !p.pendingQuestions?.length &&
-    !p.needsDetails &&
-    !activeProducingSet.has(p.id) &&
-    !hasActiveCopyJob(p)
-  ).length
+  // Compute every post's ScreenState strictly from facts via `postState()`.
+  const postStateById = useMemo(() => {
+    const activeSet = new Set(producingPostIds)
+    const map = new Map<string, PostStateResult>()
+    for (const post of calendarPosts) {
+      const existingRow = postRowsById?.[post.id]
+      const publishedEntry = Object.values(post.publishResults || {}).find((r) => r?.status === 'published')
+      const syntheticRow: Pick<PostRow, 'id' | 'platform' | 'format' | 'content' | 'approved_at' | 'published_at' | 'published_url'> =
+        existingRow || {
+          id: post.id,
+          platform: normalizePlatform(post.platform),
+          format: normalizeFormat(post.format),
+          content: post,
+          approved_at: approvedTaskIds.has(post.id) ? new Date().toISOString() : null,
+          published_at: publishedEntry?.at || (post.publishStatus === 'published' ? new Date().toISOString() : null),
+          published_url: publishedEntry?.url || null,
+        }
+
+      const realJobs = postJobsByPostId?.[post.id] || []
+      const jobs: PostJobRow[] = realJobs.length > 0
+        ? realJobs
+        : activeSet.has(post.id)
+          ? [{
+              id: `local_${post.id}`,
+              post_id: post.id,
+              brand_id: '',
+              kind: 'copy',
+              status: 'running',
+              lane: 'now',
+              attempt: 1,
+              max_attempts: 3,
+              input_hash: post.id,
+              deadline_at: null,
+              error: null,
+              error_detail: null,
+              result: null,
+              started_at: null,
+              finished_at: null,
+              created_at: '',
+              updated_at: '',
+            }]
+          : []
+
+      // "Needs you" shows ONLY when an open owner_questions row is attached to this post.
+      const openQuestions = openQuestionsByPostId?.[post.id] || []
+      const scheduled = schedulesByPostId?.[post.id] || null
+      map.set(post.id, postState({ post: syntheticRow, jobs, openQuestions, scheduled }))
+    }
+    return map
+  }, [calendarPosts, postRowsById, postJobsByPostId, openQuestionsByPostId, schedulesByPostId, producingPostIds, approvedTaskIds])
+
+  const keptPosts = calendarPosts.filter((p) => !postStateById.get(p.id)?.isIdea)
   const ideaCount = calendarPosts.length - keptPosts.length
-  const stageCounts = calendarPosts.reduce((acc, p) => {
-    acc[postStage(p, approvedTaskIds, industry)]++
-    return acc
-  }, { idea: 0, making: 0, attention: 0, ready: 0, approved: 0, posted: 0 } as Record<PostStage, number>)
+  const readyStage2Count = keptPosts.filter((p) => postStateById.get(p.id)?.state === 'ready').length
+  const failedCount = keptPosts.filter((p) => postStateById.get(p.id)?.state === 'couldnt_finish').length
+  const scheduledOrPostedCount = keptPosts.filter((p) => {
+    const s = postStateById.get(p.id)?.state
+    return s === 'scheduled' || s === 'posted'
+  }).length
 
   // Escape key closes Stage 1 concept popup cleanly
   useEffect(() => {
@@ -285,6 +342,14 @@ export function StudioCalendarView({
                 </button>
               </div>
 
+              <Link
+                href="/plan"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium hover:opacity-85"
+                style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+              >
+                Your plan
+              </Link>
+
               <button
                 type="button"
                 onClick={onDiscussCalendar}
@@ -345,11 +410,11 @@ export function StudioCalendarView({
           <div className="inline-flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             <span>
-              Your team is making every post and picture together. This takes a few minutes. You can keep working. Keep this tab open.
+              I&apos;m making your kept posts now, about a minute each. You can close this tab and come back anytime.
             </span>
           </div>
         </div>
-      ) : (failedStage2Count > 0 || pictureFailures > 0 || queuedStage2Count > 0) && onRetryFailedSlots ? (
+      ) : failedCount > 0 && onRetryFailedSlots ? (
         <div
           className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
           style={{
@@ -359,22 +424,16 @@ export function StudioCalendarView({
           }}
         >
           <span>
-            {failedStage2Count + pictureFailures > 0
-              ? `${readyStage2Count}/${keptPosts.length} ready · ${failedStage2Count + pictureFailures} could not finish.`
-              : `${readyStage2Count}/${keptPosts.length} ready · ${queuedStage2Count} waiting to start.`}
+            {`${readyStage2Count}/${keptPosts.length} ready · ${failedCount} couldn't finish.`}
           </span>
           <button
             type="button"
             disabled={isRetryingFailed}
             onClick={onRetryFailedSlots}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90 disabled:opacity-60"
           >
             <RefreshCw className={`w-3 h-3 ${isRetryingFailed ? 'animate-spin' : ''}`} />
-            {isRetryingFailed
-              ? 'Retrying...'
-              : failedStage2Count > 0 || pictureFailures > 0
-                ? 'Retry unfinished posts'
-                : 'Resume Production'}
+            {isRetryingFailed ? 'Trying again...' : 'Try again'}
           </button>
         </div>
       ) : null}
@@ -425,7 +484,7 @@ export function StudioCalendarView({
           </div>
 
           <div className="text-[11px] font-mono" style={{ color: 'var(--studio-ink-muted)' }}>
-            {`${calendarPosts.length - ideaCount}/${calendarPosts.length} ideas kept · ${stageCounts.ready} ready for you · ${stageCounts.approved + stageCounts.posted} approved`}
+            {`${keptPosts.length}/${calendarPosts.length} kept · ${readyStage2Count} ready for you · ${scheduledOrPostedCount} scheduled or posted`}
           </div>
         </div>
       )}
@@ -454,9 +513,9 @@ export function StudioCalendarView({
         >
           <CalendarIcon className="w-7 h-7 mx-auto opacity-60" />
           <div className="space-y-1 max-w-md mx-auto">
-            <h2 className="text-lg font-semibold">Ready to build your Stage-1 Calendar</h2>
+            <h2 className="text-lg font-semibold">Build your calendar</h2>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-              Calendar Strategist maps your approved Content Pillars and Buckets onto Mon-Sun squares so you can approve topics and formats before producing visuals and captions.
+              I&apos;ll lay out your posts across the month from your plan so you can keep the ones you want and drop the rest.
             </p>
           </div>
           <button
@@ -467,7 +526,7 @@ export function StudioCalendarView({
             style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
           >
             {isGenerating ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {isGenerating ? 'Planning Calendar...' : 'Generate 2-Week Calendar'}
+            {isGenerating ? 'Building your calendar...' : 'Build my calendar'}
           </button>
         </div>
       ) : filteredPosts.length === 0 ? (
@@ -531,12 +590,14 @@ export function StudioCalendarView({
                     <div className="space-y-1.5 flex-1">
                       {cell.posts.map((post) => {
                         const plats = post.platforms?.length ? post.platforms : [post.platform]
-                        const isProducingThis = producingPostIds.includes(post.id) || hasActiveCopyJob(post)
-                        const stage = postStage(post, approvedTaskIds, industry)
-                        const isApproved = stage === 'approved'
-                        const isPublished = stage === 'posted'
-                        const needsAttention = stage === 'attention'
-                        const isFailed = Boolean(post.stage1Approved && (post.productionStatus === 'failed' || post.pictureError) && !isProducingThis)
+                        const computed = postStateById.get(post.id) || { state: 'ready' as const, isIdea: false, approvedWithoutConnection: false }
+                        const isBeingMade = computed.state === 'being_made'
+                        const isScheduled = computed.state === 'scheduled'
+                        const isPublished = computed.state === 'posted'
+                        const needsYou = computed.state === 'needs_you'
+                        const isFailed = computed.state === 'couldnt_finish'
+                        const label = screenStateLabel(computed)
+                        const resultsLine = isPublished ? formatMetricsOneLine(post.performanceMetrics) : null
 
                         return (
                           <div
@@ -545,9 +606,9 @@ export function StudioCalendarView({
                             style={{
                               backgroundColor: 'var(--studio-bg)',
                               borderColor:
-                                isPublished || isApproved
+                                isPublished || isScheduled
                                   ? 'var(--studio-ok-border)'
-                                  : needsAttention
+                                  : needsYou || isFailed
                                     ? 'var(--studio-warn-border)'
                                     : 'var(--studio-border-strong)',
                             }}
@@ -561,28 +622,38 @@ export function StudioCalendarView({
                                 <span className="truncate font-semibold">
                                   {plats.map(shortPlatformBadge).join('+')} · {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
                                 </span>
-                                {isProducingThis ? (
-                                  <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-400 shrink-0" />
-                                ) : isPublished || isApproved ? (
+                                {isBeingMade ? (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin text-emerald-500 shrink-0" />
+                                ) : isPublished || isScheduled ? (
                                   <CheckCircle2 className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--studio-ok-ink)' }} />
-                                ) : needsAttention ? (
+                                ) : needsYou || isFailed ? (
                                   <span
                                     className="w-1.5 h-1.5 rounded-full shrink-0"
                                     style={{ backgroundColor: 'var(--studio-warn-border)' }}
-                                    title={postStageLabel(post, approvedTaskIds, industry)}
+                                    title={label}
                                   />
-                                ) : stage === 'ready' ? (
+                                ) : computed.state === 'ready' && !computed.isIdea ? (
                                   <span
                                     className="w-1.5 h-1.5 rounded-full shrink-0"
                                     style={{ backgroundColor: 'var(--studio-ok-border)' }}
-                                    title="Ready for you"
+                                    title={label}
                                   />
                                 ) : null}
                               </div>
-                              <div className="text-[9px] font-semibold" data-post-stage={stage}
-                                style={{ color: needsAttention ? 'var(--studio-warn-ink)' : isApproved || isPublished ? 'var(--studio-ok-ink)' : 'var(--studio-ink-muted)' }}>
-                                {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds, industry)}
+                              <div className="text-[9px] font-semibold" data-post-stage={computed.isIdea ? 'idea' : computed.state}
+                                style={{ color: needsYou || isFailed ? 'var(--studio-warn-ink)' : isScheduled || isPublished ? 'var(--studio-ok-ink)' : 'var(--studio-ink-muted)' }}>
+                                {label}
                               </div>
+                              {isFailed && computed.plainError && (
+                                <div className="text-[9px] leading-snug" style={{ color: 'var(--studio-warn-ink)' }}>
+                                  {computed.plainError}
+                                </div>
+                              )}
+                              {resultsLine && (
+                                <div className="text-[9px] font-mono" data-testid={`post-metrics-${post.id}`} style={{ color: 'var(--studio-ok-ink)' }}>
+                                  {resultsLine}
+                                </div>
+                              )}
 
                               <div className="text-[9px] font-mono truncate opacity-60">
                                 {post.pillar}{post.bucketName ? ` · ${post.bucketName}` : ''}
@@ -592,6 +663,36 @@ export function StudioCalendarView({
                                 {post.topic}
                               </div>
                             </button>
+                            {computed.isIdea && (
+                              <div className="flex items-center gap-1 pt-0.5">
+                                <button
+                                  type="button"
+                                  data-testid={`square-keep-${post.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onApproveConcept(post.id)
+                                  }}
+                                  className="px-2 py-0.5 rounded-md text-[10px] font-semibold"
+                                  style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                                >
+                                  Keep
+                                </button>
+                                {onDropIdea && (
+                                  <button
+                                    type="button"
+                                    data-testid={`square-drop-${post.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onDropIdea(post.id)
+                                    }}
+                                    className="px-2 py-0.5 rounded-md border text-[10px] font-medium"
+                                    style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink-muted)' }}
+                                  >
+                                    Drop
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             {isFailed && onRetryPost && (
                               <button
                                 type="button"
@@ -600,9 +701,9 @@ export function StudioCalendarView({
                                   e.stopPropagation()
                                   onRetryPost(post.id)
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400 text-black text-[10px] font-semibold hover:opacity-90"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400 text-slate-900 text-[10px] font-semibold hover:opacity-90"
                               >
-                                <RefreshCw className="w-2.5 h-2.5" /> Retry
+                                <RefreshCw className="w-2.5 h-2.5" /> Try again
                               </button>
                             )}
                           </div>
@@ -625,11 +726,12 @@ export function StudioCalendarView({
           <div className="divide-y" style={{ borderColor: 'var(--studio-border)' }}>
             {filteredPosts.map((post) => {
               const plats = post.platforms?.length ? post.platforms : [post.platform]
-              const isProducingThis = producingPostIds.includes(post.id) || hasActiveCopyJob(post)
-              const stage = postStage(post, approvedTaskIds, industry)
-              const isApproved = stage === 'approved'
-              const isPublished = stage === 'posted'
-              const isFailed = Boolean(post.stage1Approved && (post.productionStatus === 'failed' || post.pictureError) && !isProducingThis)
+              const computed = postStateById.get(post.id) || { state: 'ready' as const, isIdea: false, approvedWithoutConnection: false }
+              const isScheduled = computed.state === 'scheduled'
+              const isPublished = computed.state === 'posted'
+              const isFailed = computed.state === 'couldnt_finish'
+              const label = screenStateLabel(computed)
+              const resultsLine = isPublished ? formatMetricsOneLine(post.performanceMetrics) : null
               return (
                 <div
                   key={post.id}
@@ -649,7 +751,10 @@ export function StudioCalendarView({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm sm:text-xs font-semibold leading-snug break-words sm:truncate">{post.topic}</div>
-                      <div className="text-[11px] opacity-65 break-words sm:truncate">{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</div>
+                      <div className="text-[11px] opacity-65 break-words sm:truncate">
+                        {post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}
+                        {resultsLine ? ` · ${resultsLine}` : ''}
+                      </div>
                     </div>
                   </button>
                   <div className="flex items-center justify-between sm:justify-end gap-2 text-[11px] font-mono shrink-0">
@@ -658,9 +763,9 @@ export function StudioCalendarView({
                         type="button"
                         data-testid={`retry-post-list-${post.id}`}
                         onClick={() => onRetryPost(post.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90"
                       >
-                        <RefreshCw className="w-3 h-3" /> Retry
+                        <RefreshCw className="w-3 h-3" /> Try again
                       </button>
                     )}
                     <button type="button" onClick={() => handleClickSquare(post)} className="inline-flex items-center gap-2">
@@ -668,13 +773,13 @@ export function StudioCalendarView({
                         <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
                           <CheckCircle2 className="w-3.5 h-3.5" /> Posted
                         </span>
-                      ) : isApproved ? (
+                      ) : isScheduled ? (
                         <span className="inline-flex items-center gap-1" style={{ color: 'var(--studio-ok-ink)' }}>
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Approved
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Scheduled
                         </span>
                       ) : (
-                        <span style={{ color: isFailed ? 'var(--studio-warn-ink)' : undefined }} className={isFailed ? 'font-semibold' : 'opacity-75'}>
-                          {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds, industry)}
+                        <span style={{ color: isFailed || computed.state === 'needs_you' ? 'var(--studio-warn-ink)' : undefined }} className={isFailed ? 'font-semibold' : 'opacity-75'}>
+                          {label}
                         </span>
                       )}
                       <ArrowRight className="w-3.5 h-3.5 opacity-50" />
@@ -687,10 +792,10 @@ export function StudioCalendarView({
         </div>
       )}
 
-      {/* STAGE 1 LIGHTWEIGHT CONCEPT POPUP MODAL (ONLY Topic, Format, 2-Line Concept, Chat with BLANC) */}
+      {/* GATE 1 IDEA POPUP (Keep or Drop) */}
       {stage1ModalPost && !stage1ModalPost.stage1Approved && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/30 backdrop-blur-sm"
           onClick={() => setStage1ModalPostId(null)}
         >
           <div

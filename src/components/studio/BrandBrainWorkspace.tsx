@@ -14,7 +14,7 @@ interface BrandBrainWorkspaceProps {
   brandId: string
   brandName: string
   industry?: string
-  theme?: 'black' | 'white'
+  theme?: 'white'
   visualKit?: BrandVisualKit
   onUpdateVisualKit?: (kit: BrandVisualKit) => void
   fallbackRules?: string[]
@@ -40,7 +40,6 @@ export function BrandBrainWorkspace({
   brandId,
   brandName,
   industry = 'B2B / Consumer Brand',
-  theme = 'black',
   visualKit,
   onUpdateVisualKit,
   fallbackRules = [],
@@ -202,13 +201,13 @@ export function BrandBrainWorkspace({
     if (res.ok) {
       setNewStatement('')
       setPendingConflict(null)
-      setNotice(replaceStatement ? 'Replaced conflicting rule and wired into 3D Brand Brain.' : 'Wired into 3D Brand Brain.')
+      setNotice(replaceStatement ? 'Replaced the old rule and saved.' : 'Saved to what BLANC knows about you.')
       await load(brandId)
       onBeliefMutated?.(0)
     } else if (onAddLocalRule) {
       setNewStatement('')
       setPendingConflict(null)
-      setNotice('Wired into 3D Brand Brain.')
+      setNotice('Saved to what BLANC knows about you.')
     } else {
       setNotice(res.error || 'Could not save belief right now.')
     }
@@ -257,10 +256,10 @@ export function BrandBrainWorkspace({
     const res = await updateBelief(
       belief.id,
       { status },
-      status === 'active' ? 'Approved by founder in 3D Brand Brain' : 'Retired by founder in 3D Brand Brain'
+      status === 'active' ? 'Approved by owner' : 'Retired by owner'
     )
     if (res.ok) {
-      setNotice(status === 'active' ? 'Approved into 3D Brand Brain.' : 'Retired from active memory.')
+      setNotice(status === 'active' ? 'Saved to what BLANC knows about you.' : 'Retired from active notes.')
       await load(brandId)
       onBeliefMutated?.(res.data.flagged || 0)
     }
@@ -318,7 +317,7 @@ export function BrandBrainWorkspace({
         skippedStatements.length > 0
           ? ` Blocked ${skippedStatements.length} skipped claim(s) in Inhibitory Memory.`
           : ''
-      setNotice(`Committed ${cleanedRules.length} verified memories into your 3D Brand Brain.${skipMsg}`)
+      setNotice(`Saved ${cleanedRules.length} confirmed notes into what BLANC knows about you.${skipMsg}`)
     } finally {
       setSaving(false)
     }
@@ -418,7 +417,6 @@ export function BrandBrainWorkspace({
           <CorticalBrain3D
             items={neuronItems}
             selectedId={selected?.id || null}
-            theme={theme}
             onSelect={(id) => setSelectedId(id)}
           />
 
@@ -485,7 +483,7 @@ export function BrandBrainWorkspace({
                         type="button"
                         onClick={() => {
                           onRemoveLocalRule(selected.statement)
-                          setNotice('Reverted & retired rule from 3D Brand Brain.')
+                          setNotice('Reverted and removed rule.')
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium hover:opacity-85"
                         style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}
@@ -574,7 +572,7 @@ export function BrandBrainWorkspace({
                 borderColor: 'var(--studio-border-strong)',
               }}
             >
-              <Plus className="w-3.5 h-3.5" /> {saving ? 'Checking & Wiring...' : 'Wire Into 3D Brand Brain'}
+              <Plus className="w-3.5 h-3.5" /> {saving ? 'Saving...' : 'Save note'}
             </button>
 
             {pendingConflict && (

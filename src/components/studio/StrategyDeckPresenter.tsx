@@ -1241,7 +1241,7 @@ export function StrategyDeckPresenter({
 
       {/* Manual Slide Editor Modal (Full freedom: add/remove ICPs, edit Competitors/Wins, etc.) */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
           <div
             className="w-full max-w-xl rounded-2xl border p-6 space-y-4 max-h-[85vh] overflow-y-auto"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}

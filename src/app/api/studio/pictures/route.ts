@@ -7,6 +7,7 @@ import { checkBrandAccess } from '@/lib/server/brand-access'
 import { getAdmin } from '@/lib/server/admin'
 import { updateBrandDocument } from '@/lib/server/brand-document'
 import { renderSavedPostPictures } from '@/lib/server/post-artwork-renderer'
+import { calendarPostFromRow, getPostRow, isBrandDocumentPostsMigrated, updatePostRowVersioned } from '@/lib/posts'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -27,7 +28,8 @@ export const POST = withApiTelemetry('api/studio/pictures', async function POST(
   if (!admin) return fail(503, 'Picture storage is unavailable. Try again.')
   const row = await admin.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
   const found = row.data?.data as BrandData | undefined
-  const post = found?.calendar?.find(candidate => candidate.id === postId)
+  const postLookup = await getPostRow(brandId, postId, admin)
+  const post = postLookup.row ? calendarPostFromRow(postLookup.row) : found?.calendar?.find(candidate => candidate.id === postId)
   if (!found || !post) return fail(404, 'Save this draft before preparing its pictures.')
   const brand = { ...found, id: brandId }
   if (!needsSavedArtwork(brand, post)) return fail(409, 'This post uses the pictures already shown in Studio.')
@@ -53,6 +55,29 @@ export const POST = withApiTelemetry('api/studio/pictures', async function POST(
     }
     const artifact = attestArtwork(brand, post, urls)
     let selected = artifact
+    if (postLookup.fromTable) {
+      const rowUpdated = await updatePostRowVersioned(
+        brandId,
+        postId,
+        (currentRow) => {
+          saved = false
+          const item = calendarPostFromRow(currentRow)
+          if (currentArtworkKey(brand, item) !== artifact.key || !needsSavedArtwork(brand, item)
+            || artworkOfferSource(brand, item) !== artifact.source) return null
+          const existing = checkedArtwork(brand, item)
+          saved = true
+          if (existing) { selected = existing; return null }
+          selected = artifact
+          return { content: { ...currentRow.content, finishedPictures: artifact } }
+        },
+        admin,
+      )
+      if (rowUpdated.ok && saved) return Response.json(selected)
+      return fail(409, 'This post changed while the picture was being made. Try again.')
+    }
+    if (isBrandDocumentPostsMigrated(found)) {
+      return fail(404, 'Save this draft before preparing its pictures.')
+    }
     const updated = await updateBrandDocument(brandId, current => {
       saved = false
       const item = current.calendar?.find(candidate => candidate.id === postId)

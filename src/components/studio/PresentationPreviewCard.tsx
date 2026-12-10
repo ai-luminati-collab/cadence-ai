@@ -9,8 +9,6 @@ import {
   ExternalLink,
   Loader2,
   ShieldCheck,
-  Sun,
-  Moon,
 } from 'lucide-react'
 import type { CustomPresentationDeck } from '@/lib/presentation-agent'
 import {
@@ -34,7 +32,6 @@ function triggerFileDownload(bytes: Uint8Array, mime: string, filename: string) 
 
 export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck }) {
   const [idx, setIdx] = useState(0)
-  const [theme, setTheme] = useState<'black' | 'white'>(deck.theme || 'white')
   const [busy, setBusy] = useState<'pptx' | 'pdf' | 'slides' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -48,7 +45,7 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'blanc-deck'
 
-  const themedDeck: CustomPresentationDeck = { ...deck, theme }
+  const themedDeck: CustomPresentationDeck = { ...deck, theme: 'white' }
 
   const handleExportPptx = async () => {
     setBusy('pptx')
@@ -96,12 +93,11 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
     }
   }
 
-  const isLight = theme === 'white'
-  const cardBg = isLight ? '#FFFFFF' : '#050505'
-  const cardInk = isLight ? '#0A0A0A' : '#FFFFFF'
-  const cardMuted = isLight ? '#525252' : '#A3A3A3'
-  const cardSurface = isLight ? '#F5F5F5' : '#111111'
-  const cardBorder = isLight ? '#E2E2E2' : '#262626'
+  const cardBg = '#FFFFFF'
+  const cardInk = '#0F172A'
+  const cardMuted = '#52525B'
+  const cardSurface = '#F8FAFC'
+  const cardBorder = '#E2E8F0'
 
   return (
     <div
@@ -124,17 +120,6 @@ export function PresentationPreviewCard({ deck }: { deck: CustomPresentationDeck
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono"
-            style={{ borderColor: 'var(--studio-border-strong)' }}
-            title="Switch deck export theme"
-          >
-            {isLight ? <Moon className="w-3 h-3" /> : <Sun className="w-3 h-3" />}
-            {isLight ? 'Dark' : 'Light'}
-          </button>
-
           <button
             type="button"
             onClick={() => void handleExportPptx()}

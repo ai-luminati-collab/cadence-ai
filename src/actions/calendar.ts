@@ -3,28 +3,32 @@
 import { safeLog } from '@/lib/monitoring/telemetry'
 import { guardAI } from '@/lib/auth/session'
 import { AUDIENCE_REACH_RULE } from '@/lib/text-hygiene'
+import { buildCalendarSlotsFromPlan } from '@/lib/posts/plan-calendar'
+import type { BrandPlan } from '@/lib/v1/contract'
+
 // Server-side error message sanitizer for action return values
-function sanitizeActionError(msg: any): string {
-  if (!msg || typeof msg !== 'string') return 'An unexpected error occurred.';
+function sanitizeActionError(msg: unknown): string {
+  const fallback = "I couldn't finish building your calendar. Try again."
+  if (!msg || typeof msg !== 'string') return fallback
   const patterns = [
-    [/credit balance is too low/i, 'AI service temporarily unavailable.'],
-    [/insufficient.?funds/i, 'AI service temporarily unavailable.'],
-    [/billing/i, 'AI service temporarily unavailable.'],
-    [/rate.?limit|too many requests|overloaded/i, 'AI engine is busy. Please try again.'],
-    [/invalid.?api.?key|authentication|permission/i, 'AI service configuration error.'],
-    [/context.?length|too.?long|token.?limit/i, 'Content too large for AI processing.'],
-    [/timeout|timed.?out|ETIMEDOUT/i, 'Request timed out. Please try again.'],
-    [/ECONNREFUSED|ENOTFOUND|network/i, 'Network error. Please try again.'],
-    [/not valid JSON|Unexpected token/i, 'AI returned unexpected response. Please try again.'],
-    [/sk-[a-zA-Z0-9]/i, 'An unexpected error occurred.'],
-  ];
+    [/credit balance is too low/i, 'The writing service is temporarily unavailable. Try again in a minute.'],
+    [/insufficient.?funds/i, 'The writing service is temporarily unavailable. Try again in a minute.'],
+    [/billing/i, 'The writing service is temporarily unavailable. Try again in a minute.'],
+    [/rate.?limit|too many requests|overloaded/i, 'Things are busy right now. Try again in a minute.'],
+    [/invalid.?api.?key|authentication|permission/i, 'Writing service setup is incomplete.'],
+    [/context.?length|too.?long|token.?limit/i, 'Too much text for one pass. Try a shorter range.'],
+    [/timeout|timed.?out|ETIMEDOUT/i, 'That took too long. Try again.'],
+    [/ECONNREFUSED|ENOTFOUND|network/i, "I couldn't reach the writing service. Try again in a minute."],
+    [/not valid JSON|Unexpected token/i, "I didn't get a clean reply. Try again."],
+    [/sk-[a-zA-Z0-9]/i, fallback],
+  ]
   for (const [pat, safe] of (patterns as [RegExp, string][])) {
-    if (pat.test(msg)) return safe;
+    if (pat.test(msg)) return safe
   }
   if (msg.startsWith('{') || msg.startsWith('4') || msg.startsWith('5') || msg.length > 200) {
-    return 'An unexpected error occurred.';
+    return fallback
   }
-  return msg;
+  return msg
 }
 
 import { safeParseJSON, requireParseJSON, withRetry } from '@/lib/ai-resilience'
@@ -140,7 +144,7 @@ function generateDateSlots(
 
       const interleaved: { platform: string; format: string }[] = []
       const platformKeys = Object.keys(platformGroups)
-      let maxLen = Math.max(...platformKeys.map(k => platformGroups[k].length), 0)
+      const maxLen = Math.max(...platformKeys.map(k => platformGroups[k].length), 0)
       for (let i = 0; i < maxLen; i++) {
         for (const key of platformKeys) {
           if (i < platformGroups[key].length) {
@@ -155,11 +159,7 @@ function generateDateSlots(
       const totalMain = interleaved.length
       if (totalMain === 0) continue
 
-      // Calculate ideal spacing
-      const spacing = Math.max(1, Math.floor(availableDates.length / totalMain))
-
       // Assign dates with even distribution
-      let dateIdx = 0
       for (let i = 0; i < totalMain; i++) {
         // Find the next available date slot
         const targetIdx = Math.min(
@@ -289,17 +289,28 @@ export async function generateContentCalendar(
   formatScope?: Record<string, string[]>,
   contentMatrix?: Record<string, Record<string, Record<string, number>>>,
   selectedBuckets?: BucketSelection[],
-  bucketMode?: 'ai' | 'manual'
+  bucketMode?: 'ai' | 'manual',
+  brandPlan?: BrandPlan | null
 ) {
   await guardAI()
   if (!hasAnyTextAIKey()) {
-    throw new Error("Missing AI API key (set PREM_API_KEY, SCALEWAY_API_KEY, ANTHROPIC_API_KEY, or OPENAI_API_KEY).")
+    throw new Error("Writing service setup is incomplete.")
   }
 
   // ── STEP 1: Pre-compute all date/platform/format slots deterministically ──
-  const preSlots = generateDateSlots(
-    startDate, endDate, contentMatrix, lockedTopicals, frequency, brandInfo.platforms
-  )
+  // When a BrandPlan exists (from `brand_plans`), lay out the month from the plan.
+  // Old brands with no plan keep today's builder.
+  const preSlots: PreScheduledSlot[] = brandPlan?.platforms?.length
+    ? buildCalendarSlotsFromPlan(brandPlan, { startDate, weeks: 4 }).map((slot, idx) => ({
+        id: slot.id,
+        date: slot.date,
+        platform: slot.platformLabel,
+        format: slot.formatLabel,
+        slotIndex: idx + 1,
+      }))
+    : generateDateSlots(
+        startDate, endDate, contentMatrix, lockedTopicals, frequency, brandInfo.platforms
+      )
 
   console.log(`📅 Date engine generated ${preSlots.length} slots`)
 
@@ -322,7 +333,7 @@ export async function generateContentCalendar(
 
   console.log(`🔄 Splitting into ${batches.length} batch(es) of up to ${BATCH_SIZE} posts`)
 
-  let allPosts: any[] = []
+  let allPosts: Array<Record<string, unknown> & { date: string; platform: string; format: string }> = []
 
   try {
     // Generate batches sequentially (parallel would be faster but risks rate limits)
@@ -341,7 +352,7 @@ export async function generateContentCalendar(
     // ── POST-PROCESSING: Fill any gaps with placeholder posts ──
     if (allPosts.length < preSlots.length) {
       console.warn(`⚠️ AI returned ${allPosts.length} posts but ${preSlots.length} slots exist. Padding.`)
-      const covered = new Set(allPosts.map((p: any) => `${p.date}|${p.platform}|${p.format}`))
+      const covered = new Set(allPosts.map((p) => `${p.date}|${p.platform}|${p.format}`))
       for (const slot of preSlots) {
         const key = `${slot.date}|${slot.platform}|${slot.format}`
         if (!covered.has(key)) {
@@ -361,13 +372,13 @@ export async function generateContentCalendar(
     }
 
     // Sort chronologically
-    allPosts.sort((a: any, b: any) => a.date.localeCompare(b.date))
+    allPosts.sort((a, b) => a.date.localeCompare(b.date))
 
     console.log(`✅ Calendar complete: ${allPosts.length} posts`)
     return { success: true, data: allPosts }
-  } catch (error: any) {
+  } catch (error: unknown) {
     safeLog('failed')
-    return { success: false, error: sanitizeActionError(error.message) || "Failed to generate Calendar" }
+    return { success: false, error: sanitizeActionError(error instanceof Error ? error.message : String(error)) }
   }
 }
 
@@ -457,7 +468,7 @@ async function generateBatch(
   strategy: Strategy,
   selectedBuckets: BucketSelection[] | undefined,
   brandOSContext: string
-): Promise<any[]> {
+): Promise<Array<Record<string, unknown> & { date: string; platform: string; format: string }>> {
   const slotManifest = slots.map(s =>
     `  [SLOT ${s.slotIndex}] ${s.date} | ${s.platform} | ${s.format}`
   ).join('\n')
@@ -509,9 +520,9 @@ Return { "posts": [ ... ] } with EXACTLY ${slots.length} posts. Pure JSON only, 
   // Use GPT-mini (skipReview=true) for speed — each batch must finish in <15s
   // The date/platform/format precision is handled by code, AI only fills creative
   const res = await withRetry(() => askExpertAgent(prompt, false, brandOSContext ? '' : undefined))
-  if (!res.success) throw new Error(`Batch generation failed: ${(res as any).error || 'unknown'}`)
+  if (!res.success) throw new Error(`Batch generation failed: ${(res as { error?: string }).error || 'unknown'}`)
 
-  let resultText = (res.data || '').replace(/```json/g, '').replace(/```/g, '').trim()
+  const resultText = (res.data || '').replace(/```json/g, '').replace(/```/g, '').trim()
 
   if (!resultText || resultText.length < 10) {
     console.warn(`⚠️ AI returned empty/tiny response (${resultText.length} chars). Generating placeholders.`)
@@ -530,7 +541,7 @@ Return { "posts": [ ... ] } with EXACTLY ${slots.length} posts. Pure JSON only, 
 
   // Try to parse; safeParseJSON automatically handles truncated array repair
   const parsed = safeParseJSON(resultText)
-  let posts: any[] = Array.isArray(parsed?.posts) ? parsed.posts : Array.isArray(parsed) ? parsed : []
+  const posts: Array<Record<string, unknown>> = Array.isArray(parsed?.posts) ? parsed.posts : Array.isArray(parsed) ? parsed : []
 
   // If AI returned fewer posts than slots, pad with placeholders
   if (posts.length === 0) {
@@ -549,15 +560,15 @@ Return { "posts": [ ... ] } with EXACTLY ${slots.length} posts. Pure JSON only, 
   }
 
   // Enforce slot data onto posts (AI can't change dates/platforms/formats)
-  return posts.slice(0, slots.length).map((post: any, i: number) => {
+  return posts.slice(0, slots.length).map((post, i: number) => {
     const slot = slots[i]
-    if (!slot) return post
+    if (!slot) return { ...post, date: String(post.date || ''), platform: String(post.platform || ''), format: String(post.format || '') }
     return {
       ...post,
       date: slot.date,
       platform: slot.platform,
       format: slot.format,
-      id: post.id || slot.id
+      id: (typeof post.id === 'string' && post.id) || slot.id
     }
   })
 }

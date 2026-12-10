@@ -18,7 +18,24 @@ import {
   Film,
   Upload,
   Download,
+  Copy,
 } from 'lucide-react'
+import type { OwnerQuestion } from '@/lib/v1/contract'
+import {
+  formatEtaPlain,
+  formatMetricsOneLine,
+  postState,
+  screenStateLabel,
+} from '@/lib/posts/state'
+import { normalizeProducedPostForFormat } from '@/lib/posts/formats'
+import {
+  normalizeFormat,
+  normalizePlatform,
+  type PostJobKind,
+  type PostJobRow,
+  type PostRow,
+  type ScheduledPostSummary,
+} from '@/lib/posts/types'
 import { composePostPictures } from '@/lib/post-compositor'
 import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
 import { withPhotoCover } from '@/lib/post-layouts'
@@ -90,6 +107,12 @@ interface Stage2ProductionModalProps {
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
   onVerifyClaimIntoBank?: (claim: string) => void
+  postRow?: PostRow
+  postJobs?: PostJobRow[]
+  ownerQuestions?: OwnerQuestion[]
+  onAnswerOwnerQuestion?: (questionId: string, answer: { values?: string[]; text?: string }) => Promise<void>
+  onRetryJob?: (kind?: PostJobKind) => void
+  isPlatformConnected?: boolean
 }
 
 // What the owner's edit box is about: the picture, the words, or both.
@@ -132,6 +155,12 @@ export function Stage2ProductionModal({
   onCancelSchedule,
   onAddSavedReelRef,
   onVerifyClaimIntoBank,
+  postRow,
+  postJobs = [],
+  ownerQuestions = [],
+  onAnswerOwnerQuestion,
+  onRetryJob,
+  isPlatformConnected,
 }: Stage2ProductionModalProps) {
   const isCarousel = post.format === 'Carousel'
   const isReel = post.format === 'Reel'
@@ -158,7 +187,76 @@ export function Stage2ProductionModal({
   const copyCanApprove = verifStatus === 'passed'
   const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
   const activePlatformLabel = displayPlatformName(activePlatformTab)
-  const openQuestions = useMemo(() => getOpenPostQuestions(post), [post])
+  const openOwnerQuestions = useMemo(
+    () => ownerQuestions.filter((q) => q.status === 'open' && (!q.postId || q.postId === post.id)),
+    [ownerQuestions, post.id],
+  )
+  const openQuestions = useMemo(() => {
+    if (openOwnerQuestions.length > 0) {
+      return openOwnerQuestions.map((q, idx) => ({
+        id: q.id,
+        prompt: q.prompt,
+        answers: q.answers || [],
+        allowText: q.allowText !== false,
+        source: 'owner_question' as const,
+        index: idx,
+      }))
+    }
+    return getOpenPostQuestions(post).map((q) => ({
+      ...q,
+      answers: [] as Array<{ label: string; value: string; imageUrl?: string }>,
+      allowText: true,
+    }))
+  }, [openOwnerQuestions, post])
+
+  const computedState = useMemo(() => {
+    const activeSchedule: ScheduledPostSummary | null =
+      schedules.find((s) => s.status === 'scheduled' || s.status === 'running') || null
+    const row = postRow || {
+      id: post.id,
+      platform: normalizePlatform(post.platform),
+      format: normalizeFormat(post.format),
+      content: post,
+      approved_at: approved ? new Date().toISOString() : null,
+      published_at: activePublishEntry?.status === 'published' ? (activePublishEntry.at || new Date().toISOString()) : null,
+      published_url: activePublishEntry?.url || null,
+    }
+    const jobs = postJobs.length > 0
+      ? postJobs
+      : isProducing
+        ? [{
+            id: `active_${post.id}`,
+            post_id: post.id,
+            brand_id: brandId || '',
+            kind: 'copy' as const,
+            status: 'running' as const,
+            lane: 'now' as const,
+            attempt: 1,
+            max_attempts: 3,
+            input_hash: post.id,
+            deadline_at: new Date(Date.now() + 60_000).toISOString(),
+            error: null,
+            error_detail: null,
+            result: null,
+            started_at: new Date().toISOString(),
+            finished_at: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }]
+        : []
+    return postState({
+      post: row,
+      jobs,
+      openQuestions: openOwnerQuestions,
+      scheduled: activeSchedule,
+    })
+  }, [postRow, post, approved, activePublishEntry, postJobs, isProducing, brandId, openOwnerQuestions, schedules])
+
+  const resultsOneLine = useMemo(
+    () => (computedState.state === 'posted' ? formatMetricsOneLine(post.performanceMetrics) : null),
+    [computedState.state, post.performanceMetrics],
+  )
+  const [copiedCaption, setCopiedCaption] = useState(false)
   const realIssues = useMemo(
     () => (post.verificationReport?.issues || []).filter(issue => !isLegacyOfferCardIssue(issue)),
     [post.verificationReport?.issues],
@@ -312,10 +410,11 @@ export function Stage2ProductionModal({
     }
   }
 
-  const needsStored = Boolean(brandId && needsSavedArtwork({ brandInfo: info || null }, post))
-  const legacy = !needsStored && !finalPhoto && post.codeArtboardHtml ? post.codeArtboardHtml : undefined
-  const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, post), [
-    info, visualKit, post,
+  const normalizedPost = useMemo(() => normalizeProducedPostForFormat(post), [post])
+  const needsStored = Boolean(brandId && needsSavedArtwork({ brandInfo: info || null }, normalizedPost))
+  const legacy = !needsStored && !finalPhoto && normalizedPost.codeArtboardHtml ? normalizedPost.codeArtboardHtml : undefined
+  const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, normalizedPost), [
+    info, visualKit, normalizedPost,
   ])
   const slides = design.slides
   const safeSlideIdx = activeSlideIdx < slides.length ? activeSlideIdx : 0
@@ -589,7 +688,7 @@ export function Stage2ProductionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/30 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -611,6 +710,30 @@ export function Stage2ProductionModal({
               <span className="px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}>
                 {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
               </span>
+              <span
+                role="status"
+                data-testid="post-screen-state"
+                data-screen-state={computedState.state}
+                className="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                style={
+                  computedState.state === 'posted' || computedState.state === 'scheduled'
+                    ? { borderColor: 'var(--studio-ok-border)', backgroundColor: 'var(--studio-ok-bg)', color: 'var(--studio-ok-ink)' }
+                    : computedState.state === 'needs_you' || computedState.state === 'couldnt_finish'
+                      ? { borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)', color: 'var(--studio-warn-ink)' }
+                      : { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }
+                }
+              >
+                {screenStateLabel(computedState)}
+              </span>
+              {resultsOneLine && (
+                <span
+                  data-testid="post-results-line"
+                  className="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                  style={{ borderColor: 'var(--studio-ok-border)', backgroundColor: 'var(--studio-ok-bg)', color: 'var(--studio-ok-ink)' }}
+                >
+                  {resultsOneLine}
+                </span>
+              )}
               <span>·</span>
               <span>{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</span>
             </div>
@@ -838,9 +961,9 @@ export function Stage2ProductionModal({
                   {safeSlideIdx === 0 && (falGenerating || post.pictureStatus === 'making') && (
                     <div
                       data-testid="picture-pending-badge"
-                      className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium bg-black/75 text-white backdrop-blur-sm"
+                      className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium bg-white/95 text-slate-900 border border-slate-200 shadow-sm backdrop-blur-sm"
                     >
-                      <Loader2 className="w-3 h-3 animate-spin" /> Picture on the way...
+                      <Loader2 className="w-3 h-3 animate-spin" /> Picture on the way · about a minute
                     </div>
                   )}
                 </div>
@@ -906,9 +1029,9 @@ export function Stage2ProductionModal({
                         type="button"
                         data-testid="retry-picture-btn"
                         onClick={() => void handleGenerateFalVisual()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90"
                       >
-                        <RefreshCw className="w-3 h-3" /> Retry
+                        <RefreshCw className="w-3 h-3" /> Try again
                       </button>
                     )}
                   </div>
@@ -950,30 +1073,30 @@ export function Stage2ProductionModal({
 
                 {!produced ? (
                   <div className="py-10 text-center space-y-3">
-                    {isProducing ? (
+                    {isProducing || computedState.state === 'being_made' ? (
                       <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is writing the post...
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Writing this post · {formatEtaPlain(computedState.etaSeconds)}
                       </p>
-                    ) : post.productionStatus === 'failed' ? (
+                    ) : computedState.state === 'couldnt_finish' || post.productionStatus === 'failed' ? (
                       <div className="space-y-2.5" data-testid="post-copy-failed">
                         <p className="text-xs font-medium" style={{ color: 'var(--studio-warn-ink)' }}>
-                          {COULD_NOT_FINISH_MESSAGE}
+                          {computedState.plainError || COULD_NOT_FINISH_MESSAGE}
                         </p>
                         <div>
                           <button
                             type="button"
                             data-testid="retry-copy-btn"
-                            onClick={() => void onProduce()}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 text-black text-xs font-semibold hover:opacity-90"
+                            onClick={() => (onRetryJob ? onRetryJob('copy') : void onProduce())}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 text-slate-900 text-xs font-semibold hover:opacity-90"
                           >
-                            <RefreshCw className="w-3.5 h-3.5" /> Retry
+                            <RefreshCw className="w-3.5 h-3.5" /> Try again
                           </button>
                         </div>
                       </div>
-                    ) : post.productionStatus === 'queued' ? (
+                    ) : postJobs.some((j) => j.status === 'queued') || post.productionStatus === 'queued' ? (
                       <div className="space-y-2.5" data-testid="post-waiting-in-line">
                         <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting in line. BLANC writes 3 posts at a time.
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting in line · {formatEtaPlain(computedState.etaSeconds)}
                         </p>
                         <div>
                           <button
@@ -999,20 +1122,20 @@ export function Stage2ProductionModal({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {post.productionStatus === 'failed' && !isProducing && (
+                    {(computedState.state === 'couldnt_finish' || post.productionStatus === 'failed') && !isProducing && (
                       <div
                         data-testid="post-copy-failed"
                         className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs"
                         style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)', color: 'var(--studio-warn-ink)' }}
                       >
-                        <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                        <span>{computedState.plainError || COULD_NOT_FINISH_MESSAGE}</span>
                         <button
                           type="button"
                           data-testid="retry-copy-btn"
-                          onClick={() => void onProduce()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-black text-[11px] font-semibold hover:opacity-90"
+                          onClick={() => (onRetryJob ? onRetryJob('copy') : void onProduce())}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90"
                         >
-                          <RefreshCw className="w-3 h-3" /> Retry
+                          <RefreshCw className="w-3 h-3" /> Try again
                         </button>
                       </div>
                     )}
@@ -1032,7 +1155,7 @@ export function Stage2ProductionModal({
               {produced && openQuestions.length === 0 && verifStatus !== 'passed' && (
                 <div className="text-xs space-y-1.5" style={{ color: 'var(--studio-ink-muted)' }}>
                   {checkingNow ? (
-                    <p className="inline-flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Checking the facts in this post...</p>
+                    <p className="inline-flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Reviewing the facts · about 15 seconds</p>
                   ) : verifStatus === 'blocked' && realIssues.length > 0 ? (
                     <div className="space-y-1">
                       {realIssues.map((issue, idx) => (
@@ -1061,7 +1184,7 @@ export function Stage2ProductionModal({
                   style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)' }}
                 >
                   <div className="text-xs font-semibold" style={{ color: 'var(--studio-warn-ink)' }}>
-                    {openQuestions.length === 1 ? 'Needs your answer' : `Needs your answers (${openQuestions.length})`}
+                    {openQuestions.length === 1 ? 'Needs you' : `Needs you (${openQuestions.length})`}
                   </div>
                   <div className="space-y-2.5">
                     {openQuestions.map((q, idx) => {
@@ -1072,35 +1195,76 @@ export function Stage2ProductionModal({
                           <label htmlFor={`question-input-${idx}`} className="block text-xs font-medium">
                             {q.prompt}
                           </label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              id={`question-input-${idx}`}
-                              data-testid={`question-input-${idx}`}
-                              type="text"
-                              value={val}
-                              onChange={(e) => setQuestionAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault()
-                                  void handleSaveQuestionAnswer(q.id)
-                                }
-                              }}
-                              placeholder="Type your answer..."
-                              className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
-                              style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                            />
-                            <button
-                              type="button"
-                              data-testid={`question-save-${idx}`}
-                              disabled={!val.trim() || isProducing || isSavingThis}
-                              onClick={() => void handleSaveQuestionAnswer(q.id)}
-                              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
-                              style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
-                            >
-                              {isSavingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                              Save
-                            </button>
-                          </div>
+                          {q.answers && q.answers.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {q.answers.map((opt) => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  disabled={isProducing || isSavingThis}
+                                  onClick={async () => {
+                                    if (q.source === 'owner_question' && onAnswerOwnerQuestion) {
+                                      setSavingQuestionId(q.id)
+                                      try {
+                                        await onAnswerOwnerQuestion(q.id, { values: [opt.value] })
+                                      } finally {
+                                        setSavingQuestionId(null)
+                                      }
+                                    } else {
+                                      setQuestionAnswers((prev) => ({ ...prev, [q.id]: opt.label }))
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border text-xs font-medium hover:opacity-85 disabled:opacity-45"
+                                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {q.allowText !== false && (
+                            <div className="flex items-center gap-2">
+                              <input
+                                id={`question-input-${idx}`}
+                                data-testid={`question-input-${idx}`}
+                                type="text"
+                                value={val}
+                                onChange={(e) => setQuestionAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    if (q.source === 'owner_question' && onAnswerOwnerQuestion && val.trim()) {
+                                      setSavingQuestionId(q.id)
+                                      void onAnswerOwnerQuestion(q.id, { text: val.trim() }).finally(() => setSavingQuestionId(null))
+                                    } else {
+                                      void handleSaveQuestionAnswer(q.id)
+                                    }
+                                  }
+                                }}
+                                placeholder="Type your answer..."
+                                className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                              />
+                              <button
+                                type="button"
+                                data-testid={`question-save-${idx}`}
+                                disabled={!val.trim() || isProducing || isSavingThis}
+                                onClick={() => {
+                                  if (q.source === 'owner_question' && onAnswerOwnerQuestion && val.trim()) {
+                                    setSavingQuestionId(q.id)
+                                    void onAnswerOwnerQuestion(q.id, { text: val.trim() }).finally(() => setSavingQuestionId(null))
+                                  } else {
+                                    void handleSaveQuestionAnswer(q.id)
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
+                                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                              >
+                                {isSavingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                                Save
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -1285,6 +1449,51 @@ export function Stage2ProductionModal({
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
               </p>
 
+              {approved && activePublishEntry?.status !== 'published' && isPlatformConnected === false && (
+                <div
+                  data-testid="post-it-yourself-banner"
+                  className="rounded-xl border px-3.5 py-3 text-xs space-y-2"
+                  style={{
+                    borderColor: 'var(--studio-ok-border)',
+                    backgroundColor: 'var(--studio-ok-bg)',
+                    color: 'var(--studio-ok-ink)',
+                  }}
+                >
+                  <div className="font-semibold">Ready. Post it yourself</div>
+                  <p className="opacity-85">
+                    {activePlatformLabel} isn&apos;t connected yet. Copy the caption and download your files below.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="copy-post-caption-btn"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard && activeCaption) {
+                          void navigator.clipboard.writeText(activeCaption)
+                          setCopiedCaption(true)
+                          setTimeout(() => setCopiedCaption(false), 2000)
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ok-border)', color: 'var(--studio-ok-ink)' }}
+                    >
+                      <Copy className="w-3 h-3" /> {copiedCaption ? 'Copied' : 'Copy caption'}
+                    </button>
+                    {!isTextOnly && !isReel && imageCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void downloadPictures()}
+                        disabled={downloading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ok-border)', color: 'var(--studio-ok-ink)' }}
+                      >
+                        <Download className="w-3 h-3" /> Download
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
@@ -1309,7 +1518,7 @@ export function Stage2ProductionModal({
                   <CheckCircle2 className="w-4 h-4" />
                   {approved && canApproveOrPublish
                     ? 'Approved'
-                    : !produced ? 'Approve' : checkingNow ? 'Checking...' : 'Approve'}
+                    : !produced ? 'Approve' : checkingNow ? 'Reviewing...' : 'Approve'}
                 </button>
 
                 {activeCaption && (

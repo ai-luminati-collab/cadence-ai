@@ -2,81 +2,45 @@ import { after } from 'next/server'
 import { generateFalVisualAction, pollFalVisualAction, produceStage2PostAction, startFalVisualAction } from '@/actions/agencySuite'
 import { requireUser } from '@/lib/auth/session'
 import { runAsSystem } from '@/lib/auth/system-context'
-import {
-  applyCopyResultToBrand,
-  BUDGETS,
-  computeCopyInputHash,
-  COULD_NOT_FINISH_MESSAGE,
-  expireCopyJobInBrand,
-  hasActiveCopyJob,
-  isCopyJobExpired,
-  markCopyJobStartedInBrand,
-} from '@/lib/copy-jobs'
+import { BUDGETS, computeCopyInputHash } from '@/lib/copy-jobs'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
+import {
+  calendarPostFromRow,
+  computeJobInputHash,
+  dispatchPostJob,
+  enqueuePostJob,
+  getPostRow,
+  insertPostRow,
+  listOpenOwnerQuestions,
+  listPostJobsForPost,
+  postState,
+  rowFieldsFromCalendarPost,
+  runPostJob,
+  toPlainJobError,
+} from '@/lib/posts'
 import { getAdmin } from '@/lib/server/admin'
 import { checkBrandAccess } from '@/lib/server/brand-access'
-import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
-import type { CalendarPost } from '@/stores/brand'
 
 export const maxDuration = 300
-
-type DevJobRecord = {
-  status: 'running' | 'done' | 'questions' | 'failed'
-  jobId: string
-  deadlineAt?: string
-  post?: CalendarPost
-  questions?: string[]
-  missingFacts?: string[]
-  error?: string
-}
-
-function devJobStore(): Map<string, DevJobRecord> {
-  const g = globalThis as unknown as { __blancDevCopyJobs?: Map<string, DevJobRecord> }
-  if (!g.__blancDevCopyJobs) g.__blancDevCopyJobs = new Map()
-  return g.__blancDevCopyJobs
-}
 
 type ProduceInput = Parameters<typeof produceStage2PostAction>[0]
 
 type RequestBody =
   | { step: 'copy'; input: ProduceInput }
   | { step: 'copy_start'; input: ProduceInput & { requestId?: string } }
-  | { step: 'copy_poll'; input: { brandId: string; postId: string; jobId?: string } }
   | { step: 'picture'; input: Parameters<typeof generateFalVisualAction>[0] }
   | { step: 'picture_start'; input: Parameters<typeof startFalVisualAction>[0] }
   | { step: 'picture_poll'; input: { brandId: string; jobToken: string } }
 
-function scheduleBackground(task: () => Promise<void>) {
-  try {
-    after(task)
-  } catch {
-    // Outside a Next.js request context (for example direct unit tests).
-    void task()
-  }
-}
-
-async function runWithBudget<T>(task: Promise<T>, timeoutMs: number): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    const result = await Promise.race([
-      task.then(value => ({ timedOut: false as const, value })),
-      new Promise<{ timedOut: true }>(resolve => {
-        timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs)
-      }),
-    ])
-    return result
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-}
+const PLAIN_ERROR = "I couldn't finish this step. Try again."
 
 export const POST = withApiTelemetry('api/studio/production', async function POST(request: Request) {
-  const body = await request.json().catch(() => null) as RequestBody | null
+  const body = (await request.json().catch(() => null)) as RequestBody | null
   if (
     !body ||
     typeof body.input?.brandId !== 'string' ||
     !body.input.brandId ||
-    !['copy', 'copy_start', 'copy_poll', 'picture', 'picture_start', 'picture_poll'].includes(body.step)
+    !['copy', 'copy_start', 'picture', 'picture_start', 'picture_poll'].includes(body.step)
   ) {
     return Response.json({ success: false, error: 'Choose a brand and post first.' }, { status: 400 })
   }
@@ -89,7 +53,7 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
     }
     if (body.step === 'picture_poll') {
       if (typeof body.input.jobToken !== 'string' || !body.input.jobToken) {
-        return Response.json({ success: false, error: 'The picture session expired. Please retry.' }, { status: 400 })
+        return Response.json({ success: false, error: 'That picture session timed out. Try again.' }, { status: 400 })
       }
       return Response.json(await pollFalVisualAction(body.input))
     }
@@ -100,273 +64,135 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
       if (!postId) {
         return Response.json({ success: false, error: 'Choose a post first.' }, { status: 400 })
       }
+
       const auth = await requireUser().catch(() => null)
-      const dbClient = getAdmin() || auth?.supabase || null
-      const inputHash = computeCopyInputHash(input.post, input.revisionInstruction)
-      const candidateJobId = `copy_${crypto.randomUUID()}`
-      const requestId = typeof input.requestId === 'string' && input.requestId.trim() ? input.requestId.trim() : undefined
+      const admin = getAdmin()
+      const inputHash = computeJobInputHash(postId, 'copy', {
+        legacyHash: computeCopyInputHash(input.post, input.revisionInstruction),
+        revisionInstruction: input.revisionInstruction || '',
+      })
 
-      let startInfo: { jobId: string; deadlineAt: string; reused: boolean; missing?: boolean } = {
-        jobId: candidateJobId,
-        deadlineAt: new Date(Date.now() + BUDGETS.copyTotalMs).toISOString(),
-        reused: false,
-      }
+      if (admin) {
+        // Ensure a row exists in `posts` for this postId so `post_jobs` FK succeeds.
+        const existing = await getPostRow(input.brandId, postId, admin)
+        if (!existing.fromTable && existing.tableAvailable) {
+          const fields = rowFieldsFromCalendarPost(input.brandId, {
+            ...input.post,
+            stage1Approved: true,
+            stage1Reviewed: true,
+          })
+          await insertPostRow(fields, admin)
+        }
 
-      if (dbClient) {
-        const saved = await updateBrandDocumentVersioned(
-          input.brandId,
-          (doc) => {
-            const started = markCopyJobStartedInBrand(doc, postId, {
-              jobId: candidateJobId,
-              requestId,
-              inputHash,
-              ownerFacts: input.post.ownerFacts,
-              operationalAlerts: input.post.operationalAlerts,
-              offerSelection: input.post.offerSelection,
-            })
-            startInfo = {
-              jobId: started.jobId,
-              deadlineAt: started.deadlineAt,
-              reused: started.reused,
-              missing: started.missing,
-            }
-            return started.next
+        const enqueued = await enqueuePostJob(
+          {
+            brandId: input.brandId,
+            postId,
+            kind: 'copy',
+            lane: 'now',
+            inputHash,
+            payload: {
+              revisionInstruction: input.revisionInstruction,
+              interactive: Boolean(input.interactive),
+              requestId: input.requestId,
+            },
           },
-          dbClient,
+          admin,
         )
-        if (startInfo.missing) {
-          return Response.json({ success: false, error: 'Post not found.' }, { status: 404 })
-        }
-        if (!saved.ok) {
-          return Response.json({ success: false, error: COULD_NOT_FINISH_MESSAGE }, { status: 500 })
-        }
-        if (startInfo.reused) {
+
+        if (enqueued.ok) {
+          if (!enqueued.reused) {
+            const runTask = async () => {
+              const exec = () => runPostJob(enqueued.job.id, { db: admin })
+              if (auth) {
+                await runAsSystem(auth.supabase, auth.user.id, exec)
+              } else {
+                await exec()
+              }
+            }
+            try {
+              after(runTask)
+            } catch {
+              dispatchPostJob(enqueued.job.id, { db: admin })
+            }
+          }
+
           return Response.json(
-            { success: true, status: 'running', jobId: startInfo.jobId, deadlineAt: startInfo.deadlineAt, reused: true },
+            {
+              success: true,
+              status: 'running',
+              jobId: enqueued.job.id,
+              deadlineAt: enqueued.job.deadline_at || new Date(Date.now() + BUDGETS.copyTotalMs).toISOString(),
+              reused: enqueued.reused,
+            },
             { status: 202 },
           )
         }
       }
 
-      const jobId = startInfo.jobId
-      const deadlineAt = startInfo.deadlineAt
-      const initialOuterCaption = input.post.outerCaption
-      const devKey = `${input.brandId}:${postId}`
-
-      if (!dbClient && process.env.NODE_ENV === 'development') {
-        devJobStore().set(devKey, {
-          status: 'running',
-          jobId,
-          deadlineAt,
-          post: {
-            ...input.post,
-            stage1Approved: true,
-            productionStatus: 'producing',
-            copyJobId: jobId,
-            copyJobStatus: 'running',
-            copyJobDeadlineAt: deadlineAt,
-          },
-        })
-      }
-
-      scheduleBackground(async () => {
-        const execute = async () => {
-          const run = await runWithBudget(
-            produceStage2PostAction({
-              ...input,
-              interactive: Boolean(input.interactive),
-            }),
-            BUDGETS.copyTotalMs,
-          )
-          if (run.timedOut) {
-            if (dbClient) {
-              await updateBrandDocumentVersioned(
-                input.brandId,
-                (doc) => applyCopyResultToBrand(doc, postId, jobId, { kind: 'failed', error: COULD_NOT_FINISH_MESSAGE }),
-                dbClient,
-              )
-            } else if (process.env.NODE_ENV === 'development') {
-              devJobStore().set(devKey, { status: 'failed', jobId, error: COULD_NOT_FINISH_MESSAGE })
-            }
-            return
-          }
-          const result = run.value
-          const outcome =
-            'questions' in result && result.questions?.length
-              ? { kind: 'questions' as const, questions: result.questions, missingFacts: result.missingFacts }
-              : result.success && result.data
-                ? { kind: 'ready' as const, data: result.data }
-                : { kind: 'failed' as const, error: result.error || COULD_NOT_FINISH_MESSAGE }
-
-          if (dbClient) {
-            await updateBrandDocumentVersioned(
-              input.brandId,
-              (doc) =>
-                applyCopyResultToBrand(doc, postId, jobId, outcome, {
-                  revisionInstruction: input.revisionInstruction,
-                  initialOuterCaption,
-                }),
-              dbClient,
-            )
-          } else if (process.env.NODE_ENV === 'development') {
-            const applied = applyCopyResultToBrand(
-              { id: input.brandId, calendar: [input.post] } as import('@/stores/brand').BrandData,
-              postId,
-              jobId,
-              outcome,
-              { revisionInstruction: input.revisionInstruction, initialOuterCaption },
-            )
-            const nextPost = applied?.calendar?.[0]
-            devJobStore().set(devKey, {
-              status: outcome.kind === 'ready' ? 'done' : outcome.kind === 'questions' ? 'questions' : 'failed',
-              jobId,
-              post: nextPost,
-              questions: outcome.kind === 'questions' ? outcome.questions : undefined,
-              missingFacts: outcome.kind === 'questions' ? outcome.missingFacts : undefined,
-              error: outcome.kind === 'failed' ? COULD_NOT_FINISH_MESSAGE : undefined,
-            })
-          }
-        }
-
-        try {
-          if (auth) {
-            await runAsSystem(auth.supabase, auth.user.id, execute)
-          } else {
-            await execute()
-          }
-        } catch {
-          if (dbClient) {
-            await updateBrandDocumentVersioned(
-              input.brandId,
-              (doc) => applyCopyResultToBrand(doc, postId, jobId, { kind: 'failed', error: COULD_NOT_FINISH_MESSAGE }),
-              dbClient,
-            ).catch(() => {})
-          } else if (process.env.NODE_ENV === 'development') {
-            devJobStore().set(devKey, { status: 'failed', jobId, error: COULD_NOT_FINISH_MESSAGE })
-          }
-        }
-      })
-
-      return Response.json(
-        { success: true, status: 'running', jobId, deadlineAt },
-        { status: 202 },
-      )
-    }
-
-    if (body.step === 'copy_poll') {
-      const { brandId, postId, jobId } = body.input
-      if (!postId) {
-        return Response.json({ success: false, error: 'Choose a post first.' }, { status: 400 })
-      }
-      const auth = await requireUser().catch(() => null)
-      const dbClient = getAdmin() || auth?.supabase || null
-      if (!dbClient && process.env.NODE_ENV === 'development') {
-        const rec = devJobStore().get(`${brandId}:${postId}`)
-        if (!rec) {
-          return Response.json({ success: true, status: 'idle', jobId })
-        }
-        if (rec.status === 'failed') {
-          return Response.json({ success: false, status: 'failed', jobId: rec.jobId, error: rec.error || COULD_NOT_FINISH_MESSAGE, post: rec.post })
-        }
-        return Response.json({
-          success: true,
-          status: rec.status,
-          jobId: rec.jobId,
-          deadlineAt: rec.deadlineAt,
-          post: rec.post,
-          questions: rec.questions,
-          missingFacts: rec.missingFacts,
-        })
-      }
-      const snap = await readBrandDocument(brandId, dbClient)
-      if (!snap) {
-        return Response.json({ success: false, status: 'missing', error: 'Brand not found.' }, { status: 404 })
-      }
-      const post = (snap.data.calendar || []).find(p => p.id === postId)
-      if (!post) {
-        return Response.json({ success: false, status: 'missing', error: 'Post not found.' }, { status: 404 })
-      }
-
-      if (isCopyJobExpired(post)) {
-        const expired = await updateBrandDocumentVersioned(
-          brandId,
-          (doc) => expireCopyJobInBrand(doc, postId, jobId),
-          dbClient,
-        )
-        const updatedPost = (expired.data?.calendar || []).find(p => p.id === postId) || {
-          ...post,
-          productionStatus: 'failed' as const,
-          productionError: COULD_NOT_FINISH_MESSAGE,
-          copyJobStatus: 'failed' as const,
-          copyJobDeadlineAt: undefined,
-        }
-        return Response.json({
-          success: false,
-          status: 'failed',
-          jobId: updatedPost.copyJobId,
-          version: expired.version ?? snap.version,
-          error: COULD_NOT_FINISH_MESSAGE,
-          post: updatedPost,
-        })
-      }
-
-      if (hasActiveCopyJob(post)) {
-        return Response.json({
-          success: true,
-          status: 'running',
-          jobId: post.copyJobId,
-          deadlineAt: post.copyJobDeadlineAt,
-          version: snap.version,
-        })
-      }
-
-      if (post.copyJobStatus === 'questions' || post.pendingQuestions?.length) {
+      // Direct fallback when running without Supabase tables (e.g. local offline mode).
+      const direct = await produceStage2PostAction({ ...input, interactive: Boolean(input.interactive) })
+      if ('questions' in direct && direct.questions?.length) {
         return Response.json({
           success: true,
           status: 'questions',
-          jobId: post.copyJobId,
-          version: snap.version,
-          questions: post.pendingQuestions || [],
-          missingFacts: post.pendingQuestionFields,
-          post,
+          questions: direct.questions,
+          missingFacts: direct.missingFacts,
         })
       }
-
-      if (post.copyJobStatus === 'failed' || post.productionStatus === 'failed') {
-        return Response.json({
-          success: false,
-          status: 'failed',
-          jobId: post.copyJobId,
-          version: snap.version,
-          error: post.productionError || COULD_NOT_FINISH_MESSAGE,
-          post,
-        })
-      }
-
-      if (post.copyJobStatus === 'ready' || (post.stage2Ready && post.productionStatus === 'ready')) {
+      if (direct.success && direct.data) {
         return Response.json({
           success: true,
           status: 'done',
-          jobId: post.copyJobId,
-          version: snap.version,
-          post,
+          data: direct.data,
         })
       }
-
       return Response.json({
-        success: true,
-        status: 'idle',
-        jobId: post.copyJobId,
-        version: snap.version,
-        post,
-      })
+        success: false,
+        status: 'failed',
+        error: toPlainJobError('copy', direct.error),
+      }, { status: 500 })
     }
 
     const result = body.step === 'copy'
       ? await produceStage2PostAction({ ...body.input, interactive: false })
       : await generateFalVisualAction(body.input)
     return Response.json(result)
-  } catch {
-    return Response.json({ success: false, error: COULD_NOT_FINISH_MESSAGE }, { status: 500 })
+  } catch (err) {
+    return Response.json({ success: false, error: toPlainJobError('copy', err) || PLAIN_ERROR }, { status: 500 })
   }
+})
+
+/** Single-post status snapshot from `posts`, `post_jobs`, and `owner_questions` (never reads `brand_documents`). */
+export const GET = withApiTelemetry('api/studio/production', async function GET(request: Request) {
+  const url = new URL(request.url)
+  const brandId = (url.searchParams.get('brandId') || '').trim()
+  const postId = (url.searchParams.get('postId') || '').trim()
+  if (!brandId || !postId) {
+    return Response.json({ success: false, error: 'Choose a brand and post first.' }, { status: 400 })
+  }
+  const access = await checkBrandAccess(brandId, 'read')
+  if (!access.ok) return Response.json({ success: false, error: access.error }, { status: access.status })
+
+  const admin = getAdmin()
+  if (!admin) return Response.json({ success: false, error: 'Database is not ready yet.' }, { status: 503 })
+
+  const [lookup, jobs, openQuestions] = await Promise.all([
+    getPostRow(brandId, postId, admin),
+    listPostJobsForPost(postId, admin),
+    listOpenOwnerQuestions(brandId, admin, postId),
+  ])
+  if (!lookup.row) return Response.json({ success: false, error: 'Post not found.' }, { status: 404 })
+
+  const computed = postState({ post: lookup.row, jobs, openQuestions, scheduled: null })
+  return Response.json({
+    success: true,
+    state: computed.state,
+    etaSeconds: computed.etaSeconds,
+    questionId: computed.questionId,
+    plainError: computed.plainError,
+    post: calendarPostFromRow(lookup.row),
+    jobs,
+    openQuestions,
+  })
 })
