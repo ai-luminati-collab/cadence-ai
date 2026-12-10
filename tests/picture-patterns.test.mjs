@@ -185,7 +185,7 @@ test('the post screen is one picture, one caption, other versions and one edit b
   for (const gone of ['Code Artboard', 'AI Photo (fal.ai)', 'Real Photo / Hybrid', 'Run check', 'Run Check To Approve', 'Attach Reference', 'Inner Copy'])
     assert.equal(modal.includes(gone), false, `${gone} should be gone`)
   assert.match(modal, /startOnce\(`produce:\$\{post\.id\}`\)/, 'makes the post when opened')
-  assert.match(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'makes the picture by itself')
+  assert.doesNotMatch(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'opening a post never starts a paid picture')
   assert.match(modal, /fixes < 2 && startOnce\(`fix:/, 'fixes what the check finds, at most twice')
   assert.match(modal, /PICTURE_WORDS\.test\(instruction\)/, 'the edit box can change the picture too')
 })

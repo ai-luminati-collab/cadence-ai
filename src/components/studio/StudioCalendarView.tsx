@@ -24,6 +24,7 @@ import { COULD_NOT_FINISH_MESSAGE, hasActiveCopyJob } from '@/lib/copy-jobs'
 
 interface StudioCalendarViewProps {
   brandName: string
+  industry?: string
   calendarPosts: CalendarPost[]
   postTasks: AgencyTask[]
   producingPostIds?: string[]
@@ -105,6 +106,7 @@ function buildMonthGrid(posts: CalendarPost[]) {
 
 export function StudioCalendarView({
   brandName,
+  industry,
   calendarPosts,
   postTasks,
   producingPostIds = [],
@@ -197,7 +199,7 @@ export function StudioCalendarView({
   ).length
   const ideaCount = calendarPosts.length - keptPosts.length
   const stageCounts = calendarPosts.reduce((acc, p) => {
-    acc[postStage(p, approvedTaskIds)]++
+    acc[postStage(p, approvedTaskIds, industry)]++
     return acc
   }, { idea: 0, making: 0, attention: 0, ready: 0, approved: 0, posted: 0 } as Record<PostStage, number>)
 
@@ -499,7 +501,7 @@ export function StudioCalendarView({
                       {cell.posts.map((post) => {
                         const plats = post.platforms?.length ? post.platforms : [post.platform]
                         const isProducingThis = producingPostIds.includes(post.id) || hasActiveCopyJob(post)
-                        const stage = postStage(post, approvedTaskIds)
+                        const stage = postStage(post, approvedTaskIds, industry)
                         const isApproved = stage === 'approved'
                         const isPublished = stage === 'posted'
                         const needsAttention = stage === 'attention'
@@ -536,7 +538,7 @@ export function StudioCalendarView({
                                   <span
                                     className="w-1.5 h-1.5 rounded-full shrink-0"
                                     style={{ backgroundColor: 'var(--studio-warn-border)' }}
-                                    title={postStageLabel(post, approvedTaskIds)}
+                                    title={postStageLabel(post, approvedTaskIds, industry)}
                                   />
                                 ) : stage === 'ready' ? (
                                   <span
@@ -548,7 +550,7 @@ export function StudioCalendarView({
                               </div>
                               <div className="text-[9px] font-semibold" data-post-stage={stage}
                                 style={{ color: needsAttention ? 'var(--studio-warn-ink)' : isApproved || isPublished ? 'var(--studio-ok-ink)' : 'var(--studio-ink-muted)' }}>
-                                {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds)}
+                                {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds, industry)}
                               </div>
 
                               <div className="text-[9px] font-mono truncate opacity-60">
@@ -592,7 +594,7 @@ export function StudioCalendarView({
             {filteredPosts.map((post) => {
               const plats = post.platforms?.length ? post.platforms : [post.platform]
               const isProducingThis = producingPostIds.includes(post.id) || hasActiveCopyJob(post)
-              const stage = postStage(post, approvedTaskIds)
+              const stage = postStage(post, approvedTaskIds, industry)
               const isApproved = stage === 'approved'
               const isPublished = stage === 'posted'
               const isFailed = Boolean(post.stage1Approved && (post.productionStatus === 'failed' || post.pictureError) && !isProducingThis)
@@ -638,7 +640,7 @@ export function StudioCalendarView({
                         </span>
                       ) : (
                         <span style={{ color: isFailed ? 'var(--studio-warn-ink)' : undefined }} className={isFailed ? 'font-semibold' : 'opacity-75'}>
-                          {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds)}
+                          {isFailed ? COULD_NOT_FINISH_MESSAGE : postStageLabel(post, approvedTaskIds, industry)}
                         </span>
                       )}
                       <ArrowRight className="w-3.5 h-3.5 opacity-50" />

@@ -2,7 +2,7 @@
 // each slide gets the layout that fits its words, the way a designer would set it.
 // Drawing uses the Canvas 2D subset shared by the browser and @napi-rs/canvas.
 import { ARTBOARD_DIMENSIONS } from './code-visual-utils'
-import { drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, roundRectPath, crop, type DrawingContext, type Picture } from './draw-kit'
+import { contain, drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, roundRectPath, type DrawingContext, type Picture } from './draw-kit'
 import type { PostDesign } from './post-design'
 
 export const DESIGN_LAYOUTS = [
@@ -335,13 +335,19 @@ export function drawPlannedSlide<Asset extends Picture>(
   }
 
   if (layout === 'framed-photo' && photo) {
-    const frameH = Math.round(h * (wide ? 0.62 : 0.56))
+    const frameH = Math.round(h * (wide ? 0.58 : 0.54))
+    const frameRadius = Math.round(pad * 0.32)
+    const inset = Math.round(pad * 0.22)
     ctx.save()
-    roundRectPath(ctx, pad, pad, innerW, frameH, Math.round(pad * 0.32))
-    ctx.clip()
-    crop(ctx, photo, pad, pad, innerW, frameH)
+    roundRectPath(ctx, pad, pad, innerW, frameH, frameRadius)
+    ctx.fillStyle = hexToRgba(ink, luminance(bg) > 0.179 ? 0.04 : 0.06)
+    ctx.fill()
+    ctx.strokeStyle = hair
+    ctx.lineWidth = Math.max(1, Math.round(min / 900))
+    ctx.stroke()
     ctx.restore()
-    let y = pad + frameH + pad * 0.6
+    contain(ctx, photo, pad + inset, pad + inset, innerW - inset * 2, frameH - inset * 2)
+    let y = pad + frameH + pad * 0.55
     if (plan.eyebrow) y += label(plan.eyebrow, pad, y, accent) + pad * 0.35
     const head = text(headline, pad, y, Math.round(min * 0.066), innerW, ink, { weight, leading: 1.06, maxH: (safeBottom - y) * (body ? 0.62 : 1) })
     if (body) text(body, pad, y + head.height + pad * 0.3, Math.round(min * 0.032), innerW * 0.9, muted, { maxH: safeBottom - y - head.height - pad * 0.3 })

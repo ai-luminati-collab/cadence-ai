@@ -69,7 +69,7 @@ export function postDesign(brand: Pick<BrandData, 'brandInfo' | 'visualKit'>, po
     palette: profile.palette, font: profile.font, fontUrl: fontFileFor(profile.font, kit?.fontUrl), logo: profile.logos[0],
     brandName: brand.brandInfo?.name || '', placement: post.picturePlacement
       ? { layout: post.picturePlacement.layout, textSpace: post.picturePlacement.textSpace } : undefined,
-    cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: Boolean(post.offerSelection || offerOnPost(readOffers(brand.brandInfo), post)),
+    cta: post.cta && [caption, ...slides.map(slide => slide.body)].some(text => text?.includes(post.cta!)) ? post.cta : undefined, keepPhotoIntact: true,
     ...(post.designPlan?.length ? { plans: post.designPlan.slice(0, slides.length) } : {}),
   }
 }

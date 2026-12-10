@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { composePostPictures } from '@/lib/post-compositor'
 import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
-import { shouldAutoStartPicture, withPhotoCover } from '@/lib/post-layouts'
+import { withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
 import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { withClientTimeout } from '@/lib/client-timeout'
@@ -318,6 +318,12 @@ export function Stage2ProductionModal({
     info, visualKit, post,
   ])
   const slides = design.slides
+  const safeSlideIdx = activeSlideIdx < slides.length ? activeSlideIdx : 0
+  useEffect(() => {
+    if (activeSlideIdx >= slides.length && slides.length > 0) {
+      setActiveSlideIdx(0)
+    }
+  }, [activeSlideIdx, slides.length])
   const designBinding = pictureInputs({ brandInfo: info || null, visualKit }, post)
   const canRender = !isTextOnly && !isReel && !legacy && (!needsStored || Boolean(finalPhoto && (post.stage2Ready || post.outerCaption)))
   const [rendered, setRendered] = useState<{ binding: string; urls: string[] }>()
@@ -389,19 +395,13 @@ export function Stage2ProductionModal({
   const checkingNow = isVerifying || autoFixing || (isProducing && produced) ||
     ((verifStatus === 'stale' || verifStatus === 'unavailable') && !autoStarted.has(`check:${textKey}`))
 
-  // 1. Opening a post that is not made yet makes it.
+  // 1. Opening a kept post with no copy yet starts writing copy.
+  // Opening a post NEVER starts a paid picture: pictures start only from the production queue or "New picture".
   useEffect(() => {
-    if (produced || isProducing || post.pendingQuestions?.length || post.productionStatus === 'producing' || post.productionStatus === 'failed') return
+    if (produced || isProducing || openQuestions.length > 0 || post.productionStatus === 'producing' || post.productionStatus === 'failed') return
     if (startOnce(`produce:${post.id}`)) void onProduce()
-  }, [produced, isProducing, post.pendingQuestions, post.productionStatus, post.id, onProduce])
-
-  // 2. A made post gets its picture without anyone asking.
-  useEffect(() => {
-    if (!produced || post.needsDetails || post.pendingQuestions?.length || isReel || isTextOnly || finalPhoto || post.codeArtboardHtml || falGenerating || isProducing || post.pictureStatus || post.pictureError) return
-    if (!shouldAutoStartPicture(post.designPlan, needsStored, hasProductionJob())) return
-    if (startOnce(`picture:${post.id}`)) void handleGenerateFalVisual()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per post; the handler reads the latest post itself
-  }, [produced, isReel, isTextOnly, finalPhoto, post.codeArtboardHtml, falGenerating, isProducing, post.id, post.pictureStatus, post.pictureError, post.needsDetails, post.pendingQuestions, post.designPlan, needsStored, hasProductionJob])
+  }, [produced, isProducing, openQuestions.length, post.productionStatus, post.id, onProduce])
+  void hasProductionJob
 
   // 3. BLANC checks the post itself, and fixes what the check finds (twice at most), once the text stops changing.
   useEffect(() => {
@@ -771,19 +771,59 @@ export function Stage2ProductionModal({
                 <div className="relative rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
                   {legacy ? (
                     <CodeArtboardPreview html={legacy} aspect={codeAspect} title={post.topic} showCodeToggle={false} />
-                  ) : sources[activeSlideIdx] && !(activeSlideIdx === 0 && !finalPhoto && (falGenerating || isProducing || post.pictureStatus === 'making')) ? (
+                  ) : sources[safeSlideIdx] ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img data-testid="post-picture" src={sources[activeSlideIdx]} alt={slides[activeSlideIdx]?.headline || post.topic} className="w-full h-auto block" />
+                    <img data-testid="post-picture" src={sources[safeSlideIdx]} alt={slides[safeSlideIdx]?.headline || post.topic} className="w-full h-auto block" />
                   ) : (
-                    <div className="flex flex-col items-center justify-center gap-2 text-xs" style={{ aspectRatio: codeAspect.replace(':', ' / '), color: 'var(--studio-ink-muted)' }}>
-                      {!failure && <Loader2 className="w-5 h-5 animate-spin" />}
-                      {failure || ( isProducing && !produced ? 'BLANC is writing the post…' : 'BLANC is making the picture…')}
-                      {failure && <button type="button" className="underline" onClick={() => { setRenderError(undefined); setRenderAttempt(n => n + 1) }}>Try again</button>}
+                    <div
+                      data-testid="slide-type-preview"
+                      className="flex flex-col justify-between p-6 sm:p-8"
+                      style={{
+                        aspectRatio: codeAspect.replace(':', ' / '),
+                        backgroundColor: design.palette.background,
+                        color: design.palette.ink,
+                        fontFamily: `"${design.font}", sans-serif`,
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono opacity-75">
+                        <span style={{ color: design.palette.accent }}>{post.pillar || brandName}</span>
+                        {slides.length > 1 && (
+                          <span>{String(safeSlideIdx + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}</span>
+                        )}
+                      </div>
+                      <div className="my-auto py-4 space-y-3">
+                        <div className="w-10 h-1 rounded-full" style={{ backgroundColor: design.palette.accent }} />
+                        <h3 className="text-xl sm:text-2xl font-bold leading-tight tracking-tight">
+                          {slides[safeSlideIdx]?.headline || post.topic}
+                        </h3>
+                        {slides[safeSlideIdx]?.body && (
+                          <p className="text-xs sm:text-sm leading-relaxed opacity-80 whitespace-pre-line">
+                            {slides[safeSlideIdx].body}
+                          </p>
+                        )}
+                        {failure && (
+                          <div className="pt-2 flex items-center gap-2 text-xs">
+                            <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                            <button type="button" className="underline font-semibold" onClick={() => { setRenderError(undefined); setRenderAttempt(n => n + 1) }}>
+                              Retry
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold opacity-80">
+                        <span>{brandName}</span>
+                        {safeSlideIdx === 0 && slides.length > 1 && (
+                          <span style={{ color: design.palette.accent }}>Swipe &rarr;</span>
+                        )}
+                      </div>
                     </div>
                   )}
-                  {falGenerating && activeSlideIdx === 0 && (finalPhoto || post.codeArtboardHtml) && (
-                    <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs bg-black/55 text-white">
-                      <Loader2 className="w-4 h-4 animate-spin" /> Making a new picture...
+                  {safeSlideIdx === 0 && (falGenerating || post.pictureStatus === 'making') && (
+                    <div
+                      data-testid="picture-pending-badge"
+                      className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium bg-black/75 text-white backdrop-blur-sm"
+                    >
+                      <Loader2 className="w-3 h-3 animate-spin" /> Picture on the way...
                     </div>
                   )}
                 </div>

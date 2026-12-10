@@ -448,7 +448,7 @@ function StudioInner() {
 
   // Development-only QA fixture loader (?demo=1 or ?demo=reset) for complete browser click-through verification
   useEffect(() => {
-    if (!mounted || process.env.NODE_ENV !== 'development') return
+    if (!mounted || !storeHydrated || process.env.NODE_ENV !== 'development') return
     const demoParam = searchParams.get('demo')
     if (demoParam !== '1' && demoParam !== 'reset') return
     const demoId = 'brand_qa_gist'
@@ -667,7 +667,28 @@ function StudioInner() {
     qaTextBase.qcPassed = true
 
     const demoPosts: CalendarPost[] = [
-      { id: 'qa_p1', date: '2026-12-01', platform: 'LinkedIn', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Hallucination Autopsies', topic: 'Why 45% of AI News Summaries Fail Fact Checks', psychTrigger: 'Credibility anxiety before a client meeting', usageStory: 'Side-by-side comparison showing a wrong stat caught by Gist auto number check.' },
+      {
+        id: 'qa_p1',
+        date: '2026-12-01',
+        platform: 'LinkedIn',
+        platforms: ['LinkedIn'],
+        format: 'Carousel' as const,
+        pillar: 'Proof Over Trust',
+        bucketName: 'Hallucination Autopsies',
+        topic: 'Why 45% of AI News Summaries Fail Fact Checks',
+        stage1Approved: true,
+        stage2Ready: true,
+        productionStatus: 'ready',
+        pictureStatus: 'making',
+        outerCaption: 'An EBU/BBC audit found errors in 45% of AI news answers. Here is how Gist links every summary bullet back to the exact source sentence.',
+        carouselSlides: [
+          { slideNum: 1, headline: '45% of AI news summaries get facts wrong', body: 'Here is how to verify every claim before a client meeting.', visualNote: '' },
+          { slideNum: 2, headline: 'The copy-paste tax', body: '1. Copy paragraph from PDF\n2. Paste into chat window\n3. Re-read the PDF anyway to verify', visualNote: '' },
+          { slideNum: 3, headline: '30 words max per pass', body: 'Short answers you can read in four seconds flat.', visualNote: '' },
+          { slideNum: 4, headline: 'One click jumps to the exact line', body: 'Every bullet links straight back to the source sentence.', visualNote: '' },
+          { slideNum: 5, headline: 'Check the number, keep the meeting moving', body: 'Try Gist on Mac or Windows.', visualNote: '' },
+        ],
+      },
       {
         id: 'qa_p2',
         date: '2026-12-03',
@@ -745,6 +766,7 @@ function StudioInner() {
     })
   }, [
     mounted,
+    storeHydrated,
     searchParams,
     brands,
     activeBrandId,
@@ -1817,11 +1839,6 @@ function StudioInner() {
   const handleOpenStage2Post = (postId: string) => {
     setStage2PublishNotice(null)
     setActiveStage2PostId(postId)
-    const target = (useBrandStore.getState().brands[brand.id]?.calendar || brand.calendar || []).find((p) => p.id === postId)
-    if (target && !target.pendingQuestions?.length && !producingPostIds.includes(postId)) {
-      if (!target.stage2Ready) void handleProduceSinglePost(postId)
-      else if (target.pictureStatus === 'making' && !target.generatedImageUrl) void handleProduceSinglePost(postId, undefined, false, true)
-    }
   }
 
   const handleStartNewChat = (opts?: { title?: string; scopeLabel?: string; starter?: string }) => {
@@ -2966,6 +2983,7 @@ function StudioInner() {
               {effectiveStage === 'calendar' && (
                 <StudioCalendarView
                   brandName={brandInfo.name}
+                  industry={brandInfo.industry}
                   calendarPosts={brand.calendar || []}
                   postTasks={postTasks}
                   producingPostIds={producingPostIds}
@@ -3097,6 +3115,7 @@ function StudioInner() {
                     <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
                       <StudioCalendarView
                         brandName={brandInfo.name}
+                        industry={brandInfo.industry}
                         calendarPosts={brand.calendar || []}
                         postTasks={postTasks}
                         producingPostIds={producingPostIds}
@@ -3409,6 +3428,7 @@ function StudioInner() {
                   {onboardingSubTab === 'calendar' && (
                     <StudioCalendarView
                       brandName={brandInfo.name}
+                      industry={brandInfo.industry}
                       calendarPosts={brand.calendar || []}
                       postTasks={postTasks}
                       producingPostIds={producingPostIds}
