@@ -1,0 +1,235 @@
+.ideas-panel {
+  color-scheme: light;
+  background: #fbfaf6;
+  color: #273945;
+  border: 1px solid #dce2de;
+  border-radius: 23px;
+  padding: clamp(18px, 2.5vw, 28px);
+  font:
+    16px/1.5 var(--font-sans, Arial),
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.ideas-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #e2e6e1;
+}
+
+.ideas-panel-header h2 {
+  font-size: clamp(20px, 2.4vw, 25px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin: 0;
+  color: #273945;
+  text-wrap: balance;
+}
+
+.ideas-panel-subtitle {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #506368;
+}
+
+.ideas-list {
+  display: grid;
+  gap: 14px;
+}
+
+.ideas-card {
+  container-type: inline-size;
+  background: #ffffff;
+  border: 1px solid #dce2de;
+  border-radius: 18px;
+  padding: clamp(16px, 2.2vw, 22px);
+  display: grid;
+  gap: 10px;
+}
+
+.ideas-card-draft {
+  background: #f0f5ef;
+  border-color: #c7d9d1;
+}
+
+.ideas-card > header {
+  display: grid;
+  gap: 8px;
+}
+
+.ideas-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #506368;
+}
+
+.ideas-tag {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e0f3e9;
+  color: #19574b;
+  font-weight: 550;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.ideas-tag-note {
+  background: #eef2f6;
+  color: #244453;
+}
+
+.ideas-card h3 {
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  margin: 0;
+  color: #273945;
+  text-wrap: balance;
+}
+
+.ideas-card > p {
+  margin: 0;
+  font-size: 14px;
+  color: #506368;
+}
+
+.ideas-card > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.ideas-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.ideas-panel button,
+.ideas-panel input {
+  font: inherit;
+  font-size: 15px;
+  color: #244453;
+  background: #ffffff;
+  border: 1px solid #bccac8;
+  border-radius: 14px;
+  padding: 10px 16px;
+  min-block-size: 44px;
+  max-width: 100%;
+}
+
+.ideas-panel button {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.ideas-panel button:hover:not(:disabled),
+.ideas-panel button[aria-pressed='true'] {
+  background: #e0f3e9;
+  border-color: #24705e;
+  color: #19574b;
+}
+
+.ideas-panel button.ideas-primary {
+  background: #196357;
+  border-color: #196357;
+  color: #ffffff;
+  padding: 10px 20px;
+}
+
+.ideas-panel button.ideas-primary:hover:not(:disabled) {
+  background: #214a46;
+  border-color: #214a46;
+  color: #ffffff;
+}
+
+.ideas-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ideas-panel :where(a:any-link, button, input):focus-visible {
+  outline: 3px solid #5174cf;
+  outline-offset: 3px;
+}
+
+.ideas-source-link {
+  font-size: 14px;
+  color: #216358;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ideas-text-entry {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ideas-text-entry input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ideas-status {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f0f5ef;
+  color: #19574b;
+  font-size: 14px;
+}
+
+.ideas-alert {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fdf3f1;
+  border: 1px solid #e7c2bc;
+  color: #9a3b2f;
+  font-size: 14px;
+}
+
+.ideas-empty {
+  margin: 0;
+  padding: 18px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid #e2e6e1;
+  color: #506368;
+  font-size: 15px;
+}
+
+.ideas-visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@container (min-width: 540px) {
+  .ideas-card {
+    padding: 20px 24px;
+  }
+}

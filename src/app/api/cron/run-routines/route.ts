@@ -8,10 +8,15 @@ export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 /** Runs the standing routines people switched on under Schedules. */
-export const GET = withApiTelemetry("api/cron/run-routines", async function GET(req: NextRequest) {
+export const GET = withApiTelemetry('api/cron/run-routines', async function GET(req: NextRequest) {
   const refused = refuseUnlessCron(req)
   if (refused) return refused
   const admin = getAdmin()
-  if (!admin) return NextResponse.json({ error: 'Not configured.' }, { status: 503 })
+  if (!admin) {
+    return NextResponse.json(
+      { error: "I couldn't connect to the database. Check the server setup and try again." },
+      { status: 503 },
+    )
+  }
   return NextResponse.json({ ok: true, results: await runDueRoutines(admin, new Date(), 180_000) })
 })
