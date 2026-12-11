@@ -125,10 +125,13 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           question, answer: run.body, date: new Date().toISOString(), section: setup.kitCheck?.section,
         }] }
       }
+      const newPlan = setup.recommendation ? undefined : await work.recommend?.(run, setup).catch(() => undefined)
+      if (newPlan) setup = { ...setup, recommendation: newPlan }
       setup.kitCheck = await work.verify(run, setup)
       if (setup.kitCheck.ready) setup.stage = 'ready'
       body = setup.kitCheck.ready ? 'The kit passed the checks. I’ll use it for the next drafts.'
         : setup.kitCheck.question ?? 'I couldn’t finish checking the kit. Say “retry kit” to try again.'
+      if (newPlan) body = describeRecommendation(setup, newPlan) + '\n\n' + body
     } else {
       const size = routeTurn(run.body)
       role = size === 'small' ? 'Analyst' : 'Strategist'

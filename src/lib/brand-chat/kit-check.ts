@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
+import type { OutputConfig } from '@anthropic-ai/sdk/resources/messages'
 import type { ChatSetup } from './workflow'
 
 export const kitSections = [
@@ -28,7 +30,7 @@ export type KitCheck = {
   version: string; checkedAt: string; ready: boolean; section?: (typeof kitSections)[number]; question?: string;
   grades?: z.infer<typeof grades>; samples?: z.infer<typeof samples>['posts']; repeat?: z.infer<typeof draft>[];
 }
-type Claude = (system: string, user: string, stableKit?: string, max?: number) => Promise<string>
+export type KitClaude = (system: string, user: string, stableKit?: string, max?: number, format?: OutputConfig['format']) => Promise<string>
 
 export function kitJson(raw: string) {
   return JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))
@@ -48,7 +50,7 @@ export function createKitEvidence(setup: ChatSetup) {
   return [...sourced, ...answers]
 }
 
-export async function verifyBrandKit(setup: ChatSetup, claude: Claude): Promise<KitCheck> {
+export async function verifyBrandKit(setup: ChatSetup, claude: KitClaude): Promise<KitCheck> {
   const evidence = createKitEvidence(setup)
   const goal = { goal: setup.goal, suppliedBy: 'owner chat', observedAt: setup.goalDate }
   const kit = JSON.stringify({ sections: kitSections, evidence, goal, baseline: setup.baseline,
@@ -65,12 +67,13 @@ export async function verifyBrandKit(setup: ChatSetup, claude: Claude): Promise<
   }
   try {
     const sample = samples.parse(kitJson(await claude(generator,
-      'Write three short posts that test different customer moments for this brand. Return {"posts":[{...},{...},{...}]}.', stable, 1800)))
-    const first = repeat.parse(kitJson(await claude(generator, oneRequest, stable, 650))).post
-    const second = repeat.parse(kitJson(await claude(generator, oneRequest, stable, 650))).post
+      'Write three short posts that test different customer moments for this brand.', stable, 2000, zodOutputFormat(samples))))
+    const repeatFormat = zodOutputFormat(repeat)
+    const [first, second] = await Promise.all([0, 1].map(async () =>
+      repeat.parse(kitJson(await claude(generator, oneRequest, stable, 1200, repeatFormat))).post))
     const check = grades.parse(kitJson(await claude(
       'You are an independent brand editor. Evaluate each sample against the versioned evidence. Mark facts false for any wrong or unverified name or price; voice false if off voice; bannedWords false for hype or any banned word; sources false for any unsupported claim; customerMoment false when the situation is implausible. Compare the repeated answers for the same product, angle, and voice. Output JSON with posts (array of three objects with facts,voice,bannedWords,sources,customerMoment booleans and reason), consistency (product,angle,voice booleans and reason), thinSection (one exact kit section), and question (one plain question for the owner to fix the main gap).',
-      JSON.stringify({ samples: sample.posts, repeated: [first, second] }), stable, 1300)))
+      JSON.stringify({ samples: sample.posts, repeated: [first, second] }), stable, 1700, zodOutputFormat(grades))))
     const ids = new Set(evidence.map(item => item.id))
     const cited = [...sample.posts, first, second].every(post => post.evidence.every(id => ids.has(id)))
     const noBanned = [...sample.posts, first, second].every(post => !/\b(game.changer|revolutionary|unparalleled|elevate)\b/i.test(post.caption))

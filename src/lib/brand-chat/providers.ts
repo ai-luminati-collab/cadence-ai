@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import type { OutputConfig } from '@anthropic-ai/sdk/resources/messages'
 import OpenAI from 'openai'
 import { apifyToken } from '@/lib/competitors/apify'
 import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/data'
@@ -29,16 +30,17 @@ const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 
 export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: ChargeWorkspace) {
-  async function claude(system: string, user: string, stableKit?: string, max = 900) {
+  async function claude(system: string, user: string, stableKit?: string, max = 900, format?: OutputConfig['format']) {
     const key = process.env.ANTHROPIC_API_KEY?.trim()
     if (!key) throw Error('Claude is unavailable.')
     // UTF-8 bytes plus framing overestimates prompt tokens for the budget reservation.
-    const ceiling = (Buffer.byteLength(system + user + (stableKit ?? '')) + 512) * 5 + max * 20
+    const ceiling = (Buffer.byteLength(system + user + (stableKit ?? '') + JSON.stringify(format ?? '')) + 512) * 5 + max * 20
     await chargeWorkspace(ceiling / 1_000_000)
     const settle = await reserveChatSpend(rpc, run.brandId, run.id, { provider: 'claude', model: opus, currency: 'USD', ceiling })
-    const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 20_000 })
+    const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 32_000 })
     const response = await client.messages.create({
       model: opus, max_tokens: max,
+      output_config: { effort: 'low', ...(format ? { format } : {}) },
       system: stableKit ? [{ type: 'text', text: stableKit, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system }] : system,
       messages: [{ role: 'user', content: user }],
     }).catch(error => releaseRejected(error, settle))
@@ -48,7 +50,9 @@ export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: Charg
     } = response.usage
     await settle(Math.ceil(input * 4 + output * 20 + (written ?? 0) * 5 + (read ?? 0) * 0.2), {
       requestId: response.id, input, output, cacheWritten: written ?? 0, cacheRead: read ?? 0,
+      stopReason: response.stop_reason ?? 'unknown',
     })
+    if (response.stop_reason === 'max_tokens' || response.stop_reason === 'refusal') throw Error('Claude did not finish the response.')
     return response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   }
 

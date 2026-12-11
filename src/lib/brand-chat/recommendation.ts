@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import type { Baseline, ChatSetup } from './workflow'
-import { kitJson } from './kit-check'
+import { kitJson, type KitClaude } from './kit-check'
 
 const route = z.object({
   stage: z.enum(['new', 'growing', 'established', 'unclear']),
@@ -35,10 +36,11 @@ export function readGoalAndFollowers(text: string, baseline?: Baseline) {
   }
 }
 
-export async function makeRecommendation(setup: ChatSetup, claude: (system: string, user: string) => Promise<string>) {
+export async function makeRecommendation(setup: ChatSetup, claude: KitClaude) {
   const model = await claude(
     'You are a senior marketer deciding what Instagram and the verified business website should each do this month. Judge the account stage from the goal, business type and actual metrics together, without hard thresholds. Exposure and likes are not sales. Return only JSON: stage (new,growing,established,unclear), instagram, website (each a plain action sentence, no numbers or claims of outcomes), and metric (followers,likes,views,strongestFormat,unavailable). Choose one observed Instagram metric to justify the suggestion. For a local visit goal the website can help someone find the right location or take an existing next step. Never invent channels or assume WhatsApp or Google are connected. Write like a person. Avoid phrases like leverage, funnel, engagement strategy, data available, or sample.',
     JSON.stringify({ goal: setup.goal, basics: (setup.facts ?? []).filter(f => ['Name', 'Industry', 'Product', 'Voice'].includes(f.type)).slice(0, 12), baseline: setup.baseline }),
+    undefined, 1100, zodOutputFormat(route),
   )
   const parsed = route.parse(kitJson(model))
   if (/\d|guarantee|turn into (orders|sales)|we('ll| will) publish/i.test(parsed.instagram + ' ' + parsed.website)) {
