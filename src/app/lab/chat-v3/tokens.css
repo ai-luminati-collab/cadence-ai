@@ -1,0 +1,26 @@
+.blancV3 {
+  --ink: #1b1b1f;
+  --paper: #fff8ee;
+  --vanilla: #fff3dc;
+  --white: #fff;
+  --blue: #2a3bff;
+  --pink: #ffd9e8;
+  --sun: #ffc83d;
+  --mint: #c9f2d5;
+  --green: #0f7b5a;
+  --red: #ff5a36;
+  --line: color-mix(in srgb, var(--ink) 15%, var(--paper));
+  --quiet: color-mix(in srgb, var(--ink) 75%, var(--paper));
+  --softBlue: color-mix(in srgb, var(--blue) 8%, var(--white));
+  --funnel: var(--font-funnel-sans), sans-serif;
+  --display: var(--font-funnel-display), var(--funnel);
+  font-family: var(--funnel);
+  color: var(--ink);
+  color-scheme: light;
+}
+.blancV3 button, .blancV3 select, .blancV3 summary { cursor: pointer; }
+.blancV3 :is(a,button,select,textarea,input,summary):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.blancV3 [data-dev][hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .blancV3 *, .blancV3 *::before, .blancV3 *::after { animation-duration: .001ms !important; scroll-behavior: auto !important; transition-duration: .001ms !important; }
+}
