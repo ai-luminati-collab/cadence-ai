@@ -41,28 +41,16 @@ function One({
   q: OwnerQuestion
   index: number
   total: number
-  onAnswer: (values: string[] | undefined, beliefId?: string) => void
+  onAnswer: (values: string[] | undefined, saved: Promise<string | undefined>) => void
 }) {
   const [chosen, pick] = useState<string[]>([])
   const [text, type] = useState('')
-  const [error, fail] = useState('')
-  const [busy, wait] = useState(false)
   const own = text.trim()
   const values = [...chosen, ...(own ? [own] : [])]
-  async function submit(skip = false) {
-    wait(true)
-    fail('')
-    try {
-      const beliefId = await ask(
-        q,
-        skip ? 'skipped' : 'answered',
-        skip ? undefined : { values: chosen, text: own || undefined },
-      )
-      onAnswer(skip ? undefined : values, beliefId)
-    } catch (e) {
-      fail(e instanceof Error && e.message !== 'Could not save' ? e.message : 'I couldn’t save that answer.')
-      wait(false)
-    }
+  // The next question shows at once; the answer saves in the background and the parent waits for it at the end.
+  function submit(skip = false) {
+    const saved = ask(q, skip ? 'skipped' : 'answered', skip ? undefined : { values: chosen, text: own || undefined })
+    onAnswer(skip ? undefined : values, saved)
   }
   return (
     <section className="ask">
@@ -71,7 +59,7 @@ function One({
       </small>
       <h2>{q.prompt}</h2>
       {q.why && <p className="why">{q.why}</p>}
-      <fieldset disabled={busy}>
+      <fieldset>
         {q.answers.length > 0 && (
           <div className="buttons options">
             {q.answers.map((a) => (
@@ -111,20 +99,10 @@ function One({
         )}
         <div className="buttons">
           <button className="primary" disabled={!values.length} onClick={() => submit()}>
-            {busy ? 'Saving…' : error ? 'Try again' : 'Next'}
+            Next
           </button>
           <button onClick={() => submit(true)}>Skip</button>
-          {error && (
-            <button className="link" onClick={() => onAnswer(values.length ? values : undefined)}>
-              Carry on
-            </button>
-          )}
         </div>
-        {error && (
-          <p role="alert">
-            {error} You can try again, or carry on and I’ll still use your answer for the first posts.
-          </p>
-        )}
       </fieldset>
     </section>
   )
@@ -284,7 +262,9 @@ export function Read({ id, url, name, done, onName }: Props) {
   const [answers, save] = useState<Answers>({})
   const [answered, advance] = useState<Key[]>([])
   const [error, fail] = useState('')
-  const [neverId, recordNever] = useState<string>()
+  // Answers save in the background; "Show my first posts" waits for them, so nothing is lost.
+  const saves = useRef<Promise<string | undefined>[]>([])
+  const never = useRef<Promise<string | undefined>>(undefined)
   const [pending, wait] = useState(false)
   const [run] = useState(() => crypto.randomUUID())
   const latest = useRef<Fact[]>([])
@@ -421,6 +401,9 @@ export function Read({ id, url, name, done, onName }: Props) {
   async function begin() {
     if (!u) return
     wait(true)
+    // A failed save doesn't block: the answers still go into the first posts below.
+    await Promise.allSettled(saves.current)
+    const neverId = await never.current?.catch(() => undefined)
     let competitors = peers
     const named = (answers.competitor || []).filter((who) => !NOBODY.test(who)).slice(0, 3)
     if (named.length)
@@ -463,8 +446,9 @@ export function Read({ id, url, name, done, onName }: Props) {
               q={questionFor(field)}
               index={answered.length}
               total={keys.length}
-              onAnswer={(v, beliefId) => {
-                if (field === 'never') recordNever(beliefId)
+              onAnswer={(v, saved) => {
+                saves.current.push(saved)
+                if (field === 'never') never.current = saved
                 if (v?.length) save((prev) => ({ ...prev, [field]: v }))
                 advance((prev) => [...prev, field])
               }}
