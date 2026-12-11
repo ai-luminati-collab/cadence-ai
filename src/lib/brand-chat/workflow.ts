@@ -1,10 +1,11 @@
 import type { Fact } from '@/lib/plan/reader'
 import type { CompetitorPost } from '@/lib/competitors/data'
 import type { KitCheck, kitSections } from './kit-check'
-import { openingRead, recommendationBrief, recommendationMessage, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationChannel, type RecommendationTask } from './recommendation'
+import { discoveredChannels, openingRead, recommendationBrief, recommendationMessage, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationTask } from './recommendation'
 import { ChatSpendLimit } from './spend'
 import { isGreeting, type OwnerTurn } from './turn'
 import { BRAND_KIT_NAME, type MeasuredMonthWait, type OnboardingStep } from './setup-progress'
+import { applyScopeChanges, describeScope, describeScopeSettings, scopeFromProposal, type PostingScope, type RecommendationChannel } from './posting-scope'
 import { askAboutSignal, goalSignal, metricNames, proposeSignal, type GoalMetric, type GoalOutcome, type GoalSignal, type PendingGoalSignal } from './goal-signal'
 
 export const chatJobs = {
@@ -33,6 +34,8 @@ export type ChatSetup = {
   failedStep?: 'research' | 'recommendation'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string; monthWait?: MeasuredMonthWait;
   onboardingStep?: OnboardingStep; approvedChannels?: RecommendationChannel[];
   channelBaselines?: Partial<Record<RecommendationChannel, Baseline>>;
+  reelsAvailable?: boolean; knownCompetitors?: string[];
+  scopeProposal?: PostingScope; pendingPostingScope?: PostingScope; postingScope?: PostingScope;
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
 export type ChatHome = {
@@ -45,7 +48,7 @@ export type ChatRun = {
   setup: ChatSetup | null; body: string; history: Pick<ChatMessage, 'actor' | 'body' | 'kind'>[];
 }
 export type ChatRpc = <T>(name: string, parameters: Record<string, unknown>) => Promise<T>
-export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines'] }
+export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines']; reelsAvailable?: boolean }
 export type Work = {
   read: (run: ChatRun) => Promise<Research>;
   understand: (run: ChatRun) => Promise<OwnerTurn>;
@@ -108,8 +111,25 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       ...current, goal, goalDate: new Date().toISOString(), goalSignal: signal, pendingGoalSignal: undefined,
       stage: current.stage === 'goal' ? 'kit_review' : current.stage,
       onboardingStep: current.stage === 'goal' ? 'scope' : current.onboardingStep,
-      recommendation: undefined, failedStep: undefined,
+      recommendation: undefined, scopeProposal: undefined, pendingPostingScope: undefined, failedStep: undefined,
     }, `I’ll plan around your goal: ${goal.replace(/[.!?]+$/, '')}.${limitation}${measurement} I’ll work out what goes into your first month.`)
+  }
+
+  const saveRecommendation = (current: ChatSetup, scope: PostingScope, draft: Recommendation, edited: boolean) => {
+    const recommendation = validateRecommendation({ ...current, pendingPostingScope: scope }, draft)
+    const next: ChatSetup = {
+      ...current, recommendation, postingScope: scope,
+      scopeProposal: undefined, pendingPostingScope: undefined, failedStep: undefined,
+      onboardingStep: !current.onboardingStep || current.onboardingStep === 'scope' ? 'photos' : current.onboardingStep,
+    }
+    const task = taskForRecommendation(next, recommendation)
+    const recap = `Here’s the posting plan I’ve saved.\n${describeScope(scope)}`
+    return service<boolean>('finish_chat_recommendation', {
+      p_run: run.id, p_attempt: run.attempt,
+      p_body: edited ? `${recap}\n\n${recommendationMessage(next, recommendation)}` : recap,
+      p_setup: next, p_brief: recommendationBrief(recommendation),
+      p_booking_link: task?.href ?? null,
+    })
   }
 
   let setup = run.setup
@@ -131,14 +151,16 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
     } else if (run.kind === 'onboarding_recommend') {
       if (!setup?.goal) throw Error('A goal is required for the recommendation.')
       const recommendation = validateRecommendation(setup, await work.recommend(run, setup))
-      const next = { ...setup, recommendation, failedStep: undefined }
-      const task = taskForRecommendation(next, recommendation)
-      return service<boolean>('finish_chat_recommendation', {
-        p_run: run.id, p_attempt: run.attempt,
-        p_body: recommendationMessage(next, recommendation),
-        p_setup: next, p_brief: recommendationBrief(recommendation),
-        p_booking_link: task?.href ?? null,
-      })
+      const agreed = setup.pendingPostingScope ?? setup.postingScope
+      if (agreed) return saveRecommendation(setup, agreed, recommendation, true)
+      const proposed = scopeFromProposal(setup, recommendation)
+      setup = { ...setup, recommendation, scopeProposal: proposed, failedStep: undefined }
+      body = [
+        recommendationMessage(setup, recommendation),
+        `Here’s the schedule I’d start with.\n${describeScope(proposed)}`,
+        describeScopeSettings(proposed),
+        'Does that work, or would you change anything?',
+      ].join('\n\n')
     } else if (isGreeting(run.body)) {
       body = 'Hi! What can I help with?'
     } else {
@@ -224,7 +246,28 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
         case 'change_post':
           body = 'I can help talk through the change here. Editing posts from this conversation is still being set up.'
           break
-        case 'change_scope':
+        case 'accept_scope':
+          if (setup?.scopeProposal && setup.recommendation && !setup.pendingPostingScope) {
+            return saveRecommendation(setup, setup.scopeProposal, setup.recommendation, false)
+          }
+          body = setup?.pendingPostingScope ? 'I still have your changes. Ask me to try the revised plan again.'
+            : setup?.postingScope ? 'Your posting plan is already saved.'
+              : 'I’ll need to put together the proposed schedule first.'
+          break
+        case 'change_scope': {
+          const current = setup?.pendingPostingScope ?? setup?.scopeProposal ?? setup?.postingScope
+          if (!setup || !current) {
+            body = 'I’ll need to put together the proposed schedule first.'
+            break
+          }
+          const updated = applyScopeChanges(current, turn.changes, discoveredChannels(setup), Boolean(setup.reelsAvailable))
+          if ('error' in updated) {
+            body = updated.error
+            break
+          }
+          return advance('onboarding_recommend', { ...setup, pendingPostingScope: updated.scope, failedStep: undefined },
+            'I’ll update the recommendation to match those changes.')
+        }
         case 'pause':
         case 'resume':
         case 'remember_preference':
@@ -241,7 +284,9 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       body = run.kind === 'onboarding_read'
         ? 'I couldn’t finish looking up your business. You can ask me to try again.'
         : run.kind === 'onboarding_recommend'
-          ? 'Your goal is saved. I couldn’t finish working out where to focus. Ask me to try the recommendation again.'
+          ? setup?.pendingPostingScope
+            ? 'I kept your changes. Ask me to try the revised recommendation again.'
+            : 'Your goal is saved. I couldn’t finish working out where to focus. Ask me to try the recommendation again.'
           : 'I couldn’t finish that reply. Try sending it again.'
     }
     failed = true

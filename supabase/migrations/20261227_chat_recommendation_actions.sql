@@ -10,19 +10,43 @@ create function public.finish_chat_recommendation(
 returns boolean language plpgsql security definer set search_path = pg_catalog, public as $$
 declare
   v_brand text;
+  v_scope jsonb := p_setup->'postingScope';
+  v_platforms jsonb;
+  v_frequency jsonb;
 begin
   select t.brand_id into v_brand
     from public.chat_runs r join public.chat_threads t on t.id = r.thread_id
     join public.brands b on b.id = t.brand_id
     where r.id = p_run and r.status = 'running' and r.attempts = p_attempt
-      and r.job_kind = 'onboarding_recommend' and b.chat_enabled and b.archived_at is null
+      and r.job_kind in ('onboarding_recommend', 'owner_turn') and b.chat_enabled and b.archived_at is null
     for update of r;
   if not found then return false; end if;
-  if coalesce(length(btrim(p_brief)), 0) not between 1 and 2200
+  if jsonb_typeof(v_scope->'channels') is distinct from 'array'
+    or coalesce(length(btrim(p_brief)), 0) not between 1 and 2200
     or coalesce(length(btrim(p_setup->>'goal')), 0) not between 1 and 500
     or (p_booking_link is not null and (p_booking_link !~ '^https://[^[:space:]]+$' or length(p_booking_link) > 2000))
   then
     raise exception 'Invalid recommendation action' using errcode = '22023';
+  end if;
+
+  select jsonb_agg(label order by position), jsonb_object_agg(label, (row->>'postsPerWeek') || ' per week')
+    into v_platforms, v_frequency
+    from (
+      select row, position, case row->>'channel'
+        when 'instagram' then 'Instagram'
+        when 'facebook' then 'Facebook'
+        when 'linkedin' then 'LinkedIn'
+        when 'x' then 'X'
+        when 'whatsapp_status' then 'WhatsApp Status'
+        when 'google_business_profile' then 'Google Business Profile'
+        when 'youtube' then 'YouTube Shorts'
+        when 'tiktok' then 'TikTok'
+        when 'pinterest' then 'Pinterest'
+      end as label
+      from jsonb_array_elements(v_scope->'channels') with ordinality as s(row, position)
+    ) as channels where label is not null;
+  if v_platforms is null or jsonb_array_length(v_platforms) <> jsonb_array_length(v_scope->'channels') then
+    raise exception 'Invalid posting scope' using errcode = '22023';
   end if;
 
   if not public.finish_chat_run(p_run, p_attempt, 'text', p_body,
@@ -33,11 +57,15 @@ begin
 
   update public.brand_documents set
     data = jsonb_set(data, '{brandInfo}', (case when jsonb_typeof(data->'brandInfo') = 'object' then data->'brandInfo' else '{}'::jsonb end) ||
-      jsonb_build_object('primaryGoals', jsonb_build_array(p_setup->>'goal'), 'onboardingPlanBrief', p_brief)),
+      jsonb_build_object('primaryGoals', jsonb_build_array(p_setup->>'goal'), 'onboardingPlanBrief', p_brief,
+        'onboardingPostingScope', v_scope, 'platforms', v_platforms, 'contentFrequency', v_frequency)),
     version = version + 1, updated_at = now()
     where brand_id = v_brand;
 
-  if p_booking_link is not null then
+  if not v_platforms ? 'Instagram' then
+    update public.owner_questions set status = 'skipped', answered_at = now()
+    where brand_id = v_brand and source = 'onboarding' and action->>'type' = 'chat_instagram_booking_link' and status = 'open';
+  elsif p_booking_link is not null then
     insert into public.owner_questions
       (brand_id, kind, source, prompt, why, answers, allow_text, action, expires_at)
     values (

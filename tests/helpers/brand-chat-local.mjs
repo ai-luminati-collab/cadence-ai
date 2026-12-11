@@ -96,6 +96,7 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
           ], 240),
           bioLink: null,
         },
+        reelsAvailable: true,
         channelBaselines: {
           facebook: summarizeAccount('https://www.facebook.com/northline', 'public', new Date(date), [
             { link: 'https://www.facebook.com/northline/posts/123', date: '2026-12-08', format: 'Static', comments: 12 },
@@ -112,6 +113,17 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
       if (run.body === 'Get more repair bookings. Track comments.') {
         return { action: 'set_goal', goal: 'Get more repair bookings', metric: 'comments', proxyFor: 'bookings' }
       }
+      if (run.body === 'Yes.' && run.setup.scopeProposal) return { action: 'accept_scope' }
+      if (run.body === 'Drop Facebook, and do two posts a week on Instagram.') return {
+        action: 'change_scope',
+        changes: {
+          channels: [
+            { action: 'remove', channel: 'facebook' },
+            { action: 'set', channel: 'instagram', postsPerWeek: 2, split: null },
+          ],
+          competitors: null, promote: null, avoid: null, autopilot: null, evergreenContinuity: null,
+        },
+      }
       if (run.body === 'Try the recommendation again.') return { action: 'retry', step: 'recommendation' }
       if (run.body === 'My Instagram has 12k followers actually') return { action: 'correct_followers', count: 12_000 }
       return {
@@ -119,23 +131,32 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
         reply: `I can see ${run.setup.baseline.followers} Instagram followers in your saved baseline.`,
       }
     },
-    async recommend() {
-      return {
-        stage: 'new',
-        plans: [
-          {
-            channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'views',
-            job: 'On Instagram, I’ll show what happens during a puncture repair so people know what to expect before they book.',
-            reason: 'Your recent reels averaged {number}, so short workshop clips give us a starting point for getting found.',
-          },
-          {
-            channel: 'facebook', action: 'prepare_posts', focus: 'answer_questions', evidence: 'comments',
-            job: 'On Facebook, I’ll answer the questions people have before bringing their bike in.',
-            reason: 'Your recent Facebook posts averaged {number}, so I’d give people something they can ask about.',
-          },
-        ],
-        ownerTask: 'add_instagram_booking_link',
-      }
+    async recommend(_run, setup) {
+      const selected = setup.pendingPostingScope ?? setup.postingScope
+      const base = [
+        {
+          channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'views',
+          cadence: { postsPerWeek: 3, split: { static: 0, carousel: 1, reel: 2, text: 0 } },
+          job: 'On Instagram, I’ll show what happens during a puncture repair so people know what to expect before they book.',
+          reason: 'Your recent reels averaged {number}, so short workshop clips give us a starting point for getting found.',
+        },
+        {
+          channel: 'facebook', action: 'prepare_posts', focus: 'answer_questions', evidence: 'comments',
+          cadence: { postsPerWeek: 2, split: { static: 2, carousel: 0, reel: 0, text: 0 } },
+          job: 'On Facebook, I’ll answer the questions people have before bringing their bike in.',
+          reason: 'Your recent Facebook posts averaged {number}, so I’d give people something they can ask about.',
+        },
+      ]
+      const plans = selected ? selected.channels.map(({ channel, postsPerWeek, split }) => {
+        const plan = base.find(row => row.channel === channel)
+        return {
+          ...plan, cadence: { postsPerWeek, split },
+          ...(channel === 'instagram' && postsPerWeek === 2 ? {
+            job: 'On Instagram, I’ll use a workshop reel to show the repair and a carousel to walk through what to bring.',
+          } : {}),
+        }
+      }) : base
+      return { stage: 'new', plans, ownerTask: plans.some(plan => plan.channel === 'instagram') ? 'add_instagram_booking_link' : null }
     },
   }
 

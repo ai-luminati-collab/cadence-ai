@@ -112,6 +112,9 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
     sliceLines.push(`- Active Platforms: ${(brandInfo.platforms || ['LinkedIn', 'Instagram']).join(', ')}`)
     sliceLines.push(`- North-Star Goals: ${(brandInfo.primaryGoals || ['Qualified inbound demand']).join(', ')}`)
     if (brandInfo.onboardingPlanBrief) sliceLines.push(`- First-month brief: ${brandInfo.onboardingPlanBrief}`)
+    if (brandInfo.onboardingPostingScope) {
+      sliceLines.push(`- Confirmed posting scope: ${JSON.stringify(brandInfo.onboardingPostingScope)}`)
+    }
   } else if (scope === 'calendar') {
     const activePillars = (deck?.pillars || []).filter((p) => p.selected !== false)
     const pillarSummary = activePillars

@@ -49,14 +49,22 @@ function SetupProgress({ setup, tab, pending, onChat }: {
   setup: ChatSetup | null; tab: Tab; pending: boolean; onChat: () => void;
 }) {
   const progress = setupProgressFor(setup)
-  const failed = setup?.failedStep
+  const failed = pending ? undefined : setup?.failedStep
+  const revisingScope = progress.id === 'scope' && Boolean(setup?.pendingPostingScope)
+  const reviewingScope = progress.id === 'scope' && Boolean(setup?.scopeProposal) && !revisingScope
   const current = failed === 'research' ? 'Retry the business research'
     : failed === 'recommendation' ? 'Retry the plan for this month'
     : setup?.pendingGoalSignal ? 'Choose the number to watch'
+    : revisingScope ? 'Updating your posting plan'
+    : reviewingScope ? 'Review your posting plan'
     : progress.heading
   const next = failed === 'research' ? 'Ask me to try again. The first look usually takes about 2 minutes.'
-    : failed === 'recommendation' ? 'Ask me to try again with the numbers I have.'
+    : failed === 'recommendation' ? revisingScope
+      ? 'I kept your changes. Ask me to try the updated plan again.'
+      : 'Ask me to try again with the numbers I have.'
     : setup?.pendingGoalSignal ? 'Reply with the number you prefer. Then we can agree on what to post.'
+    : revisingScope ? 'I’ll check that the recommendation fits your changes before saving it.'
+    : reviewingScope ? 'Say yes to use this plan, or tell me what you’d change.'
     : progress.next
   const wait = monthWaitCopy(setup?.monthWait)
   const monthCopy = progress.id === 'approve_month' ? progress.next
@@ -84,6 +92,7 @@ function SetupProgress({ setup, tab, pending, onChat }: {
     {tab !== 'Home' && <p className={s.currentStep}>Current step · {progress.label}</p>}
     {pending && !failed && <p role="status">{progress.id === 'research'
       ? 'I’m looking through your website and Instagram.'
+      : revisingScope ? 'I’m updating the channel recommendations.'
       : progress.id === 'scope' && !setup?.recommendation ? 'I’m working out where to focus first.'
       : 'I’m working on your last message.'}</p>}
     {tab !== 'Home' && <button className={s.back} onClick={onChat}>Back to the conversation</button>}

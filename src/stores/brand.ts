@@ -156,6 +156,7 @@ export interface BrandInfo {
   psychographics?: string
   primaryGoals: string[]
   onboardingPlanBrief?: string
+  onboardingPostingScope?: import('@/lib/brand-chat/posting-scope').PostingScope
   tone: string[] // e.g. ["Playful", "Disruptive"]
   communicationStyle: string
 

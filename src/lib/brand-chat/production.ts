@@ -5,6 +5,7 @@ import { ownerSite } from '@/lib/offers/website'
 import { readSite, shortFetch } from '@/lib/plan/reader'
 import { getConnection } from '@/lib/server/connections'
 import { formatBrandKitForAgent } from '@/lib/brand-kit'
+import { reelsEnabled } from '@/lib/reels/catalog'
 import { readBrandDocument, updateBrandDocument } from '@/lib/server/brand-document'
 import { stripLongDashes } from '@/lib/text-hygiene'
 import { chatProviders, ClaudeUnavailable } from './providers'
@@ -108,7 +109,7 @@ export function providerChatWork(
       const facts = [...new Map([...basics, ...products, ...feed, ...captions]
         .map(fact => [fact.type + ':' + fact.value, fact])).values()].slice(0, 48)
       return {
-        facts, channelBaselines,
+        facts, channelBaselines, reelsAvailable: reelsEnabled(),
         baseline: current ?? {
           ...summarizeAccount(profile, publicProfile ? 'public' : 'unavailable', now, publicProfile?.posts ?? [],
             publicProfile?.followers ?? null),

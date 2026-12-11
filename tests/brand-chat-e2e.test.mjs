@@ -78,17 +78,34 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     assert.match(recommendation, /12 comments per post.*ask about/)
     assert.equal(planned.setup.onboardingStep, 'scope')
     assert.doesNotMatch(planned.messages.at(-1).body, /website/i)
-    const [task] = planned.recommendationTasks
+    assert.match(recommendation, /Instagram · 3 posts a week \(1 carousel and 2 reels\)/)
+    assert.match(recommendation, /Does that work, or would you change anything\?/)
+    assert.deepEqual(planned.recommendationTasks, [])
+    const readBrandInfo = async () => {
+      const { rows } = await chat.db.query("SELECT data->'brandInfo' AS info FROM brand_documents WHERE brand_id = $1", [brandId])
+      return rows[0].info
+    }
+    assert.equal((await readBrandInfo()).onboardingPlanBrief, undefined)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Yes.' })
+    await chat.step(brandId)
+    const accepted = await chat.read(brandId)
+    assert.equal(accepted.setup.onboardingStep, 'photos')
+    assert.equal(accepted.setup.scopeProposal, undefined)
+    assert.equal(accepted.setup.postingScope.channels[0].postsPerWeek, 3)
+    assert.match(accepted.messages.at(-1).body, /posting plan I’ve saved/)
+    const [task] = accepted.recommendationTasks
     assert.equal(task.href, 'https://northline.example/book')
     assert.equal(task.status, 'open')
     const mark = { p_brand_id: brandId, p_task_id: task.id, p_choice: 'done' }
     await assert.rejects(chat.rpc('resolve_chat_recommendation_task', mark, stranger), { code: '42501' })
     assert.equal((await chat.rpc('resolve_chat_recommendation_task', mark)).status, 'answered')
     assert.equal((await chat.rpc('resolve_chat_recommendation_task', { ...mark, p_choice: 'skip' })).status, 'answered')
-    const { rows } = await chat.db.query("SELECT data->'brandInfo' AS info FROM brand_documents WHERE brand_id = $1", [brandId])
-    assert.match(rows[0].info.onboardingPlanBrief, /^On Instagram, I’ll show what happens during a puncture repair/)
-    assert.match(rows[0].info.onboardingPlanBrief, /On Facebook, I’ll answer/)
-    assert.deepEqual(rows[0].info.primaryGoals, ['Get more repair bookings'])
+    const brandInfo = await readBrandInfo()
+    assert.match(brandInfo.onboardingPlanBrief, /^On Instagram, I’ll show what happens during a puncture repair/)
+    assert.match(brandInfo.onboardingPlanBrief, /On Facebook, I’ll answer/)
+    assert.deepEqual(brandInfo.primaryGoals, ['Get more repair bookings'])
+    assert.deepEqual(brandInfo.platforms, ['Instagram', 'Facebook'])
+    assert.deepEqual(brandInfo.onboardingPostingScope, accepted.setup.postingScope)
     await chat.say({ brandId, requestId: randomUUID(), body: 'How many followers do we have?' })
     await chat.step(brandId)
     const replied = await chat.read(brandId)
@@ -101,11 +118,84 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     const finished = await chat.read(brandId)
     assert.equal(finished.messages.filter(message => message.kind === 'digest').length, 1)
     assert.match(finished.messages.at(-1).body, /Nothing was published.*\nThere’s nothing/)
-    assert.deepEqual(finished.messages.map(message => message.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    assert.deepEqual(finished.messages.map(message => message.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     await chat.say({ brandId, requestId: randomUUID(), body: 'Try the recommendation again.' })
     await chat.step(brandId)
     await chat.step(brandId)
     assert.deepEqual((await chat.read(brandId)).recommendationTasks, [{ ...task, status: 'answered' }])
+  } finally { await chat.db.close() }
+})
+
+test('a scope edit refreshes the proposal before saving and drops the removed channel', async () => {
+  const chat = await localChat()
+  try {
+    const { brandId } = await chat.start({ website: 'https://northline.example', instagram: '@northline' })
+    const say = body => chat.say({ brandId, requestId: randomUUID(), body })
+    const brandInfo = async () => (await chat.db.query(
+      "SELECT data->'brandInfo' AS info FROM brand_documents WHERE brand_id = $1", [brandId])).rows[0].info
+    await chat.step(brandId)
+    await say('Get more repair bookings. Track comments.')
+    await chat.step(brandId)
+    await chat.step(brandId)
+    assert.deepEqual((await chat.read(brandId)).setup.scopeProposal.channels.map(row => row.channel), ['instagram', 'facebook'])
+    assert.equal((await brandInfo()).onboardingPlanBrief, undefined)
+
+    await say('Drop Facebook, and do two posts a week on Instagram.')
+    await chat.step(brandId)
+    const editing = await chat.read(brandId)
+    assert.deepEqual(editing.setup.pendingPostingScope.channels, [
+      { channel: 'instagram', postsPerWeek: 2, split: { static: 0, carousel: 1, reel: 1, text: 0 } },
+    ])
+    assert.equal((await brandInfo()).onboardingPlanBrief, undefined)
+
+    await chat.step(brandId)
+    const revised = await chat.read(brandId)
+    assert.equal(revised.setup.pendingPostingScope, undefined)
+    assert.deepEqual(revised.setup.recommendation.plans.map(plan => plan.channel), ['instagram'])
+    assert.match(revised.messages.at(-1).body, /Instagram · 2 posts a week \(1 carousel and 1 reel\)/)
+    assert.match(revised.messages.at(-1).body, /a workshop reel.*a carousel/)
+    assert.doesNotMatch(revised.messages.at(-1).body, /Facebook/)
+    const saved = await brandInfo()
+    assert.deepEqual(saved.platforms, ['Instagram'])
+    assert.deepEqual(saved.contentFrequency, { Instagram: '2 per week' })
+    assert.deepEqual(saved.onboardingPostingScope, revised.setup.postingScope)
+    assert.doesNotMatch(saved.onboardingPlanBrief, /Facebook/)
+  } finally { await chat.db.close() }
+})
+
+test('a stale recommendation can’t finalize a changed scope and the edit survives a retry', async () => {
+  let stale = true
+  const chat = await localChat({ overrideWork: {
+    async recommend(_run, setup) {
+      return fallbackRecommendation(stale ? { ...setup, pendingPostingScope: undefined } : setup)
+    },
+  } })
+  try {
+    const { brandId } = await chat.start({ website: 'https://northline.example', instagram: '@northline' })
+    const say = body => chat.say({ brandId, requestId: randomUUID(), body })
+    await chat.step(brandId)
+    await say('Get more repair bookings. Track comments.')
+    await chat.step(brandId)
+    await chat.step(brandId)
+    await say('Drop Facebook, and do two posts a week on Instagram.')
+    await chat.step(brandId)
+    await chat.step(brandId)
+    await chat.step(brandId)
+    const failed = await chat.read(brandId)
+    assert.equal(failed.setup.failedStep, 'recommendation')
+    assert.equal(failed.setup.postingScope, undefined)
+    assert.equal(failed.setup.pendingPostingScope.channels[0].postsPerWeek, 2)
+    assert.equal(failed.recommendationTasks.length, 0)
+
+    stale = false
+    await say('Try the recommendation again.')
+    await chat.step(brandId)
+    await chat.step(brandId)
+    const recovered = await chat.read(brandId)
+    assert.equal(recovered.setup.postingScope.channels.length, 1)
+    assert.equal(recovered.setup.postingScope.channels[0].postsPerWeek, 2)
+    assert.equal(recovered.setup.pendingPostingScope, undefined)
+    assert.equal(recovered.setup.failedStep, undefined)
   } finally { await chat.db.close() }
 })
 
@@ -171,12 +261,12 @@ test('Claude writes each channel’s advice and the schema checks its actionable
     stage: 'growing',
     plans: [
       {
-        channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'comments',
+        channel: 'instagram', action: 'prepare_posts', cadence: { postsPerWeek: 2, split: { static: 2, carousel: 0, reel: 0, text: 0 } }, focus: 'show_the_work', evidence: 'comments',
         job: 'On Instagram, I’ll show what a weekday visit looks like.',
         reason: 'Recent posts average {number}, so I’d give people something specific to ask about before they visit.',
       },
       {
-        channel: 'facebook', action: 'prepare_posts', focus: 'answer_questions', evidence: 'comments',
+        channel: 'facebook', action: 'prepare_posts', cadence: { postsPerWeek: 2, split: { static: 2, carousel: 0, reel: 0, text: 0 } }, focus: 'answer_questions', evidence: 'comments',
         job: 'On Facebook, I’ll answer the questions people have about visiting.',
         reason: 'At {number}, the comments are a good place to learn what people need before making a trip.',
       },
