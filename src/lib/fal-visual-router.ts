@@ -384,6 +384,16 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
   }
   if (useEditEndpoint) payload.image_urls = refs
 
+  let settleRejectedPicture: Awaited<ReturnType<typeof import('./brand-chat/picture-spend').reserveChatPicture>> = null
+  if (!fakeBase && params.brandId?.startsWith('brand_chat_')) {
+    try {
+      const { reserveChatPicture } = await import('./brand-chat/picture-spend')
+      settleRejectedPicture = await reserveChatPicture(params.brandId, resolvedEndpoint, refs.length, compiledPrompt)
+    } catch {
+      return { ok: false, error: 'I can’t use the picture budget right now. You can still use one of your photos.' }
+    }
+  }
+
   const startedAt = Date.now()
   const sceneSummary = buildSceneSummary(params.scene)
   const placement = params.scene ? { layout: params.scene.layout, textSpace: params.scene.textSpace } : undefined
@@ -405,6 +415,9 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
     })
 
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        await settleRejectedPicture?.(0, { httpStatus: response.status }).catch(() => undefined)
+      }
       const errBody = await response.text().catch(() => '')
       logFalPicture({ ok: false, httpStatus: response.status, errorReason: errBody.slice(0, 240) || `HTTP ${response.status}`, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
       return { ok: false, error: 'The picture could not be made. Try again.' }
@@ -531,6 +544,7 @@ export async function pollFalVisualJob(job: FalVisualQueuedJob): Promise<FalVisu
  * Fails gracefully with a clear setup hint when FAL_KEY is not configured yet.
  */
 export async function generateFalVisual(params: {
+  brandId?: string
   brandName: string
   industry: string
   subjectPrompt: string

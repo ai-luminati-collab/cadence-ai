@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import Preview from "./preview";
+import LiveProofMap from "./live";
 import { scenes, type Scene } from "../data";
 import "../tokens.css";
 
 export const metadata: Metadata = { title: "Blanc · Round 3 review", robots: { index: false, follow: false } };
-export default async function Page({ searchParams }: { searchParams: Promise<{ moment?: string; view?: string; capture?: string }> }) {
-  const { moment, view, capture } = await searchParams;
-  return <Preview initial={moment && Object.hasOwn(scenes, moment) ? moment as Scene : "week"}
+export default async function Page({ searchParams }: { searchParams: Promise<{ moment?: string; view?: string; capture?: string; live?: string; brandId?: string }> }) {
+  const { moment, view, capture, live, brandId } = await searchParams;
+  if (live === '1' && process.env.NODE_ENV === 'development' && process.env.BLANC_CHAT_LOCAL_PORT) {
+    return <LiveProofMap initialBrand={typeof brandId === 'string' ? brandId : ''} />;
+  }
+  return <Preview initial={moment && Object.hasOwn(scenes, moment) ? moment as Scene : "home"}
     view={view === "detail" || view === "quiet" ? view : ""} capture={capture === "1"} />;
 }

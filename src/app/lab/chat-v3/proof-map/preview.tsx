@@ -5,7 +5,11 @@ import Link from "next/link";
 import { ArrowDownRight, ArrowRight, Check, ChevronLeft, Compass, Link2, MapPin, Send, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { agents, answers, channels, decision, defaultAction, designs, kit, learnText, levels, logo, monthPosts, numbers, posts, question, quiet, reading, report, scenes, submittedEdit, why, type Post, type PreviewProps, type Scene } from "../data";
+import Home, { type HomeMessage } from "./home";
 import s from "./map.module.css";
+
+type MapScene = Scene | "home";
+const sections = { home: "Home", week: "Week", month: "Month", kit: "Kit" } as const;
 
 const routes = [
   { name: "Discovery", place: "Instagram", target: "Aim for 500 median Reel views.", credit: "Strategist · Designer", posts: monthPosts.filter((post) => post.channel.startsWith("IG")) },
@@ -25,7 +29,7 @@ function EvidenceMap({ selected, onSelect }: { selected: string; onSelect: (id: 
   </div>;
 }
 
-export default function Preview({ initial, view, capture }: PreviewProps) {
+export default function Preview({ initial, view, capture }: Omit<PreviewProps, "initial"> & { initial: MapScene }) {
   const [scene, setScene] = useState(initial);
   const [paused, setPaused] = useState<string[]>([]);
   const [detail, setDetail] = useState(view === "detail");
@@ -41,10 +45,14 @@ export default function Preview({ initial, view, capture }: PreviewProps) {
   const [channel, setChannel] = useState("");
   const [reply, setReply] = useState("");
   const [notice, setNotice] = useState("");
+  const [homeDraft, setHomeDraft] = useState("");
+  const [homeTopic, setHomeTopic] = useState("");
+  const [homeMessages, setHomeMessages] = useState<HomeMessage[]>([]);
   const before = useRef("");
   const map = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
 
-  function move(next: Scene) {
+  function move(next: MapScene) {
     setScene(next); setDetail(false); setQuietWeek(false); setLearning(false); setNotice(""); map.current?.scrollTo(0, 0);
   }
   function openConcept(item: Post) { setPost(item); setDetail(true); setLearning(false); map.current?.scrollTo(0, 0); }
@@ -52,11 +60,12 @@ export default function Preview({ initial, view, capture }: PreviewProps) {
   function undo() { const key = scene === "learn" ? "counter" : post.id; setByPost({ ...byPost, [key]: before.current }); setLearning(false); }
 
   return <div className={`blancV3 ${s.shell}`}>
-    <div className={s.dev} data-dev hidden={capture}>{Object.entries(designs).map(([slug, title]) => <Link key={slug} prefetch={false} href={`/lab/chat-v3/${slug}`}>{title}</Link>)}<select data-scene aria-label="Preview moment" value={scene} onChange={(event) => move(event.target.value as Scene)}>{Object.entries(scenes).map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></div>
-    <header className={s.brand}><Image src={logo} width={108} height={24} alt="Blanc" unoptimized /><div><Compass size={20} /> Little Stack <span>Sample account</span></div><button aria-label="Connectors and results" onClick={() => move("results")}><Link2 size={20} /></button></header>
+    <div className={s.dev} data-dev hidden={capture}>{Object.entries(designs).map(([slug, title]) => <Link key={slug} prefetch={false} href={`/lab/chat-v3/${slug}`}>{title}</Link>)}<select data-scene aria-label="Preview moment" value={scene} onChange={(event) => move(event.target.value as MapScene)}><option value="home">Home</option>{Object.entries(scenes).map(([id, title]) => <option key={id} value={id}>{title}</option>)}</select></div>
+    <header className={s.brand}><Image src={logo} width={108} height={24} alt="Blanc" unoptimized /><div><Compass size={20} /> Little Stack <span>Sample account</span></div><button aria-label="Connectors and results" aria-current={scene === "results" ? "page" : undefined} onClick={() => move("results")}><Link2 size={20} /></button></header>
     <div className={s.plot} ref={map}>
       <main className={s.content} aria-label="Little Stack decision map" key={scene}>
-        <div className={s.mapTop}><span><MapPin size={17} /> Deccan, Pune</span><nav aria-label="Map layers"><button aria-current={scene === "week" ? "true" : undefined} onClick={() => move("week")}>Week</button><button aria-current={scene === "month" ? "true" : undefined} onClick={() => move("month")}>Month</button><button aria-current={scene === "kit" ? "true" : undefined} onClick={() => move("kit")}>Kit</button><button aria-current={scene === "results" ? "true" : undefined} onClick={() => move("results")}>Results</button></nav></div>
+        <div className={s.mapTop}><span><MapPin size={17} /> Deccan, Pune</span><nav aria-label="Proof Map">{(Object.keys(sections) as (keyof typeof sections)[]).map((id) => <button key={id} aria-current={scene === id ? "page" : undefined} onClick={() => move(id)}>{sections[id]}</button>)}</nav></div>
+        {scene === "home" && <Home monthApproved={plan} messages={homeMessages} topic={homeTopic} onOpen={move} onReply={(topic) => { setHomeTopic(topic); input.current?.focus(); }} />}
         {scene === "start" && <>
           <div className={s.nameplate}><small>From your profile · Strategist · 1 Dec</small><h1>Start with discovery.</h1><p>{reading}</p></div>
           <div className={s.reading}>{numbers.filter((row) => ['Instagram followers', 'Median Reel views', 'Google rating'].includes(row.name)).map((row) => <div key={row.name}><strong>{row.value}</strong><span>{row.name}</span><small>{row.source}</small></div>)}</div>
@@ -95,7 +104,17 @@ export default function Preview({ initial, view, capture }: PreviewProps) {
         {notice && <p role="status" className={s.notice}>{notice}</p>}
       </main>
     </div>
-    <div className={s.command}><form onSubmit={(event) => {
+    <div className={s.command}>{scene === "home" && homeTopic && <div className={s.replyContext}><span>Replying about {homeTopic}</span><button type="button" onClick={() => { setHomeTopic(""); input.current?.focus(); }}>Clear</button></div>}<form onSubmit={(event) => {
+      if (scene === "home") {
+        event.preventDefault();
+        const text = homeDraft.trim();
+        if (!text) return;
+        setHomeMessages((messages) => [...messages, { text, topic: homeTopic }]);
+        setHomeDraft("");
+        setHomeTopic("");
+        requestAnimationFrame(() => map.current?.scrollTo({ top: map.current.scrollHeight, behavior: "instant" }));
+        return;
+      }
       event.preventDefault(); const text = caption.trim(); if (!text) return;
       if (scene === "learn" || (scene === "month" && detail)) edit(text);
       else if (scene === "month") {
@@ -104,6 +123,6 @@ export default function Preview({ initial, view, capture }: PreviewProps) {
         else setNotice("Tell Blanc which post by title, or tap it on the map.");
       } else setNotice("I’ve added that to your notes.");
       setCaption("");
-    }}><label htmlFor="map-message">Blanc</label><input id="map-message" value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="Tell Blanc what to change" /><button aria-label="Send message"><Send size={19} /></button></form></div>
+    }}><label htmlFor="map-message">{scene === "home" ? "Message Blanc" : "Blanc"}</label><input ref={input} id="map-message" value={scene === "home" ? homeDraft : caption} onChange={(event) => (scene === "home" ? setHomeDraft : setCaption)(event.target.value)} placeholder={scene === "home" ? "Ask Blanc or pick up a conversation…" : "Tell Blanc what to change"} /><button aria-label="Send message"><Send size={19} /></button></form></div>
   </div>;
 }

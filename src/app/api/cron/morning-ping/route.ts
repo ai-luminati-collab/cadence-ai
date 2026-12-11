@@ -5,15 +5,19 @@ import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { buildMorningReport } from '@/lib/agents/report'
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import type { BrandData } from '@/stores/brand'
+import { deliverDueBrandChats } from '@/lib/brand-chat/schedule'
 
 export const maxDuration = 120
 export const dynamic = 'force-dynamic'
 
-/** The old cron URL remains callable while the shared scheduler owns delivery. */
+/** Delivers in-app notes from work already saved by routines and metric refresh. */
 export const GET = withApiTelemetry("api/cron/morning-ping", async function GET(req: NextRequest) {
   const refused = refuseUnlessCron(req)
   if (refused) return refused
-  return NextResponse.json({ ok: true, sent: [] })
+  const admin = getAdmin()
+  if (!admin || process.env.BLANC_CHAT_ONBOARDING !== '1') return NextResponse.json({ ok: true, sent: [] })
+  const sent = await deliverDueBrandChats(admin, new Date())
+  return NextResponse.json({ ok: true, sent })
 })
 
 /** "Test" button: shows the message for one brand. Sends nothing. */

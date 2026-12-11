@@ -1,0 +1,157 @@
+import { PGlite } from '@electric-sql/pglite'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { deliverBrandChat } from '../../src/lib/brand-chat/delivery.ts'
+import { runChatWork, summarizeAccount } from '../../src/lib/brand-chat/workflow.ts'
+
+export const owner = '11111111-1111-4111-8111-111111111111'
+export const stranger = '22222222-2222-4222-8222-222222222222'
+export const workspace = '33333333-3333-4333-8333-333333333333'
+export const date = '2026-12-11T23:30:00Z'
+
+const args = {
+  start_chat_brand: 'p_workspace p_actor p_domain p_site p_instagram p_zone',
+  read_chat_home: 'p_brand_id p_before',
+  send_chat_owner_message: 'p_brand_id p_request_id p_body',
+  claim_chat_run: 'p_brand_id',
+  finish_chat_run: 'p_run p_attempt p_kind p_body p_payload p_setup p_name p_failed',
+  deliver_chat_note: 'p_brand_id p_week p_key p_category p_body p_payload',
+  reserve_chat_spend: 'p_brand p_id p_run p_provider p_model p_currency p_reserved',
+  settle_chat_spend: 'p_id p_actual p_receipt',
+}
+
+const readers = new Set(['read_chat_home', 'send_chat_owner_message'])
+
+export async function localChat({ live = false } = {}) {
+  const db = new PGlite()
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    create role service_role nologin bypassrls;
+    create schema auth;
+    create table auth.users (id uuid primary key, email text);
+    create function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+    create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
+    grant usage on schema auth, public to anon, authenticated, service_role;
+  `)
+  for (const name of ['20261123_slice1_foundation.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
+    '20261224_chat_owner_spend.sql']) {
+    await db.exec(await readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8'))
+  }
+  await db.query('insert into auth.users (id) values ($1),($2)', [owner, stranger])
+  await db.query("insert into workspaces (id, name, created_by) values ($1,'Local acceptance workspace',$2)", [workspace, owner])
+  await db.query("insert into workspace_members (workspace_id,user_id,role) values ($1,$2,'admin')", [workspace, owner])
+  await db.query("insert into brands (id, workspace_id, name) values ('legacy',$1,'Legacy business')", [workspace])
+  await db.query(`insert into brand_documents (brand_id, data) values
+    ('legacy','{"brandInfo":{"website":"https://www.legacy.example/?existing=true"}}')`)
+
+  const rpc = (name, parameters, user = owner) => db.transaction(async tx => {
+    if (!Object.hasOwn(args, name)) throw Error('Unknown local RPC')
+    const role = readers.has(name) ? 'authenticated' : 'service_role'
+    await tx.exec(`set local role ${role}`)
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [user])
+    const values = args[name].split(' ').map(key => parameters[key] ?? null)
+    const positional = values.map((_, index) => '$' + (index + 1)).join(',')
+    const found = await tx.query(`select to_jsonb(public.${name}(${positional})) as value`, values)
+    return found.rows[0].value
+  })
+  const start = ({ website, instagram, timeZone = 'Asia/Kolkata' }) => {
+    const url = new URL(website.includes('://') ? website : 'https://' + website)
+    const domain = url.hostname.replace(/^www\./, '')
+    return rpc('start_chat_brand', {
+      p_workspace: workspace, p_actor: owner, p_domain: domain, p_site: url.origin,
+      p_instagram: instagram.replace(/^@/, '').toLowerCase(), p_zone: timeZone,
+    })
+  }
+  const read = (brandId, before = null, user = owner) => rpc('read_chat_home', { p_brand_id: brandId, p_before: before }, user)
+  const say = ({ brandId, requestId, body }) => rpc('send_chat_owner_message', {
+    p_brand_id: brandId, p_request_id: requestId, p_body: body,
+  })
+  const fixtures = {
+    async read(run) {
+      const url = run.setup.website
+      const profile = 'https://www.instagram.com/' + run.setup.instagram + '/'
+      return {
+        facts: [
+          { type: 'Name', value: 'Northline Bike Repair', source: url },
+          { type: 'Product', value: 'Same-day puncture repair', source: url + '/repairs' },
+          { type: 'Voice', value: 'Bring your bike in and we’ll tell you what it needs.', source: url },
+        ],
+        baseline: summarizeAccount(profile, 'public', new Date(date), [
+          { link: 'https://www.instagram.com/p/localfixture1/', date: '2026-12-07', format: 'reel', likes: 12, views: 280 },
+          { link: 'https://www.instagram.com/p/localfixture2/', date: '2026-12-08', format: 'image', likes: 8 },
+        ], 240),
+      }
+    },
+    async reply(run, size) {
+      return size === 'small'
+        ? `I can see ${run.setup.baseline.followers} Instagram followers in your saved baseline.`
+        : `I’d start by explaining what a same-day puncture repair includes. That supports your goal to “${run.setup.goal}.”`
+    },
+  }
+  let work = fixtures
+  if (live) {
+    const { providerChatWork } = await import('../../src/lib/brand-chat/production.ts')
+    let held = 0
+    work = providerChatWork(rpc, async (_brand, amount) => {
+      held += amount
+      if (held > 1) throw Error('The live acceptance budget has been reached.')
+    }, async () => null)
+  }
+  const step = (brandId) => runChatWork(rpc, work, brandId)
+  const tick = (brandId, options = {}) => deliverBrandChat(rpc, {
+    brandId, timeZone: 'Asia/Kolkata', now: new Date(date), posts: [], items: [], ...options,
+  })
+  return { db, rpc, start, read, say, step, tick }
+}
+
+if (process.argv.includes('--serve')) {
+  const live = process.argv.includes('--live')
+  const local = await localChat({ live })
+  const ready = new Set()
+  const queue = (brandId) => {
+    setTimeout(async () => {
+      try {
+        while (await local.step(brandId)) { /* Process queued turns in sequence. */ }
+        if ((await local.read(brandId)).setup.stage === 'ready') ready.add(brandId)
+      } catch { /* Failed jobs remain visible through the persisted conversation. */ }
+    }, 650).unref()
+  }
+  setInterval(() => { for (const id of ready) local.tick(id, { now: live ? new Date() : new Date(date) }).catch(() => undefined) }, 3000).unref()
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(data))
+    if (url.pathname !== '/api/brand-chat') return json(404, {})
+    try {
+      if (req.method === 'GET' && url.searchParams.get('action') === 'receipts') {
+        const rows = await local.db.query('select provider, model, currency, reserved, actual, receipt from chat_provider_usage order by created_at')
+        return json(200, rows.rows)
+      }
+      if (req.method === 'GET' && url.searchParams.get('action') === 'workspaces') {
+        return json(200, { workspaces: [{ id: workspace, name: 'Local acceptance workspace' }] })
+      }
+      if (req.method === 'GET') {
+        return json(200, await local.read(url.searchParams.get('brandId'), url.searchParams.get('before')))
+      }
+      if (req.method !== 'POST') return json(405, {})
+      let payload = ''
+      for await (const chunk of req) {
+        payload += chunk
+        if (payload.length > 12000) return json(413, { error: 'This message is too long.' })
+      }
+      const data = JSON.parse(payload)
+      if (url.searchParams.get('action') === 'start') {
+        const result = await local.start(data)
+        if (result.chat) queue(result.brandId)
+        return json(200, result)
+      }
+      const message = await local.say(data)
+      queue(data.brandId)
+      return json(200, { message })
+    } catch {
+      return json(400, { error: 'Check your details or try again.' })
+    }
+  })
+  server.listen(Number(process.env.BLANC_CHAT_LOCAL_PORT || 3220), '127.0.0.1', () => console.log('Disposable Proof Map database is ready.'))
+}

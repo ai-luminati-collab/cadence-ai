@@ -123,7 +123,7 @@ export async function generateOfferScene(params: { brandId: string; brandName: s
     post: params.post || { topic: `${offer.name}, ${placement}. ${params.prompt}`, format: 'Static' } }).catch(() => null) : null
   const sceneText = planned ? sceneBriefText(planned) : ''
   if (refs.length >= 2) for (let attempt = 0; attempt < 4; attempt++) {
-    const result = await (deps.generate || generateFalVisual)({ brandName: params.brandName, industry: params.industry,
+    const result = await (deps.generate || generateFalVisual)({ brandId: params.brandId, brandName: params.brandName, industry: params.industry,
       subjectPrompt: `Show ${offer.name} ${placement}. Scene request: ${params.prompt}.${sceneText ? ` Art direction: ${sceneText}` : ''} Preserve the product pixel-for-pixel in shape, colors, label, numbers and parts. Use the real references as ground truth. Keep all product details readable. ${JSON.stringify(offer.detailList)} ${issue ? `Fix the previous mismatch: ${issue}` : ''}`,
       scene: planned, stylePatterns: profileStyleHints(params.imageProfile),
       referenceImageUrls: refs.map(photo => photo.url), hasProductPhotos: true, requestedEngine: engine, timeoutMs: 165_000 })

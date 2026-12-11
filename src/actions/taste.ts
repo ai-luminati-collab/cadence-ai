@@ -340,6 +340,7 @@ export async function startTasteCardAction(params: {
 
   return withOwnerAi(params.brandId, async () => {
     const started = await startFalVisualJob({
+      brandId: params.brandId,
       brandName: savedIdentity.brandName,
       industry: savedIdentity.industry,
       subjectPrompt: planItem.subjectPrompt,

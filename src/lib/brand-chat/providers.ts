@@ -1,0 +1,117 @@
+import Anthropic from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
+import { apifyToken } from '@/lib/competitors/apify'
+import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/data'
+import { getZdrConfig } from '@/lib/zdr-provider'
+import { reserveChatSpend } from './spend'
+import type { ChatRpc, ChatRun } from './workflow'
+
+const opus = 'claude-opus-5-5'
+const qwen = 'qwen3.5-397b-a17b'
+const profileActor = 'apify~instagram-profile-scraper'
+const profileCeiling = 150_000
+
+type ChargeWorkspace = (amount: number) => Promise<void>
+class ProviderHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super('The provider refused the request.')
+    this.status = status
+  }
+}
+async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
+  const code = error && typeof error === 'object' && 'status' in error ? error.status : null
+  if (code === 401 || code === 403) await settle(0, { httpStatus: code })
+  throw error
+}
+const knownCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined
+const object = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
+
+export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: ChargeWorkspace) {
+  async function claude(system: string, user: string, stableKit?: string, max = 900) {
+    const key = process.env.ANTHROPIC_API_KEY?.trim()
+    if (!key) throw Error('Claude is unavailable.')
+    // UTF-8 bytes plus framing overestimates prompt tokens for the budget reservation.
+    const ceiling = (Buffer.byteLength(system + user + (stableKit ?? '')) + 512) * 5 + max * 20
+    await chargeWorkspace(ceiling / 1_000_000)
+    const settle = await reserveChatSpend(rpc, run.brandId, run.id, { provider: 'claude', model: opus, currency: 'USD', ceiling })
+    const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 20_000 })
+    const response = await client.messages.create({
+      model: opus, max_tokens: max,
+      system: stableKit ? [{ type: 'text', text: stableKit, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system }] : system,
+      messages: [{ role: 'user', content: user }],
+    }).catch(error => releaseRejected(error, settle))
+    const {
+      input_tokens: input, output_tokens: output,
+      cache_creation_input_tokens: written, cache_read_input_tokens: read,
+    } = response.usage
+    await settle(Math.ceil(input * 4 + output * 20 + (written ?? 0) * 5 + (read ?? 0) * 0.2), {
+      requestId: response.id, input, output, cacheWritten: written ?? 0, cacheRead: read ?? 0,
+    })
+    return response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+  }
+
+  async function scaleway(system: string, user: string, max = 500) {
+    const configuration = getZdrConfig()
+    if (!configuration || configuration.provider !== 'scaleway') throw Error('Scaleway is unavailable.')
+    const ceiling = Math.ceil((Buffer.byteLength(system + user) + 512) * 0.6 + max * 3.6)
+    await chargeWorkspace(ceiling / 1_000_000)
+    const settle = await reserveChatSpend(rpc, run.brandId, run.id, { provider: 'scaleway', model: qwen, currency: 'EUR', ceiling })
+    const client = new OpenAI({ apiKey: configuration.apiKey, baseURL: configuration.baseURL, maxRetries: 0, timeout: 18_000 })
+    const response = await client.chat.completions.create({
+      model: qwen, temperature: 0.2, max_tokens: max, messages: [{ role: 'system', content: system }, { role: 'user', content: '/no_think\n' + user }],
+    }).catch(error => releaseRejected(error, settle))
+    if (response.usage) {
+      const { prompt_tokens: input, completion_tokens: output } = response.usage
+      await settle(Math.ceil(input * 0.6 + output * 3.6), { requestId: response.id, input, output })
+    }
+    return response.choices[0]?.message?.content?.trim() ?? ''
+  }
+
+  async function instagram(handle: string) {
+    const token = apifyToken()
+    if (!token) throw Error('Apify is unavailable.')
+    await chargeWorkspace(profileCeiling / 1_000_000)
+    const settle = await reserveChatSpend(rpc, run.brandId, run.id, {
+      provider: 'apify', model: profileActor, currency: 'USD', ceiling: profileCeiling,
+    })
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
+    const api = 'https://api.apify.com/v2'
+    const read = async (path: string, init?: RequestInit) => {
+      const response = await fetch(api + path, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(29_000) })
+      if (!response.ok) throw new ProviderHttpError(response.status)
+      return response.json()
+    }
+    const opened = await read('/actors/' + profileActor + '/runs?waitForFinish=24&maxItems=1&maxTotalChargeUsd=0.15&timeout=45', {
+      method: 'POST', body: JSON.stringify({ usernames: [handle], includeRelatedProfiles: false }),
+    }).catch(error => releaseRejected(error, settle))
+    let actor = object(opened.data)
+    const id = typeof actor.id === 'string' && /^[a-zA-Z0-9]+$/.test(actor.id) ? actor.id : null
+    if (!id) throw Error('Apify did not return a run ID.')
+    if (['READY', 'RUNNING'].includes(String(actor.status))) actor = object((await read('/actor-runs/' + id + '?waitForFinish=23')).data)
+    if (typeof actor.usageTotalUsd === 'number' && actor.usageTotalUsd >= 0 && !['READY', 'RUNNING'].includes(String(actor.status))) {
+      await settle(Math.round(actor.usageTotalUsd * 1_000_000), { requestId: id, status: String(actor.status) })
+    }
+    if (actor.status !== 'SUCCEEDED' || typeof actor.defaultDatasetId !== 'string' || !/^[a-zA-Z0-9]+$/.test(actor.defaultDatasetId)) {
+      throw Error('Apify did not finish the profile read.')
+    }
+    const rows = await read('/datasets/' + actor.defaultDatasetId + '/items?clean=true&limit=1')
+    const profile = object(Array.isArray(rows) ? rows[0] : null)
+    if (String(profile.username).toLowerCase() !== handle || profile.private === true) throw Error('The public profile was unavailable.')
+    const posts: CompetitorPost[] = []
+    for (const value of Array.isArray(profile.latestPosts) ? profile.latestPosts.slice(0, 20) : []) {
+      const post = object(value)
+      const permalink = postLink(String(post.url ?? ''))
+      const format = formatName(post.productType === 'clips' ? 'reel' : String(post.type ?? ''))
+      if (!permalink || permalink.platform !== 'instagram' || typeof post.timestamp !== 'string' || !format) continue
+      posts.push({
+        link: permalink.url, date: post.timestamp, format, likes: knownCount(post.likesCount),
+        comments: knownCount(post.commentsCount), views: knownCount(post.videoPlayCount) ?? knownCount(post.videoViewCount),
+        firstLine: typeof post.caption === 'string' ? post.caption.split('\n')[0].slice(0, 240) : undefined,
+      })
+    }
+    return { followers: knownCount(profile.followersCount) ?? null, posts }
+  }
+  return { claude, scaleway, instagram }
+}
