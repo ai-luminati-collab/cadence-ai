@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { getSceneDiagnostics, type Placement } from './image-profile'
+import { getSceneDiagnostics, isScreenProductBrand, type Placement } from './image-profile'
 import { formatBrandKitForAgent } from './brand-kit'
 import type { BrandVisualKit } from '@/stores/brand'
 
@@ -43,10 +43,7 @@ export function selectFalEngine(params: {
   return 'gpt-image-2'
 }
 
-/** App, software and online-service brands: their product is a screen, which AI cannot draw truthfully. */
-export function isScreenProductBrand(industry: string): boolean {
-  return /\b(apps?|saas|software|ai|mac|ios|android|productivity|developer|api)\b/i.test(industry || '')
-}
+export { isScreenProductBrand } from './image-profile'
 
 /** One shootable moment, written by the art director (lib/art-director) before the picture is made. */
 export interface SceneBrief extends Placement {

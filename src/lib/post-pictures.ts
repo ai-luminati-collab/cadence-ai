@@ -2,8 +2,7 @@
 
 import { runStudioProduction } from './studio-production-client'
 import { generateFalVisualAction } from '@/actions/agencySuite'
-import { imageProfile } from './image-profile'
-import { isScreenProductBrand } from './fal-visual-router'
+import { imageProfile, isScreenProductBrand } from './image-profile'
 import { withClientTimeout } from './client-timeout'
 import { postPictureAspect } from './post-design'
 export { postPictureAspect, usesPostPicture } from './post-design'

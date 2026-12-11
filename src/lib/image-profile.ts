@@ -1,5 +1,10 @@
 import type { BrandInfo, BrandVisualKit } from '@/stores/brand'
 
+/** App and software brands should use real screenshots of their products. */
+export function isScreenProductBrand(industry: string): boolean {
+  return /\b(apps?|saas|software|ai|mac|ios|android|productivity|developer|api)\b/i.test(industry || '')
+}
+
 export type PictureLayout = 'top-left' | 'bottom-band' | 'split' | 'big-number' | 'quote'
 export type Placement = { layout: PictureLayout; textSpace: string }
 export interface SceneDiagnostics {
