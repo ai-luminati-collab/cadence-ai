@@ -5,8 +5,9 @@ import { date, localChat, stranger } from './helpers/brand-chat-local.mjs'
 import { apifyCharge } from '../src/lib/brand-chat/apify-run.ts'
 import { chatWeek } from '../src/lib/brand-chat/delivery.ts'
 import { isGreeting, parseOwnerTurn, turnContext } from '../src/lib/brand-chat/turn.ts'
+import { pageFacts } from '../src/lib/plan/reader.ts'
 import { verifyBrandKit } from '../src/lib/brand-chat/kit-check.ts'
-import { describeRecommendation } from '../src/lib/brand-chat/recommendation.ts'
+import { describeRecommendation, fallbackRecommendation, makeRecommendation, validateRecommendation } from '../src/lib/brand-chat/recommendation.ts'
 
 test('only plain greetings bypass contextual classification and model output is validated', () => {
   assert.equal(isGreeting('Hello Blanc!'), true)
@@ -51,14 +52,35 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     const own = { brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track Instagram followers for now.' }
     assert.equal((await chat.say(own)).id, (await chat.say(own)).id)
     await chat.step(brandId)
+    const proposal = await chat.read(brandId)
+    assert.equal(proposal.setup.pendingGoalSignal.suggested, 'comments')
+    assert.equal(proposal.setup.pendingGoalSignal.requested, 'followers')
+    assert.equal(proposal.setup.goal, undefined)
+    assert.match(proposal.messages.at(-1).body, /tell us little about bookings/)
+    assert.match(proposal.messages.at(-1).body, /about 3 comments per Instagram post/)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Keep followers.' })
+    await chat.step(brandId)
     const goalSaved = await chat.read(brandId)
     assert.equal(goalSaved.setup.goal, 'Get more repair bookings')
     assert.equal(goalSaved.setup.goalSignal.startingValue, 240)
     assert.equal(goalSaved.setup.goalSignal.sourceType, 'public')
     assert.equal(goalSaved.pending, true)
-    assert.match(goalSaved.messages.at(-1).body, /can’t see bookings directly/)
+    assert.equal(goalSaved.setup.pendingGoalSignal, undefined)
+    assert.equal(goalSaved.messages.filter(message => /tell us little about bookings/.test(message.body)).length, 1)
     await chat.step(brandId)
-    assert.match((await chat.read(brandId)).messages.at(-1).body, /Show what a puncture repair looks like/)
+    const planned = await chat.read(brandId)
+    assert.match(planned.messages.at(-1).body, /added posts.*month brief/)
+    assert.doesNotMatch(planned.messages.at(-1).body, /website/i)
+    const [task] = planned.recommendationTasks
+    assert.equal(task.href, 'https://northline.example/book')
+    assert.equal(task.status, 'open')
+    const mark = { p_brand_id: brandId, p_task_id: task.id, p_choice: 'done' }
+    await assert.rejects(chat.rpc('resolve_chat_recommendation_task', mark, stranger), { code: '42501' })
+    assert.equal((await chat.rpc('resolve_chat_recommendation_task', mark)).status, 'answered')
+    assert.equal((await chat.rpc('resolve_chat_recommendation_task', { ...mark, p_choice: 'skip' })).status, 'answered')
+    const { rows } = await chat.db.query("SELECT data->'brandInfo' AS info FROM brand_documents WHERE brand_id = $1", [brandId])
+    assert.match(rows[0].info.onboardingPlanBrief, /what customers can expect/)
+    assert.deepEqual(rows[0].info.primaryGoals, ['Get more repair bookings'])
     await chat.say({ brandId, requestId: randomUUID(), body: 'How many followers do we have?' })
     await chat.step(brandId)
     const replied = await chat.read(brandId)
@@ -71,7 +93,11 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     const finished = await chat.read(brandId)
     assert.equal(finished.messages.filter(message => message.kind === 'digest').length, 1)
     assert.match(finished.messages.at(-1).body, /Nothing was published.*\nThere’s nothing/)
-    assert.deepEqual(finished.messages.map(message => message.seq), [1, 2, 3, 4, 5, 6, 7, 8])
+    assert.deepEqual(finished.messages.map(message => message.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Try the recommendation again.' })
+    await chat.step(brandId)
+    await chat.step(brandId)
+    assert.deepEqual((await chat.read(brandId)).recommendationTasks, [{ ...task, status: 'answered' }])
   } finally { await chat.db.close() }
 })
 
@@ -93,6 +119,8 @@ test('goal-stage side turns preserve the checkpoint and an owner correction keep
     assert.ok(setup.baseline.ownerFollowersAt)
     await chat.say({ brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track Instagram followers for now.' })
     await chat.step(brandId)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Keep followers.' })
+    await chat.step(brandId)
     const { goalSignal } = (await chat.read(brandId)).setup
     assert.equal(goalSignal.sourceType, 'owner')
     assert.equal(goalSignal.startingValue, 12_000)
@@ -106,7 +134,7 @@ test('interrupted steps retry once without repeating a completed owner turn', as
   try {
     const { brandId } = await chat.start({ website: 'https://northline.example', instagram: '@northline' })
     await chat.step(brandId)
-    await chat.say({ brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track Instagram followers for now.' })
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track comments.' })
     await chat.step(brandId)
     const run = await chat.rpc('claim_chat_run', { p_brand_id: brandId })
     assert.equal(run.kind, 'onboarding_recommend')
@@ -124,14 +152,49 @@ test('interrupted steps retry once without repeating a completed owner turn', as
   } finally { await chat.db.close() }
 })
 
-test('recommendations use the attributable baseline and keep each channel’s job distinct', () => {
+test('Claude and the outage recommendation use the same executable action schema', async () => {
   const setup = { goal: 'Bring more people into the café', baseline: { followers: 8258 } }
-  const described = describeRecommendation(setup, {
-    stage: 'growing', metric: 'followers', instagram: 'Show what the café is like on a weekday.',
-    website: 'Put the address, hours and directions together.',
-  })
-  assert.match(described, /8,258 people/)
-  assert.match(described, /address, hours and directions/)
+  const action = {
+    stage: 'growing', metric: 'followers', work: { action: 'prepare_instagram_posts', focus: 'show_the_work' },
+    ownerTask: null,
+  }
+  const fromClaude = await makeRecommendation(setup, async () => JSON.stringify(action))
+  const fallback = fallbackRecommendation(setup)
+  for (const suggestion of [fromClaude, fallback]) {
+    const described = describeRecommendation(setup, suggestion)
+    assert.match(described, /8,258 people/)
+    assert.match(described, /month brief/)
+    assert.doesNotMatch(described, /website/i)
+  }
+  assert.throws(() => validateRecommendation(setup, { ...action, website: 'Rewrite the homepage.' }))
+  assert.throws(() => validateRecommendation(setup, { ...action, ownerTask: 'add_instagram_booking_link' }))
+  const tasksAllowed = {
+    ...setup, baseline: { ...setup.baseline, bioLink: null },
+    facts: pageFacts('<a href="/reservations">Book now</a>', new URL('https://cafe.example')),
+  }
+  assert.equal(validateRecommendation(tasksAllowed, { ...action, ownerTask: 'add_instagram_booking_link' }).ownerTask,
+    'add_instagram_booking_link')
+  assert.throws(() => validateRecommendation({
+    ...tasksAllowed, baseline: { ...tasksAllowed.baseline, bioLink: 'https://cafe.example/reservations' },
+  }, { ...action, ownerTask: 'add_instagram_booking_link' }))
+})
+
+test('an owner may take the closer signal without changing their goal', async () => {
+  const chat = await localChat()
+  try {
+    const { brandId } = await chat.start({ website: 'https://northline.example', instagram: '@northline' })
+    await chat.step(brandId)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track Instagram followers for now.' })
+    await chat.step(brandId)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Let’s use comments.' })
+    await chat.step(brandId)
+    const { setup } = await chat.read(brandId)
+    assert.equal(setup.goal, 'Get more repair bookings')
+    assert.equal(setup.goalSignal.metric, 'comments')
+    assert.equal(setup.goalSignal.startingValue, 3)
+    assert.equal(setup.goalSignal.proxyFor, 'bookings')
+    assert.equal(setup.goalSignal.sourceType, 'public')
+  } finally { await chat.db.close() }
 })
 
 test('kit gate runs three samples, an identical repeat, and an independent review', async () => {

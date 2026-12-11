@@ -109,7 +109,10 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
         firstLine: typeof post.caption === 'string' ? post.caption.split('\n')[0].slice(0, 240) : undefined,
       })
     }
-    return { followers: knownCount(profile.followersCount) ?? null, posts }
+    const links = Array.isArray(profile.externalUrls) ? profile.externalUrls.map(value => object(value).url) : []
+    const bioLink = [profile.externalUrl, ...links].find(value => typeof value === 'string' && value.trim()) as string | undefined
+    const includesBio = Array.isArray(profile.externalUrls) || Object.hasOwn(profile, 'externalUrl')
+    return { followers: knownCount(profile.followersCount) ?? null, posts, bioLink: bioLink?.trim() ?? (includesBio ? null : undefined) }
   }
   return { claude, scaleway, instagram }
 }

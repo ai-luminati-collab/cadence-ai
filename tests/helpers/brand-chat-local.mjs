@@ -12,17 +12,20 @@ export const date = '2026-12-11T23:30:00Z'
 const args = {
   start_chat_brand: 'p_workspace p_actor p_domain p_site p_instagram p_zone',
   read_chat_home: 'p_brand_id p_before',
+  read_chat_recommendation_tasks: 'p_brand_id',
+  resolve_chat_recommendation_task: 'p_brand_id p_task_id p_choice',
   send_chat_owner_message: 'p_brand_id p_request_id p_body',
   claim_chat_run: 'p_brand_id',
   advance_chat_run: 'p_run p_attempt p_next p_setup p_body',
   finish_chat_run: 'p_run p_attempt p_kind p_body p_payload p_setup p_name p_failed',
+  finish_chat_recommendation: 'p_run p_attempt p_body p_setup p_brief p_booking_link',
   deliver_chat_note: 'p_brand_id p_week p_key p_category p_body p_payload',
   reserve_chat_spend: 'p_brand p_id p_run p_provider p_model p_currency p_reserved',
   settle_chat_spend: 'p_id p_actual p_receipt',
   note_chat_apify_run: 'p_id p_provider_run',
 }
 
-const readers = new Set(['read_chat_home', 'send_chat_owner_message'])
+const readers = new Set(['read_chat_home', 'send_chat_owner_message', 'read_chat_recommendation_tasks', 'resolve_chat_recommendation_task'])
 
 export async function localChat({ live = false, overrideWork = {} } = {}) {
   const db = new PGlite()
@@ -37,8 +40,8 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
     create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
     grant usage on schema auth, public to anon, authenticated, service_role;
   `)
-  for (const name of ['20261123_slice1_foundation.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
-    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql']) {
+  for (const name of ['20261123_slice1_foundation.sql','20261220_v1_posts_jobs_questions.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
+    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql','20261227_chat_recommendation_actions.sql']) {
     await db.exec(await readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8'))
   }
   await db.query('insert into auth.users (id) values ($1),($2)', [owner, stranger])
@@ -66,7 +69,11 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
       p_instagram: instagram.replace(/^@/, '').toLowerCase(), p_zone: timeZone,
     })
   }
-  const read = (brandId, before = null, user = owner) => rpc('read_chat_home', { p_brand_id: brandId, p_before: before }, user)
+  const read = async (brandId, before = null, user = owner) => {
+    const home = await rpc('read_chat_home', { p_brand_id: brandId, p_before: before }, user)
+    if (before === null) home.recommendationTasks = await rpc('read_chat_recommendation_tasks', { p_brand_id: brandId }, user)
+    return home
+  }
   const say = ({ brandId, requestId, body }) => rpc('send_chat_owner_message', {
     p_brand_id: brandId, p_request_id: requestId, p_body: body,
   })
@@ -79,17 +86,27 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
           { type: 'Name', value: 'Northline Bike Repair', source: url },
           { type: 'Product', value: 'Same-day puncture repair', source: url + '/repairs' },
           { type: 'Voice', value: 'Bring your bike in and we’ll tell you what it needs.', source: url },
+          { type: 'BookingLink', value: url + '/book', source: url },
         ],
-        baseline: summarizeAccount(profile, 'public', new Date(date), [
-          { link: 'https://www.instagram.com/p/localfixture1/', date: '2026-12-07', format: 'reel', likes: 12, views: 280 },
-          { link: 'https://www.instagram.com/p/localfixture2/', date: '2026-12-08', format: 'image', likes: 8 },
-        ], 240),
+        baseline: {
+          ...summarizeAccount(profile, 'public', new Date(date), [
+            { link: 'https://www.instagram.com/p/localfixture1/', date: '2026-12-07', format: 'Reel', likes: 12, views: 280, comments: 4 },
+            { link: 'https://www.instagram.com/p/localfixture2/', date: '2026-12-08', format: 'image', likes: 8, comments: 2 },
+          ], 240),
+          bioLink: null,
+        },
       }
     },
     async understand(run) {
       if (run.body === 'Get more repair bookings. Track Instagram followers for now.') {
         return { action: 'set_goal', goal: 'Get more repair bookings', metric: 'followers', proxyFor: 'bookings' }
       }
+      if (run.body === 'Keep followers.' && run.setup.pendingGoalSignal) return { action: 'choose_goal_signal', metric: 'followers' }
+      if (run.body === 'Let’s use comments.' && run.setup.pendingGoalSignal) return { action: 'choose_goal_signal', metric: 'comments' }
+      if (run.body === 'Get more repair bookings. Track comments.') {
+        return { action: 'set_goal', goal: 'Get more repair bookings', metric: 'comments', proxyFor: 'bookings' }
+      }
+      if (run.body === 'Try the recommendation again.') return { action: 'retry', step: 'recommendation' }
       if (run.body === 'My Instagram has 12k followers actually') return { action: 'correct_followers', count: 12_000 }
       return {
         action: 'answer',
@@ -99,8 +116,8 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
     async recommend() {
       return {
         stage: 'new', metric: 'followers',
-        instagram: 'Show what a puncture repair looks like.',
-        website: 'Make it easy to book the repair and find the shop.',
+        work: { action: 'prepare_instagram_posts', focus: 'show_the_work' },
+        ownerTask: 'add_instagram_booking_link',
       }
     },
   }
@@ -156,6 +173,12 @@ if (process.argv.includes('--serve')) {
         if (payload.length > 12000) return json(413, { error: 'This message is too long.' })
       }
       const data = JSON.parse(payload)
+      if (url.searchParams.get('action') === 'recommendation-task') {
+        const task = await local.rpc('resolve_chat_recommendation_task', {
+          p_brand_id: data.brandId, p_task_id: data.taskId, p_choice: data.choice,
+        })
+        return json(200, { task })
+      }
       if (url.searchParams.get('action') === 'start') {
         const result = await local.start(data)
         if (result.chat) queue(result.brandId)

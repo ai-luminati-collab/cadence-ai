@@ -1,9 +1,10 @@
 import type { Fact } from '@/lib/plan/reader'
 import type { CompetitorPost } from '@/lib/competitors/data'
 import type { KitCheck, kitSections } from './kit-check'
-import { describeRecommendation, openingRead, type Recommendation } from './recommendation'
+import { describeRecommendation, openingRead, recommendationBrief, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationTask } from './recommendation'
 import { ChatSpendLimit } from './spend'
-import { isGreeting, metricNames, type OwnerTurn } from './turn'
+import { isGreeting, type OwnerTurn } from './turn'
+import { askAboutSignal, goalSignal, metricNames, proposeSignal, type GoalMetric, type GoalOutcome, type GoalSignal, type PendingGoalSignal } from './goal-signal'
 
 export const chatJobs = {
   Strategist: 'autonomous_plan',
@@ -17,28 +18,23 @@ export type Role = keyof typeof chatJobs
 export type ChatReference = { label: string; href: string; role: Role; revision?: number }
 export type ChatMessage = {
   id: string; seq: number; actor: 'owner' | 'blanc' | 'system'; kind: string; body: string;
-  payload: { role?: Role; job?: string; references?: ChatReference[] }; created_at: string;
+  payload: { role?: Role; job?: string; references?: ChatReference[]; recommendationTask?: boolean }; created_at: string;
 }
 export type Baseline = {
   source: string; date: string; type: 'connected' | 'public' | 'owner' | 'unavailable'; sample: number;
   followers: number | null; postsPerWeek: number | null; likes: number | null; comments: number | null; views: number | null;
-  strongestFormat: string | null; rating: number | null; reviewCount: number | null; sampleLinks: string[]; ownerQuote?: string; ownerFollowersAt?: string; googleReviewSource?: string;
-}
-export type GoalMetric = 'followers' | 'likes' | 'comments' | 'views' | 'reviewCount'
-export type GoalSignal = {
-  metric: GoalMetric; source: string | null; sourceType: 'connected' | 'public' | 'owner' | 'pending';
-  startingValue: number | null; observedAt: string | null; proxyFor?: 'sales' | 'bookings' | 'walk-ins';
+  strongestFormat: string | null; rating: number | null; reviewCount: number | null; sampleLinks: string[]; ownerQuote?: string; ownerFollowersAt?: string; googleReviewSource?: string; bioLink?: string | null;
 }
 export type ChatSetup = {
   domain: string; website: string; instagram: string; timeZone: string;
   stage: 'reading' | 'goal' | 'kit_review' | 'ready'; facts?: Fact[]; baseline?: Baseline; goal?: string; goalDate?: string;
-  recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal;
-  failedStep?: 'research' | 'recommendation'; firstMonthApprovedAt?: string;
+  recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal; pendingGoalSignal?: PendingGoalSignal;
+  failedStep?: 'research' | 'recommendation'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string;
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
 export type ChatHome = {
   brandId: string; name: string; setup: ChatSetup | null; messages: ChatMessage[];
-  before: number | null; pending: boolean; editable: boolean;
+  before: number | null; pending: boolean; editable: boolean; recommendationTasks?: RecommendationTask[];
 }
 export type ShowBrand = { brandId: string; chat: boolean; created: boolean }
 export type ChatRun = {
@@ -67,7 +63,8 @@ export function summarizeAccount(
   const formats = new Map<string, number[]>()
   for (const post of recent) {
     if (post.views === undefined) continue
-    formats.set(post.format, [...(formats.get(post.format) ?? []), post.views])
+    const format = post.format.toLowerCase()
+    formats.set(format, [...(formats.get(format) ?? []), post.views])
   }
   const comparable = [...formats].filter(([, values]) => values.length >= 3)
   comparable.sort((a, b) => (average(b[1]) ?? 0) - (average(a[1]) ?? 0))
@@ -76,22 +73,9 @@ export function summarizeAccount(
     source, type, date: now.toISOString(), sample: recent.length, followers,
     postsPerWeek: coversWindow ? recent.length / 4 : null,
     likes: average(recent.map(post => post.likes)), comments: average(recent.map(post => post.comments)),
-    views: average(recent.filter(post => post.format === 'reel').map(post => post.views)),
+    views: average(recent.filter(post => post.format.toLowerCase() === 'reel').map(post => post.views)),
     strongestFormat: comparable.length >= 2 ? comparable[0][0] : null,
     rating: null, reviewCount: null, sampleLinks: recent.map(post => post.link),
-  }
-}
-
-function goalSignal(metric: GoalMetric, baseline?: Baseline): GoalSignal {
-  const source = metric === 'reviewCount' ? baseline?.googleReviewSource : baseline?.source
-  const startingValue = source ? (baseline?.[metric] ?? null) : null
-  const ownerCorrected = metric === 'followers' ? baseline?.ownerFollowersAt : undefined
-  const sourceType = ownerCorrected ? 'owner' : baseline?.type
-  return {
-    metric, startingValue,
-    source: startingValue === null || !baseline ? null : ownerCorrected ? baseline.ownerQuote ?? null : source ?? null,
-    sourceType: startingValue === null || !sourceType || sourceType === 'unavailable' ? 'pending' : sourceType,
-    observedAt: startingValue === null || !baseline ? null : ownerCorrected ?? baseline.date,
   }
 }
 
@@ -103,6 +87,22 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
     service<boolean>('advance_chat_run', {
       p_run: run.id, p_attempt: run.attempt, p_next: next, p_setup: setup, p_body: body,
     })
+
+  const confirmGoal = (current: ChatSetup, goal: string, metric: GoalMetric | null, outcome: GoalOutcome | null) => {
+    const signal = metric ? goalSignal(metric, current.baseline, outcome ?? undefined) : undefined
+    const source = signal?.sourceType === 'owner' ? 'the number you shared'
+      : signal?.sourceType === 'connected' ? 'your connected account' : 'your public profile'
+    const measurement = signal
+      ? signal.startingValue === null
+        ? ` I’ll track ${metricNames[signal.metric]} once I can read that number.`
+        : ` I’ll watch ${metricNames[signal.metric]}, starting at ${signal.startingValue.toLocaleString('en-IN')} from ${source}.`
+      : ''
+    const limitation = outcome && metric && !current.pendingGoalSignal ? ` I can’t see ${outcome} directly.` : ''
+    return advance('onboarding_recommend', {
+      ...current, goal, goalDate: new Date().toISOString(), goalSignal: signal, pendingGoalSignal: undefined,
+      stage: current.stage === 'goal' ? 'kit_review' : current.stage, recommendation: undefined, failedStep: undefined,
+    }, `I’ll plan around your goal: ${goal.replace(/[.!?]+$/, '')}.${limitation}${measurement} I’ll work out what goes into your first month.`)
+  }
 
   let setup = run.setup
   let name: string | null = null
@@ -122,9 +122,15 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       body = openingRead(result.baseline, name)
     } else if (run.kind === 'onboarding_recommend') {
       if (!setup?.goal) throw Error('A goal is required for the recommendation.')
-      const recommendation = await work.recommend(run, setup)
-      setup = { ...setup, recommendation, failedStep: undefined }
-      body = 'Here’s where I’d put the effort this month.\n\n' + describeRecommendation(setup, recommendation)
+      const recommendation = validateRecommendation(setup, await work.recommend(run, setup))
+      const next = { ...setup, recommendation, failedStep: undefined }
+      const task = taskForRecommendation(next, recommendation)
+      return service<boolean>('finish_chat_recommendation', {
+        p_run: run.id, p_attempt: run.attempt,
+        p_body: describeRecommendation(next, recommendation),
+        p_setup: next, p_brief: recommendationBrief(recommendation),
+        p_booking_link: task?.href ?? null,
+      })
     } else if (isGreeting(run.body)) {
       body = 'Hi! What can I help with?'
     } else {
@@ -139,21 +145,28 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             body = 'I’ll need to finish looking at your business first. Then we can pick a goal that fits.'
             break
           }
-          const signal = turn.metric ? { ...goalSignal(turn.metric, setup.baseline), proxyFor: turn.proxyFor ?? undefined } : undefined
-          const updated = {
-            ...setup, goal: turn.goal, goalDate: new Date().toISOString(), goalSignal: signal,
-            stage: setup.stage === 'goal' ? 'kit_review' as const : setup.stage,
-            recommendation: undefined, failedStep: undefined,
+          const existing = setup.pendingGoalSignal
+          if (existing && existing.goal.trim().toLowerCase() === turn.goal.trim().toLowerCase() && turn.metric) {
+            return confirmGoal(setup, existing.goal, turn.metric, existing.proxyFor)
           }
-          const source = signal?.sourceType === 'owner' ? 'the number you shared'
-            : signal?.sourceType === 'connected' ? 'your connected account' : 'your public profile'
-          const unavailable = signal?.proxyFor ? ` I can’t see ${signal.proxyFor} directly.` : ''
-          const measurement = signal
-            ? signal.startingValue === null
-              ? ` I’ll track ${metricNames[signal.metric]} once I can read that number.`
-              : ` I’ll watch ${metricNames[signal.metric]}, starting at ${signal.startingValue.toLocaleString('en-IN')} from ${source}.`
-            : ''
-          return advance('onboarding_recommend', updated, `I’ve saved your goal: ${turn.goal}.${unavailable}${measurement} I’ll work out what each channel can do for it.`)
+          const alreadyAgreed = setup.goal === turn.goal && setup.goalSignal?.metric === turn.metric
+          if (alreadyAgreed && setup.goalSignal) {
+            body = `We’ve already picked ${metricNames[setup.goalSignal.metric]} for that goal.`
+            break
+          }
+          const proposal = proposeSignal(turn.goal, turn.metric, turn.proxyFor, setup.baseline)
+          if (!proposal) return confirmGoal(setup, turn.goal, turn.metric, turn.proxyFor)
+          setup = { ...setup, pendingGoalSignal: proposal }
+          body = askAboutSignal(proposal, setup.baseline)
+          break
+        }
+        case 'choose_goal_signal': {
+          const pending = setup?.pendingGoalSignal
+          if (setup && pending) return confirmGoal(setup, pending.goal, turn.metric, pending.proxyFor)
+          body = turn.metric && setup?.goalSignal?.metric === turn.metric
+            ? `We’ve already picked ${metricNames[turn.metric]} for that goal.`
+            : 'Which goal would you like to measure with that number?'
+          break
         }
         case 'correct_followers':
           if (!setup?.baseline) {

@@ -155,6 +155,7 @@ export interface BrandInfo {
   ageRange?: string
   psychographics?: string
   primaryGoals: string[]
+  onboardingPlanBrief?: string
   tone: string[] // e.g. ["Playful", "Disruptive"]
   communicationStyle: string
 

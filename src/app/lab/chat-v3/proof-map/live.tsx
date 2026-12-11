@@ -4,6 +4,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { ArrowRight, Compass, Send } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ChatMessage, ChatSetup, ShowBrand } from '@/lib/brand-chat/workflow'
 import { logo } from '../data'
 import s from './map.module.css'
@@ -30,7 +31,7 @@ function SafeLinks({ message }: { message: ChatMessage }) {
   })
 }
 
-function Turn({ message }: { message: ChatMessage }) {
+function Turn({ message, children }: { message: ChatMessage; children?: React.ReactNode }) {
   const body = message.kind === 'job_update' && message.seq === 1
     ? 'I’ll take a look at your site and Instagram so we can decide where to start.'
     : message.body
@@ -39,35 +40,75 @@ function Turn({ message }: { message: ChatMessage }) {
     {message.payload.role && <small> · {message.payload.role}</small>}
     <p>{body}</p>
     <SafeLinks message={message} />
+    {children}
   </article>
 }
 
 function SetupProgress({ setup, tab, pending, onChat }: {
   setup: ChatSetup | null; tab: Tab; pending: boolean; onChat: () => void;
 }) {
-  const step = setup?.stage
+  const stage = setup?.stage ?? 'reading'
   const failed = setup?.failedStep
-  const heading = failed === 'research' ? 'Let’s try the research again'
-    : failed === 'recommendation' ? 'Your goal is saved'
-    : step === 'reading' ? 'Getting to know your business'
-    : step === 'goal' ? 'Choose a goal for this month'
-    : step === 'kit_review' ? 'Your goal is saved'
-    : 'Getting your first month ready'
-  const next = {
-    Home: 'After setup you’ll see what’s going out next and anything that needs your attention.',
-    Week: 'Your first scheduled posts will appear here after you approve Month.',
-    Month: 'You’ll review the finished designs together when they’re ready.',
-    Kit: 'Next you’ll check your brand guide, then we can plan your posts.',
+  const step = setup?.firstMonthReadyAt ? 5 : ({ reading: 1, goal: 2, kit_review: 3, ready: 4 })[stage]
+  const stepLabel = ['Business research', 'Goal and measurement', 'Brand guide', 'Month preparation', 'Month approval'][step - 1]
+  const current = failed === 'research' ? 'Retry the business research'
+    : failed === 'recommendation' ? 'Retry the plan for this month'
+    : step === 1 ? 'Getting to know your business'
+    : setup?.pendingGoalSignal ? 'Choose the number to watch'
+    : step === 2 ? 'Pick what to work toward this month'
+    : step === 3 ? 'Brand guide review is next'
+    : step === 4 ? 'Preparing your first month'
+    : 'Approve your first month'
+  const nextStep = failed === 'research' ? 'Ask me to try again. The first look usually takes about 2 minutes.'
+    : failed === 'recommendation' ? 'Ask me to try again. It usually takes less than a minute to work out where to start.'
+    : step === 1 ? 'In about 2 minutes, I’ll bring back what I found and ask about your goal.'
+    : setup?.pendingGoalSignal ? 'Reply with the number you prefer. Then I’ll put together the first-month brief.'
+    : step === 2 ? 'We’ll spend a couple of minutes choosing a goal and a number to watch.'
+    : step === 3 ? 'Set aside about 3 minutes to check the facts and voice I’ll use.'
+    : step === 4 ? 'I’ll prepare the designs in the background and let you know when they’re ready.'
+    : 'You can approve the finished designs all at once. Set aside about 2 minutes.'
+  const tabCopy = {
+    Home: { heading: current, next: nextStep },
+    Week: { heading: 'See what’s going out this week',
+      next: 'Your first week fills in as soon as you approve the month. You’ll see what’s scheduled and what needs sharing.' },
+    Month: { heading: 'Review your first month',
+      next: step >= 5 ? nextStep
+        : 'After the kit review, I’ll prepare your posts in the background. Once they’re ready, you can review them all at once in about 2 minutes.' },
+    Kit: { heading: step > 3 ? 'Your brand guide' : 'Check your brand guide',
+      next: step > 3 ? 'Your guide is ready to use. I’ll use it to prepare this month’s posts.'
+        : step === 3 ? 'The next thing you’ll see here is the kit review. Set aside about 3 minutes to check the facts and voice I’ll use.'
+        : 'After you choose a goal, you’ll check what I learned about your business. Set aside about 3 minutes.' },
   }[tab]
-  return <section className={s.liveSection} aria-label="Setup progress">
-    <h2>{heading}</h2>
-    <p>{next}</p>
-    {failed && <p>Ask me to try again in the conversation.</p>}
-    {pending && !failed && <p role="status">{step === 'reading'
+  return <section className={s.setupProgress} aria-label="Setup progress">
+    <p className={s.setupCount}>Step {step} of 5</p>
+    <h2>{tabCopy.heading}</h2>
+    <p>{tabCopy.next}</p>
+    {tab !== 'Home' && <p className={s.currentStep}>Current step · {stepLabel}</p>}
+    {pending && !failed && <p role="status">{stage === 'reading'
       ? 'I’m looking through your website and Instagram.'
+      : stage === 'kit_review' && !setup?.recommendation ? 'I’m working out where to focus first.'
       : 'I’m working on your last message.'}</p>}
     {tab !== 'Home' && <button className={s.back} onClick={onChat}>Back to the conversation</button>}
   </section>
+}
+
+function OneTimeTask({ task, editable, busy, onChoice }: {
+  task: RecommendationTask; editable: boolean; busy: boolean;
+  onChoice: (choice: 'done' | 'skip') => void;
+}) {
+  if (task.status !== 'open') {
+    return <p className={s.taskReceipt} role="status">{task.status === 'answered'
+      ? 'Done. I’ll prepare your posts after the kit review.'
+      : 'We’ll carry on with the posts we planned.'}</p>
+  }
+  return <div className={s.oneTimeTask}>
+    <strong>{task.prompt}</strong>
+    {task.href.startsWith('https://') && <a href={task.href} target="_blank" rel="noreferrer">Open your booking page</a>}
+    {editable && <div className={s.taskActions}>
+      <button type="button" className={s.primary} onClick={() => onChoice('done')} disabled={busy}>Done</button>
+      <button type="button" className={s.back} onClick={() => onChoice('skip')} disabled={busy}>Skip</button>
+    </div>}
+  </div>
 }
 
 function Kit({ setup }: { setup: ChatSetup | null }) {
@@ -132,6 +173,8 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   const [legacy, setLegacy] = useState('')
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(!initialBrand)
+  const [resolvingTask, setResolvingTask] = useState(false)
+  const [resolvedTask, setResolvedTask] = useState<RecommendationTask | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const plot = useRef<HTMLDivElement>(null)
   const retry = useRef<{ id: string; text: string } | null>(null)
@@ -214,18 +257,38 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     } catch (e) { setError(e instanceof Error ? e.message : 'I couldn’t load older messages.') }
   }
 
+  async function resolveTask(task: RecommendationTask, choice: 'done' | 'skip') {
+    if (resolvingTask || !home?.editable) return
+    setResolvingTask(true)
+    setError('')
+    try {
+      const result = await request<{ task: RecommendationTask }>(api + '?action=recommendation-task',
+        { brandId: brand, taskId: task.id, choice })
+      setResolvedTask(result.task)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'I couldn’t save that choice. Try again.')
+    } finally {
+      setResolvingTask(false)
+    }
+  }
+
   const messages = [...new Map([...older, ...(home?.messages ?? [])].map(message => [message.id, message])).values()]
+  const latestTaskMessage = messages.findLast(message => message.payload.recommendationTask)?.id
+  const firstTask = home?.recommendationTasks?.[0]
+  const task = firstTask && firstTask.id === resolvedTask?.id ? resolvedTask : firstTask
+  const taskControl = task && <OneTimeTask task={task} editable={Boolean(home?.editable)} busy={resolvingTask}
+    onChoice={choice => resolveTask(task, choice)} />
   const weekly = messages.filter(message => message.kind === 'digest' && message.payload.role === 'Analyst')
   const settingUp = home?.setup && !home.setup.firstMonthApprovedAt
 
   return <div className={`blancV3 ${s.shell}`}>
     <header className={s.brand}><Image src={logo} width={108} height={24} alt="Blanc" unoptimized />
-      <div><Compass size={20} /> {home?.name ?? 'Proof Map'}</div>
+      <div><Compass size={20} aria-hidden /> {home?.name ?? 'Your brand'}</div>
     </header>
     <div className={s.plot} ref={plot}>
       <main className={s.content}>
-        <div className={s.mapTop}><span>Proof Map</span>{brand && <nav aria-label="Proof Map">{tabs.map(item =>
-          <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => move(item)}>{item}</button>)}</nav>}</div>
+        {brand && <div className={`${s.mapTop} ${s.liveNav}`}><nav aria-label="Brand workspace">{tabs.map(item =>
+          <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => move(item)}>{item}</button>)}</nav></div>}
         {error && <p className={s.notice} role="alert">{error}</p>}
         {!brand && <div className={s.livePane}>
           <h1>Tell me about your brand</h1>
@@ -247,8 +310,11 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {settingUp && <SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />}
           {(older.length ? olderBefore : home.before) && <button className={s.back} onClick={loadOlder}>Show earlier messages</button>}
           <div role="log" aria-label="Conversation with Blanc" className={s.liveLog}>
-            {messages.map(message => <Turn key={message.id} message={message} />)}
+            {messages.map(message => <Turn key={message.id} message={message}>
+              {message.id === latestTaskMessage && taskControl}
+            </Turn>)}
           </div>
+          {!latestTaskMessage && task?.status === 'open' && taskControl}
           {!settingUp && home.pending && <p className={s.liveProgress} role="status">I’m working on your last message.</p>}
         </div>}
         {home && settingUp && tab !== 'Home' && <div className={s.livePane}>

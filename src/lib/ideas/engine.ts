@@ -188,7 +188,7 @@ export function fallbackBrandPlan(brand: BrandData, limits: Limits, now = new Da
       linked: mapBrandPlatforms(brand),
       peers: brand.brandInfo?.competitorHandles || [],
       involvement: 'weekly',
-      direction: brand.strategy?.oneLineStrategy,
+      direction: brand.strategy?.oneLineStrategy ?? brand.brandInfo?.onboardingPlanBrief,
     },
     limits,
   )

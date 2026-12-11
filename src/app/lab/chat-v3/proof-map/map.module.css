@@ -65,3 +65,14 @@
   .homeList button{gap:8px}
   .livePane{margin-top:8px;padding:16px}
 }
+
+.liveNav{justify-content:flex-end}
+.setupProgress{display:grid;gap:8px;padding-bottom:16px}
+.setupProgress h2{font-size:20px}
+.setupProgress button{justify-self:start;min-height:44px}
+.setupCount,.currentStep{color:var(--quiet);font-size:13px}
+.oneTimeTask{display:grid;justify-items:start;gap:8px;margin-top:12px;padding:12px 0;border-top:1px solid var(--line)}
+.taskActions{display:flex;align-items:center;gap:12px}
+.taskActions button{min-height:44px}
+.taskActions button:disabled{opacity:.55}
+.taskReceipt{padding-block:8px;color:var(--quiet)}

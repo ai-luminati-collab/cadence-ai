@@ -18,6 +18,7 @@ export type Fact = {
     | 'Photo'
     | 'Account'
     | 'Industry'
+    | 'BookingLink'
   value: string
   source: string
   image?: string
@@ -103,6 +104,16 @@ export function pageFacts(html: string, page: URL) {
   for (const value of [...new Set(snippets)].slice(0, 4)) facts.push({ type: 'Voice', source, value })
   for (const [platform, value] of Object.entries(linksInText(html)))
     facts.push({ type: 'Account', platform: platform as Platform, value, source })
+  for (const [, href, label] of html.matchAll(/<a\b[^>]*\shref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (!/^(?:book(?: now| (?:a|an|your) (?:appointment|slot|visit|service|table|call))?|schedule (?:an |your )?(?:appointment|service|visit)|reserv(?:e|ation)s?(?: a table| now)?)$/i.test(text(label))) continue
+    const url = safe(href, page)
+    if (!url) continue
+    const destination = new URL(url)
+    if (destination.origin === page.origin && (destination.pathname !== page.pathname || destination.search !== page.search)) {
+      facts.push({ type: 'BookingLink', source, value: destination.href })
+      break
+    }
+  }
   return facts
 }
 export function styleFacts(css: string, source: string) {

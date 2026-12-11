@@ -5,12 +5,14 @@ import { withWorkspaceLimit } from '@/lib/billing/limits'
 import { chatRpc, onboardingParameters } from '@/lib/brand-chat/production'
 import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
 import { drainBrandChat } from '@/lib/brand-chat/schedule'
+import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ShowBrand } from '@/lib/brand-chat/workflow'
 import { getAdmin } from '@/lib/server/admin'
 
 export const maxDuration = 180
 const brandId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)
 const messageInput = z.object({ brandId, requestId: z.uuid(), body: z.string().trim().min(1).max(4000) })
+const taskInput = z.object({ brandId, taskId: z.uuid(), choice: z.enum(['done', 'skip']) })
 const setupInput = z.object({
   workspaceId: z.uuid(), website: z.string().trim().min(1).max(2000),
   instagram: z.string().trim().min(1).max(31), timeZone: z.string().min(1).max(100),
@@ -54,9 +56,13 @@ export async function GET(request: Request) {
     if (!brand.success || (cursor !== null && (!Number.isSafeInteger(cursor) || cursor < 1))) {
       return Response.json({ error: 'Choose a brand and a valid message cursor.' }, { status: 400 })
     }
-    const home = await chatRpc(supabase)<ChatHome>('read_chat_home', {
+    const rpc = chatRpc(supabase)
+    const home = await rpc<ChatHome>('read_chat_home', {
       p_brand_id: brand.data, p_before: cursor,
     })
+    if (cursor === null) {
+      home.recommendationTasks = await rpc<RecommendationTask[]>('read_chat_recommendation_tasks', { p_brand_id: brand.data })
+    }
     if (query.get('resume') === '1' && cursor === null && home.editable && home.pending && chatOnboardingOpen()) {
       const admin = getAdmin()
       if (admin) after(() => drainBrandChat(admin, brand.data).catch(() => undefined))
@@ -102,6 +108,14 @@ export async function POST(request: Request) {
       return Response.json(started.value)
     }
 
+    if (action === 'recommendation-task') {
+      const input = taskInput.safeParse(raw)
+      if (!input.success) return Response.json({ error: 'Choose Done or Skip on this task.' }, { status: 400 })
+      const task = await chatRpc(supabase)<RecommendationTask>('resolve_chat_recommendation_task', {
+        p_brand_id: input.data.brandId, p_task_id: input.data.taskId, p_choice: input.data.choice,
+      })
+      return Response.json({ task })
+    }
     const input = messageInput.safeParse(raw)
     if (!input.success) return Response.json({ error: 'Enter a message of up to 4,000 characters.' }, { status: 400 })
     const { data, error } = await supabase.rpc('send_chat_owner_message', {
