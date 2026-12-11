@@ -1,12 +1,9 @@
-import type { generateFalVisualAction, produceStage2PostAction } from '@/actions/agencySuite'
-import type { FalVisualGenerationResult } from '@/lib/fal-visual-router'
+import type { produceStage2PostAction } from '@/actions/agencySuite'
 import type { OwnerQuestion, PostRequest, PostView } from '@/lib/v1/contract'
 import type { PostJobKind, PostJobRow, PostRow, ScheduledPostSummary } from '@/lib/posts/types'
 import type { CalendarPost } from '@/stores/brand'
 import { BUDGETS } from '@/lib/copy-jobs'
 
-type Step = 'copy' | 'picture'
-type ProductionAction<Kind extends Step> = Kind extends 'copy' ? typeof produceStage2PostAction : typeof generateFalVisualAction
 
 const PLAIN_FINISH_ERROR = "I couldn't finish this post. Try again."
 
@@ -257,108 +254,3 @@ export async function replaceDroppedIdeaSlot(
 }
 
 /** Start picture generation (and wait for fal visual completion if needed). */
-export async function runStudioProduction<Kind extends Step>(
-  step: Kind,
-  input: Parameters<ProductionAction<Kind>>[0],
-  options?: { signal?: AbortSignal },
-): Promise<Awaited<ReturnType<ProductionAction<Kind>>>> {
-  const signal = options?.signal
-  if (step === 'copy') {
-    const copyInput = input as Parameters<typeof produceStage2PostAction>[0]
-    const outcome = await startPostCopyJob(copyInput, { signal })
-    if (outcome.success && outcome.status === 'questions') {
-      return {
-        success: true,
-        questions: outcome.questions,
-        missingFacts: outcome.missingFacts,
-      } as Awaited<ReturnType<ProductionAction<Kind>>>
-    }
-    if (outcome.success && outcome.status === 'done' && outcome.data) {
-      return { success: true, data: outcome.data } as Awaited<ReturnType<ProductionAction<Kind>>>
-    }
-    if (outcome.success && outcome.status === 'running') {
-      return { success: true, jobId: outcome.jobId, status: 'running' } as unknown as Awaited<ReturnType<ProductionAction<Kind>>>
-    }
-    return {
-      success: false,
-      error: (!outcome.success && outcome.error) || PLAIN_FINISH_ERROR,
-    } as Awaited<ReturnType<ProductionAction<Kind>>>
-  }
-
-  type StartResponse =
-    | { success: true; status: 'done'; data: FalVisualGenerationResult }
-    | { success: true; status: 'queued'; jobToken: string }
-    | { success: false; error: string; needsApiKey?: boolean }
-
-  let started: StartResponse | null = null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError')
-    const attemptAt = Date.now()
-    try {
-      const startRes = await fetch('/api/studio/production', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ step: 'picture_start', input }),
-        signal: combineSignals(BUDGETS.pictureStartMs, signal),
-      })
-      const parsed = (await startRes.json().catch(() => null)) as StartResponse | null
-      if (!parsed || typeof parsed !== 'object') {
-        if ((startRes.status >= 500 || startRes.status === 429) && attempt === 0 && Date.now() - attemptAt < 15_000) {
-          await sleep(2000, signal)
-          continue
-        }
-        return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-      }
-      started = parsed
-      break
-    } catch (err) {
-      if (signal?.aborted) throw err
-      if (attempt === 0 && Date.now() - attemptAt < 15_000) {
-        await sleep(2000, signal)
-        continue
-      }
-      return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-    }
-  }
-
-  if (!started) return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-  if (!started.success) return started as Awaited<ReturnType<ProductionAction<Kind>>>
-  if (started.status === 'done') return { success: true, data: started.data } as Awaited<ReturnType<ProductionAction<Kind>>>
-
-  const brandId = (input as { brandId?: string }).brandId || ''
-  const deadline = Date.now() + BUDGETS.pictureTotalMs
-  let consecutiveNetworkErrors = 0
-  while (Date.now() < deadline) {
-    await sleep(3000, signal)
-    try {
-      const pollRes = await fetch('/api/studio/production', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ step: 'picture_poll', input: { brandId, jobToken: started.jobToken } }),
-        signal: combineSignals(BUDGETS.picturePollMs, signal),
-      })
-      const polled = (await pollRes.json().catch(() => null)) as
-        | { success: true; status: 'pending' }
-        | { success: true; status: 'done'; data: FalVisualGenerationResult }
-        | { success: false; error: string }
-        | null
-      if (pollRes.status >= 500 || pollRes.status === 429 || !polled || typeof polled !== 'object') {
-        consecutiveNetworkErrors++
-        if (consecutiveNetworkErrors >= 6) {
-          return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-        }
-        continue
-      }
-      consecutiveNetworkErrors = 0
-      if (!polled.success) return polled as Awaited<ReturnType<ProductionAction<Kind>>>
-      if (polled.status === 'done') return { success: true, data: polled.data } as Awaited<ReturnType<ProductionAction<Kind>>>
-    } catch (err) {
-      if (signal?.aborted) throw err
-      consecutiveNetworkErrors++
-      if (consecutiveNetworkErrors >= 6) {
-        return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-      }
-    }
-  }
-  return { success: false, error: PLAIN_FINISH_ERROR } as Awaited<ReturnType<ProductionAction<Kind>>>
-}

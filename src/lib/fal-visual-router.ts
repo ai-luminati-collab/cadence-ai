@@ -347,28 +347,24 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
   refs = refs.slice(0, 16)
   const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
   const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
-  const stylePatterns = params.stylePatterns?.trim() || ''
-  const basePrompt = compileAntiSlopVisualPrompt({
+  const tastePrompt = () => compileAntiSlopVisualPrompt({
     brandName: params.brandName,
     industry: params.industry,
     subjectPrompt: params.subjectPrompt,
     engine,
     visualKit: params.visualKit,
-    preferTextFree: params.preferTextFree,
-    stylePatterns,
-    scene: params.scene,
+    preferTextFree: true,
+    stylePatterns: params.stylePatterns,
   })
-  const compiledPrompt = useEditEndpoint
-    ? stripLongDashes(
-        `The ${refs.length} attached photo(s) show the real product. Keep the product exactly as it is: shape, colour, material, label. Build a new scene around it; do not reuse the photo's background, crop or framing. ${basePrompt}`
-      )
-    : basePrompt
+  const compiledPrompt = params.basePhotoPrompt || (useEditEndpoint
+    ? "Keep the product exactly as it is in the attached photos; do not reuse the photo's background. " + tastePrompt()
+    : tastePrompt())
 
   if (!apiKey && !fakeBase) {
     return {
       ok: false,
       needsApiKey: true,
-      error: 'Pictures are not switched on yet. You can use your own photo meanwhile.',
+      error: 'Pictures are temporarily unavailable.',
     }
   }
 
@@ -387,7 +383,7 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
       const { reserveChatPicture } = await import('./brand-chat/picture-spend')
       settleRejectedPicture = await reserveChatPicture(params.brandId, resolvedEndpoint, refs.length, compiledPrompt)
     } catch {
-      return { ok: false, error: 'I can’t use the picture budget right now. You can still use one of your photos.' }
+      return { ok: false, error: 'I can’t use the picture budget right now.' }
     }
   }
 
@@ -460,7 +456,7 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
 /** Check a queued fal.ai GPT Image 2 job once (~200ms). Strictly restricted to fal.ai GPT Image 2 queue URLs. */
 export async function pollFalVisualJob(job: FalVisualQueuedJob): Promise<FalVisualPollResult> {
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
-  if (!apiKey) return { ok: false, error: 'Pictures are not switched on yet. You can use your own photo meanwhile.' }
+  if (!apiKey) return { ok: false, error: 'Pictures are temporarily unavailable.' }
   if (!FAL_QUEUE_STATUS_RE.test(job.statusUrl) || !FAL_QUEUE_RESPONSE_RE.test(job.responseUrl)) {
     return { ok: false, error: 'The picture could not be made. Try again.' }
   }
@@ -557,6 +553,8 @@ export async function generateFalVisual(params: {
   preferTextFree?: boolean
   hasProductPhotos?: boolean
   timeoutMs?: number
+  /** Validated, overlay-free scene fields from the still-picture entry point. */
+  basePhotoPrompt?: string
 }): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
   const started = await startFalVisualJob(params)
   if (!started.ok) return started

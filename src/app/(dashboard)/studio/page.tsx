@@ -75,7 +75,6 @@ import {
   generatePresentationStrategyAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
-  planPostLayoutAction,
   runBlancAgentAction,
   verifyPostAction,
   type LearnedInsightProposal,
@@ -112,8 +111,7 @@ import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { ProductionQueue } from '@/lib/production-queue'
 import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
-import { designSlides } from '@/lib/post-design'
-import { computeSlidesWordsHash, planNeedsPhoto, planSlides, withPhotoCover } from '@/lib/post-layouts'
+import { computeSlidesWordsHash, planSlides } from '@/lib/post-layouts'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
 import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
@@ -1958,39 +1956,19 @@ function StudioInner() {
     // A post the owner opened or clicked goes to the front of the line; automatic batch jobs keep their place.
     return productionQueue.current.add(key, async () => {
       if (!before.stage2Ready || before.productionStatus === 'failed' || !automatic || revisionInstruction) await writePost(postId, revisionInstruction, ownerInput, automatic)
-      let live = useBrandStore.getState().brands[targetBrandId]
-      let post = live?.calendar?.find(p => p.id === postId)
-      // Plan each slide's layout before any picture: many posts are stronger set in type and need no picture at all.
-      const currentSlides = post ? designSlides(post) : []
-      const currentWordsHash = post ? computeSlidesWordsHash(currentSlides) : ''
-      if (post?.stage2Ready && post.productionStatus !== 'failed' && usesPostPicture(post, live.brandInfo?.industry)
-        && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== currentSlides.length || post.designPlanHash !== currentWordsHash)) {
-        const planned = await withClientTimeout(
-          planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
-            hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }),
-          BUDGETS.layoutMs,
-          COULD_NOT_FINISH_MESSAGE,
-        ).catch(() => null)
-        if (planned?.success) {
-          updateCalendarPostForBrand(targetBrandId, postId, {
-            designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan,
-            designPlanHash: currentWordsHash,
-          })
-          live = useBrandStore.getState().brands[targetBrandId]
-          post = live?.calendar?.find(p => p.id === postId)
-        }
-      }
+      const live = useBrandStore.getState().brands[targetBrandId]
+      const post = live?.calendar?.find(p => p.id === postId)
       if (!post?.stage2Ready || post.productionStatus === 'failed' || !usesPostPicture(post, live.brandInfo?.industry)
-        || !planNeedsPhoto(post.designPlan) || post.generatedImageUrl || post.uploadedPhotoUrl || post.codeArtboardHtml || post.pendingQuestions?.length || post.needsDetails) return
+        || post.finishedPictures?.author === 'claude' && !revisionInstruction || post.pendingQuestions?.length || post.needsDetails) return
       updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'making', pictureError: undefined })
       try {
         const patch = await makePostPicture({ brandId: targetBrandId, info: live.brandInfo || brandInfo, visualKit: live.visualKit, post, background: automatic,
           sync: () => flushBrandSync(useBrandStore.getState().brands) })
         if (patch.offerSceneId) await syncBrandsFromServer()
         const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(item => item.id === postId)
-        if (current && !current.uploadedPhotoUrl && !current.generatedImageUrl) {
+        if (current) {
           updateCalendarPostForBrand(targetBrandId, postId, { ...patch, pictureStatus: 'ready', pictureError: undefined })
-        } else if (current) updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'ready', pictureError: undefined })
+        }
       } catch {
         updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: undefined,
           pictureError: COULD_NOT_FINISH_MESSAGE })
@@ -2001,8 +1979,7 @@ function StudioInner() {
   }
 
   const needsProduction = (post: CalendarPost) => !post.pendingQuestions?.length && !post.needsDetails && (
-    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry) && planNeedsPhoto(post.designPlan)
-      && !post.generatedImageUrl && !post.uploadedPhotoUrl && !post.codeArtboardHtml
+    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry) && post.finishedPictures?.author !== 'claude'
   )
   const handleApproveConcept = (postId: string) => {
     const post = useBrandStore.getState().brands[brand.id]?.calendar?.find(item => item.id === postId)

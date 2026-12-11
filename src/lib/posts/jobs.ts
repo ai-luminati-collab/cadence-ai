@@ -7,8 +7,8 @@ import type { PostJobKind, PostJobRow, PostJobStatus } from './types'
 
 export const JOB_DEADLINE_MS: Record<PostJobKind, number> = {
   copy: 180_000,
-  picture: 180_000,
-  slides: 120_000,
+  picture: 250_000,
+  slides: 250_000,
   reel: 240_000,
   publish: 90_000,
 }

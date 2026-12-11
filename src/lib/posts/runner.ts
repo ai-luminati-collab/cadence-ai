@@ -1,6 +1,8 @@
 import { after } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { generateFalVisualAction, produceStage2PostAction } from '@/actions/agencySuite'
+import { produceStage2PostAction } from '@/actions/agencySuite'
+import { finishSavedPostPictures } from '@/lib/server/store-post-pictures'
+import { usesPostPicture } from '@/lib/post-design'
 import { getAdmin } from '@/lib/server/admin'
 import { readBrandDocument } from '@/lib/server/brand-document'
 import { getConnection } from '@/lib/server/connections'
@@ -40,7 +42,7 @@ async function runWithTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T
 export interface JobRunnerDeps {
   db?: SupabaseClient | null
   produceCopy?: typeof produceStage2PostAction
-  generateVisual?: typeof generateFalVisualAction
+  finishPictures?: typeof finishSavedPostPictures
 }
 
 /**
@@ -64,7 +66,7 @@ export async function runPostJob(
       return { ok: true, status: 'done' }
     }
     if (claimed.kind === 'picture' || claimed.kind === 'slides') {
-      await executePictureJob(claimed, db, deps.generateVisual ?? generateFalVisualAction)
+      await executePictureJob(claimed, db, deps.finishPictures ?? finishSavedPostPictures)
       return { ok: true, status: 'done' }
     }
     if (claimed.kind === 'reel') {
@@ -199,10 +201,10 @@ async function executeCopyJob(
 
 /**
  * Onboarding samples are the owner's first look at BLANC, so each gets a finished picture, not only words.
- * One picture per sample: a rewrite keeps the picture it has, and a failed picture is not retried on its own.
+ * Picture jobs use the normal retry budget and can be resumed by the job recovery pass.
  */
 async function queueSamplePicture(job: PostJobRow, row: PostRow, content: CalendarPost, db: SupabaseClient) {
-  if (row.source !== 'onboarding' || content.generatedImageUrl || content.uploadedPhotoUrl) return
+  if (row.source !== 'onboarding' || content.finishedPictures?.author === 'claude' || !usesPostPicture(content)) return
   try {
     const picture = await enqueuePostJob(
       {
@@ -212,7 +214,6 @@ async function queueSamplePicture(job: PostJobRow, row: PostRow, content: Calend
         lane: 'now',
         inputHash: computeJobInputHash(job.post_id, 'picture', { sample: true }),
         payload: { aspect: row.format === 'reel' ? '9:16' : '4:5' },
-        maxAttempts: 1,
       },
       db,
     )
@@ -225,52 +226,21 @@ async function queueSamplePicture(job: PostJobRow, row: PostRow, content: Calend
 async function executePictureJob(
   job: PostJobRow,
   db: SupabaseClient,
-  generateVisual: typeof generateFalVisualAction,
+  finishPictures: typeof finishSavedPostPictures,
 ): Promise<void> {
   const [postLookup, brandSnap] = await Promise.all([
     getPostRow(job.brand_id, job.post_id, db),
     readBrandDocument(job.brand_id, db),
   ])
   if (!postLookup.row) throw new Error('Post not found.')
-  const brand = brandSnap?.data
-  if (!brand) throw new Error('Brand details not found.')
+  if (!brandSnap?.data) throw new Error('Brand details not found.')
   const post = calendarPostFromRow(postLookup.row)
-  const payload = (job.result?.input || {}) as {
-    userFeedback?: string
-    aspect?: '4:5' | '1:1' | '16:9' | '9:16'
-  }
-
-  const res = await runWithTimeout(
-    generateVisual({
-      brandId: job.brand_id,
-      brandName: brand.brandInfo?.name || 'Brand',
-      industry: brand.brandInfo?.industry || 'General',
-      subjectPrompt: [post.assetBrief || post.conceptSummary || post.topic, payload.userFeedback].filter(Boolean).join('. '),
-      aspect: payload.aspect || '4:5',
-    }),
+  const input = job.result?.input as { userFeedback?: string } | undefined
+  const result = await runWithTimeout(
+    finishPictures(db, { ...brandSnap.data, id: job.brand_id }, post, input?.userFeedback),
     JOB_DEADLINE_MS[job.kind],
   )
-
-  if (!res.success || !res.data?.imageUrl) {
-    throw new Error(res.error || "I couldn't finish making the picture.")
-  }
-
-  await updatePostRowVersioned(
-    job.brand_id,
-    job.post_id,
-    (row) => ({
-      content: normalizeProducedPostForFormat({
-        ...row.content,
-        generatedImageUrl: res.data!.imageUrl,
-        generatedImageModel: res.data!.engine,
-        pictureStatus: 'ready',
-        pictureError: undefined,
-      }),
-    }),
-    db,
-  )
-
-  await completePostJob(job.id, { imageUrl: res.data.imageUrl }, db)
+  await completePostJob(job.id, { imageUrl: result.urls[0], pictures: result.urls }, db)
 }
 
 async function executeReelJob(job: PostJobRow, db: SupabaseClient): Promise<void> {

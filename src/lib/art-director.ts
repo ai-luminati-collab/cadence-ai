@@ -6,7 +6,7 @@ import { formatReferenceExamples, matchReferenceExamples, type ReferenceLibraryE
 import type { BrandVisualKit } from '@/stores/brand'
 import fs from 'fs'
 import path from 'path'
-import { callZdrChat } from './zdr-provider'
+import type { callZdrChat } from './zdr-provider'
 import { isScreenProductBrand, sceneBriefText, type SceneBrief } from './fal-visual-router'
 
 const SKILLS_DIR = path.join(process.cwd(), 'src', 'knowledge-base', 'design-skills')
@@ -135,10 +135,10 @@ export function parseScene(raw: string): SceneBrief | null {
   return sceneBriefText(scene) ? scene : null
 }
 
-/** One scene per post. Null on any failure: a picture is still made from the plain prompt. */
-export async function directScene(params: Parameters<typeof sceneRequest>[0], chat = callZdrChat): Promise<SceneBrief | null> {
+/** Reads legacy scene outputs in tests. Production photo planning is in the still-picture entry point. */
+export async function directScene(params: Parameters<typeof sceneRequest>[0], chat?: typeof callZdrChat): Promise<SceneBrief | null> {
   const skills = designSkills()
-  if (!skills || !params.post.topic?.trim()) return null
+  if (!chat || !skills || !params.post.topic?.trim()) return null
   const startedAt = Date.now()
   const controller = new AbortController()
   const state: {

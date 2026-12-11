@@ -33,25 +33,11 @@ import {
   type SemanticConflictResult,
 } from '@/lib/verification-agent'
 import { runPostVerificationAudit } from '@/lib/post-audit'
-import {
-  generateBespokeCodeArtboard,
-  type ArtboardAspect,
-  type BespokeCodeVisualResult,
-} from '@/lib/code-visual-engine'
-import {
-  generateFalVisual,
-  pollFalVisualJob,
-  signFalVisualJob,
-  startFalVisualJob,
-  verifyFalVisualJob,
-  type FalEngineId,
-  type FalVisualGenerationResult,
-} from '@/lib/fal-visual-router'
-import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
+import { imageProfile } from '@/lib/image-profile'
 import { resolveBrandPlatforms } from '@/lib/brand-kit'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { writeCaptionOptions } from '@/lib/caption-options'
-import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
+import { DESIGN_JUDGEMENT, designSkill } from '@/lib/art-director'
 import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
@@ -2157,128 +2143,6 @@ async function extractImportedMemoryActionImpl(params: {
  * Generates or surgically edits pixel-exact HTML + inline CSS + inline SVG artboards
  * (1080x1350, 1080x1080, 1200x675, 1080x1920) on Scaleway open-source LLM ($0 fal.ai spend).
  */
-export async function generateBespokeCodeVisualAction(params: Parameters<typeof generateBespokeCodeVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', () => generateBespokeCodeVisualActionImpl(params))
-}
-
-async function generateBespokeCodeVisualActionImpl(params: {
-  brandId?: string
-  brandName: string
-  industry: string
-  platform: string
-  format: string
-  pillar: string
-  topic: string
-  headline: string
-  subcopy: string
-  caption?: string
-  aspect?: ArtboardAspect
-  visualKit?: import('@/stores/brand').BrandVisualKit | null
-  claimBank?: VerifiedClaimItem[]
-  existingHtml?: string
-  editInstruction?: string
-}): Promise<{ success: boolean; data?: BespokeCodeVisualResult; error?: string }> {
-  await guardAI()
-  try {
-    const res = await generateBespokeCodeArtboard(params)
-    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
-    return { success: true, data: res.data }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
-export async function generateFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', () => generateFalVisualActionImpl(params))
-}
-
-async function generateFalVisualActionImpl(params: {
-  brandId?: string
-  brandName: string
-  industry: string
-  subjectPrompt: string
-  requestedEngine?: FalEngineId
-  aspect?: ArtboardAspect
-  visualKit?: import('@/stores/brand').BrandVisualKit | null
-  referenceImageUrls?: string[]
-  /** Style references: read for patterns, never sent to the image model. */
-  styleReferenceUrls?: string[]
-  /** The post, so the art director can plan one scene before the picture is made. */
-  imageProfile?: ImageProfile
-  post?: ScenePost
-  hasProductPhotos?: boolean
-  preferTextFree?: boolean
-}): Promise<{ success: boolean; data?: FalVisualGenerationResult; error?: string; needsApiKey?: boolean }> {
-  await guardAI()
-  try {
-    const { styleReferenceUrls, post, ...rest } = params
-    const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
-    const stylePatterns = learned || rest.imageProfile?.feel || ''
-    const kitPalette = rest.visualKit?.colours?.length
-      ? rest.visualKit.colours.map(c => c.hex).filter(Boolean)
-      : rest.visualKit?.palette
-    const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-      stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: kitPalette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-    const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
-    const res = await generateFalVisual({ ...rest, stylePatterns: combinedHints, scene })
-    if (!res.ok) {
-      return {
-        success: false,
-        error: res.error,
-        needsApiKey: res.needsApiKey,
-      }
-    }
-    return { success: true, data: res.data }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
-export async function startFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', async (): Promise<
-    | { success: true; status: 'done'; data: FalVisualGenerationResult }
-    | { success: true; status: 'queued'; jobToken: string }
-    | { success: false; error: string; needsApiKey?: boolean }
-  > => {
-    await guardAI()
-    try {
-      const { styleReferenceUrls, post, ...rest } = params
-      const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
-      const stylePatterns = learned || rest.imageProfile?.feel || ''
-      const kitPalette = rest.visualKit?.colours?.length
-        ? rest.visualKit.colours.map(c => c.hex).filter(Boolean)
-        : rest.visualKit?.palette
-      const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-        stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: kitPalette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-      const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
-      const started = await startFalVisualJob({ ...rest, stylePatterns: combinedHints, scene })
-      if (!started.ok) return { success: false, error: started.error, needsApiKey: started.needsApiKey }
-      if (started.status === 'done') return { success: true, status: 'done', data: started.data }
-      return { success: true, status: 'queued', jobToken: signFalVisualJob(started.job, params.brandId ?? '') }
-    } catch (err) {
-      return { success: false, error: sanitizeError(err) }
-    }
-  })
-}
-
-export async function pollFalVisualAction(params: { brandId: string; jobToken: string }): Promise<
-  | { success: true; status: 'pending' }
-  | { success: true; status: 'done'; data: FalVisualGenerationResult }
-  | { success: false; error: string }
-> {
-  await guardAI()
-  try {
-    const job = verifyFalVisualJob(params.jobToken, params.brandId)
-    if (!job) return { success: false, error: 'The picture session expired. Please retry.' }
-    const polled = await pollFalVisualJob(job)
-    if (!polled.ok) return { success: false, error: polled.error }
-    if (polled.status === 'done') return { success: true, status: 'done', data: polled.data }
-    return { success: true, status: 'pending' }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
 /** Three other versions of a caption, same facts, different angle. One click in the post screen swaps them in. */
 export async function generateCaptionOptionsAction(params: Parameters<typeof generateCaptionOptionsActionImpl>[0]) {
   return withOwnerAi(params.brandId, () => generateCaptionOptionsActionImpl(params))
@@ -2312,21 +2176,5 @@ export async function buildImageProfileAction(brandId: string, info: Partial<Bra
     await guardAI()
     const refs = kit.styleScreenshots.flatMap(shot => shot.dataUrl ? [shot.dataUrl] : [])
     return { success: true as const, profile: imageProfile(info, kit, await readStylePatterns(refs)) }
-  })
-}
-
-/** Plans how each slide of a post is designed (lib/layout-director). Never writes new words. */
-export async function planPostLayoutAction(params: { brandId: string; industry: string; post: CalendarPost; hasProductPhoto?: boolean }) {
-  return withOwnerAi(params.brandId, async () => {
-    await guardAI()
-    const { post } = params
-    const { directLayouts } = await import('@/lib/layout-director')
-    const { designSlides } = await import('@/lib/post-design')
-    const { isScreenProductBrand } = await import('@/lib/fal-visual-router')
-    const result = await directLayouts(
-      { platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption, cta: post.cta, slides: designSlides(post) },
-      { hasProductPhoto: params.hasProductPhoto, screenBrand: isScreenProductBrand(params.industry) },
-    )
-    return { success: true as const, ...result }
   })
 }

@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { generateFalVisualAction, pollFalVisualAction, produceStage2PostAction, startFalVisualAction } from '@/actions/agencySuite'
+import { produceStage2PostAction } from '@/actions/agencySuite'
 import { requireUser } from '@/lib/auth/session'
 import { runAsSystem } from '@/lib/auth/system-context'
 import { BUDGETS, computeCopyInputHash } from '@/lib/copy-jobs'
@@ -28,9 +28,6 @@ type ProduceInput = Parameters<typeof produceStage2PostAction>[0]
 type RequestBody =
   | { step: 'copy'; input: ProduceInput }
   | { step: 'copy_start'; input: ProduceInput & { requestId?: string } }
-  | { step: 'picture'; input: Parameters<typeof generateFalVisualAction>[0] }
-  | { step: 'picture_start'; input: Parameters<typeof startFalVisualAction>[0] }
-  | { step: 'picture_poll'; input: { brandId: string; jobToken: string } }
 
 const PLAIN_ERROR = "I couldn't finish this step. Try again."
 
@@ -40,7 +37,7 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
     !body ||
     typeof body.input?.brandId !== 'string' ||
     !body.input.brandId ||
-    !['copy', 'copy_start', 'picture', 'picture_start', 'picture_poll'].includes(body.step)
+    !['copy', 'copy_start'].includes(body.step)
   ) {
     return Response.json({ success: false, error: 'Choose a brand and post first.' }, { status: 400 })
   }
@@ -48,16 +45,6 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
   if (!access.ok) return Response.json({ success: false, error: access.error }, { status: access.status })
 
   try {
-    if (body.step === 'picture_start') {
-      return Response.json(await startFalVisualAction(body.input))
-    }
-    if (body.step === 'picture_poll') {
-      if (typeof body.input.jobToken !== 'string' || !body.input.jobToken) {
-        return Response.json({ success: false, error: 'That picture session timed out. Try again.' }, { status: 400 })
-      }
-      return Response.json(await pollFalVisualAction(body.input))
-    }
-
     if (body.step === 'copy_start') {
       const input = body.input
       const postId = input.post?.id
@@ -154,9 +141,7 @@ export const POST = withApiTelemetry('api/studio/production', async function POS
       }, { status: 500 })
     }
 
-    const result = body.step === 'copy'
-      ? await produceStage2PostAction({ ...body.input, interactive: false })
-      : await generateFalVisualAction(body.input)
+    const result = await produceStage2PostAction({ ...body.input, interactive: false })
     return Response.json(result)
   } catch (err) {
     return Response.json({ success: false, error: toPlainJobError('copy', err) || PLAIN_ERROR }, { status: 500 })

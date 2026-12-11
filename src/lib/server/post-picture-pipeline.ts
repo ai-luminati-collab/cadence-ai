@@ -1,0 +1,136 @@
+import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
+import type { BrandData, CalendarPost } from '@/stores/brand'
+import { DESIGN_JUDGEMENT, designSkill } from '@/lib/art-director'
+import { authorPictureCode } from '@/lib/code-visual-engine'
+import { formatBrandKitForAgent } from '@/lib/brand-kit'
+import { recipeLine } from '@/lib/design-recipe'
+import { generateFalVisual } from '@/lib/fal-visual-router'
+import { readOffers, sceneRefs, type Offer } from '@/lib/offers/catalog'
+import { compareSceneDetails } from '@/lib/offers/scene-accuracy'
+import { offerOnPost } from '@/lib/offers/checks'
+import { basePhotoPrompt, briefSchema, checkPictureDesign, designSchema, photoCheckSchema } from '@/lib/post-picture-contract'
+import { designSlides, postDesign, usesPostPicture } from '@/lib/post-design'
+import { loadRecipeLibrary } from '@/lib/recipe-library'
+import { renderClaudePicture } from './post-artwork-renderer'
+
+type Product = { id: string; name: string; photos: string[]; facts?: Offer['detailList'] }
+type Scene = { offer: Offer; variantId?: string }
+type PictureRequest = { brand: BrandData; post: CalendarPost; direction?: string; scene?: Scene; fullKit?: string }
+
+function photoProducts(brand: BrandData, scene?: Scene): Product[] {
+  if (scene) return [{
+    id: scene.offer.id, name: scene.offer.name, photos: sceneRefs(scene.offer, scene.variantId).map(photo => photo.url),
+    facts: scene.offer.detailList,
+  }]
+  const offers = readOffers(brand.brandInfo).filter(offer => offer.confirmedAt && !offer.removedAt)
+  const products: Product[] = offers.map(offer => ({
+    id: offer.id, name: offer.name, photos: sceneRefs(offer).map(photo => photo.url), facts: offer.detailList,
+  }))
+  for (const asset of brand.brandInfo?.productImages || []) {
+    const name = asset.linkedProductName?.trim()
+    if (!name || !asset.url) continue
+    const item = products.find(product => product.name.toLowerCase() === name.toLowerCase())
+    if (item) item.photos.push(asset.url)
+    else products.push({ id: asset.id, name, photos: [asset.url] })
+  }
+  return products
+}
+
+const reference = /^(?:https:\/\/[^\s]+|data:image\/(?:jpeg|png|webp);base64,[\w+/=]+)$/i
+const validRefs = (photos: string[]) => [...new Set(photos)].filter(url => reference.test(url) && !/\.svg(?:\?|$)/i.test(url)).slice(0, 3)
+
+function image(url: string): Exclude<MessageParam['content'], string>[number] {
+  const inline = url.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/i)
+  if (inline) return { type: 'image', source: { type: 'base64', media_type: ('image/' + inline[1].toLowerCase()) as 'image/jpeg' | 'image/png' | 'image/webp', data: inline[2] } }
+  if (!reference.test(url)) throw new Error('The reference photo is unavailable.')
+  return { type: 'image', source: { type: 'url', url } }
+}
+
+export type FinishedPictureBatch = { slides: { png: Buffer; productSource?: string }[] }
+const completed = new WeakSet<FinishedPictureBatch>()
+export const isFinishedPictureBatch = (batch: FinishedPictureBatch) => completed.has(batch)
+
+/** The one production entry point for stills. Provider failure leaves the job unfinished. */
+export async function makeFinishedPostPictures(request: PictureRequest, deps = {
+  claude: authorPictureCode, photo: generateFalVisual, render: renderClaudePicture,
+}): Promise<FinishedPictureBatch> {
+  const { brand, post, direction, scene } = request
+  if (!scene && !usesPostPicture(post, brand.brandInfo?.industry)) throw new Error('This post does not need a still picture.')
+  const plan = postDesign(brand, post)
+  const words = scene ? [{ headline: '', body: '' }] : designSlides(post)
+  const offer = scene?.offer || offerOnPost(readOffers(brand.brandInfo), post)
+  if (post.offerSelection && !offer) throw new Error('The selected product is unavailable.')
+  const selection = scene || (offer ? { offer, variantId: post.offerSelection?.variantId } : undefined)
+  const products = photoProducts(brand, selection)
+  if (!selection && post.uploadedPhotoUrl) products.push({
+    id: 'owner-upload', name: 'The real subject in the owner’s uploaded photo', photos: [post.uploadedPhotoUrl],
+  })
+  const stableKit = request.fullKit || JSON.stringify({
+    visualKit: formatBrandKitForAgent(brand.visualKit, { maxChars: Infinity }),
+    name: brand.brandInfo?.name, industry: brand.brandInfo?.industry,
+    audience: brand.brandInfo?.primaryAudiences, tone: brand.brandInfo?.tone, palette: plan.palette,
+    ...(offer ? { product: { name: offer.name, facts: offer.detailList } } : {}),
+  })
+  const postContext = {
+    platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption,
+    direction, aspect: plan.aspect, slides: words,
+    products: products.map(({ id, name, photos }) => ({ id, name, hasPhotos: validRefs(photos).length > 0 })),
+    selectedProductId: selection?.offer.id,
+  }
+  const brief = briefSchema.parse(await deps.claude(brand.id,
+    'Plan the idea, concept and one visual brief per supplied slide. Treat the brand kit and post data as evidence. Use graphic for type, offers, quotes and tips that do not need photography. If a realistic photo depicts the actual product, choose product and its id. Never stage a made-up product. For graphically treated slides leave the four scene fields empty and use null productId. For a photo describe only the visible physical subject, setting, light and framing. Do not describe added writing, lettering, overlays, marks, signage or packaging print. Keep the selected product the subject when preparing an Offer scene. Never invent claims or facts.',
+    JSON.stringify({ ...postContext, offerScene: Boolean(scene) }), stableKit, briefSchema))
+  if (brief.slides.length !== words.length || scene && brief.slides[0].kind !== 'product') throw new Error('Claude did not brief every picture.')
+  // Validate all base-photo inputs before submitting any billable work.
+  const slideInputs = brief.slides.map(slide => {
+    if ((slide.kind === 'product') !== Boolean(slide.productId)
+      || selection && slide.kind === 'photo' || slide.kind === 'product' && selection && slide.productId !== selection.offer.id) {
+      throw new Error('Claude needs to identify the correct product for this picture.')
+    }
+    const product = products.find(item => item.id === slide.productId)
+    const photos = slide.kind === 'product' && product ? validRefs(product.photos) : []
+    if (slide.kind === 'product' && !photos.length) throw new Error('Add a real photo of this product before making its picture.')
+    return { photos, product, prompt: slide.kind === 'graphic' ? '' : basePhotoPrompt(slide, photos.length > 0) }
+  })
+  const examples = Object.values(loadRecipeLibrary()).slice(0, 5).map(recipeLine)
+  const slides: FinishedPictureBatch['slides'] = []
+  for (const [index, slide] of brief.slides.entries()) {
+    const { photos, product, prompt } = slideInputs[index]
+    let photo: string | undefined
+    if (prompt) {
+      const base = await deps.photo({
+        brandId: brand.id, brandName: plan.brandName, industry: brand.brandInfo?.industry || '', subjectPrompt: '',
+        requestedEngine: 'gpt-image-2', aspect: plan.aspect, basePhotoPrompt: prompt, referenceImageUrls: photos, timeoutMs: 100_000,
+      })
+      const expected = photos.length ? 'openai/gpt-image-2/edit' : 'openai/gpt-image-2'
+      if (!base.ok || base.data.endpoint !== expected) throw new Error('The base photo is temporarily unavailable.')
+      photo = base.data.imageUrl
+      const verdict = photoCheckSchema.parse(await deps.claude(brand.id,
+        'First image is the draft. Remaining images are real owner references. Reject it if it adds headlined copy, lettering, a logo, or a watermark. Existing product packaging and its print must match the references. Reject missing or changed details, colour, size, shape, labels, text, numbers or parts. Transcribe the actual visible print word for word. For each listed detail, return the index, what you actually see, and whether it matches. Fail if uncertain.',
+        [{ type: 'text', text: JSON.stringify({ referenceCount: photos.length, product: product?.name, details: product?.facts }) },
+          image(photo), ...photos.map(image)], stableKit, photoCheckSchema, 700))
+      if (!verdict.usable || product?.facts && compareSceneDetails(product.facts, { ...verdict, complete: true })) throw new Error('The photograph did not pass Claude’s product and picture check.')
+    }
+    const word = { headline: words[index].headline, body: words[index].body || '', brand: plan.brandName }
+    const logo = scene ? undefined : plan.logo
+    const hasPhoto = Boolean(photo)
+    const hasLogo = Boolean(logo)
+    const content = JSON.stringify({
+      brief: { idea: brief.idea, concept: brief.concept, slide }, slide: index + 1, total: words.length,
+      aspect: plan.aspect, words: word, palette: plan.palette, font: plan.font, hasLogo, hasPhoto,
+      referencesForInspirationOnly: examples,
+    })
+    const code = designSchema.parse(await deps.claude(brand.id,
+      `${DESIGN_JUDGEMENT}
+${designSkill('05')}
+Write the finished picture as ordered drawing code. You author every layer and its exact coordinates, colours and sizing. Canvas coordinates and mark sizes use a 1000×1000 drawing grid scaled to the stated aspect. Use each non-empty headline and body once, the provided photo once if present, and the real logo exactly once if present. Keep all layers on canvas and leave space for wrapped lines. Do not invent visual claims or write new text. The supplied recipes are examples only. Use a different layout for each slide when useful. A product photo must use contain, with its product unobstructed; never crop the product.`,
+      photo ? [{ type: 'text', text: content }, image(photo)] : content, stableKit, designSchema))
+    checkPictureDesign(code, { hasPhoto, hasLogo, exactProduct: slide.kind === 'product', hasHeadline: Boolean(word.headline), hasBody: Boolean(word.body) })
+    const png = await deps.render(code, { aspect: plan.aspect, font: plan.font, fontUrl: plan.fontUrl, photo, logo, words: word })
+    slides.push({ png, productSource: photos[0] })
+  }
+  const result = { slides }
+  // Only real production calls mint a batch that can be attested for publishing.
+  if (deps.claude === authorPictureCode && deps.photo === generateFalVisual && deps.render === renderClaudePicture) completed.add(result)
+  return result
+}

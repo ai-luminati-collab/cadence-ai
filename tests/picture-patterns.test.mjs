@@ -134,11 +134,11 @@ test('every design surface thinks first: judgement, not a checklist', () => {
   assert.match(DESIGN_JUDGEMENT, /should not look like copies of each other/)
   assert.match(designSkill('05'), /# Skill: Graphic design for slides/)
   assert.equal(designSkill('99'), '')
-  const slides = fsTest.readFileSync(new URL('../src/lib/code-visual-engine.ts', import.meta.url), 'utf8')
+  const slides = fsTest.readFileSync(new URL('../src/lib/server/post-picture-pipeline.ts', import.meta.url), 'utf8')
   assert.match(slides, /\$\{DESIGN_JUDGEMENT\}/)
   assert.match(slides, /designSkill\('05'\)/)
-  assert.match(slides, /"thinking":/)
-  assert.match(slides, /Never a plain flat card with centred text/)
+  assert.match(slides, /idea, concept and one visual brief/)
+  assert.match(slides, /exact coordinates, colours and sizing/)
   const writer = fsTest.readFileSync(new URL('../src/actions/agencySuite.ts', import.meta.url), 'utf8')
   assert.equal((writer.match(/\$\{DESIGN_JUDGEMENT\}\\n\\n\$\{designSkill\('01'\)\}/g) || []).length, 2, 'both post writers get the scene skill')
 })
@@ -148,20 +148,6 @@ test('the chosen kind of picture leads the scene; the reasoning stays out of the
   assert.match(text, /^Kind of picture: a real moment\. A woman in her thirties/)
   assert.doesNotMatch(text, /Tired professionals/)
   assert.equal(parseScene(JSON.stringify({ ...gistScene, approach: 'flat lay', thinking: 'why' }))?.approach, 'flat lay')
-})
-
-test('product scenes get art direction while the product rules still win', async () => {
-  const { generateOfferScene } = await import('../src/lib/offers/scenes.ts')
-  const prompts = []
-  const offer = { id: 'o1', name: 'Rose serum', detailListConfirmed: true, detailList: [{ label: 'Size', value: '30 ml', exact: true }],
-    photos: [{ id: 'p1', url: 'https://shop.test/a.jpg', ownPhoto: true }, { id: 'p2', url: 'https://shop.test/b.jpg', ownPhoto: true }], variants: [], scenes: [] }
-  await generateOfferScene({ brandId: 'b', brandName: 'Brand', industry: 'skincare', offer, prompt: 'Bathroom shelf', placement: 'in a setting' }, {
-    direct: async () => gistScene,
-    generate: async (args) => { prompts.push(args.subjectPrompt); return { ok: false, error: 'stop', needsApiKey: true } },
-  }).catch(() => null)
-  assert.ok(prompts.length > 0, 'a picture was requested')
-  assert.match(prompts[0], /Art direction: Kind of picture|Art direction: A woman in her thirties/)
-  assert.match(prompts[0], /Preserve the product pixel-for-pixel/)
 })
 
 const { captionOptionsRequest, parseCaptionOptions } = await import('../src/lib/caption-options.ts')

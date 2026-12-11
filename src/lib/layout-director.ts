@@ -1,6 +1,5 @@
-// The layout director: decides how each slide of a post is designed, the way a senior designer would,
-// before any picture is made. It arranges the post's own words; it never writes new claims.
-import { callZdrChat } from './zdr-provider'
+// Legacy layout parser for saved previews. Finished pictures use Claude drawing code.
+import type { callZdrChat } from './zdr-provider'
 import { DESIGN_LAYOUTS, PHOTO_LAYOUTS, enforceCarouselVariety, isFakeExploreCta, planSlides, type DesignLayout, type LayoutColumn, type SlidePlan } from './post-layouts'
 import { stripLongDashes } from './text-hygiene'
 
@@ -149,11 +148,11 @@ export function parseLayoutPlan(raw: string, post: LayoutPost, fallback = planSl
 
 const LAYOUT_TIMEOUT_MS = 30_000
 
-/** Plans every slide's layout. Falls back to the plan read from the copy when the model is slow or off. */
-export async function directLayouts(post: LayoutPost, opts: { hasProductPhoto?: boolean; screenBrand?: boolean } = {}, chat = callZdrChat): Promise<{ plan: SlidePlan[]; planned: boolean }> {
+/** Retains legacy preview behavior for saved layouts and offline fixtures. */
+export async function directLayouts(post: LayoutPost, opts: { hasProductPhoto?: boolean; screenBrand?: boolean } = {}, chat?: typeof callZdrChat): Promise<{ plan: SlidePlan[]; planned: boolean }> {
   // Without the director, a product photo still leads a single post; otherwise the words are set in type.
   const fallback = planSlides({ slides: post.slides, hasPhoto: Boolean(opts.hasProductPhoto), carousel: post.slides.length > 1, cta: post.cta })
-  if (!post.slides.length) return { plan: fallback, planned: false }
+  if (!post.slides.length || !chat) return { plan: fallback, planned: false }
   const signal = AbortSignal.timeout(LAYOUT_TIMEOUT_MS)
   try {
     const res = await chat({

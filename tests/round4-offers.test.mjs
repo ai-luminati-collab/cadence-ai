@@ -259,22 +259,12 @@ test('all picture requests use GPT Image 2, even with legacy model overrides', a
   assert.equal(calls[3].body.quality, 'high')
 })
 
-test('SPF 30 cannot pass a scene for SPF 50, even if a model says the values match', async () => {
+test('a rejected product scene stays unpublished and cannot fall back to a template', async () => {
   const result = { complete: true, matches: [{ index: 0, observed: 'SPF 30', matches: true }] }
   assert.match(compareSceneDetails(checkedOffer.detailList, result), /should read SPF 50.*SPF 30/)
-  const prompts = []
-  const made = await generateOfferScene({ offer: checkedOffer, brandId: 'brand', brandName: 'Brand', industry: 'Retail', prompt: 'Bathroom shelf', placement: 'in a setting' }, {
-    generate: async input => { prompts.push(input); return { ok: true, data: { imageUrl: 'https://fal.media/bad.jpg' } } },
-    check: async () => result,
-    layout: async (_, real) => `https://images.example.test/layout/${real.id}.jpg`,
-  })
-  assert.equal(prompts.length, 4)
-  assert.ok(prompts.every(input => input.referenceImageUrls.length === 2 && input.requestedEngine === 'gpt-image-2'))
-  assert.match(prompts[1].subjectPrompt, /Fix the previous mismatch: SPF number should read SPF 50.*SPF 30/)
-  assert.equal(made.scene.aiMade, false)
-  assert.equal(made.scene.url, 'https://images.example.test/layout/tube.jpg')
-  assert.deepEqual(made.checks.map(check => check.passed), [false, false, false, false, true])
-  assert.equal(JSON.stringify(made).includes('bad.jpg'), false)
+  const brand = { id: 'brand', brandInfo: { name: 'Brand', industry: 'Retail' } }
+  await assert.rejects(generateOfferScene({ offer: checkedOffer, brand, prompt: 'Bathroom shelf', placement: 'in a setting' },
+    async () => { throw Error('The product check did not pass.') }), /product check did not pass/)
 })
 
 test('accuracy check reads exact text in code, even when the model merges rows', () => {
@@ -304,11 +294,12 @@ test('accuracy check reads exact text in code, even when the model merges rows',
 })
 
 test('only a checked and explicitly approved scene can be reused and sent', async () => {
-  const opts = { offer: checkedOffer, brandId: 'brand', brandName: 'Brand', industry: 'Retail', placement: 'held', prompt: 'On a shelf' }
-  const result = await generateOfferScene(opts, {
-    generate: async () => ({ ok: true, data: { imageUrl: 'https://fal.media/checked.jpg' } }),
-    check: async () => ({ complete: true, matches: [{ index: 0, observed: 'SPF 50', matches: true }] }),
-    store: async () => logo('scene').url,
+  const brand = { id: 'brand', brandInfo: { name: 'Brand', industry: 'Retail' } }
+  const opts = { offer: checkedOffer, brand, placement: 'held', prompt: 'On a shelf' }
+  const result = await generateOfferScene(opts, async ({ scene, direction }) => {
+    assert.equal(scene.offer.id, checkedOffer.id)
+    assert.match(direction, /held/)
+    return logo('scene').url
   })
   assert.equal(result.scene.approvedAt, undefined)
   assert.match(offerCopyIssues({ ...checkedOffer, scenes: [result.scene] }, offerDraft.offerSelection, 'Daily SPF', [result.scene.url])[0], /belongs/)
@@ -316,7 +307,7 @@ test('only a checked and explicitly approved scene can be reused and sent', asyn
   const fresh = { ...checkedOffer, scenes: [approved] }
   assert.deepEqual(offerCopyIssues(fresh, offerDraft.offerSelection, 'Daily SPF', [approved.url]), [])
   assert.match(offerCopyIssues(fresh, offerDraft.offerSelection, 'Fits like a glove.', [approved.url])[0], /fit or sizing/)
-  const again = await generateOfferScene({ ...opts, offer: fresh }, { generate: () => assert.fail('fresh generation') })
+  const again = await generateOfferScene({ ...opts, offer: fresh }, () => assert.fail('fresh generation'))
   assert.equal(again.scene.id, approved.id)
   const edited = { ...fresh, detailList: [{ ...fresh.detailList[0], value: 'SPF 30' }] }
   assert.match(offerCopyIssues(edited, offerDraft.offerSelection, 'Daily SPF', [approved.url])[0], /belongs/)

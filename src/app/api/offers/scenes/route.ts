@@ -1,5 +1,4 @@
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
-import { imageProfile } from '@/lib/image-profile'
 import { z } from 'zod'
 import type { BrandData } from '@/stores/brand'
 import { checkBrandAccess } from '@/lib/server/brand-access'
@@ -33,9 +32,9 @@ export const POST = withApiTelemetry("api/offers/scenes", async function POST(re
   if (action === 'library') return Response.json({ scenes: approvedOfferScenes(offer, variantId) })
   try {
     if (action === 'details') return Response.json({ details: await saveSuggestedDetails(brandId, offer) })
-    const generated = action === 'generate' ? await generateOfferScene({ brandId, brandName: info.name, industry: info.industry, offer, variantId, placement, prompt, refresh,
-      imageProfile: imageProfile(info, doc?.visualKit), post: post ? { topic: post.topic + (prompt ? '\n' + prompt : ''),
-        caption: post.outerCaption, headline: post.innerCopyHeadline, slides: post.carouselSlides, platform: post.platform, format: post.format } : undefined }) : undefined
+    const generated = action === 'generate' ? await generateOfferScene({
+      brand: { ...doc, id: brandId, brandInfo: info } as BrandData, offer, variantId, placement, prompt, refresh, post,
+    }) : undefined
     let savedScene = generated?.scene
     let changed = false
     const saved = await updateBrandDocument(brandId, live => {

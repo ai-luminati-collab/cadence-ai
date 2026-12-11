@@ -36,8 +36,7 @@ import {
   type PostRow,
   type ScheduledPostSummary,
 } from '@/lib/posts/types'
-import { composePostPictures } from '@/lib/post-compositor'
-import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
+import { channelArtworkUrls, pictureInputs, postDesign } from '@/lib/post-design'
 import { withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
 import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
@@ -410,8 +409,8 @@ export function Stage2ProductionModal({
   }
 
   const normalizedPost = useMemo(() => normalizeProducedPostForFormat(post), [post])
-  const needsStored = Boolean(brandId && needsSavedArtwork({ brandInfo: info || null }, normalizedPost))
-  const legacy = !needsStored && !finalPhoto && normalizedPost.codeArtboardHtml ? normalizedPost.codeArtboardHtml : undefined
+  const needsStored = Boolean(brandId)
+  const legacy = !brandId && !finalPhoto ? normalizedPost.codeArtboardHtml : undefined
   const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, normalizedPost), [
     info, visualKit, normalizedPost,
   ])
@@ -423,7 +422,7 @@ export function Stage2ProductionModal({
     }
   }, [activeSlideIdx, slides.length])
   const designBinding = pictureInputs({ brandInfo: info || null, visualKit }, post)
-  const canRender = !isTextOnly && !isReel && !legacy && (!needsStored || Boolean(finalPhoto && (post.stage2Ready || post.outerCaption)))
+  const canRender = !isTextOnly && !isReel && needsStored && Boolean(post.stage2Ready || post.outerCaption) && post.pictureStatus !== 'making' && !falGenerating
   const [rendered, setRendered] = useState<{ binding: string; urls: string[] }>()
   const [renderError, setRenderError] = useState<{ binding: string; message: string }>()
   const [renderAttempt, setRenderAttempt] = useState(0)
@@ -432,23 +431,16 @@ export function Stage2ProductionModal({
     if (!canRender) return
     const controller = new AbortController()
     async function render() {
-      if (!needsStored || !brandId) {
-        // Read the immutable input captured by this effect so a caption-only change does not restart the work.
-        const [, snapshot] = JSON.parse(designBinding) as [string, typeof design]
-        return composePostPictures(snapshot)
-      }
-      const key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(designBinding))),
-        byte => byte.toString(16).padStart(2, '0')).join('')
+      if (!brandId) return []
       if (controller.signal.aborted) return []
       if (!await flushBrandSync(useBrandStore.getState().brands)) throw new Error('Could not save the draft. Try again.')
       if (controller.signal.aborted) return []
       const response = await fetch('/api/studio/pictures', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, postId }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(240_000)]),
       })
       const result = await response.json() as FinishedPictures & { error?: string }
-      if (!response.ok || !result.urls?.length) throw new Error(result.error || 'Could not prepare the pictures.')
-      if (result.key !== key) throw new Error('The draft changed while the pictures were being made. Try again.')
+      if (!response.ok || !result.urls?.length || result.author !== 'claude') throw new Error(result.error || 'Could not prepare the pictures.')
       const store = useBrandStore.getState()
       const brand = store.brands[brandId]
       const live = brand?.calendar?.find(item => item.id === postId)
@@ -470,7 +462,6 @@ export function Stage2ProductionModal({
   const failure = renderError?.binding === designBinding ? renderError.message : undefined
   const downloadVisuals = (): PublishVisual[] => {
     if (isReel || isTextOnly) return []
-    if (legacy) return [{ html: legacy, aspect: codeAspect }]
     return sources.map(src => ({ src, useOriginal: needsStored }))
   }
   const publishVisuals = (): PublishVisual[] => {
@@ -478,7 +469,7 @@ export function Stage2ProductionModal({
     return channelArtworkUrls(sources, activePlatformKey).length < sources.length ? visuals.slice(0, 1) : visuals
   }
   const imageCount = publishVisuals().length
-  const canApproveOrPublish = copyCanApprove && !(post.pictureError && !finalPhoto) && openQuestions.length === 0 && post.pictureStatus !== 'making' && !falGenerating && (isTextOnly || isReel || imageCount > 0)
+  const canApproveOrPublish = copyCanApprove && !(post.pictureError && !post.finishedPictures?.urls.length) && openQuestions.length === 0 && post.pictureStatus !== 'making' && !falGenerating && (isTextOnly || isReel || imageCount > 0)
 
   async function downloadPictures() {
     setDownloading(true)
