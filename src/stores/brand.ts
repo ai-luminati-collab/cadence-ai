@@ -482,7 +482,16 @@ export interface BrandVisualKit {
   logoDataUrl?: string
   logoPlacement?: string
   productShots: Array<{ id: string; name: string; dataUrl?: string }>
-  styleScreenshots: Array<{ id: string; name: string; dataUrl?: string }>
+  styleScreenshots: Array<{
+    id: string
+    name: string
+    dataUrl?: string
+    pinUrl?: string
+    look?: string
+    source?: string
+  }>
+  lookSummary?: string
+  lookNotUs?: string
   directionMode: 'hunt' | 'prompt'
   externalBrief?: string
   palette?: string[]
@@ -590,6 +599,8 @@ export interface BrandData {
   activeChatThreadId?: string | null
   /** Set once this brand's posts live in per-row `public.posts`; prevents `brand_documents` calendar writes. */
   postsMigratedAt?: string
+  /** Number of onboarding style picture sets generated. */
+  onboardingPictures?: { setsUsed: number; active?: { id: string; started: number } }
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)
