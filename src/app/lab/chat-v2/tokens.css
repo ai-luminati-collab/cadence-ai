@@ -1,0 +1,32 @@
+/* From the Blanc kit. Route-local neutrals support legibility on Paper. */
+.blancLabV2 {
+  --ink: #1b1b1f;
+  --paper: #fff8ee;
+  --white: #fff;
+  --blue: #2a3bff;
+  --blush: #ffd9e8;
+  --canvas: #fcf9f4;
+  --sand: #f4ede3;
+  --line: #e5dace;
+  --soft: #675d53;
+  --tint: #eeefff;
+  --display: var(--font-funnel-display), system-ui, sans-serif;
+  --text: var(--font-funnel-sans), system-ui, sans-serif;
+  --ease: cubic-bezier(.6, 0, .2, 1);
+  color: var(--ink);
+  font-family: var(--text);
+  color-scheme: light;
+}
+.blancLabV2 :is(a,button,select,input,textarea,summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.blancLabV2 :is(button,select,summary) { cursor: pointer; }
+.blancLabV2 [aria-disabled="true"], .blancLabV2 :disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .blancLabV2 *, .blancLabV2 *::before, .blancLabV2 *::after {
+    animation-duration: .001ms !important;
+    scroll-behavior: auto !important;
+    transition-duration: .001ms !important;
+  }
+}

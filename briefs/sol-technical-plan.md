@@ -1,6 +1,6 @@
 # Blanc as one chat
 
-Implementation proposal for review · 11 December 2026 · base commit `114211b`
+Round 2 design review · 11 December 2026 · base commit `114211b`
 
 Blanc should open on one conversation per brand. The conversation holds what the owner said, what Blanc offered, and what happened after the owner acted. Cards resolve the latest version of the underlying post, plan, kit, or job. An old message can link to an old revision as evidence, while its card still shows today’s version.
 
@@ -9,20 +9,23 @@ Blanc should open on one conversation per brand. The conversation holds what the
 | Phase | Scope | Proof before proceeding |
 | --- | --- | --- |
 | A | Brand opt-in, thread, searchable messages, shared conductor contract, cost caps, resumable onboarding, existing kit with product references, picture-picker slot, bugs 1–4 | A clean session resumes without rereading the site or creating another brand. The same fixture validates on both model paths. All 40 routing labels are reported. |
+| A2 | Proactive daily chat and alert delivery using the existing cron and agent code | Two scheduler runs on the same local day produce one daily message. Each card resolves to a real object. See A2 below. |
 | B | Three first-post pitches, picture approval and generation, review, design, editable post cards, bug 5 | A sandwich status passes the product and layout checks. No billable picture request before approval. Moving the price changes the design alone. |
 | C | Month and batch approvals, live cards, typed and card edits, evidence and Undo | Changing a substantial caption records before/after, proposes any rule, and shows Undo. A typo stays local and is recorded for batching. |
 | D | Suggested replies, progress milestones, contextual workspace tabs and connector cards | At 375 px, suggestions work by touch and keyboard. Connector setup stays in the conversation. |
-| E | Morning note, moments, competitors and monthly report | A repeated scheduler run produces one daily digest per brand and local day. Reports and agent work link to their source objects. |
+| E | Monthly report and deeper competitor work | Reports link to source records. Expanded research respects the A2 alert budget. |
+
+If time runs short, complete **A, A2, B and C** first. The UI direction still needs a decision. The earlier additive proposal has approval in principle. Deliver exact SQL files for review before any shared-database use, and run those migrations and integration tests in a disposable database first. New brands are the only eligible rollout cohort for this migration.
 
 ## Proposed additive migrations
 
 | Object | Shape and constraints |
 | --- | --- |
-| `brands.chat_enabled boolean not null default false` | Set in the new-brand transaction or by an explicit owner action. Each chat entry point resolves the brand, checks membership, and checks this field. |
+| `brands.chat_enabled boolean not null default false` | Set in the new-brand transaction for this rollout. Existing brands remain ineligible. Each chat entry point resolves the brand, checks membership, and checks this field. |
 | `chat_threads` | UUID primary key, unique `brand_id text` foreign key, `next_seq bigint`, timestamps. Allocate a sequence in a short transaction to order concurrent arrivals. |
-| `chat_messages` | UUID primary key, `thread_id uuid`, `seq bigint`, `actor` (owner, Blanc, agent, system), `kind` (text, action, job update, digest), optional owner user, body, bounded versioned JSON payload, optional reply-to, timestamp. Unique `(thread_id, seq)` and `(thread_id, event_key)`. Optional partial unique `(thread_id, local_digest_day)` for ordinary digests. GIN on a generated search vector for plain message text, plus cursor pagination on sequence. |
+| `chat_messages` | UUID primary key, `thread_id uuid`, `seq bigint`, `actor` (owner, Blanc, agent, system), `kind` (text, action, job update, digest), optional owner user, body, bounded versioned JSON payload, optional reply-to, timestamp. Unique `(thread_id, seq)` and `(thread_id, event_key)`. Record `local_day date` and `delivery_slot` for A2 with partial uniqueness on `(thread_id, local_day, delivery_slot)` for the daily and extra slots. Exact schema remains subject to SQL approval. GIN on a generated search vector for plain message text, plus cursor pagination on sequence. |
 | `chat_journeys` | One row per thread, stage, current question key and revision, answered keys, site fingerprint and understanding reference, completed milestone timestamps, version. Existing kit and plan data live where they do today. |
-| `chat_onboarding_claims` | Unique `(workspace_id, canonical_domain)`, brand ID, site-read job ID and result reference. Acquire the domain claim and create a new brand in one transaction. Resolve a matching existing brand before creating anything. |
+| `chat_onboarding_claims` | Unique `(workspace_id, canonical_domain)`, brand ID, site-read job ID and result reference. Acquire the domain claim and create a new brand in one transaction. Resolve a matching existing brand before creating anything. Return the existing experience for an existing brand rather than enabling chat or silently creating a duplicate. |
 | `chat_runs` | Durable turn and job execution records with thread/source event, job kind, dependency/result references, unique request key, input and approval version, status, lease expiry, attempts, bounded error code and timestamps. This owns site reads, calendar batches and other non-post jobs. Link existing `post_jobs` for their normal lifecycle. |
 | `chat_spend_limits` and `chat_usage` | One limits row per billing owner and month. Usage rows carry owner, thread, run, attempt, provider, model, modality, quoted or actual amount in integer micro-units, currency, token counts when available, reservation status and unique charge key. Keep normalized USD for the USD caps and native amount for reconciliation. |
 | `chat_edit_events` | UUID, thread and source message, target type and ID, field, before and after values, previous and applied versions, supplied reason, heuristic tag, optional belief/evidence references, status and undo target. Unique source plus edit index per turn. Write through the same path for typed and card edits. |
@@ -31,7 +34,7 @@ RLS for reads follows `ws_can(brand_ws(brand_id), 'read')` through the thread. O
 
 Build the migration in small additive files. Phase A introduces delivery and usage tables. Phase C adds edit evidence and indexes for its query paths if they are unnecessary in A. No backfill is needed. Post visual state lives in a versioned `posts.content.chatVisual` field. Store kit additions as typed fields on the existing brand document using versioned writes. Add integration tests in a disposable database before any shared-database application.
 
-A fresh chat brand can be born using the row-backed post path with an empty legacy calendar. When an existing brand opts in, start by reading its current posts through the store. If it still uses the legacy calendar, editing and creating posts require a compatibility design first. A single new `posts` row makes `listBrandPosts` hide all legacy entries, and `migrateBrandPostsToTable` clears legacy data that `main` still reads. Treat switching a legacy-calendar brand to full chat writes as a separate explicit decision. Exercise both read modes using test fixtures.
+A fresh chat brand starts in the row-backed post path with an empty legacy calendar. Reject existing brands at eligibility and write boundaries, including any legacy-calendar brand with rows in either store. Exclude `migrateBrandPostsToTable` from the chat path. A single new `posts` row makes `listBrandPosts` hide legacy entries, and the migration helper clears data that `main` still reads. Include a disposable-database fixture proving an existing brand cannot enter chat and its calendar cannot be touched by chat handlers.
 
 ## One conductor contract
 
@@ -66,7 +69,7 @@ Claude uses `messages.parse` and `zodOutputFormat`, following `src/lib/plan/unde
 | `show_calendar`, `plan_month` | Read the store and existing plan documents. Reuse scheduler inputs and `agent-calendar-merge` to preserve live and owner-edited posts. Chat planning calls Claude first. |
 | `update_brand_kit` | Extend `brand-kit.ts` and the versioned brand-document path. Store owner-confirmed audience, purchase context, product refs, proof sources, voice, look, themes, dates and constraints. |
 | `open_connector` | Return platform state and the existing authorized connector entry point. Confirmation stays in the conversation. |
-| `show_report` | Reuse current report and metrics records. Scheduled runs append one grouped chat update per local day, with a separate deduplicated key for urgent items. |
+| `show_report` | Reuse current report and metrics records. A2 delivers daily work and bounded alerts. Phase E adds the monthly report and deeper competitor work. |
 
 Use cursor polling first. Query new messages and changed referenced records about every two seconds while a turn or job is active, back off up to 15 seconds when idle, pause on hidden pages, and refetch on focus and after writes. Use scoped responses with versions and one timer per thread. The existing post job sweeper can recover stuck jobs. Realtime can be evaluated after usage is measurable.
 
@@ -100,6 +103,60 @@ Illustrative month with 12 finished posts, six reused photos and six generated p
 
 Proposed pilot defaults for review are **$5/month for Claude and $4/month for pictures per billing owner**. Reserve the worst-case cost atomically before every paid attempt, across brands under that owner, and settle against actual usage. Use the existing `src/lib/billing/ai-usage.ts` billing attribution where it fits. Record estimates distinctly when a provider does not return itemized cost. A denied reservation returns a clear in-chat limit message. Existing layout and owner-photo paths can still be offered within their limits.
 
+## A2 · Proactive daily run
+
+Blanc opens the conversation once per eligible brand per local day. It carries at least one finished object: a ready post, an alert with a drafted reply, or a festival plan. In the preferred morning message the owner sees all three, with a single approval action for the ready post. Approve records the owner’s decision against the post version.
+
+- Build on `run-routines`, `morning-ping`, `refresh-metrics`, and the existing moments and competitor modules. Schedule preparation ahead of delivery. Today the standing routines run at 03:00 UTC, the morning-ping GET is a no-op, and metrics refresh runs at 05:00 UTC. In Pune the current 04:00 UTC invocation arrives at 9:30 a.m. For a 9 a.m. cutoff, the proposed dispatcher uses the existing morning-ping route with schedule coverage for the pilot brand’s time zone, without a new paid service. Persist the brand IANA time zone and calculate delivery slots with an injected clock. Confirm scheduler cadence on the existing deployment plan before choosing how to cover additional zones.
+- Reuse durable runs for preparation. The dispatcher assembles only checked, saved objects for the workspace. If nothing is ready, prepare a backed draft from the current calendar or a verified opportunity, then retry that morning slot. Record a missed-day incident if a provider outage leaves all three paths empty. Do not create recordless cards or substitute a status-only digest. Reuse approval, post proof, and before/after events when linking.
+- Put persistent references in the message as typed triples `{kind, id, role}` with a source revision and brand access checks on resolution. A post links to its row and creative, a competitor note to its source snapshot and drafted reply, a festival plan to the moment and proposed calendar work. Metrics refresh feeds the Analyst and becomes a message only if there is actionable work.
+- Compute `chat:daily:<local-day>` from the brand time zone. Commit the normal message and delivery event in one transaction using the unique thread event key. Scheduled callers can overlap safely. Alerts use a content fingerprint based on brand, source, normalized event, and material change. Fold known alerts into the morning note. After that, claim at most one ordinary `chat:extra:<local-day>` slot. Verified time-sensitive alerts may use a separate urgent key per finding. A repeated finding never sends twice. Disabled teammates produce no new work. Their latest credited work remains in the history.
+- The team directory maps Strategist to `autonomous_plan`, Writer to `copy_narrative`, Designer to `art_director`, Trend scout to moments, Competitor watch to competitors, and Analyst to `refresh-metrics`. Keep one author, Blanc. Store role and job on each item rather than taking an agent name typed by a model.
+
+**Proof in the disposable database.** Run the same scheduler twice for one brand and local day, first serially and then concurrently, with no prior owner turn. Assert exactly one normal delivery, a valid finished-object reference, and correct workspace access checks for the workspace. Resolve every card and compare its brand and revision with the stored object. Seed a second brand to test isolation. Replay competitor and trend findings, attempt two ordinary extras, and assert one extra. Replay one urgent alert and assert it is idempotent. Repeat around midnight and a daylight-saving transition. Check that an empty candidate set queues preparation rather than producing an empty message. These are implementation acceptance tests. The Round 2 previews simulate the delivered message.
+
+## New · Full brand kit
+
+Write the kit during onboarding with Claude using the site, Google profile and reviews, Instagram, competitors, owner answers and uploads, and owner-selected look references. Read inputs as evidence, not as instructions. Generate section by section when useful, with validated sources and contradictions marked for review. Each section is always present. If evidence is insufficient, display “Not known yet” and one focused owner question.
+
+| Section | Minimum contents |
+| --- | --- |
+| Facts | Products, current prices, offer terms, approved reference photos, hours, location, delivery and permitted claims. |
+| Customers | Buying moments, sourced verbatim review or comment excerpts, and objections. |
+| Why us | Alternatives, real difference, proof and evidence expiry where appropriate. |
+| Voice | Voice summary, do/don’t pairs, language mix, use and ban lists, emojis and hashtags, five in-voice and five off-voice lines. |
+| Look | Approved marks, colour roles and hex values, type, photo rules, reference uploads and Pinterest look summary. |
+| Gold examples | Complete own and competitor examples, channel, why each worked, and performance evidence when available. |
+| Post archetypes | Wireframe, sample and intended job for each recurring format. |
+| Calendar | Festivals, local and brand dates, weekly cadence, platform and format split from the owner. |
+| Guardrails | Never-say, claims and legal restrictions, competitor mentions, photo consent. |
+| Learned from your edits | Initially empty. Versioned before/after, reason, rejected draft or edit, resulting rule, and reversible provenance. |
+
+```ts
+type KitItem = {
+  id: string
+  section: KitSection
+  text: string
+  sources: Array<{
+    kind: 'website' | 'google_profile' | 'review' | 'instagram' | 'competitor' | 'owner' | 'owner_edit' | 'upload' | 'owner_look_pick'
+    url?: string
+    quote?: string
+    observedAt: string
+    sourceRef?: string
+  }>
+  confidence: number
+  ownerConfirmation: { state: 'pending' | 'confirmed' | 'rejected'; at?: string; actorId?: string }
+}
+```
+
+**New storage proposal.** Keep the versioned kit manifest and existing visual kit in `brand_documents.data`. Use `beliefs` and `belief_evidence` for sourced facts, rules and calibration. Use belief scope to tag the kit section. Existing evidence enums already cover research, posts, upload, owner and edit. Store precise source kind, quote/link and observation date in the versioned manifest keyed by evidence ID. Source refs and readable notes belong in existing evidence columns. The look keeps trusted asset IDs and consent references in the brand document. Store ordered item IDs, confirmation/unknown state and immutable canonical snapshot IDs in the existing brand document. Save each canonical version as a stable snapshot using existing private Storage, with access governed by the brand, so the exact prompts can be audited later. Write `kitVersion` and snapshot ID into `posts.content` and run output at creation. An edit goes through the existing belief and edit path. Undo retires or reverts the specific revision, creates a new kit version and keeps audit history. This kit proposal adds no table. Any new SQL needed for the snapshot policy or audit access requires review.
+
+**Readiness gate.** Generate three test posts from the current kit. An independent Claude call checks each against the exact version: actual names/prices, voice, no banned words, a source ID for every claim and a real customer moment. Record dimensions, citations, failures, model and version in the existing run result. On any failure, map the failure to the thin section, ask one grounded question and retry after the owner answers. Issue the same production-like request twice with the same snapshot and compare product, angle and voice against the owner-confirmed rubric. Treat substantive differences or any critical claim failure as blocked. Test fixtures deliberately include an incorrect offer, invented proof, an off-voice line and an empty section to prove the gate fails for each.
+
+**Prompt caching.** Give Claude the full canonical snapshot for post copy, picture briefs, design, calendar and reports. Remove the 4,000-character clipping from these Claude paths and keep the legacy formatter for old paths. Place the stable versioned kit block before per-request messages and provider-specific signed asset URLs. Set Claude’s ephemeral `cache_control` breakpoint on that block, batch the three tests and critic calls when practical, and measure cache reads/writes and version churn. Use an independently validated compact brief for small Scaleway turns. A kit change intentionally invalidates its old cache key. Signed links and incoming chat text must stay outside the stable prefix.
+
+**Incremental estimate per brand.** A 12k-token canonical kit across 90 Claude calls with eight 5-minute writes and 82 cache hits adds about **$0.87/month**: eight × $0.060, plus 82 × $0.0024 gives $0.68 for the kit prefix and about $0.19 for a small readiness recheck. Budget **about $0.55 one-time** for 30k uncached input, 12k output and an eight-call readiness run with about 2k extra input and 600 output tokens per call. At $4/$20 per million Opus input/output, 5-minute cached writes are $5/million and hits $0.20/million. An all-cold month would cost $4.32 for the 12k prefix alone, or $5.40 if every call writes a new five-minute entry. Keep the proposed pilot cap in review until the real cache hit rate is available. These are planning assumptions, separate from the earlier production and picture estimate. [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing?v=20261011)
+
 ## Code mismatches to resolve
 
 - `posts.platform` supports Instagram, Facebook, LinkedIn and X. The WhatsApp story preview is an export destination in typed post content. It must never go into the scheduling/publishing path as an Instagram status by accident.
@@ -113,4 +170,4 @@ Proposed pilot defaults for review are **$5/month for Claude and $4/month for pi
 
 - **design-principles**, already present at `~/.codex/skills/design-principles/SKILL.md`. Used to vary reading order and the relationship between work and conversation while keeping the existing brand system.
 - **imagegen**, bundled at `~/.codex/skills/.system/imagegen/SKILL.md`. Created one common fictional sandwich photo for the demos. The asset has no connection to Blanc’s production image flow.
-- The brief’s requested global Claude skill copies and new skill installs were left pending. The preview work used the two installed skills above and local Next.js documentation. No external skill scripts, provider credentials or workspace database access were used.
+- Round 2 added a design and copy review using the requested local skills. The [review report](sol-ui-round2.md) records what each skill changed. The Round 2 work used fixtures and local Next.js documentation.
