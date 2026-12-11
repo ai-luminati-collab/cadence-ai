@@ -18,7 +18,14 @@ export async function reserveChatSpend(rpc: ChatRpc, brandId: string, runId: str
   if (!allowed) throw new ChatSpendLimit(charge.provider === 'fal'
     ? 'You’ve reached this month’s picture budget. I can still use your existing photos.'
     : 'I can’t make another paid request for this brand right now. Your work is saved.')
-  return async (actual: number, receipt: Receipt) => {
-    await rpc<boolean>('settle_chat_spend', { p_id: id, p_actual: actual, p_receipt: receipt })
-  }
+  return Object.assign(
+    async (actual: number, receipt: Receipt) => {
+      await rpc<boolean>('settle_chat_spend', { p_id: id, p_actual: actual, p_receipt: receipt })
+    },
+    {
+      noteRun: async (requestId: string) => {
+        await rpc<boolean>('note_chat_apify_run', { p_id: id, p_provider_run: requestId })
+      },
+    },
+  )
 }

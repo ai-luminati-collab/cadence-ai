@@ -42,6 +42,34 @@ function Turn({ message }: { message: ChatMessage }) {
   </article>
 }
 
+function SetupProgress({ setup, tab, pending, onChat }: {
+  setup: ChatSetup | null; tab: Tab; pending: boolean; onChat: () => void;
+}) {
+  const step = setup?.stage
+  const failed = setup?.failedStep
+  const heading = failed === 'research' ? 'Let’s try the research again'
+    : failed === 'recommendation' ? 'Your goal is saved'
+    : step === 'reading' ? 'Getting to know your business'
+    : step === 'goal' ? 'Choose a goal for this month'
+    : step === 'kit_review' ? 'Your goal is saved'
+    : 'Getting your first month ready'
+  const next = {
+    Home: 'After setup you’ll see what’s going out next and anything that needs your attention.',
+    Week: 'Your first scheduled posts will appear here after you approve Month.',
+    Month: 'You’ll review the finished designs together when they’re ready.',
+    Kit: 'Next you’ll check your brand guide, then we can plan your posts.',
+  }[tab]
+  return <section className={s.liveSection} aria-label="Setup progress">
+    <h2>{heading}</h2>
+    <p>{next}</p>
+    {failed && <p>Ask me to try again in the conversation.</p>}
+    {pending && !failed && <p role="status">{step === 'reading'
+      ? 'I’m looking through your website and Instagram.'
+      : 'I’m working on your last message.'}</p>}
+    {tab !== 'Home' && <button className={s.back} onClick={onChat}>Back to the conversation</button>}
+  </section>
+}
+
 function Kit({ setup }: { setup: ChatSetup | null }) {
   const baseline = setup?.baseline
   const facts = setup?.facts ?? []
@@ -111,8 +139,14 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   useEffect(() => {
     let active = true
     if (brand) {
+      let lastResume = 0
       const load = async () => {
-        const response = await request<ChatHome>(api + '?' + new URLSearchParams({ brandId: brand }))
+        const query = new URLSearchParams({ brandId: brand })
+        if (Date.now() - lastResume >= 8000) {
+          lastResume = Date.now()
+          query.set('resume', '1')
+        }
+        const response = await request<ChatHome>(api + '?' + query)
         if (active) setHome(current => current && current.messages.at(-1) && response.messages.at(-1) &&
           current.messages.at(-1)!.seq > response.messages.at(-1)!.seq ? current : response)
       }
@@ -182,6 +216,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
 
   const messages = [...new Map([...older, ...(home?.messages ?? [])].map(message => [message.id, message])).values()]
   const weekly = messages.filter(message => message.kind === 'digest' && message.payload.role === 'Analyst')
+  const settingUp = home?.setup && !home.setup.firstMonthApprovedAt
 
   return <div className={`blancV3 ${s.shell}`}>
     <header className={s.brand}><Image src={logo} width={108} height={24} alt="Blanc" unoptimized />
@@ -209,28 +244,21 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
         </div>}
         {brand && !home && !error && <p role="status" className={s.livePane}>Opening your conversation…</p>}
         {home && tab === 'Home' && <div className={s.livePane}>
-          {home.setup?.stage !== 'reading' && <section className={s.liveQueue}>
-            <h2>Open tasks</h2>
-            <button onClick={() => move('Kit')}>Review what I found for your kit <ArrowRight size={17} /></button>
-          </section>}
-          {home.setup?.stage === 'goal' && <section className={s.liveQueue}>
-            <h2>Open conversations</h2>
-            <button onClick={() => input.current?.focus()}>Set the first marketing goal <ArrowRight size={17} /></button>
-          </section>}
+          {settingUp && <SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />}
           {(older.length ? olderBefore : home.before) && <button className={s.back} onClick={loadOlder}>Show earlier messages</button>}
           <div role="log" aria-label="Conversation with Blanc" className={s.liveLog}>
             {messages.map(message => <Turn key={message.id} message={message} />)}
           </div>
-          {home.pending && <p className={s.liveProgress} role="status">
-            {home.setup?.stage === 'reading' ? 'I’m looking through your site and Instagram.' :
-              home.setup?.stage === 'goal' ? 'I’m working out where to focus first and checking the kit.' : 'I’m on it.'}
-          </p>}
+          {!settingUp && home.pending && <p className={s.liveProgress} role="status">I’m working on your last message.</p>}
         </div>}
-        {home && tab === 'Week' && <div className={s.livePane}><h1>Week</h1>
+        {home && settingUp && tab !== 'Home' && <div className={s.livePane}>
+          <h1>{tab}</h1><SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />
+        </div>}
+        {home && !settingUp && tab === 'Week' && <div className={s.livePane}><h1>Week</h1>
           {weekly.length ? weekly.map(message => <Turn key={message.id} message={message} />) : <p>Your weekly notes will appear here after the first team run.</p>}
         </div>}
-        {home && tab === 'Month' && <div className={s.livePane}><h1>Month</h1><p>Your monthly plan will appear here once it’s ready.</p></div>}
-        {home && tab === 'Kit' && <Kit setup={home.setup} />}
+        {home && !settingUp && tab === 'Month' && <div className={s.livePane}><h1>Month</h1><p>Your monthly plan will appear here once it’s ready.</p></div>}
+        {home && !settingUp && tab === 'Kit' && <Kit setup={home.setup} />}
       </main>
     </div>
     {home?.editable && tab === 'Home' && <div className={s.command}><form onSubmit={send}>

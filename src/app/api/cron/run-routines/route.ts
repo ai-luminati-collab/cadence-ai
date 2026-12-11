@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { runDueRoutines } from '@/lib/server/routines'
+import { reconcileChatApifyCharges } from '@/lib/brand-chat/apify-run'
 import { drainBrandChat } from '@/lib/brand-chat/schedule'
 
 export const maxDuration = 300
@@ -20,6 +21,8 @@ export const GET = withApiTelemetry('api/cron/run-routines', async function GET(
     )
   }
   const results = await runDueRoutines(admin, new Date(), 180_000)
-  const chatRuns = process.env.BLANC_CHAT_ONBOARDING === '1' ? await drainBrandChat(admin) : 0
+  const [chatRuns] = process.env.BLANC_CHAT_ONBOARDING === '1'
+    ? await Promise.all([drainBrandChat(admin), reconcileChatApifyCharges(admin).catch(() => 0)])
+    : [0]
   return NextResponse.json({ ok: true, results, chatRuns })
 })

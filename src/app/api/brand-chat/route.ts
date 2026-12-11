@@ -54,9 +54,14 @@ export async function GET(request: Request) {
     if (!brand.success || (cursor !== null && (!Number.isSafeInteger(cursor) || cursor < 1))) {
       return Response.json({ error: 'Choose a brand and a valid message cursor.' }, { status: 400 })
     }
-    return Response.json(await chatRpc(supabase)<ChatHome>('read_chat_home', {
+    const home = await chatRpc(supabase)<ChatHome>('read_chat_home', {
       p_brand_id: brand.data, p_before: cursor,
-    }))
+    })
+    if (query.get('resume') === '1' && cursor === null && home.editable && home.pending && chatOnboardingOpen()) {
+      const admin = getAdmin()
+      if (admin) after(() => drainBrandChat(admin, brand.data).catch(() => undefined))
+    }
+    return Response.json(home)
   } catch (error) {
     return failed(error)
   }

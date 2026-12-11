@@ -14,15 +14,17 @@ const args = {
   read_chat_home: 'p_brand_id p_before',
   send_chat_owner_message: 'p_brand_id p_request_id p_body',
   claim_chat_run: 'p_brand_id',
+  advance_chat_run: 'p_run p_attempt p_next p_setup p_body',
   finish_chat_run: 'p_run p_attempt p_kind p_body p_payload p_setup p_name p_failed',
   deliver_chat_note: 'p_brand_id p_week p_key p_category p_body p_payload',
   reserve_chat_spend: 'p_brand p_id p_run p_provider p_model p_currency p_reserved',
   settle_chat_spend: 'p_id p_actual p_receipt',
+  note_chat_apify_run: 'p_id p_provider_run',
 }
 
 const readers = new Set(['read_chat_home', 'send_chat_owner_message'])
 
-export async function localChat({ live = false } = {}) {
+export async function localChat({ live = false, overrideWork = {} } = {}) {
   const db = new PGlite()
   await db.exec(`
     create role anon nologin;
@@ -36,7 +38,7 @@ export async function localChat({ live = false } = {}) {
     grant usage on schema auth, public to anon, authenticated, service_role;
   `)
   for (const name of ['20261123_slice1_foundation.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
-    '20261224_chat_owner_spend.sql']) {
+    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql']) {
     await db.exec(await readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8'))
   }
   await db.query('insert into auth.users (id) values ($1),($2)', [owner, stranger])
@@ -84,12 +86,25 @@ export async function localChat({ live = false } = {}) {
         ], 240),
       }
     },
-    async reply(run, size) {
-      return size === 'small'
-        ? `I can see ${run.setup.baseline.followers} Instagram followers in your saved baseline.`
-        : `I’d start by explaining what a same-day puncture repair includes. That supports your goal to “${run.setup.goal}.”`
+    async understand(run) {
+      if (run.body === 'Get more repair bookings. Track Instagram followers for now.') {
+        return { action: 'set_goal', goal: 'Get more repair bookings', metric: 'followers', proxyFor: 'bookings' }
+      }
+      if (run.body === 'My Instagram has 12k followers actually') return { action: 'correct_followers', count: 12_000 }
+      return {
+        action: 'answer',
+        reply: `I can see ${run.setup.baseline.followers} Instagram followers in your saved baseline.`,
+      }
+    },
+    async recommend() {
+      return {
+        stage: 'new', metric: 'followers',
+        instagram: 'Show what a puncture repair looks like.',
+        website: 'Make it easy to book the repair and find the shop.',
+      }
     },
   }
+
   let work = fixtures
   if (live) {
     const { providerChatWork } = await import('../../src/lib/brand-chat/production.ts')
@@ -99,7 +114,7 @@ export async function localChat({ live = false } = {}) {
       if (held > 1) throw Error('The live acceptance budget has been reached.')
     }, async () => null)
   }
-  const step = (brandId) => runChatWork(rpc, work, brandId)
+  const step = (brandId) => runChatWork(rpc, { ...work, ...overrideWork }, brandId)
   const tick = (brandId, options = {}) => deliverBrandChat(rpc, {
     brandId, timeZone: 'Asia/Kolkata', now: new Date(date), posts: [], items: [], ...options,
   })

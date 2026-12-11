@@ -1,11 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk'
-import type { OutputConfig } from '@anthropic-ai/sdk/resources/messages'
+import type { MessageParam, OutputConfig } from '@anthropic-ai/sdk/resources/messages'
 import OpenAI from 'openai'
-import { apifyToken } from '@/lib/competitors/apify'
 import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/data'
 import { getZdrConfig } from '@/lib/zdr-provider'
 import { reserveChatSpend } from './spend'
-import type { ChatRpc, ChatRun } from './workflow'
+import type { ChatRpc } from './workflow'
+import { apifyCharge, apifyFinished, apifyId, apifyObject as object, apifyRead } from './apify-run'
 
 const opus = 'claude-opus-5-5'
 const qwen = 'qwen3.5-397b-a17b'
@@ -13,28 +13,23 @@ const profileActor = 'apify~instagram-profile-scraper'
 const profileCeiling = 150_000
 
 type ChargeWorkspace = (amount: number) => Promise<void>
-class ProviderHttpError extends Error {
-  readonly status: number
-  constructor(status: number) {
-    super('The provider refused the request.')
-    this.status = status
-  }
-}
+export class ClaudeUnavailable extends Error {}
+
 async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null
   if (code === 401 || code === 403) await settle(0, { httpStatus: code })
   throw error
 }
 const knownCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined
-const object = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 
-export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: ChargeWorkspace) {
-  async function claude(system: string, user: string, stableKit?: string, max = 900, format?: OutputConfig['format']) {
+export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string | null }, chargeWorkspace: ChargeWorkspace) {
+  async function claude(system: string, user: MessageParam['content'], stableKit?: string, max = 900, format?: OutputConfig['format']) {
     const key = process.env.ANTHROPIC_API_KEY?.trim()
-    if (!key) throw Error('Claude is unavailable.')
-    // UTF-8 bytes plus framing overestimates prompt tokens for the budget reservation.
-    const ceiling = (Buffer.byteLength(system + user + (stableKit ?? '') + JSON.stringify(format ?? '')) + 512) * 5 + max * 20
+    if (!key) throw new ClaudeUnavailable('Claude is unavailable.')
+    const promptContent = typeof user === 'string' ? user : JSON.stringify(user)
+    const imageTokens = typeof user === 'string' ? 0 : user.filter(block => block.type === 'image').length * 1600
+    // Reserve conservatively for text, framing and reference thumbnails.
+    const ceiling = (Buffer.byteLength(system + promptContent + (stableKit ?? '') + JSON.stringify(format ?? '')) + 512 + imageTokens) * 5 + max * 20
     await chargeWorkspace(ceiling / 1_000_000)
     const settle = await reserveChatSpend(rpc, run.brandId, run.id, { provider: 'claude', model: opus, currency: 'USD', ceiling })
     const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 32_000 })
@@ -43,7 +38,13 @@ export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: Charg
       output_config: { effort: 'low', ...(format ? { format } : {}) },
       system: stableKit ? [{ type: 'text', text: stableKit, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system }] : system,
       messages: [{ role: 'user', content: user }],
-    }).catch(error => releaseRejected(error, settle))
+    }).catch(async error => {
+      if (error instanceof Anthropic.APIConnectionError || (error instanceof Anthropic.APIError
+        && (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500))) {
+        throw new ClaudeUnavailable('Claude is temporarily unavailable.', { cause: error })
+      }
+      return releaseRejected(error, settle)
+    })
     const {
       input_tokens: input, output_tokens: output,
       cache_creation_input_tokens: written, cache_read_input_tokens: read,
@@ -74,33 +75,26 @@ export function chatProviders(rpc: ChatRpc, run: ChatRun, chargeWorkspace: Charg
   }
 
   async function instagram(handle: string) {
-    const token = apifyToken()
-    if (!token) throw Error('Apify is unavailable.')
     await chargeWorkspace(profileCeiling / 1_000_000)
     const settle = await reserveChatSpend(rpc, run.brandId, run.id, {
       provider: 'apify', model: profileActor, currency: 'USD', ceiling: profileCeiling,
     })
-    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }
-    const api = 'https://api.apify.com/v2'
-    const read = async (path: string, init?: RequestInit) => {
-      const response = await fetch(api + path, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(29_000) })
-      if (!response.ok) throw new ProviderHttpError(response.status)
-      return response.json()
-    }
-    const opened = await read('/actors/' + profileActor + '/runs?waitForFinish=24&maxItems=1&maxTotalChargeUsd=0.15&timeout=45', {
+    const opened = object(await apifyRead('/actors/' + profileActor + '/runs?waitForFinish=18&maxItems=1&maxTotalChargeUsd=0.15&timeout=45', {
       method: 'POST', body: JSON.stringify({ usernames: [handle], includeRelatedProfiles: false }),
-    }).catch(error => releaseRejected(error, settle))
+    }, 24_000).catch(error => releaseRejected(error, settle)))
     let actor = object(opened.data)
-    const id = typeof actor.id === 'string' && /^[a-zA-Z0-9]+$/.test(actor.id) ? actor.id : null
+    const id = apifyId(actor.id)
     if (!id) throw Error('Apify did not return a run ID.')
-    if (['READY', 'RUNNING'].includes(String(actor.status))) actor = object((await read('/actor-runs/' + id + '?waitForFinish=23')).data)
-    if (typeof actor.usageTotalUsd === 'number' && actor.usageTotalUsd >= 0 && !['READY', 'RUNNING'].includes(String(actor.status))) {
-      await settle(Math.round(actor.usageTotalUsd * 1_000_000), { requestId: id, status: String(actor.status) })
+    await settle.noteRun(id)
+    if (!apifyFinished(actor.status) || apifyCharge(actor) === null) {
+      const refreshed = await apifyRead('/actor-runs/' + id + '?waitForFinish=23', {}, 28_000).catch(() => null)
+      if (refreshed) actor = object(object(refreshed).data)
     }
-    if (actor.status !== 'SUCCEEDED' || typeof actor.defaultDatasetId !== 'string' || !/^[a-zA-Z0-9]+$/.test(actor.defaultDatasetId)) {
-      throw Error('Apify did not finish the profile read.')
-    }
-    const rows = await read('/datasets/' + actor.defaultDatasetId + '/items?clean=true&limit=1')
+    const actual = apifyCharge(actor)
+    if (actual !== null) await settle(actual, { requestId: id, status: String(actor.status) })
+    const dataset = apifyId(actor.defaultDatasetId)
+    if (actor.status !== 'SUCCEEDED' || !dataset) throw Error('Apify did not finish the profile read.')
+    const rows = await apifyRead('/datasets/' + dataset + '/items?clean=true&limit=1')
     const profile = object(Array.isArray(rows) ? rows[0] : null)
     if (String(profile.username).toLowerCase() !== handle || profile.private === true) throw Error('The public profile was unavailable.')
     const posts: CompetitorPost[] = []
