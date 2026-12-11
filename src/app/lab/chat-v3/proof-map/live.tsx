@@ -6,10 +6,11 @@ import { ArrowRight, Compass, Send } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ChatMessage, ChatSetup, ShowBrand } from '@/lib/brand-chat/workflow'
+import { BRAND_KIT_NAME, monthWaitCopy, setupProgressFor } from '@/lib/brand-chat/setup-progress'
 import { logo } from '../data'
 import s from './map.module.css'
 
-const tabs = ['Home', 'Week', 'Month', 'Kit'] as const
+const tabs = ['Home', 'Week', 'Month', BRAND_KIT_NAME] as const
 type Tab = typeof tabs[number]
 type Workspace = { id: string; name: string }
 const api = '/api/brand-chat'
@@ -47,46 +48,43 @@ function Turn({ message, children }: { message: ChatMessage; children?: React.Re
 function SetupProgress({ setup, tab, pending, onChat }: {
   setup: ChatSetup | null; tab: Tab; pending: boolean; onChat: () => void;
 }) {
-  const stage = setup?.stage ?? 'reading'
+  const progress = setupProgressFor(setup)
   const failed = setup?.failedStep
-  const step = setup?.firstMonthReadyAt ? 5 : ({ reading: 1, goal: 2, kit_review: 3, ready: 4 })[stage]
-  const stepLabel = ['Business research', 'Goal and measurement', 'Brand guide', 'Month preparation', 'Month approval'][step - 1]
   const current = failed === 'research' ? 'Retry the business research'
     : failed === 'recommendation' ? 'Retry the plan for this month'
-    : step === 1 ? 'Getting to know your business'
     : setup?.pendingGoalSignal ? 'Choose the number to watch'
-    : step === 2 ? 'Pick what to work toward this month'
-    : step === 3 ? 'Brand guide review is next'
-    : step === 4 ? 'Preparing your first month'
-    : 'Approve your first month'
-  const nextStep = failed === 'research' ? 'Ask me to try again. The first look usually takes about 2 minutes.'
-    : failed === 'recommendation' ? 'Ask me to try again. It usually takes less than a minute to work out where to start.'
-    : step === 1 ? 'In about 2 minutes, I’ll bring back what I found and ask about your goal.'
-    : setup?.pendingGoalSignal ? 'Reply with the number you prefer. Then I’ll put together the first-month brief.'
-    : step === 2 ? 'We’ll spend a couple of minutes choosing a goal and a number to watch.'
-    : step === 3 ? 'Set aside about 3 minutes to check the facts and voice I’ll use.'
-    : step === 4 ? 'I’ll prepare the designs in the background and let you know when they’re ready.'
-    : 'You can approve the finished designs all at once. Set aside about 2 minutes.'
+    : progress.heading
+  const next = failed === 'research' ? 'Ask me to try again. The first look usually takes about 2 minutes.'
+    : failed === 'recommendation' ? 'Ask me to try again with the numbers I have.'
+    : setup?.pendingGoalSignal ? 'Reply with the number you prefer. Then we can agree on what to post.'
+    : progress.next
+  const wait = monthWaitCopy(setup?.monthWait)
+  const monthCopy = progress.id === 'approve_month' ? progress.next
+    : progress.id === 'prepare_month'
+      ? 'I’m preparing the designs in the background. I’ll let you know here when you can review them all at once.'
+      : 'I’ll prepare your posts after the Brand Kit review and account choices. I’ll let you know here, and you can review everything all at once in about 2 minutes.'
+  const kitReviewed = ['connect', 'prepare_month', 'approve_month'].includes(progress.id)
   const tabCopy = {
-    Home: { heading: current, next: nextStep },
+    Home: { heading: current, next },
     Week: { heading: 'See what’s going out this week',
       next: 'Your first week fills in as soon as you approve the month. You’ll see what’s scheduled and what needs sharing.' },
-    Month: { heading: 'Review your first month',
-      next: step >= 5 ? nextStep
-        : 'After the kit review, I’ll prepare your posts in the background. Once they’re ready, you can review them all at once in about 2 minutes.' },
-    Kit: { heading: step > 3 ? 'Your brand guide' : 'Check your brand guide',
-      next: step > 3 ? 'Your guide is ready to use. I’ll use it to prepare this month’s posts.'
-        : step === 3 ? 'The next thing you’ll see here is the kit review. Set aside about 3 minutes to check the facts and voice I’ll use.'
-        : 'After you choose a goal, you’ll check what I learned about your business. Set aside about 3 minutes.' },
+    Month: { heading: 'Review your first month', next: monthCopy },
+    [BRAND_KIT_NAME]: {
+      heading: kitReviewed ? 'Your Brand Kit' : 'Review your Brand Kit',
+      next: kitReviewed ? 'Your Brand Kit is ready. I’ll use it to prepare this month’s posts.'
+        : progress.id === 'brand_kit' ? progress.next
+        : 'After you settle the posting plan and choose a look, you’ll check what I learned about your business. Set aside about 3 minutes.',
+    },
   }[tab]
   return <section className={s.setupProgress} aria-label="Setup progress">
-    <p className={s.setupCount}>Step {step} of 5</p>
+    <p className={s.setupCount}>Step {progress.number} of {progress.total}</p>
     <h2>{tabCopy.heading}</h2>
     <p>{tabCopy.next}</p>
-    {tab !== 'Home' && <p className={s.currentStep}>Current step · {stepLabel}</p>}
-    {pending && !failed && <p role="status">{stage === 'reading'
+    {tab === 'Month' && wait && progress.id !== 'approve_month' && <p>{wait}</p>}
+    {tab !== 'Home' && <p className={s.currentStep}>Current step · {progress.label}</p>}
+    {pending && !failed && <p role="status">{progress.id === 'research'
       ? 'I’m looking through your website and Instagram.'
-      : stage === 'kit_review' && !setup?.recommendation ? 'I’m working out where to focus first.'
+      : progress.id === 'scope' && !setup?.recommendation ? 'I’m working out where to focus first.'
       : 'I’m working on your last message.'}</p>}
     {tab !== 'Home' && <button className={s.back} onClick={onChat}>Back to the conversation</button>}
   </section>
@@ -96,14 +94,35 @@ function OneTimeTask({ task, editable, busy, onChoice }: {
   task: RecommendationTask; editable: boolean; busy: boolean;
   onChoice: (choice: 'done' | 'skip') => void;
 }) {
+  const field = useRef<HTMLInputElement>(null)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle')
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(task.href)
+      setCopyState('copied')
+    } catch {
+      field.current?.focus()
+      field.current?.select()
+      setCopyState('manual')
+    }
+  }
+
   if (task.status !== 'open') {
     return <p className={s.taskReceipt} role="status">{task.status === 'answered'
-      ? 'Done. I’ll prepare your posts after the kit review.'
+      ? 'Done. I’ll use your posting plan and Brand Kit to prepare the posts.'
       : 'We’ll carry on with the posts we planned.'}</p>
   }
   return <div className={s.oneTimeTask}>
     <strong>{task.prompt}</strong>
-    {task.href.startsWith('https://') && <a href={task.href} target="_blank" rel="noreferrer">Open your booking page</a>}
+    <p>In Instagram, go to Edit profile → Links and paste in this link.</p>
+    <div className={s.bookingLink}>
+      <input ref={field} aria-label="Booking link" value={task.href} readOnly />
+      <button type="button" className={s.back} onClick={copyLink}>Copy</button>
+    </div>
+    {copyState !== 'idle' && <small role="status">{copyState === 'copied'
+      ? 'Booking link copied.'
+      : 'Copy the selected link.'}</small>}
     {editable && <div className={s.taskActions}>
       <button type="button" className={s.primary} onClick={() => onChoice('done')} disabled={busy}>Done</button>
       <button type="button" className={s.back} onClick={() => onChoice('skip')} disabled={busy}>Skip</button>
@@ -111,7 +130,7 @@ function OneTimeTask({ task, editable, busy, onChoice }: {
   </div>
 }
 
-function Kit({ setup }: { setup: ChatSetup | null }) {
+function BrandKit({ setup }: { setup: ChatSetup | null }) {
   const baseline = setup?.baseline
   const facts = setup?.facts ?? []
   const factsBy = (types: string[]) => facts.filter(fact => types.includes(fact.type))
@@ -139,8 +158,8 @@ function Kit({ setup }: { setup: ChatSetup | null }) {
     ['Strongest measured format', baseline.strongestFormat], ['Google rating', baseline.rating], ['Google reviews', baseline.reviewCount],
   ] as const : []
   return <div className={s.livePane}>
-    <h1>Brand kit</h1>
-    {setup?.kitCheck && <p><b>{setup.kitCheck.ready ? 'Kit checked' : 'Kit still needs a check'}</b>
+    <h1>{BRAND_KIT_NAME}</h1>
+    {setup?.kitCheck && <p><b>{setup.kitCheck.ready ? 'Brand Kit checked' : 'Brand Kit still needs a check'}</b>
       {' · '}{setup.kitCheck.checkedAt.slice(0, 10)}
       {!setup.kitCheck.ready && <span> · {setup.kitCheck.question ? 'I’m waiting on one answer.' : 'I couldn’t finish the review.'}</span>}
     </p>}
@@ -324,7 +343,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {weekly.length ? weekly.map(message => <Turn key={message.id} message={message} />) : <p>Your weekly notes will appear here after the first team run.</p>}
         </div>}
         {home && !settingUp && tab === 'Month' && <div className={s.livePane}><h1>Month</h1><p>Your monthly plan will appear here once it’s ready.</p></div>}
-        {home && !settingUp && tab === 'Kit' && <Kit setup={home.setup} />}
+        {home && !settingUp && tab === BRAND_KIT_NAME && <BrandKit setup={home.setup} />}
       </main>
     </div>
     {home?.editable && tab === 'Home' && <div className={s.command}><form onSubmit={send}>

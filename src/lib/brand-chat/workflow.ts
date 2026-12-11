@@ -1,9 +1,10 @@
 import type { Fact } from '@/lib/plan/reader'
 import type { CompetitorPost } from '@/lib/competitors/data'
 import type { KitCheck, kitSections } from './kit-check'
-import { describeRecommendation, openingRead, recommendationBrief, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationTask } from './recommendation'
+import { openingRead, recommendationBrief, recommendationMessage, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationChannel, type RecommendationTask } from './recommendation'
 import { ChatSpendLimit } from './spend'
 import { isGreeting, type OwnerTurn } from './turn'
+import { BRAND_KIT_NAME, type MeasuredMonthWait, type OnboardingStep } from './setup-progress'
 import { askAboutSignal, goalSignal, metricNames, proposeSignal, type GoalMetric, type GoalOutcome, type GoalSignal, type PendingGoalSignal } from './goal-signal'
 
 export const chatJobs = {
@@ -29,7 +30,9 @@ export type ChatSetup = {
   domain: string; website: string; instagram: string; timeZone: string;
   stage: 'reading' | 'goal' | 'kit_review' | 'ready'; facts?: Fact[]; baseline?: Baseline; goal?: string; goalDate?: string;
   recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal; pendingGoalSignal?: PendingGoalSignal;
-  failedStep?: 'research' | 'recommendation'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string;
+  failedStep?: 'research' | 'recommendation'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string; monthWait?: MeasuredMonthWait;
+  onboardingStep?: OnboardingStep; approvedChannels?: RecommendationChannel[];
+  channelBaselines?: Partial<Record<RecommendationChannel, Baseline>>;
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
 export type ChatHome = {
@@ -42,7 +45,7 @@ export type ChatRun = {
   setup: ChatSetup | null; body: string; history: Pick<ChatMessage, 'actor' | 'body' | 'kind'>[];
 }
 export type ChatRpc = <T>(name: string, parameters: Record<string, unknown>) => Promise<T>
-export type Research = { facts: Fact[]; baseline: Baseline }
+export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines'] }
 export type Work = {
   read: (run: ChatRun) => Promise<Research>;
   understand: (run: ChatRun) => Promise<OwnerTurn>;
@@ -56,6 +59,7 @@ const average = (values: (number | undefined)[]) => {
 
 export function summarizeAccount(
   source: string, type: Baseline['type'], now: Date, posts: CompetitorPost[], followers: number | null = null,
+  platform: 'instagram' | 'facebook' | 'linkedin' = 'instagram',
 ): Baseline {
   const day = 86_400_000
   const exactWindow = now.getTime() - 28 * day
@@ -73,7 +77,9 @@ export function summarizeAccount(
     source, type, date: now.toISOString(), sample: recent.length, followers,
     postsPerWeek: coversWindow ? recent.length / 4 : null,
     likes: average(recent.map(post => post.likes)), comments: average(recent.map(post => post.comments)),
-    views: average(recent.filter(post => post.format.toLowerCase() === 'reel').map(post => post.views)),
+    views: average(recent
+      .filter(post => post.format.toLowerCase() === 'reel' || (platform !== 'instagram' && post.format.toLowerCase() === 'video'))
+      .map(post => post.views)),
     strongestFormat: comparable.length >= 2 ? comparable[0][0] : null,
     rating: null, reviewCount: null, sampleLinks: recent.map(post => post.link),
   }
@@ -100,7 +106,9 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
     const limitation = outcome && metric && !current.pendingGoalSignal ? ` I can’t see ${outcome} directly.` : ''
     return advance('onboarding_recommend', {
       ...current, goal, goalDate: new Date().toISOString(), goalSignal: signal, pendingGoalSignal: undefined,
-      stage: current.stage === 'goal' ? 'kit_review' : current.stage, recommendation: undefined, failedStep: undefined,
+      stage: current.stage === 'goal' ? 'kit_review' : current.stage,
+      onboardingStep: current.stage === 'goal' ? 'scope' : current.onboardingStep,
+      recommendation: undefined, failedStep: undefined,
     }, `I’ll plan around your goal: ${goal.replace(/[.!?]+$/, '')}.${limitation}${measurement} I’ll work out what goes into your first month.`)
   }
 
@@ -127,7 +135,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       const task = taskForRecommendation(next, recommendation)
       return service<boolean>('finish_chat_recommendation', {
         p_run: run.id, p_attempt: run.attempt,
-        p_body: describeRecommendation(next, recommendation),
+        p_body: recommendationMessage(next, recommendation),
         p_setup: next, p_brief: recommendationBrief(recommendation),
         p_booking_link: task?.href ?? null,
       })
@@ -184,7 +192,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           break
         case 'answer_kit_question':
           if (!setup?.kitCheck?.question) {
-            body = 'Which part of the kit would you like to add that to?'
+            body = `Which part of your ${BRAND_KIT_NAME} would you like to add that to?`
             break
           }
           setup = {
@@ -194,15 +202,15 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             }],
             kitCheck: { ...setup.kitCheck, question: undefined },
           }
-          body = 'I’ve saved that with your kit.'
+          body = `I’ve saved that with your ${BRAND_KIT_NAME}.`
           break
         case 'skip_kit_question':
           if (!setup?.kitCheck?.question) {
-            body = 'There’s no kit question waiting right now.'
+            body = `There’s no ${BRAND_KIT_NAME} question waiting right now.`
             break
           }
           setup = { ...setup, kitCheck: { ...setup.kitCheck, question: undefined } }
-          body = 'I’ll leave that detail out of the kit for now.'
+          body = `I’ll leave that detail out of your ${BRAND_KIT_NAME} for now.`
           break
         case 'retry':
           if (turn.step === 'research' && setup?.stage === 'reading') {

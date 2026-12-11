@@ -87,6 +87,7 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
           { type: 'Product', value: 'Same-day puncture repair', source: url + '/repairs' },
           { type: 'Voice', value: 'Bring your bike in and we’ll tell you what it needs.', source: url },
           { type: 'BookingLink', value: url + '/book', source: url },
+          { type: 'Account', value: 'https://www.facebook.com/northline', source: url, platform: 'facebook' },
         ],
         baseline: {
           ...summarizeAccount(profile, 'public', new Date(date), [
@@ -94,6 +95,11 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
             { link: 'https://www.instagram.com/p/localfixture2/', date: '2026-12-08', format: 'image', likes: 8, comments: 2 },
           ], 240),
           bioLink: null,
+        },
+        channelBaselines: {
+          facebook: summarizeAccount('https://www.facebook.com/northline', 'public', new Date(date), [
+            { link: 'https://www.facebook.com/northline/posts/123', date: '2026-12-08', format: 'Static', comments: 12 },
+          ], 150),
         },
       }
     },
@@ -115,8 +121,19 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
     },
     async recommend() {
       return {
-        stage: 'new', metric: 'followers',
-        work: { action: 'prepare_instagram_posts', focus: 'show_the_work' },
+        stage: 'new',
+        plans: [
+          {
+            channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'views',
+            job: 'On Instagram, I’ll show what happens during a puncture repair so people know what to expect before they book.',
+            reason: 'Your recent reels averaged {number}, so short workshop clips give us a starting point for getting found.',
+          },
+          {
+            channel: 'facebook', action: 'prepare_posts', focus: 'answer_questions', evidence: 'comments',
+            job: 'On Facebook, I’ll answer the questions people have before bringing their bike in.',
+            reason: 'Your recent Facebook posts averaged {number}, so I’d give people something they can ask about.',
+          },
+        ],
         ownerTask: 'add_instagram_booking_link',
       }
     },

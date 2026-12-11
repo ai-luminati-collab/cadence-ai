@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { kitJson } from './kit-check'
 import type { ChatRun } from './workflow'
 import { goalMetrics, goalOutcomes } from './goal-signal'
+import { BRAND_KIT_NAME } from './setup-progress'
 
 const text = (max: number) => z.string().trim().min(1).max(max)
 const actionSchema = z.discriminatedUnion('action', [
@@ -41,7 +42,7 @@ Use answer for questions, greetings and acknowledgements. If the owner asks what
 Use set_goal only for an explicit goal or clear confirmation of a specific goal proposed immediately before. Agreement without a goal and corrections to numbers are different actions. Include a metric only when the owner confirmed it with the goal. If it is an observable proxy for sales, bookings or walk-ins that BLANC cannot directly see, identify the real outcome in proxyFor. When pendingGoalSignal is present, use choose_goal_signal for the owner’s choice, including confirmation of the suggested metric or sticking with the original one. If the owner declines any tracking, use a null metric. Answer side questions without making a choice. Use correct_followers for an explicit correction such as “My Instagram has 12k followers actually”.
 Use answer_kit_question only for concrete information that answers the active kit question. Uncertainty and requests for explanation are answers in chat. Use skip_kit_question only for an explicit skip. A request to retry goes to the named step, or the current failed step if clear.
 Use change_post for a request about a specific post, change_scope for platforms, cadence or formats, pause/resume for clear instructions to stop or start delivery, and remember_preference for an instruction to use in future work.
-Write like a person talking. Use the brand's language where possible. Use dated numbers and sources. Avoid jargon and raw URLs. Do not invent prices, results or capabilities. Do not say you changed, published or scheduled something. The app executes actions separately. Explain saved recommendations when asked. Never assign new tasks or tell the owner to edit their website in a chat reply.`
+Write like a person talking. Use the brand's language where possible. Use “${BRAND_KIT_NAME}” whenever you name the brand reference. Use dated numbers and sources. Avoid jargon and raw URLs. Do not invent prices, results or capabilities. Do not say you changed, published or scheduled something. The app executes actions separately. Explain saved recommendations when asked. Never assign new tasks or tell the owner to edit their website in a chat reply.`
 
 export function turnContext(run: ChatRun, context: unknown = null) {
   const { setup } = run

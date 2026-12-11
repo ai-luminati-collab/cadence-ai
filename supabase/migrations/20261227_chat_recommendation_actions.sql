@@ -18,7 +18,7 @@ begin
       and r.job_kind = 'onboarding_recommend' and b.chat_enabled and b.archived_at is null
     for update of r;
   if not found then return false; end if;
-  if coalesce(length(btrim(p_brief)), 0) not between 1 and 300
+  if coalesce(length(btrim(p_brief)), 0) not between 1 and 2200
     or coalesce(length(btrim(p_setup->>'goal')), 0) not between 1 and 500
     or (p_booking_link is not null and (p_booking_link !~ '^https://[^[:space:]]+$' or length(p_booking_link) > 2000))
   then

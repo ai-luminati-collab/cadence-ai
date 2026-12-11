@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { date, localChat, stranger } from './helpers/brand-chat-local.mjs'
+import { chatProviders } from '../src/lib/brand-chat/providers.ts'
 import { apifyCharge } from '../src/lib/brand-chat/apify-run.ts'
 import { chatWeek } from '../src/lib/brand-chat/delivery.ts'
 import { isGreeting, parseOwnerTurn, turnContext } from '../src/lib/brand-chat/turn.ts'
 import { pageFacts } from '../src/lib/plan/reader.ts'
+import { BRAND_KIT_NAME, monthWaitCopy, onboardingSteps, setupProgressFor } from '../src/lib/brand-chat/setup-progress.ts'
 import { verifyBrandKit } from '../src/lib/brand-chat/kit-check.ts'
-import { describeRecommendation, fallbackRecommendation, makeRecommendation, validateRecommendation } from '../src/lib/brand-chat/recommendation.ts'
+import { recommendationMessage, fallbackRecommendation, makeRecommendation, validateRecommendation } from '../src/lib/brand-chat/recommendation.ts'
 
 test('only plain greetings bypass contextual classification and model output is validated', () => {
   assert.equal(isGreeting('Hello Blanc!'), true)
@@ -69,7 +71,12 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     assert.equal(goalSaved.messages.filter(message => /tell us little about bookings/.test(message.body)).length, 1)
     await chat.step(brandId)
     const planned = await chat.read(brandId)
-    assert.match(planned.messages.at(-1).body, /added posts.*month brief/)
+    const recommendation = planned.messages.at(-1).body
+    assert.match(recommendation, /^On Instagram, I’ll show what happens during a puncture repair/)
+    assert.match(recommendation, /280 views per reel.*workshop clips/)
+    assert.match(recommendation, /On Facebook, I’ll answer/)
+    assert.match(recommendation, /12 comments per post.*ask about/)
+    assert.equal(planned.setup.onboardingStep, 'scope')
     assert.doesNotMatch(planned.messages.at(-1).body, /website/i)
     const [task] = planned.recommendationTasks
     assert.equal(task.href, 'https://northline.example/book')
@@ -79,7 +86,8 @@ test('new brand: website to account baseline, persisted goal, reply, and team no
     assert.equal((await chat.rpc('resolve_chat_recommendation_task', mark)).status, 'answered')
     assert.equal((await chat.rpc('resolve_chat_recommendation_task', { ...mark, p_choice: 'skip' })).status, 'answered')
     const { rows } = await chat.db.query("SELECT data->'brandInfo' AS info FROM brand_documents WHERE brand_id = $1", [brandId])
-    assert.match(rows[0].info.onboardingPlanBrief, /what customers can expect/)
+    assert.match(rows[0].info.onboardingPlanBrief, /^On Instagram, I’ll show what happens during a puncture repair/)
+    assert.match(rows[0].info.onboardingPlanBrief, /On Facebook, I’ll answer/)
     assert.deepEqual(rows[0].info.primaryGoals, ['Get more repair bookings'])
     await chat.say({ brandId, requestId: randomUUID(), body: 'How many followers do we have?' })
     await chat.step(brandId)
@@ -152,31 +160,89 @@ test('interrupted steps retry once without repeating a completed owner turn', as
   } finally { await chat.db.close() }
 })
 
-test('Claude and the outage recommendation use the same executable action schema', async () => {
-  const setup = { goal: 'Bring more people into the café', baseline: { followers: 8258 } }
+test('Claude writes each channel’s advice and the schema checks its actionable work and evidence', async () => {
+  const setup = {
+    goal: 'Bring more people into the café',
+    instagram: 'testcafe',
+    baseline: { type: 'public', followers: 8258, comments: 9, bioLink: null },
+    channelBaselines: { facebook: { type: 'public', comments: 16 } },
+  }
   const action = {
-    stage: 'growing', metric: 'followers', work: { action: 'prepare_instagram_posts', focus: 'show_the_work' },
+    stage: 'growing',
+    plans: [
+      {
+        channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'comments',
+        job: 'On Instagram, I’ll show what a weekday visit looks like.',
+        reason: 'Recent posts average {number}, so I’d give people something specific to ask about before they visit.',
+      },
+      {
+        channel: 'facebook', action: 'prepare_posts', focus: 'answer_questions', evidence: 'comments',
+        job: 'On Facebook, I’ll answer the questions people have about visiting.',
+        reason: 'At {number}, the comments are a good place to learn what people need before making a trip.',
+      },
+    ],
     ownerTask: null,
   }
-  const fromClaude = await makeRecommendation(setup, async () => JSON.stringify(action))
-  const fallback = fallbackRecommendation(setup)
-  for (const suggestion of [fromClaude, fallback]) {
-    const described = describeRecommendation(setup, suggestion)
-    assert.match(described, /8,258 people/)
-    assert.match(described, /month brief/)
-    assert.doesNotMatch(described, /website/i)
-  }
+  const fromClaude = await makeRecommendation(setup, async (_system, user, _kit, _max, format) => {
+    assert.ok(format)
+    assert.deepEqual(JSON.parse(user).channels.map(item => item.channel), ['instagram', 'facebook'])
+    return JSON.stringify(action)
+  })
+  const described = recommendationMessage(setup, fromClaude)
+  assert.equal(described, action.plans.map((plan, index) => plan.job + ' ' + plan.reason.replace('{number}',
+    index === 0 ? '9 comments per post' : '16 comments per post')).join('\n\n'))
+  const fromFallback = recommendationMessage(setup, fallbackRecommendation(setup))
+  assert.match(fromFallback, /Instagram/)
+  assert.match(fromFallback, /Facebook/)
+  assert.notEqual(fromFallback, described)
   assert.throws(() => validateRecommendation(setup, { ...action, website: 'Rewrite the homepage.' }))
+  assert.throws(() => validateRecommendation(setup, { ...action, plans: [action.plans[0]] }))
+  assert.throws(() => validateRecommendation(setup, { ...action, plans: [
+    action.plans[0], { ...action.plans[1], evidence: 'views' },
+  ] }))
+  assert.throws(() => validateRecommendation(setup, { ...action, plans: [
+    action.plans[0], { ...action.plans[1], reason: 'With 99 sales, we can fill the remaining seats using social.' },
+  ] }))
+  assert.throws(() => validateRecommendation(setup, { ...action, plans: [
+    action.plans[0], { ...action.plans[1], job: 'We’ll leverage Facebook to unlock more bookings.' },
+  ] }))
   assert.throws(() => validateRecommendation(setup, { ...action, ownerTask: 'add_instagram_booking_link' }))
   const tasksAllowed = {
-    ...setup, baseline: { ...setup.baseline, bioLink: null },
-    facts: pageFacts('<a href="/reservations">Book now</a>', new URL('https://cafe.example')),
+    ...setup, facts: pageFacts('<a href="/reservations">Book now</a>', new URL('https://cafe.example')),
   }
   assert.equal(validateRecommendation(tasksAllowed, { ...action, ownerTask: 'add_instagram_booking_link' }).ownerTask,
     'add_instagram_booking_link')
   assert.throws(() => validateRecommendation({
     ...tasksAllowed, baseline: { ...tasksAllowed.baseline, bioLink: 'https://cafe.example/reservations' },
   }, { ...action, ownerTask: 'add_instagram_booking_link' }))
+})
+
+test('an unmeasured channel gets a scoped recommendation with an explicit gap', () => {
+  const setup = {
+    instagram: 'testcafe', baseline: { type: 'public', comments: 9 },
+    facts: [{ type: 'Account', platform: 'linkedin', value: 'https://www.linkedin.com/company/testcafe' }],
+  }
+  const fallback = fallbackRecommendation(setup)
+  assert.equal(fallback.plans[1].channel, 'linkedin')
+  assert.equal(fallback.plans[1].evidence, 'unmeasured')
+  assert.match(recommendationMessage(setup, fallback), /LinkedIn.*don’t have reliable numbers/)
+  assert.deepEqual(fallbackRecommendation({ ...setup, approvedChannels: ['linkedin'] }).plans.map(plan => plan.channel), ['linkedin'])
+})
+
+test('setup progress includes every checkpoint and month estimates come from elapsed live runtime', () => {
+  assert.deepEqual(onboardingSteps.map(([id]) => id),
+    ['research', 'goal', 'scope', 'photos', 'look', 'brand_kit', 'connect', 'prepare_month', 'approve_month'])
+  assert.equal(setupProgressFor({ stage: 'kit_review' }).id, 'scope')
+  assert.match(setupProgressFor({ stage: 'kit_review' }).next, /channels, posts per week, formats, competitors, autopilot/)
+  const kit = setupProgressFor({ stage: 'kit_review', onboardingStep: 'brand_kit' })
+  assert.equal(kit.label, BRAND_KIT_NAME)
+  assert.equal(kit.number, 6)
+  assert.equal(kit.total, 9)
+  assert.equal(setupProgressFor({ stage: 'ready', onboardingStep: 'connect', firstMonthReadyAt: 'ready' }).number, 9)
+  assert.equal(monthWaitCopy(), null)
+  assert.equal(monthWaitCopy({ source: 'fixture', startedAt: '2026-12-01T11:00:00Z', readyAt: '2026-12-01T11:15:00Z' }), null)
+  assert.equal(monthWaitCopy({ source: 'live_preview', startedAt: '2026-12-01T11:00:00Z', readyAt: '2026-12-01T11:15:00Z' }),
+    'The last full month took about 15 minutes to prepare.')
 })
 
 test('an owner may take the closer signal without changing their goal', async () => {
@@ -267,6 +333,35 @@ test('Apify stores the run reference while the actual is unknown and settles a c
     assert.equal(await chat.rpc('settle_chat_spend', { p_id: id, p_actual: 75_000, p_receipt: { requestId: 'testRun123' } }), true)
     assert.equal(await chat.rpc('note_chat_apify_run', receipt), false)
   } finally { await chat.db.close() }
+})
+
+test('public channel research reuses the account parser and records a capped run and confirmed cost', async t => {
+  const previous = process.env.APIFY_TOKEN
+  process.env.APIFY_TOKEN = 'local-test-placeholder'
+  t.after(() => {
+    if (previous === undefined) delete process.env.APIFY_TOKEN
+    else process.env.APIFY_TOKEN = previous
+  })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url: String(url), init })
+    return requests.length === 1
+      ? Response.json({ data: {
+        id: 'fixtureRun1', status: 'SUCCEEDED', defaultDatasetId: 'fixtureData1', usageTotalUsd: 0.045,
+      } })
+      : Response.json([{ url: 'https://www.facebook.com/northline/posts/123', time: date, comments: 7 }])
+  })
+  const charges = []
+  const providers = chatProviders(async (name, args) => {
+    charges.push({ name, args })
+    return true
+  }, { brandId: 'fixture-brand', id: null }, async () => {})
+  const posts = await providers.publicPosts('facebook', 'https://www.facebook.com/northline')
+  assert.equal(posts[0].comments, 7)
+  assert.match(requests[0].url, /facebook-posts-scraper\/runs\?.*maxTotalChargeUsd=0.15/)
+  assert.deepEqual(charges.map(charge => charge.name), ['reserve_chat_spend', 'note_chat_apify_run', 'settle_chat_spend'])
+  assert.equal(charges[1].args.p_provider_run, 'fixtureRun1')
+  assert.equal(charges[2].args.p_actual, 45_000)
 })
 
 test('scheduled deliveries link saved work and cap ordinary alerts by brand-local week', async () => {

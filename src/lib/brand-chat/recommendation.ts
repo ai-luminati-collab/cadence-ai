@@ -1,25 +1,49 @@
 import { z } from 'zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
+import { findVoiceViolations } from '@/lib/ideas/voice'
+import { hasLongDash } from '@/lib/text-hygiene'
 import type { Baseline, ChatSetup } from './workflow'
 import { kitJson, type KitClaude } from './kit-check'
+import { BRAND_KIT_NAME } from './setup-progress'
 
-const focusLabels = {
-  show_the_work: 'show how the work gets done and what customers can expect',
-  show_products: 'show what you sell and when people might use it',
-  answer_questions: 'answer the questions people have before they get in touch',
+const channelLabels = {
+  instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', x: 'X',
+  whatsapp_status: 'WhatsApp Status', google_business_profile: 'Google Business Profile',
+  youtube: 'YouTube Shorts', tiktok: 'TikTok', pinterest: 'Pinterest',
+} as const
+
+export const recommendationChannels = [
+  'instagram', 'facebook', 'linkedin', 'x', 'whatsapp_status', 'google_business_profile', 'youtube', 'tiktok', 'pinterest',
+] as const
+export type RecommendationChannel = typeof recommendationChannels[number]
+
+const metricLabels = {
+  followers: 'followers',
+  postsPerWeek: 'posts per week',
+  likes: 'likes per post',
+  comments: 'comments per post',
+  views: 'views per video',
+  reviewCount: 'Google reviews',
 }
+const metrics = ['followers', 'postsPerWeek', 'likes', 'comments', 'views', 'reviewCount', 'unmeasured'] as const
 
 const schema = z.strictObject({
   stage: z.enum(['new', 'growing', 'established', 'unclear']),
-  metric: z.enum(['followers', 'likes', 'comments', 'views', 'strongestFormat', 'unavailable']),
-  work: z.strictObject({
-    action: z.literal('prepare_instagram_posts'),
+  plans: z.array(z.strictObject({
+    channel: z.enum(recommendationChannels),
+    action: z.literal('prepare_posts'),
     focus: z.enum(['show_the_work', 'show_products', 'answer_questions']),
-  }),
+    job: z.string().trim().min(12).max(220),
+    reason: z.string().trim().min(18).max(240),
+    evidence: z.enum(metrics),
+  })).min(1).max(recommendationChannels.length),
   ownerTask: z.enum(['add_instagram_booking_link']).nullable(),
 })
 
 export type Recommendation = z.infer<typeof schema>
+type ChannelPlan = Recommendation['plans'][number]
+type MeasuredMetric = Exclude<ChannelPlan['evidence'], 'unmeasured'>
+
 export type RecommendationTask = {
   id: string
   prompt: string
@@ -40,8 +64,41 @@ export function openingRead(baseline: Baseline, name: string | null) {
   return `${intro} ${lines.join(' ')}\n\nWhat would make this month a win for you? That’ll help me decide where to put the effort.${hint}`
 }
 
+function eligibleChannels(setup: ChatSetup): RecommendationChannel[] {
+  // Confirmed scope wins. During initial discovery, use only profiles we actually found.
+  if (setup.approvedChannels?.length) return [...new Set(setup.approvedChannels)].filter(channel => recommendationChannels.includes(channel))
+  const found: RecommendationChannel[] = setup.instagram ? ['instagram'] : []
+  for (const fact of setup.facts ?? []) {
+    if (fact.type === 'Account' && fact.platform && recommendationChannels.includes(fact.platform)) found.push(fact.platform)
+  }
+  for (const channel of recommendationChannels) {
+    if (setup.channelBaselines?.[channel]) found.push(channel)
+  }
+  return [...new Set(found)]
+}
+
+function observedMetrics(setup: ChatSetup, channel: RecommendationChannel) {
+  const baseline = setup.channelBaselines?.[channel] ?? (channel === 'instagram' ? setup.baseline : undefined)
+  if (!baseline) return {}
+  if (baseline.type === 'unavailable') {
+    return baseline.ownerFollowersAt && baseline.followers != null ? { followers: baseline.followers } : {}
+  }
+  const values: Partial<Record<MeasuredMetric, number>> = {}
+  for (const key of metrics) {
+    if (key === 'unmeasured' || (key === 'reviewCount' && channel !== 'google_business_profile')) continue
+    const value = baseline[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) values[key] = value
+  }
+  return values
+}
+
+function displayMetric(key: MeasuredMetric, value: number, channel: RecommendationChannel) {
+  const label = channel === 'instagram' && key === 'views' ? 'views per reel' : metricLabels[key]
+  return `${count(value)} ${label}`
+}
+
 function eligibleBookingLink(setup: ChatSetup) {
-  if (setup.baseline?.bioLink !== null) return null
+  if (setup.baseline?.bioLink !== null || !eligibleChannels(setup).includes('instagram')) return null
   for (const fact of setup.facts ?? []) {
     if (fact.type !== 'BookingLink') continue
     try {
@@ -66,56 +123,84 @@ export function validateRecommendation(setup: ChatSetup, output: unknown): Recom
     throw Error('Recommendation could not be read.')
   }
   const recommendation = parsed.data
-  if (recommendation.metric !== 'unavailable' && setup.baseline?.[recommendation.metric] == null) {
-    console.info('[brand-chat] Recommendation referenced a missing metric', recommendation.metric)
-    throw Error('Missing metric.')
+  const expected = new Set(eligibleChannels(setup))
+  for (const plan of recommendation.plans) {
+    if (!expected.delete(plan.channel)) throw Error('Unexpected or repeated recommendation channel.')
+    if (plan.focus === 'show_products' && !setup.facts?.some(fact => fact.type === 'Product')) {
+      throw Error('Recommendation has no verified product.')
+    }
+    const observed = observedMetrics(setup, plan.channel)
+    const hasData = Object.keys(observed).length > 0
+    const tokens = plan.reason.match(/\{[^{}]*\}/g) ?? []
+    if (plan.evidence === 'unmeasured'
+      ? hasData || tokens.length > 0
+      : observed[plan.evidence] == null || tokens.length !== 1 || tokens[0] !== '{number}') {
+      throw Error('Recommendation reason needs evidence from its channel.')
+    }
+    const condition = plan.reason.replace('{number}', '')
+    const prose = plan.job + ' ' + condition
+    const namesChannel = new RegExp(`\\b${channelLabels[plan.channel]}\\b`, 'i').test(plan.job)
+    if (!namesChannel || condition.trim().split(/\s+/).length < 6
+      || /[{}\d<>]|https?:\/\/|brand guide/i.test(prose)
+      || /\{number\}\s+(?:comments|likes|followers|views|reviews|posts)\b/i.test(plan.reason)
+      || /\b(?:publish|go live|edit your website|update your website)\b/i.test(prose)
+      || hasLongDash(prose) || findVoiceViolations(prose).length) {
+      throw Error('Recommendation copy needs an explanation with supported work and sourced numbers.')
+    }
   }
+  if (expected.size) throw Error('Recommendation skipped an eligible channel.')
   if (recommendation.ownerTask && !taskForRecommendation(setup, recommendation)) {
     throw Error('Recommendation task has no verified booking link or open bio field.')
-  }
-  if (recommendation.work.focus === 'show_products' && !setup.facts?.some(fact => fact.type === 'Product')) {
-    throw Error('Recommendation has no verified product.')
   }
   return recommendation
 }
 
 export async function makeRecommendation(setup: ChatSetup, claude: KitClaude) {
+  const channels = eligibleChannels(setup).map(channel => ({
+    channel, label: channelLabels[channel], evidence: observedMetrics(setup, channel),
+  }))
+  if (!channels.length) throw Error('A confirmed channel is required.')
   const model = await claude(
-    `You are a senior marketer planning Instagram for a small business. Judge the stage from the goal, business type and observed metrics together. Pick the work BLANC can prepare for Month: show_the_work for service and craft, show_products if products are verified, or answer_questions for purchase or booking questions. Choose a metric actually observed for context, or unavailable. Likes, comments and followers do not count sales or bookings. Only choose add_instagram_booking_link if it is listed in eligibleOwnerTasks and fits the goal. Use null otherwise. An owner task is optional. Never recommend website edits, account changes or publication. Return only the structured object.`,
+    `Write BLANC’s reply in the voice of a warm, plainspoken senior marketer. Write two short sentences per channel: the job for this month and why that job fits the business, the goal, and the channel’s numbers. Use the supplied channel list exactly once each, and name each channel in its job. Give them different jobs where the evidence supports it. Explain what the number changes about the recommendation instead of repeating it. For a measured channel, name one evidence key from that channel and use {number} exactly once in reason wherever the full value and unit should appear. Do not write digits or units next to the slot. If there are no measured numbers for that channel, use unmeasured, say so plainly, and propose a sensible test based on what we know. Write the actual owner-facing sentences in first person with natural contractions. Use concrete next steps and everyday words. No headings, list markers, links, markup, em dashes, emojis or marketing jargon. Call the Brand Kit “${BRAND_KIT_NAME}” if mentioned.
+For work choose prepare_posts and match it to a real focus: show_the_work for services or craft, show_products only when a product is verified, or answer_questions. Promise only work BLANC can prepare for review. Avoid suggesting edits to the owner’s website or claiming a post is published or scheduled. Aim to help the business get found, trusted and chosen. Keep followers, views and comments separate from bookings or sales. An optional add_instagram_booking_link task is allowed only if listed in eligibleOwnerTasks and useful for the goal. The task card explains the steps. Return only the structured object.`,
     JSON.stringify({
       goal: setup.goal, signal: setup.goalSignal,
       basics: (setup.facts ?? []).filter(f => ['Name', 'Industry', 'Product', 'Voice'].includes(f.type)).slice(0, 12),
-      baseline: setup.baseline,
-      eligibleOwnerTasks: eligibleBookingLink(setup) ? ['add_instagram_booking_link'] : [],
+      channels, eligibleOwnerTasks: eligibleBookingLink(setup) ? ['add_instagram_booking_link'] : [],
     }),
-    undefined, 850, zodOutputFormat(schema),
+    undefined, 1900, zodOutputFormat(schema),
   )
   return validateRecommendation(setup, kitJson(model))
 }
 
 export function fallbackRecommendation(setup: ChatSetup) {
-  const metric = setup.baseline?.comments != null ? 'comments'
-    : setup.baseline?.views != null ? 'views'
-    : setup.baseline?.followers != null ? 'followers' : 'unavailable'
   return validateRecommendation(setup, {
-    stage: 'unclear', metric, work: { action: 'prepare_instagram_posts', focus: 'answer_questions' }, ownerTask: null,
+    stage: 'unclear',
+    plans: eligibleChannels(setup).map(channel => {
+      const stats = observedMetrics(setup, channel)
+      const priorities = ['comments', 'views', 'likes', 'postsPerWeek', 'reviewCount', 'followers'] as const
+      const evidence = priorities.find(key => stats[key] != null) ?? 'unmeasured'
+      return {
+        channel, action: 'prepare_posts', focus: 'answer_questions', evidence,
+        job: `I’ll use ${channelLabels[channel]} to answer the questions people have before they get in touch.`,
+        reason: evidence === 'unmeasured'
+          ? 'I don’t have reliable numbers here yet, so we can start small and see which questions lead to more interest.'
+          : 'We’re starting with {number}. I’ll use that as a baseline and see whether useful answers draw more interest.',
+      }
+    }),
+    ownerTask: null,
   })
 }
 
 export function recommendationBrief(suggestion: Recommendation) {
-  return `Instagram posts that ${focusLabels[suggestion.work.focus]}.`
+  return suggestion.plans.map(plan => plan.job).join('\n')
 }
 
-export function describeRecommendation(setup: ChatSetup, suggestion: Recommendation) {
-  const baseline = setup.baseline
-  const metric = suggestion.metric
-  const reason = baseline && (
-    metric === 'likes' && baseline.likes != null ? `Your recent posts averaged ${count(baseline.likes)} likes.` :
-    metric === 'comments' && baseline.comments != null ? `Your recent posts averaged ${count(baseline.comments)} comments.` :
-    metric === 'views' && baseline.views != null ? `The reels I could check averaged ${count(baseline.views)} views.` :
-    metric === 'followers' && baseline.followers != null ? `About ${count(baseline.followers)} people follow you on Instagram.` :
-    metric === 'strongestFormat' && baseline.strongestFormat ? `Your ${baseline.strongestFormat.toLowerCase()} posts drew the most views among the formats I could compare.` :
-    'We can start small and see what people respond to.'
-  )
-  return `For Instagram, I’ve added posts that ${focusLabels[suggestion.work.focus]} to your month brief. I’ll prepare them for review after the kit. ${reason ?? ''}`.trim()
+export function recommendationMessage(setup: ChatSetup, suggestion: Recommendation) {
+  return suggestion.plans.map(plan => {
+    const evidence = plan.evidence
+    const why = evidence === 'unmeasured' ? plan.reason
+      : plan.reason.replace('{number}', displayMetric(evidence, observedMetrics(setup, plan.channel)[evidence]!, plan.channel))
+    return `${plan.job} ${why}`
+  }).join('\n\n')
 }

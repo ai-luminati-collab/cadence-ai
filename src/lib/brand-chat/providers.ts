@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { MessageParam, OutputConfig } from '@anthropic-ai/sdk/resources/messages'
 import OpenAI from 'openai'
+import { APIFY_POST_ACTORS, apifyInput, parseApifyPostRows } from '@/lib/competitors/apify'
 import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/data'
 import { getZdrConfig } from '@/lib/zdr-provider'
 import { reserveChatSpend } from './spend'
@@ -74,14 +75,15 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
     return response.choices[0]?.message?.content?.trim() ?? ''
   }
 
-  async function instagram(handle: string) {
+  async function readActorDataset(actorName: string, input: Record<string, unknown>, maxItems: number) {
     await chargeWorkspace(profileCeiling / 1_000_000)
     const settle = await reserveChatSpend(rpc, run.brandId, run.id, {
-      provider: 'apify', model: profileActor, currency: 'USD', ceiling: profileCeiling,
+      provider: 'apify', model: actorName, currency: 'USD', ceiling: profileCeiling,
     })
-    const opened = object(await apifyRead('/actors/' + profileActor + '/runs?waitForFinish=18&maxItems=1&maxTotalChargeUsd=0.15&timeout=45', {
-      method: 'POST', body: JSON.stringify({ usernames: [handle], includeRelatedProfiles: false }),
-    }, 24_000).catch(error => releaseRejected(error, settle)))
+    const opened = object(await apifyRead(
+      `/actors/${actorName}/runs?waitForFinish=18&maxItems=${maxItems}&maxTotalChargeUsd=0.15&timeout=45`,
+      { method: 'POST', body: JSON.stringify(input) }, 24_000,
+    ).catch(error => releaseRejected(error, settle)))
     let actor = object(opened.data)
     const id = apifyId(actor.id)
     if (!id) throw Error('Apify did not return a run ID.')
@@ -93,8 +95,18 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
     const actual = apifyCharge(actor)
     if (actual !== null) await settle(actual, { requestId: id, status: String(actor.status) })
     const dataset = apifyId(actor.defaultDatasetId)
-    if (actor.status !== 'SUCCEEDED' || !dataset) throw Error('Apify did not finish the profile read.')
-    const rows = await apifyRead('/datasets/' + dataset + '/items?clean=true&limit=1')
+    if (actor.status !== 'SUCCEEDED' || !dataset) throw Error('Apify did not finish the account read.')
+    return apifyRead(`/datasets/${dataset}/items?clean=true&limit=${maxItems}`)
+  }
+
+  async function publicPosts(platform: 'facebook' | 'linkedin', profile: string) {
+    const input = apifyInput(platform, profile)
+    if (!input) return []
+    return parseApifyPostRows(platform, await readActorDataset(APIFY_POST_ACTORS[platform], input, 20))
+  }
+
+  async function instagram(handle: string) {
+    const rows = await readActorDataset(profileActor, { usernames: [handle], includeRelatedProfiles: false }, 1)
     const profile = object(Array.isArray(rows) ? rows[0] : null)
     if (String(profile.username).toLowerCase() !== handle || profile.private === true) throw Error('The public profile was unavailable.')
     const posts: CompetitorPost[] = []
@@ -114,5 +126,5 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
     const includesBio = Array.isArray(profile.externalUrls) || Object.hasOwn(profile, 'externalUrl')
     return { followers: knownCount(profile.followersCount) ?? null, posts, bioLink: bioLink?.trim() ?? (includesBio ? null : undefined) }
   }
-  return { claude, scaleway, instagram }
+  return { claude, scaleway, instagram, publicPosts }
 }
