@@ -27,3 +27,5 @@
 - Confirm the full Month and its actual receipts before starting brands 2 and 3. The cross-platform weekly and delivery paths still need live acceptance. Until Yash picks a Brand Kit visualization, Orbit is the provisional one.
 
 - Bombay Island completed the Preview research step. BLANC surfaced the official public Instagram profile and 11,939 followers. The goal message failed twice before Claude returned a usage receipt. Four attempts reserved a combined $0.47711 against the cap. Confirmed Apify spend at this checkpoint was $0.046, with the Instagram run’s charge and the Claude attempts still unreconciled. None of these pending reservations are counted as measured provider charges. Simplified the goal and scope response grammar and retained local validation before retrying the same test brand.
+
+- The exact Vikhroli goal still failed on Preview at `d47dda6`. The new receipts show both Claude requests were rejected with HTTP 400 and each cost $0. The older receipts did not retain the provider’s reason. The next build records a safe reason and request ID, names the retry in chat, and saves a clear goal with an explicit metric independently of the model.

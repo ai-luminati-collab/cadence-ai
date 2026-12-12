@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { date, localChat, stranger } from './helpers/brand-chat-local.mjs'
 import { chatProviders } from '../src/lib/brand-chat/providers.ts'
+import { chatFailureDetails } from '../src/lib/brand-chat/chat-failure.ts'
 import { apifyCharge } from '../src/lib/brand-chat/apify-run.ts'
 import { chatWeek } from '../src/lib/brand-chat/delivery.ts'
 import { isGreeting, parseOwnerTurn, turnContext, turnOutput } from '../src/lib/brand-chat/turn.ts'
@@ -238,6 +239,44 @@ test('goal-stage side turns preserve the checkpoint and an owner correction keep
     assert.equal(goalSignal.sourceType, 'owner')
     assert.equal(goalSignal.startingValue, 12_000)
     assert.match(goalSignal.source, /12k followers/)
+  } finally { await chat.db.close() }
+})
+
+test('Bombay Island’s exact goal saves at the real onboarding checkpoint without model interpretation', async () => {
+  let interpreted = 0
+  const chat = await localChat({ overrideWork: { async understand() { interpreted++; throw Error('Provider unavailable') } } })
+  try {
+    const { brandId } = await chat.start({ website: 'https://www.bombayisland.com/', instagram: '@bombayisland' })
+    await chat.step(brandId)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'more visits to the Vikhroli café, track Instagram comments' })
+    await chat.step(brandId)
+    const result = await chat.read(brandId)
+    assert.equal(interpreted, 0)
+    assert.equal(result.setup.goal, 'More visits to the Vikhroli café')
+    assert.equal(result.setup.goalSignal.metric, 'comments')
+    assert.equal(result.setup.goalSignal.proxyFor, 'walk-ins')
+    assert.equal(result.setup.onboardingStep, 'scope')
+    assert.match(result.messages.at(-1).body, /I can’t see walk-ins directly/)
+  } finally { await chat.db.close() }
+})
+
+test('a failed owner turn reports the named retry, retains the message and omits provider input from logs', async () => {
+  const sensitiveInput = 'test-prompt-that-must-never-appear-in-a-log'
+  const failure = Object.assign(new Error('Credit balance is too low: ' + sensitiveInput), { status: 400 })
+  const chat = await localChat({ overrideWork: { async understand() { throw failure } } })
+  try {
+    const { brandId } = await chat.start({ website: 'https://northline.example', instagram: '@northline' })
+    await chat.step(brandId)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Can you compare those choices first?' })
+    await chat.step(brandId)
+    assert.match((await chat.read(brandId)).messages.at(-1).body, /trying again to save your goal/)
+    await chat.step(brandId)
+    const result = await chat.read(brandId)
+    assert.equal(result.pending, false)
+    assert.match(result.messages.at(-1).body, /Your message is saved/)
+    assert.doesNotMatch(result.messages.at(-1).body, /send it again|resend/)
+    assert.deepEqual(chatFailureDetails(failure), { reason: 'provider_billing', httpStatus: 400 })
+    assert.doesNotMatch(JSON.stringify(chatFailureDetails(failure)), new RegExp(sensitiveInput))
   } finally { await chat.db.close() }
 })
 

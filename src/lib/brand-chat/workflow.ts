@@ -6,12 +6,13 @@ import type { BrandVisualKit } from '@/stores/brand'
 import type { KitCheck, kitSections } from './kit-check'
 import { discoveredChannels, openingRead, recommendationBrief, recommendationMessage, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationTask } from './recommendation'
 import { ChatSpendLimit } from './spend'
-import { isGreeting, type OwnerTurn } from './turn'
+import { explicitGoalTurn, isGreeting, type OwnerTurn } from './turn'
 import { BRAND_KIT_NAME, type MeasuredMonthWait, type OnboardingStep } from './setup-progress'
 import { applyScopeChanges, describeScope, describeScopeSettings, scopeFromProposal, type PostingScope, type RecommendationChannel } from './posting-scope'
 import { askAboutSignal, goalSignal, metricNames, proposeSignal, type GoalMetric, type GoalOutcome, type GoalSignal, type PendingGoalSignal } from './goal-signal'
 
 import { chatJobs, type Role } from './roles'
+import { logChatFailure } from './chat-failure'
 
 export { chatJobs, type Role } from './roles'
 export type ChatReference = { label: string; href: string; role: Role; revision?: number }
@@ -101,7 +102,10 @@ export function summarizeAccount(
 }
 
 export async function runChatWork(service: ChatRpc, work: Work, brandId?: string) {
-  const run = await service<ChatRun | null>('claim_chat_run', { p_brand_id: brandId ?? null })
+  const run = await service<ChatRun | null>('claim_chat_run', { p_brand_id: brandId ?? null }).catch(error => {
+    logChatFailure('claim_chat_run', error)
+    throw error
+  })
   if (!run) return false
 
   const advance = (next: ChatRun['kind'], setup: ChatSetup | null = null, body: string | null = null) =>
@@ -151,6 +155,12 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
   let failed = false
   let kind = 'text'
   let body: string
+  const retryStep = run.kind === 'onboarding_read' ? 'check your website and public profiles'
+    : run.kind === 'onboarding_recommend' ? 'build your posting plan'
+    : run.kind === 'onboarding_kit' ? 'build your Brand Kit'
+    : run.kind === 'verify_kit' ? 'check draft posts against your Brand Kit'
+    : setup?.onboardingStep === 'goal' ? 'save your goal from your last message'
+    : 'read your last message'
 
   try {
     if (run.attempt > 2) throw Error('The previous attempt expired.')
@@ -167,7 +177,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       if (!setup?.goal) throw Error('A goal is required for the recommendation.')
       const recommendation = validateRecommendation(setup, await work.recommend(run, setup))
       const agreed = setup.pendingPostingScope ?? setup.postingScope
-      if (agreed) return saveRecommendation(setup, agreed, recommendation, true)
+      if (agreed) return await saveRecommendation(setup, agreed, recommendation, true)
       const proposed = scopeFromProposal(setup, recommendation)
       setup = { ...setup, recommendation, scopeProposal: proposed, failedStep: undefined }
       body = [
@@ -194,7 +204,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
     } else if (isGreeting(run.body)) {
       body = 'Hi! What can I help with?'
     } else {
-      const turn = await work.understand(run)
+      const turn = explicitGoalTurn(run) ?? await work.understand(run)
       switch (turn.action) {
         case 'answer':
         case 'clarify':
@@ -215,7 +225,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           }
           const existing = setup.pendingGoalSignal
           if (existing && existing.goal.trim().toLowerCase() === turn.goal.trim().toLowerCase() && turn.metric) {
-            return confirmGoal(setup, existing.goal, turn.metric, existing.proxyFor)
+            return await confirmGoal(setup, existing.goal, turn.metric, existing.proxyFor)
           }
           const alreadyAgreed = setup.goal === turn.goal && setup.goalSignal?.metric === turn.metric
           if (alreadyAgreed && setup.goalSignal) {
@@ -223,14 +233,14 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             break
           }
           const proposal = proposeSignal(turn.goal, turn.metric, turn.proxyFor, setup.baseline)
-          if (!proposal) return confirmGoal(setup, turn.goal, turn.metric, turn.proxyFor)
+          if (!proposal) return await confirmGoal(setup, turn.goal, turn.metric, turn.proxyFor)
           setup = { ...setup, pendingGoalSignal: proposal }
           body = askAboutSignal(proposal, setup.baseline)
           break
         }
         case 'choose_goal_signal': {
           const pending = setup?.pendingGoalSignal
-          if (setup && pending) return confirmGoal(setup, pending.goal, turn.metric, pending.proxyFor)
+          if (setup && pending) return await confirmGoal(setup, pending.goal, turn.metric, pending.proxyFor)
           body = turn.metric && setup?.goalSignal?.metric === turn.metric
             ? `We’ve already picked ${metricNames[turn.metric]} for that goal.`
             : 'Which goal would you like to measure with that number?'
@@ -274,10 +284,10 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           break
         case 'retry':
           if (turn.step === 'research' && setup?.stage === 'reading') {
-            return advance('onboarding_read', null, 'I’ll take another look at your business.')
+            return await advance('onboarding_read', null, 'I’ll take another look at your business.')
           }
           if (turn.step === 'recommendation' && setup?.goal) {
-            return advance('onboarding_recommend', null, 'I’ll try the recommendation again with the numbers I have.')
+            return await advance('onboarding_recommend', null, 'I’ll try the recommendation again with the numbers I have.')
           }
           body = 'There’s nothing I can retry on that step right now.'
           break
@@ -302,7 +312,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           break
         case 'accept_scope':
           if (setup?.scopeProposal && setup.recommendation && !setup.pendingPostingScope) {
-            return saveRecommendation(setup, setup.scopeProposal, setup.recommendation, false)
+            return await saveRecommendation(setup, setup.scopeProposal, setup.recommendation, false)
           }
           body = setup?.pendingPostingScope ? 'I still have your changes. Ask me to try the revised plan again.'
             : setup?.postingScope ? 'Your posting plan is already saved.'
@@ -319,7 +329,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             body = updated.error
             break
           }
-          return advance('onboarding_recommend', { ...setup, pendingPostingScope: updated.scope, failedStep: undefined },
+          return await advance('onboarding_recommend', { ...setup, pendingPostingScope: updated.scope, failedStep: undefined },
             'I’ll update the recommendation to match those changes.')
         }
         case 'pause':
@@ -336,7 +346,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             }
           }
           const recovery = !paused && setup.pause ? await work.recoverPause?.(run, setup) : null
-          return service<boolean>('finish_chat_pause_turn', {
+          return await service<boolean>('finish_chat_pause_turn', {
             p_run: run.id, p_attempt: run.attempt, p_paused: paused,
             p_until: until, p_actions: recovery?.actions ?? [], p_body: recovery?.message ?? null,
           })
@@ -358,10 +368,21 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       }
     }
   } catch (error) {
+    logChatFailure(run.kind, error, run)
     if (error instanceof ChatSpendLimit) {
       body = error.message
     } else if (run.attempt < 2) {
-      return advance(run.kind)
+      await service('send_chat_blanc_message', {
+        p_brand_id: run.brandId, p_event_key: 'retry:' + run.id + ':' + run.kind, p_kind: 'job_update',
+        p_body: `I’m trying again to ${retryStep}. Your work is saved.`,
+        p_payload: { version: 1, role, job: chatJobs[role] },
+      }).catch(issue => logChatFailure('send_retry_update', issue, run))
+      try {
+        return await advance(run.kind)
+      } catch (issue) {
+        logChatFailure('queue_retry', issue, run)
+        body = `I couldn’t start another attempt to ${retryStep}. Your work is saved.`
+      }
     } else {
       body = run.kind === 'onboarding_read'
         ? 'I couldn’t finish looking up your business. You can ask me to try again.'
@@ -373,7 +394,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             ? 'I couldn’t finish your Brand Kit. Your choices are saved and you can try again.'
             : run.kind === 'verify_kit'
               ? 'I couldn’t finish checking the test drafts. Your Brand Kit is ready.'
-              : 'I couldn’t finish that reply. Try sending it again.'
+              : `I tried again to ${retryStep} and couldn’t finish. Your message is saved.`
     }
     failed = true
     if (setup && run.kind !== 'owner_turn' && run.kind !== 'verify_kit') {
@@ -386,5 +407,8 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
   return service<boolean>('finish_chat_run', {
     p_run: run.id, p_attempt: run.attempt, p_kind: kind, p_body: body.slice(0, 4000),
     p_payload: payload, p_setup: setup !== run.setup ? setup : null, p_name: name, p_failed: failed,
+  }).catch(error => {
+    logChatFailure('finish_chat_run', error, run)
+    throw error
   })
 }

@@ -4,6 +4,7 @@ import OpenAI from 'openai'
 import { APIFY_POST_ACTORS, apifyInput, parseApifyPostRows } from '@/lib/competitors/apify'
 import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/data'
 import { getZdrConfig } from '@/lib/zdr-provider'
+import { chatFailureDetails } from './chat-failure'
 import { reserveChatSpend } from './spend'
 import type { ChatRpc } from './workflow'
 import { apifyCharge, apifyFinished, apifyId, apifyObject as object, apifyRead } from './apify-run'
@@ -18,8 +19,8 @@ export class ClaudeUnavailable extends Error {}
 
 async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null
-  if (typeof code === 'number' && [400, 401, 403, 404, 413, 422].includes(code)) {
-    await settle(0, { httpStatus: code })
+  if (typeof code === 'number' && [400, 401, 402, 403, 404, 413, 422].includes(code)) {
+    await settle(0, chatFailureDetails(error))
   }
   throw error
 }

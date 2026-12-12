@@ -10,6 +10,7 @@ export const workspace = '33333333-3333-4333-8333-333333333333'
 export const date = '2026-12-11T23:30:00Z'
 
 const args = {
+  send_chat_blanc_message: 'p_brand_id p_event_key p_kind p_body p_payload',
   start_chat_brand: 'p_workspace p_actor p_domain p_site p_instagram p_zone',
   save_chat_setup_checkpoint: 'p_brand p_actor p_version p_request p_setup p_info p_body p_job',
   commit_chat_month_plan: 'p_brand p_lease p_session p_posts',

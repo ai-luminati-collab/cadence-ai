@@ -60,6 +60,21 @@ export function parseOwnerTurn(raw: string): OwnerTurn {
   return turnSchema.parse(result).turn
 }
 
+/** A direct goal with an explicitly named metric does not need interpretation. */
+export function explicitGoalTurn(run: Pick<ChatRun, 'body' | 'setup'>): OwnerTurn | null {
+  const setup = run.setup
+  if (setup?.onboardingStep !== 'goal' || setup.pendingGoalSignal) return null
+  const match = run.body.trim().match(/^(?:(?:my|our) goal is\s+)?((?:more|increase|grow|get|bring|attract|drive|reach|boost|help)\b[^,.!?]{2,490})[,.;]\s*(?:and\s+)?(?:please\s+)?track\s+(?:average\s+)?(?:instagram\s+)?(comments|followers|likes|views)(?:\s+on instagram(?: posts)?)?[.!]?$/iu)
+  if (!match) return null
+  const goal = match[1].trim()
+  const metric = goalMetrics.find(value => value === match[2].toLowerCase())
+  if (!metric) return null
+  const proxyFor = /\bbookings?\b/iu.test(goal) ? 'bookings'
+    : /\b(?:sales|orders|purchases)\b/iu.test(goal) ? 'sales'
+    : /\b(?:walk[ -]?ins|footfall|visits? to)\b/iu.test(goal) ? 'walk-ins' : null
+  return { action: 'set_goal', goal: goal[0].toUpperCase() + goal.slice(1), metric, proxyFor }
+}
+
 export function isGreeting(body: string) {
   return /^(hi|hello|hey)( blanc)?[!.\s]*$/i.test(body.trim())
 }
