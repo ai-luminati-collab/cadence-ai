@@ -1092,7 +1092,7 @@ test('round-7 root-cause hardening regressions (AUD-46..AUD-54): per-brand OAuth
   // AUD-53: Legacy V1 routes cleanly redirect into V2 Studio / Onboarding
   for (const route of ['analytics', 'calendar', 'performance', 'settings', 'strategy', 'trends', 'workspace', 'onboarding']) {
     const pageSrc = fs.readFileSync(path.join(root, 'src/app/(dashboard)', route, 'page.tsx'), 'utf8')
-    assert.match(pageSrc, /redirect\('\/(studio|onboarding\/v2)/, `Legacy route /${route} must cleanly redirect into V2`)
+    assert.match(pageSrc, /redirect\('\/(studio|onboarding\/v2|brand-chat)/, `Legacy route /${route} must cleanly redirect into V2 or the chat setup`)
   }
 
   // AUD-54: Shared ChatMessageBubble + zero remaining /10 self-grades in Performance View

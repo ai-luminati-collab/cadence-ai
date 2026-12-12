@@ -1416,7 +1416,7 @@ function StudioInner() {
             </button>
             <button
               type="button"
-              onClick={() => router.push('/onboarding/v2')}
+              onClick={() => router.push('/brand-chat')}
               className="px-4 py-2 rounded-xl text-xs font-semibold"
               style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
             >

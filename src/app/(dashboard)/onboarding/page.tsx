@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
 
 export default function LegacyOnboardingRedirectPage() {
-  redirect('/onboarding/v2')
+  redirect('/brand-chat')
 }
