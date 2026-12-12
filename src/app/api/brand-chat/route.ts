@@ -125,6 +125,7 @@ export async function GET(request: Request) {
           pausedJobs: Object.entries(doc.data.chatTeam?.enabled || {}).filter(([, enabled]) => enabled === false).map(([job]) => job),
           failedJobs: doc.data.chatTeam?.weekly?.failures || [],
           currentSignal: home.setup.goalSignal && doc.data.chatTeam?.weekly?.current?.[home.setup.goalSignal.metric],
+          readings: doc.data.chatTeam?.weekly?.channels,
         },
       }
       return Response.json({ dashboard: snapshot })

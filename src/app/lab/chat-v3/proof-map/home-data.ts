@@ -1,7 +1,8 @@
 import type { CalendarPost } from '@/stores/brand'
-import type { ChatHome } from '@/lib/brand-chat/workflow'
+import type { ChatHome, ChatSetup } from '@/lib/brand-chat/workflow'
 import { chatJobs } from '@/lib/brand-chat/roles'
 import { metricNames } from '@/lib/brand-chat/goal-signal'
+import { channelLabels, type RecommendationChannel } from '@/lib/brand-chat/posting-scope'
 import type { HomeScreenProps, PerformancePostSummary, PlatformId, SchedulePostItem } from '../screens/types'
 
 export type LiveDashboard = {
@@ -10,7 +11,7 @@ export type LiveDashboard = {
   questions: { id: string; prompt: string; postId?: string | null; expiresAt?: string | null }[];
   connectors: HomeScreenProps['connectors'];
   competitor?: HomeScreenProps['competitor'];
-  team?: { checkedAt?: string; pausedJobs: string[]; failedJobs: string[]; currentSignal?: number | null };
+  team?: { checkedAt?: string; pausedJobs: string[]; failedJobs: string[]; currentSignal?: number | null; readings?: ChatSetup['channelBaselines'] };
 }
 
 const known: Record<string, PlatformId> = {
@@ -49,7 +50,33 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
   const next = timeline.find(post => !['sent_confirmed', 'sent_manual', 'shelved'].includes(post.status))
   const approvedDate = setup.firstMonthApprovedAt || now.toISOString()
   const roi = setup.goalSignal
-  const measured = data.team?.currentSignal ?? (roi && setup.baseline?.[roi.metric])
+  const measured = data.team?.currentSignal ?? roi?.startingValue
+  const publicReadings = { instagram: setup.baseline, ...setup.channelBaselines, ...data.team?.readings }
+  const metrics = (Object.entries(publicReadings) as [RecommendationChannel, NonNullable<ChatSetup['baseline']> | undefined][])
+    .flatMap(([channel, reading]) => {
+      if (!reading || reading.type === 'unavailable') return []
+      const label = channelLabels[channel]
+      const first = channel === 'instagram' ? setup.baseline : setup.channelBaselines?.[channel]
+      for (const key of ['followers', 'comments', 'likes', 'views'] as const) {
+        const value = reading[key]
+        if (typeof value !== 'number' || channel === 'instagram' && roi?.metric === key) continue
+        const from = reading.type === first?.type && reading.source === first?.source && reading.date !== first?.date
+          ? first?.[key] : undefined
+        const change = typeof from === 'number' ? value - from : null
+        return [{
+          id: channel + ':' + key, label: label + ' ' + (key === 'followers' ? 'followers' : 'average ' + key),
+          value: value.toLocaleString(), rawValue: value, updatedAt: time(reading.date, zone),
+          source: reading.type === 'connected' ? 'Connected account' : 'Public profile',
+          trend: change === null ? '' : change === 0 ? 'Steady' : (change > 0 ? '+' : '') + change.toLocaleString(),
+          trendDirection: change === null ? 'pending' as const : change > 0 ? 'up' as const : change < 0 ? 'down' as const : 'flat' as const,
+          period: key === 'followers' ? 'Latest reading' : 'Posts from the last 28 days',
+          comparison: change === null ? '' : 'Since setup',
+          meaning: key === 'followers' ? 'How many accounts follow you.' : 'Measured on posts with visible counts.',
+          blancTake: '', unavailable: false,
+        }]
+      }
+      return []
+    })
   const tasks: HomeScreenProps['tasks'] = [
     ...(home.recommendationTasks || []).filter(task => task.status === 'open').map(task => ({
       id: task.id, priority: 2, title: task.prompt, unlocks: 'Add it in Instagram under Edit profile, then Links.',
@@ -99,13 +126,14 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
     },
     schedule: { weekRange: 'Next seven days', lastChecked: '', posts: timeline },
     last30Days: { periodLabel: 'Your goal and signal', stageNote: setup.goal || '',
-      views: ['All channels'], activeView: 'All channels', metrics: roi ? [{
-        id: roi.metric, label: metricNames[roi.metric], value: measured !== undefined && measured !== null ? measured.toLocaleString() : 'Waiting for data',
+      views: ['All channels', ...new Set(metrics.map(metric => channelLabels[metric.id.split(':')[0] as RecommendationChannel]))],
+      activeView: 'All channels', metrics: [...(roi ? [{
+        id: roi.metric, label: metricNames[roi.metric].replace(/^(average .*?) on Instagram (posts|reels)$/, 'Instagram $1'), value: measured !== undefined && measured !== null ? measured.toLocaleString() : 'Waiting for data',
         rawValue: measured ?? null, trend: '', trendDirection: 'pending', updatedAt: roi.observedAt ? time(roi.observedAt, zone) : '',
         source: roi.sourceType === 'public' ? 'Public profile' : roi.sourceType === 'connected' ? 'Connected account' : 'Owner',
-        period: 'Starting point', comparison: '', meaning: roi.proxyFor ? `A signal of interest. It doesn’t measure ${roi.proxyFor} directly.` : '',
+        period: data.team?.currentSignal != null ? 'Latest reading' : 'Starting point', comparison: '', meaning: roi.proxyFor ? `A signal of interest. It doesn’t measure ${roi.proxyFor} directly.` : '',
         blancTake: '', unavailable: measured === null || measured === undefined,
-      }] : [] },
+      } satisfies HomeScreenProps['last30Days']['metrics'][number]] : []), ...metrics] },
     topPost: summary(measuredPosts[0]), quietestPost: summary(measuredPosts.length > 1 ? measuredPosts.at(-1) : undefined),
     tasks, connectors: data.connectors, competitor: data.competitor || {
       id: 'watch', rivalName: '', platformLabel: '', observedAt: '', exampleTitle: '', finding: 'No competitor finding to review yet.',

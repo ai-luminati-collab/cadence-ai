@@ -99,10 +99,27 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
       const start = signal.startingValue
       lines.push(`I’m seeing ${amount.toLocaleString('en-IN')} for ${metricNames[signal.metric]}${start !== null ? `, from ${start.toLocaleString('en-IN')} when we started` : ''}.`)
     } else if (signal) lines.push('I don’t have a fresh reading for your goal yet.')
-    if (brand.chatTeam?.weekly?.failures?.length) lines.push('Some checks didn’t finish. You can retry the team run from Week.')
-    const lessons = setup.brandKit?.edits.filter(edit => edit.lesson === 'candidate') || []
-    if (lessons.length) lines.push(`I’ve saved ${lessons.length} ${lessons.length === 1 ? 'edit' : 'edits'} for you to review together. Choose which ones I should carry into future posts.`)
+    const checked = brand.chatTeam.weekly
+    if (checked.failures?.length) lines.push('Some checks didn’t finish. You can retry the team run from Week.')
     const references: ChatReference[] = [{ label: 'Open this week', href: href(brand.id, 'week'), role: 'Analyst' }]
+    const opportunities = checked.items?.filter(item => {
+      const saved = items.find(candidate => candidate.id === item.id)
+      return saved && !saved.undoneAt && !saved.acceptedAt && dateZone(new Date(saved.createdAt), zone) >= week.monday
+    }) || []
+    const lessons = setup.brandKit?.edits.filter(edit => edit.lesson === 'candidate') || []
+    const nextIdea = opportunities.find(item => item.competitor?.angle || item.momentMenu?.cards.some(card => card.date && card.date >= local))
+    if (lessons.length) {
+      lines.push(`I’ve saved ${lessons.length} ${lessons.length === 1 ? 'edit' : 'edits'} for you to review together. Choose which ones I should carry into future posts.`)
+    } else if (nextIdea) {
+      const role = nextIdea.competitor ? 'Competitor watch' : 'Trend scout'
+      const date = nextIdea.momentMenu?.cards.find(card => card.date && card.date >= local)?.date
+      const deadline = date || new Date(Date.parse(week.monday) + 6 * day).toISOString().slice(0, 10)
+      const by = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(deadline))
+      lines.push(nextIdea.summary, `Tell me by ${by} if you want me to make a post for this. I’ll keep your approved plan in place otherwise.`)
+      references.push({ label: 'Open the idea', href: '/studio?' + new URLSearchParams({ brandId: brand.id, tab: 'today', fyiItem: nextIdea.id }), role })
+    } else if (!checked.failures?.length) {
+      lines.push('I’ll keep your approved plan in place this week.')
+    }
     if (typeof amount === 'number' && reading?.source.startsWith('https://www.instagram.com/')) references.push({
       label: 'Open the public profile', href: reading.source, role: 'Analyst',
     })

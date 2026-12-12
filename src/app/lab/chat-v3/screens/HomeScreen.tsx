@@ -215,6 +215,7 @@ export default function HomeScreen({
   const openPoints = chat.openPoints.filter(point => visibleTasks.some(task => task.id === point.id && task.kind === 'answer'))
   const visibleMetrics = last30Days.metrics.filter((m) => {
     if (metricView === 'All channels') return true
+    if (live) return m.label.startsWith(metricView + ' ')
     if (metricView === 'Instagram') return m.label.toLowerCase().includes('instagram') || m.label.toLowerCase().includes('save') || m.label.toLowerCase().includes('click')
     return m.label.toLowerCase().includes('whatsapp') || m.label.toLowerCase().includes('google')
   })
@@ -326,7 +327,7 @@ export default function HomeScreen({
                       className={s.secondaryBtn}
                       onClick={() => {
                         if (whatsNext.postId) onShareNow(whatsNext.postId)
-                        setWhatsNextDone('Marked as shared manually. We’ll check results at the next refresh.')
+                        if (!live) setWhatsNextDone('Marked as shared manually. We’ll check results at the next refresh.')
                       }}
                     >
                       <Share2 size={15} aria-hidden="true" /> {whatsNext.secondaryActionLabel}
@@ -341,8 +342,10 @@ export default function HomeScreen({
                         if (whatsNext.postId) {
                           if (whatsNext.actionLabel.toLowerCase().includes('share')) {
                             onShareNow(whatsNext.postId)
-                            setSharedPosts((p) => ({ ...p, [whatsNext.postId!]: true }))
-                            setWhatsNextDone('Marked as shared. BLANC will check engagement on the next daily refresh.')
+                            if (!live) {
+                              setSharedPosts((p) => ({ ...p, [whatsNext.postId!]: true }))
+                              setWhatsNextDone('Marked as shared. BLANC will check engagement on the next daily refresh.')
+                            }
                           } else {
                             onOpenPost(whatsNext.postId)
                             setWhatsNextDone(`Opened “${whatsNext.title}” for your review.`)
@@ -562,9 +565,10 @@ export default function HomeScreen({
           )}
 
           <div className={s.weekStrip}>
+            {live && !schedule.posts.length && <p>Your next approved posts will appear here.</p>}
             {schedule.posts.map((post) => {
               const movedTo = movedPosts[post.id]
-              const effectiveStatus: PostStatus = sharedPosts[post.id] ? 'sent_manual' : isPaused && post.status !== 'sent_confirmed' ? 'held' : post.status
+              const effectiveStatus: PostStatus = live ? post.status : sharedPosts[post.id] ? 'sent_manual' : isPaused && post.status !== 'sent_confirmed' ? 'held' : post.status
               return (
                 <article
                   key={post.id}
@@ -577,7 +581,7 @@ export default function HomeScreen({
                     <span className={s.meta}>{movedTo ? 'Moved' : post.localTime}</span>
                   </div>
                   <div className={s.thumbWrap}>
-                    <Image src={post.thumbnail} alt={post.thumbnailAlt} width={220} height={165} unoptimized />
+                    {post.thumbnail && <Image src={post.thumbnail} alt={post.thumbnailAlt} width={220} height={165} unoptimized />}
                   </div>
                   <span className={s.badge} data-status={effectiveStatus}>{statusLabel(effectiveStatus)}</span>
                   <button
@@ -599,7 +603,7 @@ export default function HomeScreen({
                         className={s.linkBtn}
                         aria-label={`Share now: ${post.title}`}
                         onClick={() => {
-                          setSharedPosts((prev) => ({ ...prev, [post.id]: true }))
+                          if (!live) setSharedPosts((prev) => ({ ...prev, [post.id]: true }))
                           onShareNow(post.id)
                         }}
                       >
@@ -678,8 +682,9 @@ export default function HomeScreen({
             </div>
           )}
 
+          {live && !visibleMetrics.length && <p>I’ll show results here once I can read the account’s numbers.</p>}
           <div className={s.metricsStrip}>
-            {(visibleMetrics.length ? visibleMetrics : last30Days.metrics).map((metric) => {
+            {(live || visibleMetrics.length ? visibleMetrics : last30Days.metrics).map((metric) => {
               const isOpen = expandedMetricId === metric.id
               return (
                 <div key={metric.id} className={s.metricCell}>

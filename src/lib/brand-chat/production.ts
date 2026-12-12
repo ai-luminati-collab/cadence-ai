@@ -35,7 +35,7 @@ export function onboardingParameters(input: { workspaceId: string; website: stri
   }
 }
 
-async function connectedBaseline(brandId: string, profile: string, now: Date) {
+export async function connectedBaseline(brandId: string, profile: string, now: Date) {
   const meta = await getConnection(brandId, 'meta')
   if (!meta?.igUserId || !/^\d+$/.test(meta.igUserId)) return null
   const fields = 'followers_count,username,website,media.limit(20){timestamp,permalink,media_type,media_product_type,like_count,comments_count}'

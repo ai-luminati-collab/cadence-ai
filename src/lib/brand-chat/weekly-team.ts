@@ -12,14 +12,14 @@ import { kitForAgent } from './brand-kit-document'
 import { kitJson } from './kit-check'
 import { chatWeek } from './delivery'
 import { chatProviders } from './providers'
-import { chatRpc, reserveBrandChatWorkspace } from './production'
-import { summarizeAccount, type Baseline } from './workflow'
+import { chatRpc, connectedBaseline, reserveBrandChatWorkspace } from './production'
+import { summarizeAccount, type Baseline, type ChatSetup } from './workflow'
 import { localSlot } from './month'
 
 type WeeklyJob = 'competitors' | 'moments' | 'refresh-metrics'
 type TeamRun = {
   date: string; startedAt: string; finishedAt?: string;
-  failures?: WeeklyJob[]; current?: Baseline; items?: AgentItem[];
+  failures?: WeeklyJob[]; current?: Baseline; channels?: ChatSetup['channelBaselines']; items?: AgentItem[];
 }
 declare module '@/stores/brand' {
   interface BrandData {
@@ -102,6 +102,33 @@ async function readMoments(brand: BrandData, now: Date, provider: ReturnType<typ
   return [item]
 }
 
+async function refreshChannelNumbers(brandId: string, setup: ChatSetup, now: Date, provider: ReturnType<typeof chatProviders>) {
+  const channels: NonNullable<ChatSetup['channelBaselines']> = {}
+  const readings = await Promise.allSettled([
+    (async () => {
+      if (!setup.instagram) return
+      const profile = 'https://www.instagram.com/' + setup.instagram + '/'
+      if (setup.goalSignal?.sourceType === 'connected' || setup.baseline?.type === 'connected') {
+        const connected = await connectedBaseline(brandId, profile, now)
+        if (!connected) throw new Error('Instagram connection is unavailable.')
+        channels.instagram = connected
+        return
+      }
+      const account = await provider.instagram(setup.instagram)
+      channels.instagram = summarizeAccount(profile, 'public', now, account.posts, account.followers)
+    })(),
+    ...(['facebook', 'linkedin'] as const).map(async platform => {
+      if (!setup.postingScope?.channels.some(plan => plan.channel === platform)) return
+      const fact = setup.facts?.find(item => item.type === 'Account' && item.platform === platform)
+      const profile = profileLink(platform, fact?.value || setup.channelBaselines?.[platform]?.source || '')
+      if (!profile) return
+      const posts = await provider.publicPosts(platform, profile)
+      if (posts.length) channels[platform] = summarizeAccount(profile, 'public', now, posts, null, platform)
+    }),
+  ])
+  return { channels, incomplete: readings.some(result => result.status === 'rejected') }
+}
+
 export async function runChatTeam(db: SupabaseClient, brandId: string, now: Date, force = false) {
   let claimed = false
   const startedAt = now.toISOString()
@@ -126,17 +153,17 @@ export async function runChatTeam(db: SupabaseClient, brandId: string, now: Date
   const [competitors, moments, metrics] = await Promise.allSettled([
     enabled.competitors === false ? null : readCompetitors(doc, now, provider, kit),
     enabled.moments === false ? [] : readMoments(doc, now, provider, kit),
-    enabled['refresh-metrics'] === false || !setup.instagram ? null : provider.instagram(setup.instagram),
+    enabled['refresh-metrics'] === false ? null : refreshChannelNumbers(brandId, setup, now, provider),
   ])
   const failures: WeeklyJob[] = []
   if (competitors.status === 'rejected') failures.push('competitors')
   if (moments.status === 'rejected') failures.push('moments')
-  if (metrics.status === 'rejected') failures.push('refresh-metrics')
+  const measured = metrics.status === 'fulfilled' ? metrics.value : null
+  if (metrics.status === 'rejected' || measured?.incomplete) failures.push('refresh-metrics')
   const rival = competitors.status === 'fulfilled' ? competitors.value : null
   const opportunities = [...rival?.items || [], ...(moments.status === 'fulfilled' ? moments.value : [])]
-  const current = metrics.status === 'fulfilled' && metrics.value
-    ? summarizeAccount('https://www.instagram.com/' + setup.instagram + '/', 'public', now, metrics.value.posts, metrics.value.followers)
-    : undefined
+  const instagram = measured?.channels.instagram
+  const current = instagram?.type === setup.goalSignal?.sourceType ? instagram : undefined
   const updated = await updateBrandDocumentVersioned(brandId, live => {
     if (live.chatTeam?.weekly?.startedAt !== startedAt) return null
     const earlier = new Map((live.agentItems || []).map(item => [item.id, item]))
@@ -147,7 +174,7 @@ export async function runChatTeam(db: SupabaseClient, brandId: string, now: Date
     const items = [...earlier.values()].slice(-80)
     return { ...live, agentItems: items, chatTeam: { ...live.chatTeam,
       competitorAccounts: rival?.accounts ?? live.chatTeam.competitorAccounts,
-      weekly: { ...live.chatTeam.weekly, finishedAt: new Date().toISOString(), failures, current, items: opportunities },
+      weekly: { ...live.chatTeam.weekly, finishedAt: new Date().toISOString(), failures, current, channels: measured?.channels, items: opportunities },
     } }
   }, db)
   return updated.ok
