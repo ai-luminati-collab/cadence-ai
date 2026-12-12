@@ -12,10 +12,16 @@
 ## Verification and remaining work
 
 - Local `npm run test:v2` passed 490 tests, including guided setup through owner Brand Kit review, one daily message across two scheduler passes, one weekly note after the team run, exact Month revision approval, the atomic timely swap, the spend cap and the still-picture policy. `npm run test:db` passed 82 checks. TypeScript and a local production build passed. The build emitted the existing Reel renderer warning about the `opentype.js` default import.
-- All six Antigravity screens are merged in `f29c824`. Real-data and action wiring is in progress. Remaining acceptance includes screen actions, the complete weekly and connector paths, the full posting review at phone and desktop widths, and third-party behavior on Preview. Reels are excluded from new setup while their automatic Month review path is incomplete.
+- All six Antigravity screens are merged in `f29c824`, and live screen wiring is in `aceb2ed`. Home leads with results and tasks, uses a compact connector list and pause control, and has one share action per post. Brand Kit uses Orbit as the provisional map with a simpler navigation grid on constrained devices. Remaining acceptance includes screen actions, the complete weekly and connector paths, the full posting review at phone and desktop widths, and third-party behavior on Preview. Reels are excluded from new setup while their automatic Month review path is incomplete.
 - The eight approved migrations applied in order to the shared SMM App Supabase project. Verify access on Preview. Use one new business to measure website, public Instagram and onboarding through a finished Month first. Reconcile provider receipts before estimating the other two. If three full months exceed $30, test two weeks each for the other two businesses. Use public data, and keep every Preview post in review or share-only.
 
 ## Spend and approvals
 
 - Round 4 live provider spend is **$0 of $30**. The three-business Preview run has not started. No Preview test brands were connected to any real social accounts.
 - Yash approved the [eight SQL files](sol-sql-batch.md) with Claude and Fal each raised to the shared $30 cap. Verified the refreshed spend-file hash and ran 82 database checks plus seven Round 4 disposable tests before shared Supabase. Reinstate narrower per-owner provider caps before launch.
+
+## Preview run
+
+- The initial Vercel branch deployment succeeded at `9207811`. The stable [blanc-chat Preview](https://cadence-ai-git-blanc-chat-ai-luminati-collabs-projects.vercel.app/brand-chat) is the test entry. `aceb2ed` adds the live workspace screens. Instagram, Facebook and LinkedIn OAuth initiation for chat brands is disabled on Preview.
+- Brand 1 is queued for the Bombay Island Coffee Company café and roastery. [Official website](https://www.bombayisland.com/) · [Full City Roast product reference](https://www.bombayisland.com/products/full-city-roast). Start the brand from this website once a BLANC workspace member signs in to the Preview. The new branch alias opened the BLANC login form. No new brand or provider requests were started. Recorded provider spend is **$0**.
+- Confirm the full Month and its actual receipts before starting brands 2 and 3. The cross-platform weekly and delivery paths still need live acceptance. Until Yash picks a Brand Kit visualization, Orbit is the provisional one.
