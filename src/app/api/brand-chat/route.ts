@@ -415,6 +415,11 @@ export async function POST(request: Request) {
       const result = await chatRpc(admin)('approve_chat_month_posts', {
         p_brand: brandId, p_actor: user.id, p_session: session, p_posts: selected,
       })
+      // Approved finished revisions no longer depend on earlier missing-fact questions.
+      const expired = await admin.from('owner_questions').update({ status: 'expired' })
+        .eq('brand_id', brandId).eq('source', 'post').eq('kind', 'question').eq('status', 'open')
+        .in('post_id', posts.map(post => post.id))
+      if (expired.error) logChatFailure('close_obsolete_post_questions', expired.error)
       return Response.json(result)
     }
     if (action === 'mark-shared') {
