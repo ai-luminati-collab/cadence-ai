@@ -29,9 +29,9 @@ export function BrandLogoMark({ brand, size = 48 }: { brand: BrandIdentity; size
       <svg
         role="img"
         aria-label={`${brand.name} logo`}
-        width={size * 2.4}
+        width={size * 2.8}
         height={size}
-        viewBox="0 0 144 60"
+        viewBox="0 0 168 60"
         fill="none"
       >
         <rect x="2" y="6" width="48" height="48" rx="8" fill="#E9F2FF" stroke="#1E4B8F" strokeWidth="2.5" />
@@ -51,15 +51,15 @@ export function BrandLogoMark({ brand, size = 48 }: { brand: BrandIdentity; size
     <svg
       role="img"
       aria-label={`${brand.name} logo`}
-      width={size * 2.4}
+      width={size * 2.8}
       height={size}
-      viewBox="0 0 144 60"
+      viewBox="0 0 168 60"
       fill="none"
     >
       <rect x="2" y="6" width="48" height="48" rx="24" fill="#FBECE3" stroke="#A14F35" strokeWidth="2.5" />
       <path d="M16 37c0-10 20-10 20 0H16Z" fill="#A14F35" />
       <path d="M20 22h12" stroke="#A14F35" strokeWidth="2.5" strokeLinecap="round" />
-      <text x="60" y="29" fill="#1B1B1F" fontSize="15" fontWeight="700" fontFamily="sans-serif">
+      <text x="60" y="29" fill="#1B1B1F" fontSize="14.5" fontWeight="700" fontFamily="sans-serif">
         KORA CLAY
       </text>
       <text x="60" y="44" fill="#A14F35" fontSize="9.5" fontWeight="600" letterSpacing="1.4" fontFamily="sans-serif">
