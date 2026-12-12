@@ -3,7 +3,6 @@
 import { useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
-  Check,
   Copy,
   Download,
   Edit3,
@@ -64,46 +63,14 @@ export default function ConnectorsScreen({
   }
 
   function handleConnectClick(conn: ConnectorCardDetail) {
-    setConnectors((prev) =>
-      prev.map((c) =>
-        c.id === conn.id
-          ? {
-              ...c,
-              readStatus: 'connected',
-              postStatus: c.platform === 'instagram' ? 'share_only' : c.postStatus === 'private_only' ? 'private_only' : 'direct',
-              canConnect: false,
-              canDisconnect: true,
-              needsFixReason: undefined,
-              affectedPostsCount: 0,
-              capabilities: {
-                ...c.capabilities,
-                readNumbers: { state: 'available', label: 'Connected & verified' },
-                directPublish:
-                  c.platform === 'instagram'
-                    ? c.capabilities.directPublish
-                    : c.postStatus === 'private_only'
-                      ? c.capabilities.directPublish
-                      : { state: 'available', label: 'Direct posting active' },
-              },
-            }
-          : c,
-      ),
-    )
+    // Opening the connection screen does not verify an account or a post.
     onConnect(conn.id)
-    setCardReceipts((prev) => ({
-      ...prev,
-      [conn.id]: `Verified ${conn.label} for ${brand.name}. Future eligible slots will use this capability.`,
-    }))
   }
 
   function handleFixClick(conn: ConnectorCardDetail, resolution: 'reconnect' | 'switch_to_share' | 'check_platform') {
     onFix(conn.id, resolution)
     if (resolution === 'reconnect') {
-      handleConnectClick(conn)
-      setCardReceipts((prev) => ({
-        ...prev,
-        [conn.id]: `Reconnected ${conn.label}. Eligible scheduled posts will retry cleanly.`,
-      }))
+      return
     } else if (resolution === 'switch_to_share') {
       setConnectors((prev) =>
         prev.map((c) =>
@@ -178,7 +145,8 @@ export default function ConnectorsScreen({
           </span>
           <h1 className={s.h1}>What Blanc can read, post, or share</h1>
           <p className={s.lead}>
-            Every channel states its real capability—reading numbers, direct posting, private upload, or one-tap sharing—with zero surprises.
+            You decide when to share each post. For LinkedIn company Pages, share by hand.
+            BLANC can only post to a personal LinkedIn profile, and direct posting is off.
           </p>
         </div>
         <button

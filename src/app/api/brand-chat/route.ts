@@ -110,15 +110,17 @@ export async function GET(request: Request) {
         const connected = Boolean(kind === 'instagram' && meta?.igUserId || kind === 'facebook' && meta?.pageId || kind === 'linkedin' && linkedin?.personUrn)
         const baseline = home.setup.channelBaselines?.[channel.channel] ?? (kind === 'instagram' ? home.setup.baseline : null)
         const publicOnly = baseline?.type === 'public'
-        const direct = connected && kind !== 'instagram' && !isProofMapPreview() && home.setup.sharePreference === 'done' && !home.setup.shareOnlyChannels?.includes(kind)
         const label = kind === 'instagram' ? 'Instagram' : kind === 'linkedin' ? 'LinkedIn' : kind === 'facebook' ? 'Facebook'
           : kind === 'whatsapp' ? 'WhatsApp Status' : kind === 'google_business' ? 'Google Business Profile'
             : kind === 'tiktok' ? 'TikTok' : kind === 'youtube' ? 'YouTube Shorts' : 'Pinterest'
         connectors.push({ id: kind, platform: kind, label, handle: kind === 'instagram' && home.setup.instagram ? '@' + home.setup.instagram : '',
           readStatus: connected ? 'connected' : publicOnly ? 'public_only' : 'disconnected',
           readDetail: connected ? 'Connected' : publicOnly ? 'Public numbers' : 'No connected account',
-          postStatus: direct ? 'direct' : 'share_only', postDetail: direct ? 'BLANC can schedule approved posts.' : 'Share the finished post yourself.',
-          lastChecked: baseline?.date || '', canConnect: !isProofMapPreview() && !connected && ['instagram', 'facebook', 'linkedin'].includes(kind), canDisconnect: connected, isShareOnly: !direct,
+          postStatus: 'share_only',
+          postDetail: kind === 'linkedin'
+            ? 'Share company Page posts yourself. BLANC’s LinkedIn connection only supports personal profiles.'
+            : 'Share the finished post yourself. Connecting an account won’t publish anything.',
+          lastChecked: baseline?.date || '', canConnect: !isProofMapPreview() && !connected && ['instagram', 'facebook', 'linkedin'].includes(kind), canDisconnect: connected, isShareOnly: true,
         })
       }
       const snapshot: LiveDashboard = {
@@ -397,16 +399,14 @@ export async function POST(request: Request) {
       const brand = await readBrandDocument(brandId, admin)
       const current = brand && await readChatMonth(admin, brand.data)
       if (!current || current.session.id !== session || current.session.status === 'building') return failed({ code: '40001' })
-      const deliver = !isProofMapPreview() && brand?.data.chatOnboarding?.sharePreference === 'done'
-      const [linkedin, meta] = deliver ? await Promise.all([getConnection(brandId, 'linkedin'), getConnection(brandId, 'meta')]) : [null, null]
       const selected = posts.map(wanted => {
         const row = current.posts.find(item => item.post.id === wanted.id)
         if (!row?.ready || !row.approvedAt && (wanted.version !== row.version ||
           row.post.chatMonth?.reviewFlags.some(flag => !row.post.chatMonth!.confirmedFlags?.includes(flag)))) return null
         const post = row.post
         const platform = post.platform.toLowerCase()
-        const schedule = !brand?.data.chatOnboarding?.shareOnlyChannels?.includes(platform)
-          && Boolean(platform === 'linkedin' && linkedin?.personUrn || platform === 'facebook' && meta?.pageId)
+        // Approval saves the design and date. It never authorizes a public post.
+        const schedule = false
         const urls = post.format === 'Reel' ? [] : channelArtworkUrls(post.finishedPictures?.urls || [], platform)
         const replacement = !row.approvedAt && replacementFor(row, current.posts, brand?.data.chatOnboarding)
         return { id: wanted.id, version: wanted.version, schedule, hash: scheduleHash(post, platform), urls, ...(replacement || {}) }

@@ -2,7 +2,7 @@ import type { ChatHome } from '@/lib/brand-chat/workflow'
 import type { readChatMonth } from '@/lib/brand-chat/month-runtime'
 import { BRAND_KIT_NAME } from '@/lib/brand-chat/setup-progress'
 import { metricNames } from '@/lib/brand-chat/goal-signal'
-import { recommendationReason } from '@/lib/brand-chat/recommendation'
+import { recommendationReason } from '@/lib/brand-chat/recommendation-metrics'
 import { channelLabels } from '@/lib/brand-chat/posting-scope'
 import type {
   BrandIdentity, BrandKitScreenProps, ConnectorsScreenProps, KitSectionKey, MonthPostPreview,

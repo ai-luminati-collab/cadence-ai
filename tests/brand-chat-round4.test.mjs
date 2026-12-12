@@ -372,3 +372,85 @@ test('Month copy uses short citations and saves the exact Kit and owner fact IDs
   })
   assert.deepEqual(saved.chatMonth.evidence, ['kit-proof', 'owner-answer:0'])
 })
+
+test('chat delivery stays manual even for a connected account or an old queue row', async () => {
+  const { manualChatDelivery } = await import('../src/lib/brand-chat/manual-delivery.ts')
+  assert.equal(manualChatDelivery('brand_chat_test'), true)
+  assert.equal(manualChatDelivery('legacy', true), true)
+  assert.equal(manualChatDelivery('legacy'), false)
+})
+
+test('the client can display a recommendation without loading the server kit checker', async () => {
+  const { recommendationReason } = await import('../src/lib/brand-chat/recommendation-metrics.ts')
+  const plan = { channel: 'instagram', evidence: 'comments', reason: 'We saw {number}.' }
+  assert.equal(recommendationReason({ baseline: { type: 'public', comments: 4 } }, plan), 'We saw 4 comments per post.')
+  assert.doesNotMatch(recommendationReason({}, plan), /\{number\}/)
+})
+
+test('December owner exception, provider ceilings, shared spend and UTC expiry', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const sql = await readFile(new URL('../briefs/owner-monthly-caps.sql', import.meta.url), 'utf8')
+  const chat = await localChat()
+  try {
+    const { brandId } = await start(chat)
+    const { brandId: second } = await start(chat, 'https://other.example.com')
+    const fixed = month => sql.replace("date_trunc('month', now() at time zone 'UTC')::date", "date '" + month + "'")
+      .replaceAll('brand_chat_584c942b0bdc4db08c0f0f193030cad3', brandId)
+    const ids = ['cfa50db2-00f0-469b-9e31-7d832b522d54', 'b608689f-cfa1-4fd3-9e10-72dc27382952',
+      '141fd7e3-3303-47e8-bafb-c138e1a19995', 'a8deca77-2fa1-46bf-a3b5-a05bf5fc31f0']
+    for (const [i, id] of ids.entries()) {
+      await chat.db.query(`insert into chat_provider_usage
+        (id, owner_id, brand_id, month, provider, model, currency, reserved, actual, settled_at, receipt)
+        values ($1, $2, $3, '2026-12-01', 'claude', 'test', 'USD', $4, 0, now(), '{"source":"reservation_release"}')`,
+        [id, owner, brandId, i === 3 ? 117110 : 120000])
+    }
+    const reserve = (brand, provider, amount) => chat.rpc('reserve_chat_spend', {
+      p_brand: brand, p_id: randomUUID(), p_run: null, p_provider: provider,
+      p_model: 'test', p_currency: provider === 'scaleway' ? 'EUR' : 'USD', p_reserved: amount,
+    })
+    await chat.db.exec(fixed('2026-12-01'))
+    const otherWorkspace = randomUUID()
+    await chat.db.query("insert into workspaces (id,name,created_by) values ($1,'Other owner',$2)", [otherWorkspace, stranger])
+    await chat.db.query("insert into brands (id,workspace_id,name,chat_enabled) values ('brand_chat_other',$1,'Other brand',true)", [otherWorkspace])
+    assert.equal(await reserve('brand_chat_other', 'claude', 5000000), true)
+    assert.equal(await reserve('brand_chat_other', 'claude', 4000001), false)
+    assert.equal(await reserve('brand_chat_other', 'fal', 5000000), true)
+    assert.equal(await reserve('brand_chat_other', 'apify', 2000000), true)
+    assert.equal(await reserve('brand_chat_other', 'apify', 1), false)
+    for (let i = 0; i < 12; i++) {
+      assert.equal(await reserve(i % 2 ? second : brandId, i < 7 ? 'claude' : 'fal', 5000000), true)
+    }
+    assert.equal(await reserve(second, 'apify', 1), false)
+    await chat.db.exec(fixed('2027-01-01'))
+    assert.equal(await reserve(second, 'fal', 5000000), true)
+    assert.equal(await reserve(brandId, 'fal', 1000001), false)
+    assert.equal(await reserve(brandId, 'claude', 4000000), true)
+    assert.equal(await reserve(second, 'scaleway', 2000001), false)
+    assert.equal(await reserve(second, 'scaleway', 2000000), true)
+    assert.equal(await reserve(brandId, 'claude', 1), false)
+    await chat.db.exec(fixed('2027-02-01'))
+    assert.equal(await reserve(brandId, 'claude', 5000000), true)
+    assert.equal(await reserve(second, 'claude', 4000001), false)
+  } finally { await chat.db.close() }
+})
+
+test('queued and direct chat sends stop after authentication, before credentials or transport', async () => {
+  const { executePublishRequest } = await import('../src/lib/publish-service.ts')
+  const { runScheduledPost } = await import('../src/lib/server/scheduler.ts')
+  const { queueYouTube } = await import('../src/lib/channels/queue.ts')
+  const unexpected = () => assert.fail('manual sharing must not touch a provider or create a queue row')
+  const deps = { authenticate: async () => ({ userId: 'owner' }), readBrandCookie: unexpected,
+    claim: unexpected, sendChannel: unexpected, fetchImpl: unexpected, finish: unexpected }
+  for (const platform of ['Facebook', 'Instagram', 'LinkedIn', 'YouTube']) {
+    const request = { brandId: 'brand_chat_test', platform, postId: 'p', caption: 'Ready', confirmedNotLive: true }
+    assert.equal((await executePublishRequest(request, deps)).httpStatus, 409)
+    const row = { id: 's', brand_id: 'brand_chat_test', post_id: 'p', platform, run_at: new Date().toISOString() }
+    const held = []
+    assert.equal(await runScheduledPost(row, {
+      readBrand: async () => ({ calendar: [{ id: 'p' }] }), mayPublish: unexpected, publish: deps,
+      finishRow: async (id, patch) => held.push([id, patch.status]),
+    }), 'needs_attention')
+    assert.deepEqual(held, [['s', 'needs_attention']])
+  }
+  assert.equal(await queueYouTube({ from: unexpected }, 'brand_chat_test', {}, 'owner', 'approval'), false)
+})

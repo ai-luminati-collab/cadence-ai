@@ -204,6 +204,7 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
       <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'retry_month' })}>Try the month again</button>
     </>}
     {current === 'connect' && <>
+      <p>Connect an account to see its numbers. You’ll still share every post yourself.</p>
       {onOpenConnectors && <button className={s.back} type="button" onClick={onOpenConnectors}>Open account connections</button>}
       <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'done' })}>Accounts are connected</button>
       <button className={s.back} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'share' })}>I’ll share the posts myself</button>

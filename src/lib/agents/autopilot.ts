@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { isChannel } from '@/lib/channels/catalog'
@@ -15,6 +16,7 @@ import { activeAlertTexts, canUseAutopilot, postType, publicCopy, uninterruptedA
 import type { AgentItem } from './state'
 
 export function autopilotEligible(brand: BrandData, post: CalendarPost) {
+  if (manualChatDelivery(brand.id, Boolean(post.chatMonth))) return false
   const type = postType(post, brand)
   return post.agentDraft === true && !post.needsDetails && !post.holdReason && !isPostLiveOrPossiblyLive(post) &&
     !activeAlertTexts(brand, post).length && canUseAutopilot(type) &&

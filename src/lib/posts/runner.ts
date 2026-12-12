@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import { after } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { produceStage2PostAction } from '@/actions/agencySuite'
@@ -334,6 +335,10 @@ async function executePublishJob(job: PostJobRow, db: SupabaseClient): Promise<v
   const postLookup = await getPostRow(job.brand_id, job.post_id, db)
   if (!postLookup.row) throw new Error('Post not found.')
   const post = calendarPostFromRow(postLookup.row)
+  if (manualChatDelivery(job.brand_id, Boolean(post.chatMonth))) {
+    await completePostJob(job.id, { skipped: true, reason: 'share_only' }, db)
+    return
+  }
   const payload = (job.result?.input || {}) as {
     platform?: string
     imageUrls?: string[]

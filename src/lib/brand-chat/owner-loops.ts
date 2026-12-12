@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import type { AgentItem } from '@/lib/agents/state'
 import type { ChatReference, ChatRpc, ChatSetup } from './workflow'
@@ -136,7 +137,7 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
     if (!row.approvedAt || !row.ready || row.publishedAt || !row.slot || row.post.chatMonth?.shareState === 'shared') continue
     const date = dateZone(new Date(row.slot), zone)
     if (row.post.chatMonth?.shareState === 'shelved' || row.post.chatMonth?.shareState === 'not_shared') continue
-    if (date === local && (row.post.platform === 'Instagram' || setup.sharePreference === 'share')) {
+    if (date === local && (manualChatDelivery(brand.id, Boolean(row.post.chatMonth)) || row.post.platform === 'Instagram' || setup.sharePreference === 'share')) {
       await emit('reminder', 'share:' + row.post.id, `Your ${row.post.platform} post is ready to share today.`,
         [{ label: 'Open the post to share', href: href(brand.id, 'week', { postId: row.post.id }), role: 'Designer' }], 'Designer', true)
     }

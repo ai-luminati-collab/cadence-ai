@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
 import { channelArtworkUrls } from '@/lib/post-design'
@@ -37,6 +38,7 @@ export async function settleChatDeliverySlots(db: SupabaseClient, brand: BrandDa
       }
       continue
     }
+    if (manualChatDelivery(brand.id, Boolean(post.chatMonth))) continue
     if (row.approved_at || Date.parse(row.scheduled_for) < now.getTime() || isProofMapPreview() || !permitsEvergreenContinuity(brand, post)
       || !monthPostReady(brand, post) || setup.sharePreference !== 'done') continue
     // Only the reviewed connector paths are scheduled. Instagram remains ready to share.

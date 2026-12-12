@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import { sameArtworkUrls } from '@/lib/post-design'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
@@ -55,7 +56,7 @@ export const POST = withApiTelemetry("api/schedule", async function POST(req: Ne
   const post = postLookup.row ? calendarPostFromRow(postLookup.row) : brand?.calendar?.find((p) => p.id === body.postId)
   if (!brand || !post) return fail(404, 'This post is not saved yet. Wait a moment and try again.')
   if (post.chatMonth && !postLookup.row?.approved_at) return fail(409, 'Approve the finished post in Month first.')
-  if (post.chatMonth && platform === 'instagram') return fail(409, 'This post is ready to share yourself on Instagram.')
+  if (manualChatDelivery(brandId, Boolean(post.chatMonth))) return fail(409, 'Download the finished post and share it yourself.')
   if (getVerificationStatus(post) !== 'passed') return fail(409, 'Run the check and make sure it passes before scheduling.')
   if (pausePromotion(brand, post)) return fail(409, 'Sales and offers are paused while a service problem is open.')
   if (needsServiceRecheck(brand, post)) return fail(409, 'There is a new service alert. Check this draft again before scheduling.')

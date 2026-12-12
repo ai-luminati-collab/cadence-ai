@@ -11,15 +11,8 @@ import {
   recommendationChannels, startingCadence, type RecommendationChannel,
 } from './posting-scope'
 
-const metricLabels = {
-  followers: 'followers',
-  postsPerWeek: 'posts per week',
-  likes: 'likes per post',
-  comments: 'comments per post',
-  views: 'views per video',
-  reviewCount: 'Google reviews',
-}
-const metrics = ['followers', 'postsPerWeek', 'likes', 'comments', 'views', 'reviewCount', 'unmeasured'] as const
+import { count, metrics, observedMetrics, recommendationReason } from './recommendation-metrics'
+export { recommendationReason } from './recommendation-metrics'
 
 const schema = z.strictObject({
   stage: z.enum(['new', 'growing', 'established', 'unclear']),
@@ -36,8 +29,6 @@ const schema = z.strictObject({
 })
 
 export type Recommendation = z.infer<typeof schema>
-type ChannelPlan = Recommendation['plans'][number]
-type MeasuredMetric = Exclude<ChannelPlan['evidence'], 'unmeasured'>
 
 export type RecommendationTask = {
   id: string
@@ -46,7 +37,6 @@ export type RecommendationTask = {
   status: 'open' | 'answered' | 'skipped' | 'expired'
 }
 
-const count = (n: number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(n)
 
 export function openingRead(baseline: Baseline, name: string | null) {
   const intro = name ? `I took a look at ${name.replace(/[™®]/g, '')}.` : 'I’ve had a look at what’s available online.'
@@ -74,26 +64,6 @@ export function discoveredChannels(setup: ChatSetup): RecommendationChannel[] {
 function eligibleChannels(setup: ChatSetup) {
   const scope = setup.pendingPostingScope ?? setup.postingScope
   return scope?.channels.map(row => row.channel) ?? setup.approvedChannels ?? discoveredChannels(setup)
-}
-
-function observedMetrics(setup: ChatSetup, channel: RecommendationChannel) {
-  const baseline = setup.channelBaselines?.[channel] ?? (channel === 'instagram' ? setup.baseline : undefined)
-  if (!baseline) return {}
-  if (baseline.type === 'unavailable') {
-    return baseline.ownerFollowersAt && baseline.followers != null ? { followers: baseline.followers } : {}
-  }
-  const values: Partial<Record<MeasuredMetric, number>> = {}
-  for (const key of metrics) {
-    if (key === 'unmeasured' || (key === 'reviewCount' && channel !== 'google_business_profile')) continue
-    const value = baseline[key]
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) values[key] = value
-  }
-  return values
-}
-
-function displayMetric(key: MeasuredMetric, value: number, channel: RecommendationChannel) {
-  const label = channel === 'instagram' && key === 'views' ? 'views per reel' : metricLabels[key]
-  return `${count(value)} ${label}`
 }
 
 function eligibleBookingLink(setup: ChatSetup) {
@@ -206,14 +176,6 @@ export function fallbackRecommendation(setup: ChatSetup) {
 
 export function recommendationBrief(suggestion: Recommendation) {
   return suggestion.plans.map(plan => plan.job).join('\n')
-}
-
-export function recommendationReason(setup: ChatSetup, plan: Recommendation['plans'][number]) {
-  const evidence = plan.evidence
-  const raw = evidence === 'unmeasured' ? undefined : observedMetrics(setup, plan.channel)[evidence]
-  return evidence === 'unmeasured' ? plan.reason
-    : typeof raw === 'number' ? plan.reason.replace('{number}', displayMetric(evidence, raw, plan.channel))
-      : 'I’ll check how this channel responds once I have a fresh reading.'
 }
 
 export function recommendationMessage(setup: ChatSetup, suggestion: Recommendation) {

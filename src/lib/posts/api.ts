@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PostRequest, PostView, RequestPost } from '@/lib/v1/contract'
 import { getAdmin } from '@/lib/server/admin'
@@ -254,6 +255,9 @@ export async function approvePostRow(params: {
   }
 
   const provider = platform === 'linkedin' ? 'linkedin' : platform === 'instagram' || platform === 'facebook' ? 'meta' : null
+  if (manualChatDelivery(params.brandId)) {
+    return { ok: true, scheduled: false, manualPosting: true, message: 'Ready. Post it yourself' }
+  }
   const connection = provider ? await getConnection(params.brandId, provider) : null
   const connected = Boolean(
     connection &&

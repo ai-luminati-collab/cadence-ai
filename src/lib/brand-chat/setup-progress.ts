@@ -8,7 +8,7 @@ export const onboardingSteps = [
   ['photos', 'Product photos', 'Choose product photos', 'You can keep the photos I found, add your own, or skip this step.'],
   ['look', 'Look and feel', 'Pick a look you like', 'Choose a few pictures that feel right for your business, or skip this step.'],
   ['brand_kit', BRAND_KIT_NAME, 'Review your Brand Kit', 'Set aside about 3 minutes to check the facts and voice I’ll use.'],
-  ['connect', 'Connect accounts', 'Connect your posting accounts', 'Connect the accounts you want to use. You can also choose to share the finished posts yourself.'],
+  ['connect', 'Connect accounts', 'Choose which accounts to connect', 'You can connect your accounts for insights or skip this step. You’ll share each post yourself.'],
   ['prepare_month', 'Month preparation', 'Preparing your first month', 'I’ll let you know here when your designs are ready. You can leave this page while I work.'],
   ['approve_month', 'Month approval', 'Approve your first month', 'You can review the finished designs all at once. Set aside about 2 minutes.'],
 ] as const

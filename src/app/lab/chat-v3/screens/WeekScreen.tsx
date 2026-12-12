@@ -124,7 +124,7 @@ export default function WeekScreen({
               <span className={s.node} aria-hidden="true" />
               <div>
                 <h2 id="week-seven-days" className={s.h2}>Seven days of posts</h2>
-                <span className={s.meta}>{weekRange} · Local times in {brand.location}</span>
+                <span className={s.meta}>{weekRange} · Local times</span>
               </div>
             </div>
             <button

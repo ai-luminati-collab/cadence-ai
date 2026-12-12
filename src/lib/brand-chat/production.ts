@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { brandMayRun } from '@/lib/billing/entitlements'
 import { workspaceAiFor } from '@/lib/billing/ai-usage'
 import type { CompetitorPost } from '@/lib/competitors/data'
 import { readSite, shortFetch } from '@/lib/plan/reader'
@@ -165,9 +166,15 @@ export function providerChatWork(
 }
 
 export async function reserveBrandChatWorkspace(db: SupabaseClient, brandId: string, amount: number) {
-  // Round 4 Preview calls already reserve before inference in reserve_chat_spend.
-  // The workspace estimate never reconciles, so debiting it again blocks this test early.
-  if (isProofMapPreview() && brandId.startsWith('brand_chat_')) return
+  // Each paid chat request still requires reserve_chat_spend before inference.
+  // Preserve workspace entitlement checks without a second, non-settling estimate.
+  if (brandId.startsWith('brand_chat_')) {
+    if (!isProofMapPreview()) {
+      const permission = await brandMayRun(db, brandId)
+      if (!permission.ok) throw new ChatSpendLimit(permission.reason)
+    }
+    return
+  }
   const budget = await workspaceAiFor(db, brandId, (_target, change) => updateBrandDocument(brandId, change, db))
   if (budget && !budget.blocked && await budget.reserve(amount)) return
   throw new ChatSpendLimit('I’ve reached this workspace’s budget for now. Your work is saved.')
