@@ -361,11 +361,13 @@ test('Month copy uses short citations and saves the exact Kit and owner fact IDs
     if (++calls === 1) {
       assert.deepEqual(request.citations.map(row => row.ref), ['E1', 'E2'])
       assert.equal(request.topic, undefined)
-      return JSON.stringify({ topic: 'Coffee notes', concept: 'A sourced coffee spotlight', headline: 'YB-04',
-        body: 'Rose, lychee, peach', caption: 'Which note would you look for?', carousel: [], evidence: ['E1', 'E2'],
+      return JSON.stringify({ topic: 'Coffee notes', concept: 'A sourced coffee spotlight', headline: 'YB-04 ☕️',
+        body: 'Rose, lychee, peach', caption: 'Which note would you look for? ☕️', carousel: [], evidence: ['E1', 'E2'],
         flags: [], missingQuestion: null })
     }
     assert.deepEqual(request.citations.map(row => row.id), ['kit-proof', 'owner-answer:0'])
+    assert.equal(request.draft.headline, 'YB-04')
+    assert.equal(request.draft.caption, 'Which note would you look for? ☕️')
     return JSON.stringify({ passed: true, reason: 'Sourced', missingQuestion: null, flags: [] })
   })
   assert.deepEqual(saved.chatMonth.evidence, ['kit-proof', 'owner-answer:0'])

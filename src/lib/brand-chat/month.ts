@@ -58,6 +58,14 @@ export function monthSlots(brandId: string, scope: PostingScope, timeZone: strin
   }).sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor) || a.channel.localeCompare(b.channel))
 }
 
+const visualGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const emojiGlyph = /[\p{Emoji_Presentation}\uFE0F\u20E3]/u
+
+function pictureWords(text: string) {
+  return Array.from(visualGraphemes.segment(text), part => emojiGlyph.test(part.segment) ? '' : part.segment)
+    .join('').replace(/ {2,}/g, ' ').trim()
+}
+
 const draftSchema = z.object({
   topic: z.string().trim().min(1).max(160), concept: z.string().trim().min(1).max(360),
   headline: z.string().trim().max(100), body: z.string().trim().max(250), caption: z.string().trim().min(1).max(1800),
@@ -106,7 +114,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   const stable = kitForAgent(kit)
   for (let attempt = 0; attempt < 2; attempt++) {
     const written = await claude(
-      'Write one finished post. In evidence cite short ref codes from the supplied citations list, never the longer Brand Kit ids or URLs. Use the brand’s language mix and the real customer moment. Give people a specific reason to act or a question worth answering. When creativeDirection is present, follow it over the previous topic or customer moment. If it asks for a question or graphic without factual claims, cite the brand identity or voice as supporting evidence. Prefer a rewrite without any uncertain detail over asking the owner. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Supply content only; a designer will plan the picture separately.',
+      'Write one finished post. In evidence cite short ref codes from the supplied citations list, never the longer Brand Kit ids or URLs. Use the brand’s language mix and the real customer moment. Give people a specific reason to act or a question worth answering. When creativeDirection is present, follow it over the previous topic or customer moment. If it asks for a question or graphic without factual claims, cite the brand identity or voice as supporting evidence. Prefer a rewrite without any uncertain detail over asking the owner. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Keep emoji out of on-image copy so the brand font can render it. Captions still follow the Brand Kit emoji rules. Supply content only; a designer will plan the picture separately.',
       JSON.stringify({ slotDate: post.date, ...(post.chatMonth?.creativeDirection ? { creativeDirection: post.chatMonth.creativeDirection }
           : { topic: post.topic, customerMoment: post.conceptSummary }), channel: post.platform, format: post.format, correction: revise,
         citations: citations.map(({ ref, quote, source }) => ({ ref, quote, source })),
@@ -120,8 +128,14 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
       revise = 'Choose the short ref codes in the citations list. Supply every requested field, including the full carousel when requested.'
       continue
     }
-    const draft = parsed.data
+    const draft = { ...parsed.data, headline: pictureWords(parsed.data.headline), body: pictureWords(parsed.data.body),
+      carousel: parsed.data.carousel.map(slide => ({ headline: pictureWords(slide.headline), body: pictureWords(slide.body) })) }
     const evidence = [...new Set(draft.evidence.map(ref => byRef.get(ref)!))]
+    if (draft.carousel.some(slide => !slide.headline)) {
+      lastCheck = 'incomplete_carousel'
+      revise = 'Give every slide a short text headline. Do not use emoji as artwork lettering.'
+      continue
+    }
     const check = grade.parse(kitJson(await claude(
       'Check the actual post against the Brand Kit. Grade product names and prices, supported claims, voice, banned words, customer moment and consent. The owner’s creativeDirection is part of the check. Reject any detail that direction specifically excludes, even if it appears in the Brand Kit. Reject unsupported details and promises. Flag faces, new products, prices and claims. Ask the owner one short question only when the post must rely on a specific missing fact that cannot simply be removed.',
       JSON.stringify({ draft, citations: citations.filter(item => draft.evidence.includes(item.ref)), channel: post.platform, format: post.format, creativeDirection: post.chatMonth?.creativeDirection, ownerAnswers: post.ownerFacts || [] }), stable, 700, zodOutputFormat(grade),
