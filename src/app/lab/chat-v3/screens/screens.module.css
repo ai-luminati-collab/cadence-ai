@@ -1135,7 +1135,16 @@
 
 .capCell {
   display: grid;
-  gap: 3px;
+  gap: 4px;
+  min-width: 0;
+  align-content: start;
+}
+
+.capCell .badge {
+  white-space: normal;
+  border-radius: 8px;
+  line-height: 1.25;
+  justify-self: start;
 }
 
 .capLabel {
