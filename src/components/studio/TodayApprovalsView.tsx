@@ -69,9 +69,9 @@ export function TodayApprovalsView({
       {/* Summary Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { label: 'Needs Your Approval Today', value: `${pending.length}`, note: 'Zero auto-approvals enabled' },
-          { label: 'Posts Pending Sign-Off', value: `${unapprovedPostCount}`, note: `${totalPostCount} total scheduled slots` },
-          { label: 'Resolved Today', value: `${resolved.length}`, note: 'Synced into 3D Brand Brain' },
+          { label: 'Needs Your Approval Today', value: `${pending.length}`, note: 'Nothing posts without your click' },
+          { label: 'Posts Pending Sign-Off', value: `${unapprovedPostCount}`, note: `${totalPostCount} total calendar posts` },
+          { label: 'Resolved Today', value: `${resolved.length}`, note: 'Saved to Brand Brain' },
         ].map((stat) => (
           <div
             key={stat.label}
@@ -198,7 +198,7 @@ export function TodayApprovalsView({
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         {item.actionType === 'belief'
-                          ? 'Wire Into 3D Brain'
+                          ? 'Add to Brand Brain'
                           : item.actionType === 'trend_slot'
                             ? 'Add Slot To Calendar'
                             : 'Approve'}

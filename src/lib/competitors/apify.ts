@@ -15,7 +15,7 @@ const POSTS = 20
 export function apifyToken(): string | undefined {
   return (process.env.APIFY_TOKEN || process.env.APIFY_API_TOKEN)?.trim() || undefined
 }
-const ACTORS: Record<CompetitorPlatform, string> = {
+export const APIFY_POST_ACTORS: Record<CompetitorPlatform, string> = {
   linkedin: 'harvestapi~linkedin-company-posts',
   instagram: 'apify~instagram-post-scraper',
   facebook: 'apify~facebook-posts-scraper',
@@ -78,12 +78,24 @@ const READERS: Record<CompetitorPlatform, (row: Row) => CompetitorPost | null> =
   linkedin: fromLinkedIn, instagram: fromInstagram, facebook: fromFacebook,
 }
 
+export function parseApifyPostRows(platform: CompetitorPlatform, rows: unknown): CompetitorPost[] {
+  if (!Array.isArray(rows)) return []
+  const seen = new Set<string>()
+  return rows.slice(0, POSTS).flatMap((row: Row) => {
+    if (!row || typeof row !== 'object' || row.error) return []
+    const post = READERS[platform](row)
+    if (!post || seen.has(post.link)) return []
+    seen.add(post.link)
+    return [post]
+  })
+}
+
 export async function readApifyPosts(
   token: string | undefined, platform: CompetitorPlatform, profile: string, transport: typeof fetch = fetch,
 ): Promise<{ posts: CompetitorPost[]; reason?: string } | null> {
   const input = apifyInput(platform, profile)
   if (!token || !input) return null
-  const url = 'https://api.apify.com/v2/actors/' + ACTORS[platform] +
+  const url = 'https://api.apify.com/v2/actors/' + APIFY_POST_ACTORS[platform] +
     '/run-sync-get-dataset-items?timeout=100&maxItems=' + POSTS + '&maxTotalChargeUsd=0.15&format=json'
   for (let attempt = 1; attempt <= 2; attempt++) {
     const response = await transport(url, {
@@ -95,14 +107,7 @@ export async function readApifyPosts(
     if (response?.ok) {
       const rows = await response.json().catch(() => null)
       if (!Array.isArray(rows)) return null
-      const seen = new Set<string>()
-      const posts = rows.slice(0, POSTS).flatMap((row: Row) => {
-        if (!row || typeof row !== 'object' || row.error) return []
-        const post = READERS[platform](row)
-        if (!post || seen.has(post.link)) return []
-        seen.add(post.link)
-        return [post]
-      })
+      const posts = parseApifyPostRows(platform, rows)
       // The actor's own reason when it found nothing (private account, no posts, wrong name), shown to the owner.
       const problem = rows.find((row: Row) => row && typeof row === 'object' && row.error) as Row | undefined
       const reason = !posts.length && problem ? first(problem.errorDescription || problem.error) : undefined

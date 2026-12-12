@@ -3,8 +3,9 @@ import type { Offer, OfferSelection } from '@/lib/offers/catalog'
 export type { Offer } from '@/lib/offers/catalog'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { loadFromServer, scheduleSave, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
+import { loadFromServer, scheduleSave, flushBrandSync, onRemoteBrand, archiveBrandOnServer } from '@/lib/sync/brandSync'
 import { mergeBrandThreeWay } from '@/lib/brand-merge'
+import { reconcileStaleBrandPosts } from '@/lib/copy-jobs'
 import { normalizeStrategy, normalizeSocialStrategy } from '@/lib/strategy-normalizer'
 
 export interface Strategy {
@@ -154,6 +155,8 @@ export interface BrandInfo {
   ageRange?: string
   psychographics?: string
   primaryGoals: string[]
+  onboardingPlanBrief?: string
+  onboardingPostingScope?: import('@/lib/brand-chat/posting-scope').PostingScope
   tone: string[] // e.g. ["Playful", "Disruptive"]
   communicationStyle: string
 
@@ -323,18 +326,29 @@ export interface CalendarPost {
   stage2Ready?: boolean
   productionStatus?: 'queued' | 'producing' | 'failed' | 'ready'
   productionError?: string | null
+  copyJobId?: string
+  copyJobStatus?: 'queued' | 'running' | 'ready' | 'questions' | 'failed'
+  copyJobStartedAt?: string
+  copyJobDeadlineAt?: string
+  copyJobUpdatedAt?: string
+  copyJobRequestId?: string
+  copyJobInputHash?: string
   deliverableMode?: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
   assetBrief?: string   // For photo_required: exact real food/product/property shot needed
   uploadedPhotoUrl?: string // Founder-uploaded real photo for this post
   codeArtboardHtml?: string // Phase 2 Tier 1: Bespoke custom-coded HTML/CSS/SVG artboard
   codeArtboardAspect?: '4:5' | '1:1' | '16:9' | '9:16'
   codeArtboardDesignType?: string
+  kitVersion?: string
+  chatMonth?: import('@/lib/brand-chat/month').MonthPost
   finishedPictures?: import('@/lib/post-artwork').FinishedPictures
   pictureStatus?: 'making' | 'ready'
   pictureError?: string
   picturePlacement?: import('@/lib/image-profile').Placement
   /** The designed layout of each slide (lib/post-layouts). Posts without it keep the old photo-and-text look. */
   designPlan?: import('@/lib/post-layouts').SlidePlan[]
+  /** Hash of the slide words `designPlan` was planned for, so changed words get a fresh layout plan. */
+  designPlanHash?: string
   generatedImageUrl?: string
   generatedImageModel?: string
   hybridOverlayEnabled?: boolean // Phase 2 Tier 3: Real/AI photo + pixel-exact code typography overlay
@@ -472,7 +486,16 @@ export interface BrandVisualKit {
   logoDataUrl?: string
   logoPlacement?: string
   productShots: Array<{ id: string; name: string; dataUrl?: string }>
-  styleScreenshots: Array<{ id: string; name: string; dataUrl?: string }>
+  styleScreenshots: Array<{
+    id: string
+    name: string
+    dataUrl?: string
+    pinUrl?: string
+    look?: string
+    source?: string
+  }>
+  lookSummary?: string
+  lookNotUs?: string
   directionMode: 'hunt' | 'prompt'
   externalBrief?: string
   palette?: string[]
@@ -560,6 +583,7 @@ export interface BrandData {
   strategyDeck?: import('@/actions/agencySuite').StrategySlideDeck | null
   onboardingStage?: 'research' | 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'live'
   visualKit?: BrandVisualKit
+  chatOnboarding?: import('@/lib/brand-chat/workflow').ChatSetup
   schedules?: AgencySchedule[]
   approvals?: PendingApproval[]
   trendRadar?: TrendRadarItem[]
@@ -578,6 +602,10 @@ export interface BrandData {
   niksMessages?: NiksChatMessage[]
   chatThreads?: BrandChatThread[]
   activeChatThreadId?: string | null
+  /** Set once this brand's posts live in per-row `public.posts`; prevents `brand_documents` calendar writes. */
+  postsMigratedAt?: string
+  /** Number of onboarding style picture sets generated. */
+  onboardingPictures?: { setsUsed: number; attempts?: number; context?: string; since?: number; active?: { id: string; started: number } }
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)
@@ -694,6 +722,7 @@ interface BrandState {
   setAgencyTasks: (tasks: import('@/lib/task-lifecycle').AgencyTask[]) => void
   upsertAgencyTask: (task: import('@/lib/task-lifecycle').AgencyTask) => void
   appendNiksMessage: (msg: NiksChatMessage) => void
+  markBrandPostsMigratedForBrand: (brandId: string, iso?: string) => void
 }
 
 const initialBrandData = (): Omit<BrandData, 'id'> => ({
@@ -1812,6 +1841,17 @@ export const useBrandStore = create<BrandState>()(
         if (!brand) return state
         return { brands: { ...state.brands, [brandId]: { ...brand, growthIntelDigest: digest } } }
       }),
+
+      markBrandPostsMigratedForBrand: (brandId, iso) => set((state) => {
+        const brand = state.brands[brandId]
+        if (!brand || brand.postsMigratedAt) return state
+        return {
+          brands: {
+            ...state.brands,
+            [brandId]: { ...brand, postsMigratedAt: iso || new Date().toISOString() },
+          },
+        }
+      }),
     }),
     {
       name: 'cadence-brand-storage',
@@ -1851,7 +1891,7 @@ export const useBrandStore = create<BrandState>()(
           const key = await getUserStorageKey(name)
           if (!key) return
           await set(key, JSON.stringify(value)) // local cache
-          scheduleSave(value.state.brands || {}) // server (source of truth)
+          scheduleSave(brandsForServerDocumentSave(value.state.brands || {})) // server settings (never posts once migrated)
         },
         removeItem: async (name) => {
           if (typeof window === 'undefined') return
@@ -1950,11 +1990,21 @@ type PersistedBrands = { state: Pick<BrandState, 'brands' | 'activeBrandId'>; ve
 async function withServerState(local: PersistedBrands | null): Promise<PersistedBrands | null> {
   const localBrands = local?.state?.brands || {}
   const serverBrands = await loadFromServer(localBrands)
-  if (!serverBrands) return local
+  if (!serverBrands) {
+    if (!local?.state?.brands) return local
+    const reconciled: Record<string, BrandData> = {}
+    for (const [id, b] of Object.entries(local.state.brands)) {
+      reconciled[id] = b ? reconcileStaleBrandPosts(b) : b
+    }
+    return { ...local, state: { ...local.state, brands: reconciled } }
+  }
 
   // Also preserve any brand created in memory before hydration resolved
   const liveState: BrandState | null = typeof useBrandStore !== 'undefined' ? useBrandStore.getState() : null
   const mergedBrands = mergeBrandMaps(serverBrands, liveState?.brands || {})
+  for (const id of Object.keys(mergedBrands)) {
+    if (mergedBrands[id]) mergedBrands[id] = reconcileStaleBrandPosts(mergedBrands[id])
+  }
 
   const urlBrandId = getUrlBrandId()
   const onOnboarding = isOnOnboardingRoute()
@@ -1977,14 +2027,41 @@ async function withServerState(local: PersistedBrands | null): Promise<Persisted
 
 // A teammate's concurrent edit was merged on save: show the merged copy.
 // `snapshot` is what was being saved, so edits made since then are kept as well.
+// For migrated brands (`postsMigratedAt`), keep the in-memory `posts`-table calendar intact.
 onRemoteBrand((id, data, snapshot) => {
-  useBrandStore.setState((state) => ({
-    brands: {
-      ...state.brands,
-      [id]: state.brands[id] ? mergeBrandThreeWay(snapshot, state.brands[id], data) : data,
-    },
-  }))
+  useBrandStore.setState((state) => {
+    const live = state.brands[id]
+    const merged = live ? mergeBrandThreeWay(snapshot, live, data) : data
+    const keepLivePosts = Boolean((live?.postsMigratedAt || data?.postsMigratedAt) && live?.calendar?.length)
+    return {
+      brands: {
+        ...state.brands,
+        [id]: keepLivePosts ? { ...merged, calendar: live!.calendar } : merged,
+      },
+    }
+  })
 })
+
+/**
+ * Strip `calendar` from migrated brands before syncing to `brand_documents`,
+ * enforcing Phase 1 Item A: once migrated, nothing writes posts into the brand record again.
+ */
+export function brandsForServerDocumentSave(brands: Record<string, BrandData>): Record<string, BrandData> {
+  const out: Record<string, BrandData> = {}
+  for (const [id, brand] of Object.entries(brands || {})) {
+    if (!brand) continue
+    out[id] = brand.postsMigratedAt && brand.calendar?.length
+      ? { ...brand, calendar: [] }
+      : brand
+  }
+  return out
+}
+
+/** Flush brand settings to `brand_documents` while stripping `calendar` for migrated brands. */
+export async function flushBrandSettingsSync(brands?: Record<string, BrandData>): Promise<boolean> {
+  const source = brands ?? useBrandStore.getState().brands
+  return flushBrandSync(brandsForServerDocumentSave(source || {}))
+}
 
 /**
  * Explicitly pull all brands from Supabase Postgres and merge any local unsynced
@@ -2010,8 +2087,15 @@ export async function syncBrandsFromServer(): Promise<boolean> {
 
   for (const id of Object.keys(mergedBrands)) {
     const brand = mergedBrands[id]
-    if (brand?.strategy) {
-      brand.strategy = normalizeStrategy(brand.strategy) as unknown as Strategy
+    const live = latestLive.brands?.[id]
+    if (brand && (brand.postsMigratedAt || live?.postsMigratedAt) && live?.calendar?.length) {
+      mergedBrands[id] = { ...brand, postsMigratedAt: brand.postsMigratedAt || live.postsMigratedAt, calendar: live.calendar }
+    }
+    if (mergedBrands[id]?.strategy) {
+      mergedBrands[id].strategy = normalizeStrategy(mergedBrands[id].strategy) as unknown as Strategy
+    }
+    if (mergedBrands[id]) {
+      mergedBrands[id] = reconcileStaleBrandPosts(mergedBrands[id])
     }
   }
 

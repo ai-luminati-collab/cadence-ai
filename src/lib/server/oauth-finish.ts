@@ -137,8 +137,18 @@ export async function disconnect(req: NextRequest, provider: Provider): Promise<
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
   const access = await checkBrandAccess(brandId, 'publish')
   if (!access.ok) return NextResponse.json({ ok: false, error: access.error }, { status: access.status })
+  if (brandId.startsWith('brand_chat_')) {
+    const admin = getAdmin()
+    if (!admin) return NextResponse.json({ ok: false, error: 'I can’t check the schedule right now.' }, { status: 503 })
+    const held = await admin.from('scheduled_posts').update({
+      status: 'needs_attention', note: 'Account disconnected. Share the finished post yourself.', updated_at: new Date().toISOString(),
+    }).eq('brand_id', brandId).in('platform', provider === 'meta' ? ['instagram', 'facebook'] : ['linkedin']).eq('status', 'scheduled')
+    if (held.error) return NextResponse.json({ ok: false, error: 'I couldn’t update the scheduled posts. Try disconnecting again.' }, { status: 409 })
+  }
   await deleteConnection(brandId, provider)
-  const res = NextResponse.json({ ok: true, connected: false })
+  const res = NextResponse.json({ ok: true, connected: false,
+    ...(brandId.startsWith('brand_chat_') && { note: 'Finished posts that were scheduled on this account are ready to share yourself.' }),
+  })
   deleteBrandOAuthCookie(res, provider, brandId)
   return res
 }

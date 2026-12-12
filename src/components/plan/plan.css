@@ -1,0 +1,442 @@
+.day {
+  color-scheme: light;
+  background: #fbfaf6;
+  color: #273945;
+  min-height: 100svh;
+  font:
+    16px/1.5 var(--font-sans, Arial),
+    sans-serif;
+  overflow-wrap: anywhere;
+  padding: 0 5vw 84px;
+}
+.day .wrap {
+  max-width: 1060px;
+  margin: auto;
+}
+.day header,
+.day .line,
+.day .buttons,
+.day .count,
+.day .finding {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.day header,
+.day .line {
+  justify-content: space-between;
+  padding: 16px 0;
+}
+.day header {
+  min-height: 86px;
+  border-bottom: 1px solid #d8ded9;
+  margin-bottom: clamp(32px, 6vw, 76px);
+}
+.day .entry {
+  max-width: 730px;
+  margin: 14vh auto 0;
+}
+.day .editor,
+.day .wrap > section {
+  max-width: 760px;
+  margin-inline: auto;
+}
+.day h1,
+.day h2,
+.day h3 {
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+.day h1 {
+  font-size: clamp(34px, 5vw, 60px);
+  margin-bottom: 24px;
+}
+.day h2 {
+  font-size: clamp(23px, 3vw, 30px);
+  margin-bottom: 14px;
+}
+.day h3 {
+  font-size: 23px;
+  margin: 18px 0;
+}
+.day p,
+.day small {
+  color: #506368;
+  display: block;
+  margin: 6px 0 14px;
+}
+.day .line small,
+.day .finding small {
+  margin: 3px 0;
+}
+.day small,
+.day .link,
+.day a {
+  font-size: 14px;
+}
+.day button,
+.day input,
+.day textarea {
+  font: inherit;
+  color: #244453;
+  padding: 11px 15px;
+  background: #fff;
+  border: 1px solid #bccac8;
+  border-radius: 14px;
+  max-width: 100%;
+  min-width: 0;
+}
+.day input:not([type]),
+.day textarea {
+  flex: 1;
+  width: 100%;
+}
+.day input[type='checkbox'] {
+  accent-color: #196258;
+  width: 18px;
+  height: 18px;
+  margin-right: 12px;
+  vertical-align: middle;
+}
+.day input[type='number'] {
+  width: 82px;
+  margin-right: 5px;
+}
+.day textarea {
+  min-height: 96px;
+  display: block;
+  margin: 12px 0;
+}
+.day .entry input {
+  padding: 18px;
+}
+.day button {
+  cursor: pointer;
+  font-weight: 550;
+  min-height: 44px;
+}
+.day button:hover:not(:disabled),
+.day button[aria-pressed='true'] {
+  background: #e0f3e9;
+  border-color: #24705e;
+  color: #19574b;
+}
+.day button.primary {
+  background: #196357;
+  color: white;
+  border-color: #196357;
+  padding: 14px 24px;
+}
+.day button.primary:hover:not(:disabled) {
+  background: #214a46;
+  color: white;
+}
+.day :focus-visible {
+  outline: 3px solid #5174cf;
+  outline-offset: 3px;
+}
+.day button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.day .buttons {
+  margin: 16px 0;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.day .line .buttons,
+.day .finding .buttons {
+  margin: 0;
+}
+.day .line,
+.day .finding {
+  border-bottom: 1px solid #e2e6e1;
+}
+.day .line:last-child {
+  border: none;
+}
+.day .line > div:first-child {
+  min-width: 0;
+}
+.day .count {
+  flex-shrink: 0;
+}
+.day .count button {
+  width: 42px;
+  padding: 6px;
+}
+.day section,
+.day article,
+.day aside {
+  padding: clamp(18px, 3vw, 32px);
+  background: #fff;
+  border: 1px solid #dce2de;
+  border-radius: 23px;
+  margin: 18px 0;
+}
+.day .mix {
+  background: #f5f8f5;
+  padding: 0 18px;
+  border-radius: 18px;
+}
+.day .reading,
+.day .cards {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: 1.3fr 1fr;
+  align-items: start;
+}
+.day .cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.day .cards article {
+  padding: 20px;
+}
+.day .reading > * {
+  min-width: 0;
+}
+.day aside {
+  max-height: 65vh;
+  overflow: auto;
+  background: #f0f5ef;
+}
+.day .finding {
+  padding: 12px 0;
+  align-items: flex-start;
+}
+.day .finding img {
+  width: 65px;
+  height: 65px;
+  object-fit: contain;
+}
+.day img.product,
+.day img.sample,
+.day article img {
+  height: 125px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.day img.product {
+  max-width: 140px;
+  display: block;
+  margin: auto;
+}
+.day article img {
+  height: 226px;
+}
+.day button.link,
+.day a {
+  color: #216358;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.day [role='alert'] {
+  color: #9a3b2f;
+}
+.day fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+/* Questions */
+.day .ask .progress {
+  color: #5d7173;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  margin: 0 0 10px;
+}
+.day .ask .why {
+  margin-top: -4px;
+}
+.day .options {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.day .options button {
+  text-align: left;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.day .ask input:not([type]) {
+  margin-top: 4px;
+}
+/* What I understood */
+.day .brief {
+  margin: 0;
+}
+.day .brief > div {
+  padding: 10px 0;
+  border-bottom: 1px solid #dce5dc;
+}
+.day .brief > div:last-child {
+  border-bottom: 0;
+}
+.day .brief dt {
+  font-size: 13px;
+  color: #5d7173;
+  margin-bottom: 2px;
+}
+.day .brief dd {
+  margin: 0;
+}
+.day .brief .buttons {
+  margin: 8px 0 0;
+}
+.day .finding.look {
+  align-items: center;
+  gap: 16px;
+}
+.day .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.day .swatches span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgb(39 57 69 / 0.18);
+}
+/* First posts: a finished-looking creative, then the caption under it */
+.day .cards .note {
+  font-size: 14px;
+  margin: 2px 0 12px;
+}
+.day .creative {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 18px;
+  margin-bottom: 12px;
+}
+.day .creative.reel {
+  aspect-ratio: 9 / 14;
+}
+.day .creative.waiting {
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-size: 15px;
+  opacity: 0.92;
+}
+.day .creative img.picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  border-radius: 0;
+  margin: 0;
+}
+.day .creative.photo::after {
+  content: '';
+  position: absolute;
+  inset: 40% 0 0;
+  background: linear-gradient(to top, rgb(16 28 36 / 0.62), rgb(16 28 36 / 0));
+}
+.day .creative.photo,
+.day .creative.photo h3 {
+  color: #fff;
+}
+.day .creative img.logo {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: auto;
+  height: 30px;
+  max-width: 40%;
+  object-fit: contain;
+  border-radius: 6px;
+  margin: 0;
+  z-index: 1;
+}
+.day .creative h3 {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  font-size: clamp(20px, 2.2vw, 26px);
+  color: inherit;
+}
+.day .creative .badge,
+.day .creative .making {
+  position: absolute;
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.9);
+  color: #244453;
+}
+.day .creative .badge {
+  top: 14px;
+  right: 14px;
+}
+.day .creative .making {
+  bottom: 14px;
+  right: 14px;
+}
+.day .cards .caption {
+  color: #273945;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0 0 10px;
+}
+@media (max-width: 760px) {
+  .day .cards,
+  .day .reading {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .day .entry {
+    margin-top: 9vh;
+  }
+  .day .entry input {
+    flex-basis: 100%;
+  }
+  .day .line {
+    flex-wrap: wrap;
+  }
+  .day .line input:not([type]) {
+    min-width: 120px;
+  }
+  .day header {
+    margin-bottom: 28px;
+  }
+  .day .editor .line {
+    flex-wrap: nowrap;
+  }
+  .day .count {
+    gap: 5px;
+  }
+  .day .count button {
+    width: 36px;
+  }
+  .day .mix {
+    padding: 0 10px;
+  }
+  .day section {
+    padding: 16px;
+  }
+  .day header img {
+    width: 98px;
+  }
+  .day header small {
+    margin: 0;
+  }
+}

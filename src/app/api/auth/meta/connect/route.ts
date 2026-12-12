@@ -1,3 +1,4 @@
+import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -11,6 +12,9 @@ export const GET = withApiTelemetry("api/auth/meta/connect", async function GET(
   const configId = process.env.META_CONFIG_ID?.trim() || '29316594238006051'
   const origin = req.nextUrl.origin
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
+  if (brandId.startsWith('brand_chat_') && isProofMapPreview()) {
+    return NextResponse.json({ error: 'Preview uses public metrics and share-only delivery.' }, { status: 403 })
+  }
   const popup = req.nextUrl.searchParams.get('popup') === '1'
 
   const redirectUri = `${origin}/api/auth/meta/callback`

@@ -11,7 +11,7 @@ import {
   startFalVisualJob,
   verifyFalVisualJob,
 } from '@/lib/fal-visual-router'
-import { libraryVibeClusters, readReferenceLibrary, sectorFamilies, type ReferenceLibraryEntry } from '@/lib/reference-library'
+import { libraryVibeClusters, readReferenceLibrary, selectIndustryTasteEntries, sectorFamilies, type ReferenceLibraryEntry } from '@/lib/reference-library'
 import { STYLE_PATTERN_FIELDS } from '@/lib/style-patterns'
 import type { BrandData, BrandVisualKit } from '@/stores/brand'
 import type { TasteAnswer } from '@/lib/onboarding-contracts'
@@ -72,19 +72,25 @@ function stableNumber(text: string) {
  * first), then 12 that lean toward the looks the owner liked, with one different look in every four. Same brand, same
  * first 8, so a reload never reshuffles what was already answered. Null when the library or storage is unavailable.
  */
-async function libraryTastePlan(params: { brandName: string; industry?: string; firstEightAnswers?: TasteAnswer[] }): Promise<TasteCardPlanItem[] | null> {
+async function libraryTastePlan(params: { brandName: string; industry?: string; goal?: string; firstEightAnswers?: TasteAnswer[] }): Promise<TasteCardPlanItem[] | null> {
   const admin = getAdmin()
-  const entries = readReferenceLibrary().filter(entry => entry.storagePath)
+  const allEntries = readReferenceLibrary().filter(entry => entry.storagePath)
+  const entries = selectIndustryTasteEntries(allEntries, {
+    brandName: params.brandName,
+    industry: params.industry,
+    goal: params.goal,
+  })
   const why = (reason: string, extra: Record<string, unknown> = {}) => {
     console.info('[BLANC:taste-library]', JSON.stringify({ usable: false, reason, ...extra }))
     return null
   }
   if (!admin) return why('no admin client')
-  if (entries.length < 20) return why('library too small', { entries: entries.length })
+  if (entries.length < 6) return why('industry library too small', { entries: entries.length })
   // Links to the private library are only handed to signed-in owners.
   try { await requireUser() } catch { return why('not signed in') }
 
-  const families = sectorFamilies(params.industry || '')
+  const targetCount = Math.min(20, entries.length)
+  const families = sectorFamilies([params.industry, params.brandName, params.goal].filter(Boolean).join(' '))
   const seed = stableNumber((params.brandName || '').toLowerCase())
   const fits = (entry: ReferenceLibraryEntry) => [...sectorFamilies(entry.industry + ' ' + entry.tags.join(' '))].some(f => families.has(f))
   const byCluster = new Map<string, ReferenceLibraryEntry[]>()
@@ -113,13 +119,13 @@ async function libraryTastePlan(params: { brandName: string; industry?: string; 
     .flatMap(a => firstEight.filter(p => 'taste_ref_' + p.entry.id === a.cardId).map(p => p.entry.vibeCluster)))
   const preferred = liked.size ? [...liked] : clusters
   const contrast = clusters.filter(c => !liked.has(c))
-  for (let i = 0; picks.length < 20 && i < 80; i++) {
+  for (let i = 0; picks.length < targetCount && i < 80; i++) {
     const isContrast = liked.size > 0 && i % 4 === 3
     const pool = isContrast && contrast.length ? contrast : preferred
     const entry = take(pool[i % pool.length]) || take(clusters[i % clusters.length])
     if (entry) picks.push({ entry, isContrast })
   }
-  if (picks.length < 20) return null
+  if (picks.length < Math.min(6, targetCount)) return null
 
   const signed = await admin.storage.from(LIBRARY_BUCKET)
     .createSignedUrls(picks.map(p => p.entry.storagePath as string), LIBRARY_LINK_SECONDS).catch(() => null)
@@ -135,7 +141,7 @@ async function libraryTastePlan(params: { brandName: string; industry?: string; 
       subjectPrompt: entry.scrollStop, tags: libraryTags(entry), libraryUrl: url,
     }] : []
   })
-  return plan.length >= 20 ? plan.slice(0, 20) : why('fewer than 20 pictures linked', { linked: plan.length })
+  return plan.length >= Math.min(6, targetCount) ? plan.slice(0, 20) : why('fewer than minimum pictures linked', { linked: plan.length })
 }
 
 /**
@@ -147,11 +153,18 @@ async function libraryTastePlan(params: { brandName: string; industry?: string; 
 export async function getTasteCardPlanAction(params: {
   brandName: string
   industry?: string
+  goal?: string
   firstEightAnswers?: TasteAnswer[]
 }): Promise<TasteCardPlanItem[]> {
   const fromLibrary = await libraryTastePlan(params)
   if (fromLibrary) return fromLibrary
-  const entries = readReferenceLibrary()
+  const allEntries = readReferenceLibrary()
+  const industryEntries = selectIndustryTasteEntries(allEntries, {
+    brandName: params.brandName,
+    industry: params.industry,
+    goal: params.goal,
+  })
+  const entries = industryEntries.length > 0 ? industryEntries : allEntries
   const clusters = libraryVibeClusters(entries)
   const clusterNames = clusters.length > 0 ? clusters.map((c) => c.cluster) : ['editorial-minimal', 'bold-graphic', 'tactile-craft', 'documentary-real', 'dark-moody', 'bright-playful', 'warm-film', 'studio-product']
 
@@ -327,6 +340,7 @@ export async function startTasteCardAction(params: {
 
   return withOwnerAi(params.brandId, async () => {
     const started = await startFalVisualJob({
+      brandId: params.brandId,
       brandName: savedIdentity.brandName,
       industry: savedIdentity.industry,
       subjectPrompt: planItem.subjectPrompt,

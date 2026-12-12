@@ -1,5 +1,10 @@
 import type { BrandInfo, BrandVisualKit } from '@/stores/brand'
 
+/** App and software brands should use real screenshots of their products. */
+export function isScreenProductBrand(industry: string): boolean {
+  return /\b(apps?|saas|software|ai|mac|ios|android|productivity|developer|api)\b/i.test(industry || '')
+}
+
 export type PictureLayout = 'top-left' | 'bottom-band' | 'split' | 'big-number' | 'quote'
 export type Placement = { layout: PictureLayout; textSpace: string }
 export interface SceneDiagnostics {
@@ -54,6 +59,12 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
       : [info.primaryColorHex, info.secondaryColorHex, ...info.additionalColors || []]
   const colours = rawList.map(normHex).filter((x): x is string => Boolean(x))
   const field = (name: string) => patterns.split('; ').find(x => x.startsWith(name + ': '))?.slice(name.length + 2)
+  const rawLogos = [
+    kit?.logoDataUrl,
+    ...(info.brandLogos || []).map(l => l.url),
+    ...(old?.logos || []),
+  ].filter((x): x is string => Boolean(x && x.trim()))
+  const dedupedLogos = Array.from(new Set(rawLogos))
   return {
     ...old,
     palette: {
@@ -62,7 +73,7 @@ export function imageProfile(info: Partial<BrandInfo>, kit?: BrandVisualKit | nu
       ink: jobHex(['text', 'headline']) || colours[2] || old?.palette.ink || DEFAULT_PALETTE.ink,
     },
     font: kit?.font || info.headingFont || old?.font || 'Arial',
-    logos: kit ? (kit.logoDataUrl ? [kit.logoDataUrl] : []) : old?.logos || [],
+    logos: dedupedLogos,
     feel: patterns || kit?.externalBrief || old?.feel || info.visualDirective || '',
     people: field('people') || old?.people || 'Only when the action needs someone',
     settings: field('setting') || old?.settings || info.industry || '',

@@ -15,7 +15,7 @@ export const photoSchema = z.object({
 })
 const sceneSchema = z.object({ id: text, url: webLink, model: text, checkedAt: timestamp, approvedAt: timestamp.optional(),
   picturePlacement: z.object({ layout: z.enum(['top-left', 'bottom-band', 'split', 'big-number', 'quote']), textSpace: text }).optional(),
-  variantId: text.optional(), placement: z.enum(['worn', 'held', 'in use', 'in a setting']).optional(), referenceKey: text, aiMade: z.boolean() })
+  variantId: text.optional(), placement: z.enum(['worn', 'held', 'in use', 'in a setting']).optional(), referenceKey: text, aiMade: z.boolean(), author: z.literal('claude').optional() })
 export type OfferScene = z.infer<typeof sceneSchema>
 export const offerDetailSchema = z.object({ feature: text.min(1), value: text.min(1), exact: z.boolean() })
 export const offerSchema = z.object({

@@ -173,3 +173,22 @@ export async function installShopConnection(brandId: string, shop: string, code:
     if (registered.webhookSubscriptionCreate.userErrors.some(error => !/already|taken/i.test(error.message))) throw new Error('Shopify webhooks could not be registered.')
   }
 }
+
+// The public feed has no access token and doesn't always carry a currency.
+export function publicProducts(text: string, page: URL): Offer[] {
+  const feed = JSON.parse(text)
+  if (!Array.isArray(feed?.products)) return []
+  return feed.products.slice(0, 6).flatMap((p: { id: number; title: string; handle: string; images?: { id: number; src: string }[]; variants?: {id:number; title:string; price:string; available:boolean}[] }) => {
+    if (!p?.title || !p.handle || !p.id) return []
+    const variants = (p.variants || []).filter(v => v.available !== false && /^\d+(\.\d+)?$/.test(v.price))
+    if (p.variants?.length && !variants.length) return []
+    const offer = productOffer({
+      id: String(p.id), status: 'ACTIVE', title: p.title, onlineStoreUrl: new URL('/products/' + encodeURIComponent(p.handle), page).href,
+      images: { nodes: (p.images || []).filter(i => /^https:\/\//.test(i.src)).map(i => ({id:String(i.id),url:i.src})) },
+      variants: { nodes: variants.map(v => ({id:String(v.id),title:v.title,price:v.price})) },
+    }, typeof feed.currency === 'string' ? feed.currency : '', new Date())
+    if (!offer) return []
+    const prices = variants.map(v => Number(v.price))
+    return [{...offer, priceConfirmedAt: undefined, price: offer.price?.trim() || (prices.length ? 'from ' + Math.min(...prices) : undefined)}]
+  })
+}

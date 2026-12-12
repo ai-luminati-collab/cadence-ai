@@ -11,7 +11,7 @@ export interface BrainNeuronItem {
 interface CorticalBrain3DProps {
   items: BrainNeuronItem[]
   selectedId: string | null
-  theme: 'black' | 'white'
+  theme?: 'white'
   onSelect: (id: string) => void
 }
 
@@ -79,18 +79,16 @@ const ANCHOR_COORDS: [number, number, number][] = [
   [0.34, 0.02, 0.18],
 ]
 
-export function CorticalBrain3D({ items, selectedId, theme, onSelect }: CorticalBrain3DProps) {
+export function CorticalBrain3D({ items, selectedId, onSelect }: CorticalBrain3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const rotRef = useRef({ y: 0.42, x: 0.18, dragging: false, sx: 0, sy: 0 })
   const itemsRef = useRef(items)
   const selectedRef = useRef(selectedId)
-  const themeRef = useRef(theme)
 
   useEffect(() => {
     itemsRef.current = items
     selectedRef.current = selectedId
-    themeRef.current = theme
-  }, [items, selectedId, theme])
+  }, [items, selectedId])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -157,8 +155,7 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
       const cx = w / 2
       const cy = h / 2 + 8
       const scale = Math.min(w, h) * 0.37
-      const isBlack = themeRef.current === 'black'
-      const fg = isBlack ? '#ffffff' : '#000000'
+      const fg = '#0F172A'
 
       const cosY = Math.cos(rotRef.current.y)
       const sinY = Math.sin(rotRef.current.y)
@@ -184,7 +181,7 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
       clickable = anchors.map((a) => ({ id: a.item.id, x: a.sx, y: a.sy }))
 
       const activeAnchor = anchors.find((a) => a.item.id === selectedRef.current) || anchors[0]
-      const activeCol = activeAnchor ? typeCol(activeAnchor.item.polarity, isBlack) : fg
+      const activeCol = activeAnchor ? typeCol(activeAnchor.item.polarity, false) : fg
 
       const projectedPts = CORTEX_POINTS.map((p) => ({ ...proj(p), size: p.size })).sort((a, b) => a.z - b.z)
       for (let i = 0; i < projectedPts.length; i++) {
@@ -195,7 +192,7 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
         ctx.beginPath()
         ctx.arc(pt.sx, pt.sy, pt.size * pt.persp * (lit ? 1.5 : 0.9), 0, Math.PI * 2)
         ctx.fillStyle = lit ? activeCol : fg
-        ctx.globalAlpha = lit ? depth * 0.92 : depth * (isBlack ? 0.56 : 0.45)
+        ctx.globalAlpha = lit ? depth * 0.92 : depth * 0.45
         ctx.fill()
       }
       ctx.globalAlpha = 1
@@ -209,7 +206,7 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
         ctx.beginPath()
         ctx.moveTo(a.sx, a.sy)
         ctx.quadraticCurveTo(mx, my, nxt.sx, nxt.sy)
-        ctx.strokeStyle = hot ? activeCol : isBlack ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)'
+        ctx.strokeStyle = hot ? activeCol : 'rgba(15,23,42,0.12)'
         ctx.lineWidth = hot ? 1.7 : 0.8
         ctx.stroke()
 
@@ -226,10 +223,10 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
 
       anchors.forEach((a) => {
         const hot = a === activeAnchor
-        const col = typeCol(a.item.polarity, isBlack)
+        const col = typeCol(a.item.polarity, false)
         ctx.beginPath()
         ctx.arc(a.sx, a.sy, hot ? 7.5 : 4.8, 0, Math.PI * 2)
-        ctx.fillStyle = hot ? col : isBlack ? '#000000' : '#ffffff'
+        ctx.fillStyle = hot ? col : '#ffffff'
         ctx.fill()
         ctx.strokeStyle = col
         ctx.lineWidth = hot ? 2.4 : 1.5
@@ -264,13 +261,12 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
     }
   }, [onSelect])
 
-  const isBlack = theme === 'black'
-  const cardBg = isBlack ? '#070707' : '#F6F6F6'
-  const cardBorder = isBlack ? '#242424' : '#DCDCDC'
-  const pillBg = isBlack ? '#0E0E0E' : '#FFFFFF'
-  const pillBorder = isBlack ? '#383838' : '#C4C4C4'
-  const pillInk = isBlack ? '#FFFFFF' : '#000000'
-  const pillMuted = isBlack ? '#9A9A9A' : '#555555'
+  const cardBg = '#F8FAFC'
+  const cardBorder = '#E2E8F0'
+  const pillBg = '#FFFFFF'
+  const pillBorder = '#CBD5E1'
+  const pillInk = '#0F172A'
+  const pillMuted = '#52525B'
 
   return (
     <div
@@ -283,7 +279,7 @@ export function CorticalBrain3D({ items, selectedId, theme, onSelect }: Cortical
           className="px-3 py-1 rounded-full border text-[11px] font-mono font-semibold"
           style={{ backgroundColor: pillBg, borderColor: pillBorder, color: pillInk }}
         >
-          3D Volumetric Cortex · Drag To Rotate
+          What BLANC knows · Drag to explore
         </span>
         <span
           className="inline-flex items-center gap-3 px-3 py-1 rounded-full border text-[11px]"

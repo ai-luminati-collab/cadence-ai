@@ -29,12 +29,9 @@ import {
   Plug,
   FolderArchive,
   CheckSquare,
-  Sun,
-  Moon,
   Radar,
   CalendarPlus,
   Presentation,
-  Palette,
   Settings,
   BarChart3,
   Plus,
@@ -43,6 +40,7 @@ import {
 import {
   useBrandStore,
   syncBrandsFromServer,
+  flushBrandSettingsSync as flushBrandSync,
   type AgencySchedule,
   type BrandChatThread,
   type BrandData,
@@ -55,7 +53,6 @@ import {
   type WorkspaceConnector,
 } from '@/stores/brand'
 import {
-  flushBrandSync,
   subscribeSyncStatus,
   getSyncStatus,
   type SyncStatusSnapshot,
@@ -78,8 +75,6 @@ import {
   generatePresentationStrategyAction,
   generateTwoWeekSprintCalendarAction,
   ingestExistingStrategyAction,
-  planPostLayoutAction,
-  produceStage2PostAction,
   runBlancAgentAction,
   verifyPostAction,
   type LearnedInsightProposal,
@@ -98,13 +93,25 @@ import {
 } from '@/lib/publish-contract'
 import { describeKeptPosts, mergeAgentCalendar, needsFreshCheck, type CalendarMergeResult } from '@/lib/agent-calendar-merge'
 import { addPlannedPosts, nextFreeDate } from '@/lib/brand-merge'
-import { useStudioTheme } from '@/hooks/useStudioTheme'
-import { runStudioProduction } from '@/lib/studio-production-client'
+import {
+  answerSingleOwnerQuestion,
+  approveSinglePostRow,
+  deleteSinglePostRow,
+  fetchBrandPostsSnapshot,
+  replaceDroppedIdeaSlot,
+  retrySinglePostJob,
+  saveSinglePostRow,
+  startPostCopyJob,
+  upsertStudioPostRows,
+} from '@/lib/studio-production-client'
+import { calendarPostFromRow, normalizePlatform, type PostJobKind, type PostJobRow, type PostRow, type ScheduledPostSummary } from '@/lib/posts/types'
+import { useBrandPostsRealtime } from '@/lib/posts/realtime'
+import type { OwnerQuestion } from '@/lib/v1/contract'
+import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { ProductionQueue } from '@/lib/production-queue'
 import { parallelCall } from '@/lib/parallel-call'
 import { makePostPicture, usesPostPicture } from '@/lib/post-pictures'
-import { designSlides } from '@/lib/post-design'
-import { planNeedsPhoto, withPhotoCover } from '@/lib/post-layouts'
+import { computeSlidesWordsHash, planSlides } from '@/lib/post-layouts'
 import { imageProfile } from '@/lib/image-profile'
 import { buildImageProfileAction } from '@/actions/agencySuite'
 import { uploadPublishVisuals, type PublishVisual } from '@/lib/publish-media'
@@ -122,10 +129,11 @@ import { findConflictingRule, type BrainRuleEntry } from '@/lib/brain-curator'
 import { createBelief } from '@/actions/beliefs'
 import { sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { withClientTimeout } from '@/lib/client-timeout'
+import { computeLiveCalendarStats } from '@/lib/calendar-stats'
+import { syncVisualKitPalette } from '@/lib/brand-kit'
 import { TeamBriefingStage } from '@/components/studio/TeamBriefingStage'
 import { StrategyDeckPresenter } from '@/components/studio/StrategyDeckPresenter'
 import { StrategyForkStage } from '@/components/studio/StrategyForkStage'
-import { VisualKitStage } from '@/components/studio/VisualKitStage'
 import { StudioCalendarView } from '@/components/studio/StudioCalendarView'
 import { Stage2ProductionModal, type PublishNoticeBanner } from '@/components/studio/Stage2ProductionModal'
 import { BrandBrainWorkspace } from '@/components/studio/BrandBrainWorkspace'
@@ -140,7 +148,7 @@ import { BillingView, useBillingStatus } from '@/components/studio/BillingView'
 import { StudioSettingsView } from '@/components/studio/StudioSettingsView'
 
 type LiveWorkspaceTab = 'help' | 'billing' | 'boosts' | 'inbox' | 'calendar' | 'chat' | 'today' | 'schedules' | 'brain' | 'connectors' | 'onboarding'
-type OnboardingSubTab = 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'performance' | 'settings'
+type OnboardingSubTab = 'fork' | 'strategy' | 'calendar' | 'performance' | 'settings'
 
 const emptySubscribe = () => () => {}
 
@@ -150,7 +158,7 @@ function defaultSchedules(brandName: string): AgencySchedule[] {
       id: 'sch_monthly_cal',
       name: 'Monthly Content Calendar Drop',
       cadence: '20th of every month',
-      owner: 'Planner + BLANC',
+      owner: 'BLANC',
       nextRun: 'Paused (opt-in)',
       active: false,
       pipeline: 'Compile 30-day calendar -> Stage 1 Approval -> Stage 2 Production -> Publish',
@@ -178,7 +186,7 @@ function defaultSchedules(brandName: string): AgencySchedule[] {
     },
     {
       id: 'sch_brain_weekly',
-      name: '3D Brand Brain Consolidation',
+      name: 'Weekly Brand Notes Review',
       cadence: 'Every Sunday',
       owner: 'BLANC + Memory Curator',
       nextRun: 'Paused (opt-in)',
@@ -376,10 +384,16 @@ function StudioInner() {
     appendMessageToChatThread,
     deleteChatThreadForBrand,
     deleteBrand,
+    markBrandPostsMigratedForBrand,
   } = useBrandStore()
 
-  // Stark Monochrome theme: Default Pitch Black (#000000), 1-click Pure White (#FFFFFF)
-  const [theme, setTheme] = useStudioTheme()
+  // Single light look across the app (no dark mode / black theme).
+  const [postRowsById, setPostRowsById] = useState<Record<string, PostRow>>({})
+  const [postJobsByPostId, setPostJobsByPostId] = useState<Record<string, PostJobRow[]>>({})
+  const [openQuestionsByPostId, setOpenQuestionsByPostId] = useState<Record<string, OwnerQuestion[]>>({})
+  const [postsMigrated, setPostsMigrated] = useState(false)
+  const [postsTableAvailable, setPostsTableAvailable] = useState(false)
+  const [connectedPlatforms, setConnectedPlatforms] = useState<Record<string, boolean> | null>(null)
   const [activeTab, setActiveTab] = useState<LiveWorkspaceTab>(() => {
     const t = searchParams.get('tab')
     if (t === 'blanc') return 'calendar'
@@ -395,8 +409,10 @@ function StudioInner() {
   const [stage2Publishing, setStage2Publishing] = useState(false)
   const [stage2PublishNotice, setStage2PublishNotice] = useState<PublishNoticeBanner | null>(null)
   const [stage2LearningNotice, setStage2LearningNotice] = useState<string | null>(null)
-  const productionQueue = useRef(new ProductionQueue())
+  const productionQueue = useRef(new ProductionQueue(3, BUDGETS.overallPostMs))
+  const demoResetAppliedRef = useRef(false)
   const [bulkBrandId, setBulkBrandId] = useState<string | null>(null)
+  const [retryingFailed, setRetryingFailed] = useState(false)
   const publishLocksRef = useRef<Set<string>>(new Set())
   const [scheduledPosts, setScheduledPosts] = useState<ScheduledPost[]>([])
   const [hydratingCloud, setHydratingCloud] = useState(true)
@@ -438,25 +454,28 @@ function StudioInner() {
     }
   }, [])
 
-  // Apply data-studio-theme on document root
+  // Always light theme on document root (remove any legacy dark class).
   useEffect(() => {
-    document.documentElement.setAttribute('data-studio-theme', theme)
-  }, [theme])
+    document.documentElement.classList.remove('dark')
+    document.documentElement.setAttribute('data-studio-theme', 'white')
+  }, [])
 
-  // Development-only QA fixture loader (?demo=1) for complete browser click-through verification
+  // Development-only QA fixture loader (?demo=1 or ?demo=reset) for complete browser click-through verification
   useEffect(() => {
-    if (!mounted || process.env.NODE_ENV !== 'development') return
-    if (searchParams.get('demo') !== '1') return
+    if (!mounted || !storeHydrated || process.env.NODE_ENV !== 'development') return
+    const demoParam = searchParams.get('demo')
+    if (demoParam !== '1' && demoParam !== 'reset') return
     const demoId = 'brand_qa_gist'
     const forcedStage = searchParams.get('stage') as BrandData['onboardingStage'] | null
 
-    if (brands[demoId]) {
+    if (brands[demoId] && (demoParam !== 'reset' || demoResetAppliedRef.current)) {
       if (activeBrandId !== demoId) setActiveBrand(demoId)
       if (forcedStage && brands[demoId].onboardingStage !== forcedStage) {
         setOnboardingStage(forcedStage)
       }
       return
     }
+    if (demoParam === 'reset') demoResetAppliedRef.current = true
 
     createBrand(demoId, {
       name: 'Gist',
@@ -578,18 +597,179 @@ function StudioInner() {
     setStrategyApproved(true)
     setVisualKit({
       logoName: 'gist-monogram.svg',
+      logoDataUrl: 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="36" viewBox="0 0 120 36"><rect width="36" height="36" rx="8" fill="#1E44A8"/><text x="18" y="25" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="20" fill="#FFFFFF">G</text><text x="48" y="24" font-family="Arial,sans-serif" font-weight="700" font-size="18" fill="#1E44A8">GIST</text></svg>'),
       logoPlacement: 'Bottom-right safe corner (24px margin)',
+      colours: [
+        { hex: '#FFFFFF', job: 'background' },
+        { hex: '#0E1116', job: 'text' },
+        { hex: '#1E44A8', job: 'accent' },
+      ],
+      font: 'Inter',
       productShots: [{ id: 'ps_1', name: 'gist-source-jump-ui.png' }],
       styleScreenshots: [{ id: 'ss_1', name: 'swiss-editorial-card-ref.png' }],
       directionMode: 'prompt',
       externalBrief: 'Stark Pitch Black & Pure White Swiss editorial grid. High-contrast typography, zero neon gradients, subtle hairline borders.',
       sampleVisualApproved: true,
     })
-    const demoPosts = [
-      { id: 'qa_p1', date: '2026-12-01', platform: 'LinkedIn', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Hallucination Autopsies', topic: 'Why 45% of AI News Summaries Fail Fact Checks', psychTrigger: 'Credibility anxiety before a client meeting', usageStory: 'Side-by-side comparison showing a wrong stat caught by Gist auto number check.' },
-      { id: 'qa_p2', date: '2026-12-03', platform: 'Instagram', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: '3-Second Workflow Crops', topic: 'Stop Leaving Your Document To Summarize It', psychTrigger: 'Workflow friction from tab switching', usageStory: 'Minimal Mac UI card showing Double-Shift highlighting a PDF paragraph.' },
-      { id: 'qa_p3', date: '2026-12-05', platform: 'LinkedIn', format: 'Text' as const, pillar: 'Quiet Craft', bucketName: 'Constraint Engineering', topic: 'Why We Built A Hard 30-Word Cap Into Gist', psychTrigger: 'Fatigue from bloated AI walls of text', usageStory: 'Founder breakdown of layered expansion vs. rambling summaries.' },
-      { id: 'qa_p4', date: '2026-12-08', platform: 'Instagram', format: 'Carousel' as const, pillar: 'Proof Over Trust', bucketName: 'Number-Check Receipts', topic: 'One Click Back To The Exact Source Sentence', psychTrigger: 'Desire to say I checked with total confidence', usageStory: '3-slide editorial teardown of tappable source links.' },
+    const qaReelBase: CalendarPost = {
+      id: 'qa_p4',
+      date: '2026-12-08',
+      platform: 'Instagram',
+      platforms: ['Instagram'],
+      format: 'Reel',
+      pillar: 'Proof Over Trust',
+      bucketName: 'Number-Check Receipts',
+      topic: 'One Click Back To The Exact Source Sentence',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Every bullet jumps back to the exact sentence in your PDF. Check the source in one click.',
+      reelShootSheet: {
+        referenceLinks: [],
+        shootSpecs: {
+          locationAndLighting: 'Desk screen capture + soft daylight',
+          framingAndMovement: 'Vertical 9:16 screen crop + crisp zoom on highlight',
+          editingPace: 'Fast 2 to 3 second cuts on every click',
+        },
+        audioDirection: {
+          voiceoverStyle: 'Calm, direct founder voiceover',
+          musicVibe: 'Minimal clean underscore',
+          balanceNote: 'Voice 100%, music quiet underneath',
+        },
+        shots: [
+          { timeWindow: '0-5s', visualAction: 'Highlight stat in PDF', onScreenText: 'Verify every stat in 3 seconds', spokenLine: 'Highlight any claim in your PDF.' },
+          { timeWindow: '5-15s', visualAction: 'Press Shift twice and click bullet', onScreenText: 'Jumps straight to the source sentence', spokenLine: 'One click jumps straight to the source sentence.' },
+          { timeWindow: '15-25s', visualAction: 'Show clean 30-word card', onScreenText: 'Short summary, full proof', spokenLine: 'Short summary, full proof.' },
+        ],
+      },
+    }
+    qaReelBase.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaReelBase),
+      issues: [],
+    }
+    qaReelBase.qcPassed = true
+
+    const qaTextBase: CalendarPost = {
+      id: 'qa_p3',
+      date: '2026-12-05',
+      platform: 'LinkedIn',
+      platforms: ['LinkedIn'],
+      format: 'Text',
+      pillar: 'Quiet Craft',
+      bucketName: 'Constraint Engineering',
+      topic: 'Why We Built A Hard 30-Word Cap Into Gist',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Long summaries create a second reading job. Gist caps every first pass at 30 words and links each line back to the exact paragraph in your document.',
+      captionOptions: [
+        'If a summary takes three minutes to read, you may as well read the report. Gist keeps every first answer under 30 words and links every claim straight back to the source paragraph.',
+        'Most summaries hide the source so you end up opening the PDF anyway. We capped Gist at 30 words and made every bullet jump directly to the exact line it came from.',
+      ],
+    }
+    qaTextBase.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaTextBase),
+      issues: [],
+    }
+    qaTextBase.qcPassed = true
+
+    const qaReadyCarouselSlides = [
+      { slideNum: 1, headline: 'Every bullet jumps back to the source sentence', body: 'How Gist keeps 60-page reports checkable before a client call.', visualNote: '' },
+      { slideNum: 2, headline: 'What breaks in normal summaries', body: '1. Copy a paragraph from your PDF\n2. Paste into a separate chat tab\n3. Re-read the PDF anyway to check the number', visualNote: '' },
+      { slideNum: 3, headline: '30 words on the first pass', body: 'Enough to decide if the section matters, without writing a second report.', visualNote: '' },
+      { slideNum: 4, headline: 'Numbers are verified before you see them', body: 'If a figure drifts from the source paragraph, Gist retries automatically.', visualNote: '' },
+      { slideNum: 5, headline: 'Check the line, keep the meeting moving', body: 'Highlight any text and tap Shift twice.', visualNote: '' },
+    ]
+    const qaReadyCarousel: CalendarPost = {
+      id: 'qa_p7',
+      date: '2026-12-06',
+      platform: 'Instagram',
+      platforms: ['Instagram'],
+      format: 'Carousel',
+      pillar: 'Proof Over Trust',
+      bucketName: 'Source-Verified Carousels',
+      topic: 'How Gist Keeps Every Summary Bullet Checkable',
+      stage1Approved: true,
+      stage2Ready: true,
+      productionStatus: 'ready',
+      outerCaption: 'Every summary bullet in Gist links straight back to the exact sentence it came from. Highlight a PDF paragraph, tap Shift twice, and check any number in one click.',
+      captionOptions: [
+        'Angle: Direct workflow note\nReading a 60-page brief before a meeting should not require trusting a black box. Highlight any section, double-tap Shift, and Gist gives you a 30-word pass with clickable links to the source sentences.',
+        'Angle: Analyst proof\nWhen a summary drops a decimal or swaps a date, you only find out in the meeting. Gist checks every figure against your original text and lets you jump straight to the exact line.',
+      ],
+      carouselSlides: qaReadyCarouselSlides,
+      designPlan: planSlides({ slides: qaReadyCarouselSlides, hasPhoto: false, carousel: true }),
+      designPlanHash: computeSlidesWordsHash(qaReadyCarouselSlides),
+    }
+    qaReadyCarousel.verificationReport = {
+      status: 'passed',
+      passed: true,
+      factualPassed: true,
+      guardrailPassed: true,
+      formatPassed: true,
+      checkedAt: new Date().toISOString(),
+      modelUsed: 'qa-verified',
+      checkedTextHash: computePostTextFingerprint(qaReadyCarousel),
+      issues: [],
+    }
+    qaReadyCarousel.qcPassed = true
+
+    const demoPosts: CalendarPost[] = [
+      {
+        id: 'qa_p1',
+        date: '2026-12-01',
+        platform: 'LinkedIn',
+        platforms: ['LinkedIn'],
+        format: 'Carousel' as const,
+        pillar: 'Proof Over Trust',
+        bucketName: 'Hallucination Autopsies',
+        topic: 'Why 45% of AI News Summaries Fail Fact Checks',
+        stage1Approved: true,
+        stage2Ready: true,
+        productionStatus: 'ready',
+        pictureStatus: 'making',
+        outerCaption: 'An EBU/BBC audit found errors in 45% of AI news answers. Here is how Gist links every summary bullet back to the exact source sentence.',
+        carouselSlides: [
+          { slideNum: 1, headline: '45% of AI news summaries get facts wrong', body: 'Here is how to verify every claim before a client meeting.', visualNote: '' },
+          { slideNum: 2, headline: 'The copy-paste tax', body: '1. Copy paragraph from PDF\n2. Paste into chat window\n3. Re-read the PDF anyway to verify', visualNote: '' },
+          { slideNum: 3, headline: '30 words max per pass', body: 'Short answers you can read in four seconds flat.', visualNote: '' },
+          { slideNum: 4, headline: 'One click jumps to the exact line', body: 'Every bullet links straight back to the source sentence.', visualNote: '' },
+          { slideNum: 5, headline: 'Check the number, keep the meeting moving', body: 'Try Gist on Mac or Windows.', visualNote: '' },
+        ],
+      },
+      {
+        id: 'qa_p2',
+        date: '2026-12-03',
+        platform: 'Instagram',
+        format: 'Static' as const,
+        pillar: 'Death To Copy-Paste Tax',
+        bucketName: '3-Second Workflow Crops',
+        topic: 'Live Q&A: Stop Leaving Your Document To Summarize It',
+        stage1Approved: true,
+        stage2Ready: true,
+        productionStatus: 'ready',
+        outerCaption: 'Join our live walkthrough showing how Double-Shift summarizes any PDF without leaving the page.',
+        pendingQuestions: ['What time does the live walkthrough start?', 'Where should people sign up?'],
+        pendingQuestionFields: ['when', 'how to join'],
+        needsDetails: true,
+      },
+      qaTextBase,
+      qaReadyCarousel,
+      qaReelBase,
       { id: 'qa_p5', date: '2026-12-10', platform: 'X', format: 'Thread' as const, pillar: 'Quiet Craft', bucketName: 'Local-First Privacy Notes', topic: 'Why Enterprise Readers Refuse Browser Extension Summarizers', psychTrigger: 'Compliance fear around confidential client decks', usageStory: 'Crisp 4-tweet breakdown of zero-retention verification.' },
       { id: 'qa_p6', date: '2026-12-12', platform: 'LinkedIn', format: 'Static' as const, pillar: 'Death To Copy-Paste Tax', bucketName: 'Tab-Tax Math', topic: 'The Hidden 42-Minute Daily Copy-Paste Tax', psychTrigger: 'Operational waste across PDFs and Slack', usageStory: 'Minimalist monochrome receipt comparing copy-paste vs. Double-Shift.' },
     ]
@@ -615,14 +795,14 @@ function StudioInner() {
         id: 'app_post_1',
         kind: 'Post Sign-Off',
         title: 'Approve Dec 01 LinkedIn Carousel: Why 45% of AI News Summaries Fail Fact Checks',
-        detail: 'Copywriter drafted full copy and QC Gate passed verification. Zero auto-approval enabled; awaiting your click.',
+        detail: 'Draft is ready and passed checks. Waiting for your approval.',
         actionType: 'post',
         refId: spawned[0].id,
         resolved: false,
       },
       {
         id: 'app_belief_1',
-        kind: '3D Brand Brain',
+        kind: 'What BLANC knows',
         title: 'Lock new rule: Always pair every stat claim with a visible source-link callout',
         detail: 'Proposed by BLANC after Strategy Presentation calibration.',
         actionType: 'belief',
@@ -649,6 +829,7 @@ function StudioInner() {
     })
   }, [
     mounted,
+    storeHydrated,
     searchParams,
     brands,
     activeBrandId,
@@ -669,18 +850,140 @@ function StudioInner() {
     appendNiksMessage,
   ])
 
+  // One-shot initial load of per-row `posts`, `post_jobs`, and `owner_questions` for the active brand.
+  useEffect(() => {
+    if (!activeBrandId) {
+      setPostRowsById({})
+      setPostJobsByPostId({})
+      setOpenQuestionsByPostId({})
+      setPostsMigrated(false)
+      setPostsTableAvailable(false)
+      setConnectedPlatforms(null)
+      return
+    }
+    const controller = new AbortController()
+    void fetchBrandPostsSnapshot(activeBrandId, controller.signal).then((snap) => {
+      if (!snap || !snap.ok || controller.signal.aborted) return
+      const rowsMap: Record<string, PostRow> = {}
+      for (const r of snap.rows || []) rowsMap[r.id] = r
+      setPostRowsById(rowsMap)
+      setPostsMigrated(Boolean(snap.migrated))
+      setPostsTableAvailable(Boolean(snap.tableAvailable))
+      if (snap.connectedPlatforms) setConnectedPlatforms(snap.connectedPlatforms)
+      if (snap.migrated) markBrandPostsMigratedForBrand(activeBrandId)
+
+      const jobsMap: Record<string, PostJobRow[]> = {}
+      for (const j of snap.jobs || []) {
+        const arr = jobsMap[j.post_id] || []
+        arr.push(j)
+        jobsMap[j.post_id] = arr
+      }
+      setPostJobsByPostId(jobsMap)
+
+      const qMap: Record<string, OwnerQuestion[]> = {}
+      for (const q of snap.openQuestions || []) {
+        if (!q.postId || q.status !== 'open') continue
+        const arr = qMap[q.postId] || []
+        arr.push(q)
+        qMap[q.postId] = arr
+      }
+      setOpenQuestionsByPostId(qMap)
+
+      if (snap.migrated && snap.posts?.length) {
+        setCalendarForBrand(activeBrandId, snap.posts)
+      }
+    })
+    return () => controller.abort()
+  }, [activeBrandId, setCalendarForBrand, markBrandPostsMigratedForBrand])
+
+  // Live updates via Supabase Realtime on `posts`, `post_jobs`, and `owner_questions` (zero brand polling).
+  useBrandPostsRealtime(activeBrandId, {
+    onPostChange: (event, row, oldId) => {
+      if (!activeBrandId) return
+      if (event === 'DELETE') {
+        const id = oldId || row?.id
+        if (!id) return
+        setPostRowsById((prev) => {
+          const next = { ...prev }
+          delete next[id]
+          return next
+        })
+        const current = useBrandStore.getState().brands[activeBrandId]?.calendar || []
+        setCalendarForBrand(activeBrandId, current.filter((p) => p.id !== id))
+        return
+      }
+      if (!row) return
+      setPostRowsById((prev) => ({ ...prev, [row.id]: row }))
+      setPostsMigrated(true)
+      markBrandPostsMigratedForBrand(activeBrandId)
+      const projected = calendarPostFromRow(row)
+      const current = useBrandStore.getState().brands[activeBrandId]?.calendar || []
+      const exists = current.some((p) => p.id === row.id)
+      if (exists) {
+        updateCalendarPostForBrand(activeBrandId, row.id, projected)
+      } else {
+        setCalendarForBrand(activeBrandId, [...current, projected])
+      }
+    },
+    onJobChange: (event, row, oldId) => {
+      if (event === 'DELETE') {
+        const id = oldId || row?.id
+        if (!id) return
+        setPostJobsByPostId((prev) => {
+          const next: Record<string, PostJobRow[]> = {}
+          for (const [pid, list] of Object.entries(prev)) {
+            next[pid] = list.filter((j) => j.id !== id)
+          }
+          return next
+        })
+        return
+      }
+      if (!row) return
+      setPostJobsByPostId((prev) => {
+        const list = (prev[row.post_id] || []).filter((j) => j.id !== row.id)
+        return { ...prev, [row.post_id]: [row, ...list] }
+      })
+      if (row.status === 'done' || row.status === 'failed' || row.status === 'cancelled') {
+        setProducingPostIds((prev) => prev.filter((id) => id !== row.post_id))
+      }
+    },
+    onQuestionChange: (event, question, oldId) => {
+      if (event === 'DELETE') {
+        const id = oldId || question?.id
+        if (!id) return
+        setOpenQuestionsByPostId((prev) => {
+          const next: Record<string, OwnerQuestion[]> = {}
+          for (const [pid, list] of Object.entries(prev)) {
+            next[pid] = list.filter((q) => q.id !== id)
+          }
+          return next
+        })
+        return
+      }
+      if (!question?.postId) return
+      const pid = question.postId
+      setOpenQuestionsByPostId((prev) => {
+        const list = (prev[pid] || []).filter((q) => q.id !== question.id)
+        if (question.status === 'open') list.push(question)
+        return { ...prev, [pid]: list }
+      })
+    },
+  })
+
   const billing = useBillingStatus(activeBrandId)
   const [inboxBrand, setInboxBrand] = useState<string | null>(null)
   useEffect(() => {
     if (!activeBrandId) return
     const controller = new AbortController()
     const query = new URLSearchParams({ brandId: activeBrandId, mode: 'capability' })
-    void fetch('/api/inbox?' + query, { signal: controller.signal }).then(response => {
-      if (!controller.signal.aborted) setInboxBrand(response.ok ? activeBrandId : null)
-    }).catch(() => undefined)
+    void fetch('/api/inbox?' + query, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!controller.signal.aborted) setInboxBrand(result?.enabled ? activeBrandId : null)
+      }).catch(() => undefined)
     return () => controller.abort()
   }, [activeBrandId])
   const inboxAvailable = Boolean(activeBrandId && inboxBrand === activeBrandId)
+  void inboxAvailable
   const [boostsBrand, setBoostsBrand] = useState<string | null>(null)
   useEffect(() => {
     if (!activeBrandId) return
@@ -693,6 +996,7 @@ function StudioInner() {
     return () => controller.abort()
   }, [activeBrandId])
   const boostsAvailable = Boolean(activeBrandId && boostsBrand === activeBrandId)
+  void boostsAvailable
 
   const [syncSnap, setSyncSnap] = useState<SyncStatusSnapshot>(() => getSyncStatus())
 
@@ -801,7 +1105,9 @@ function StudioInner() {
     if (returningFromOAuth && (brand.onboardingStage === 'live' || postTasks.length > 0 || Boolean(resolvedDeck))) {
       return 'live'
     }
-    if (brand.onboardingStage) return brand.onboardingStage
+    if (brand.onboardingStage) {
+      return brand.onboardingStage === 'visual_kit' ? 'calendar' : brand.onboardingStage
+    }
     if (brand.strategyApproved && postTasks.length > 0) return 'live'
     if (resolvedDeck) return 'strategy'
     return 'fork'
@@ -827,12 +1133,21 @@ function StudioInner() {
     () => (brand?.trendRadar?.length ? brand.trendRadar : []),
     [brand?.trendRadar]
   )
+  const liveCalendarStats = useMemo(
+    () => computeLiveCalendarStats(brand?.calendar, postTasks, brandInfo?.industry),
+    [brand?.calendar, postTasks, brandInfo?.industry]
+  )
   const approvals = useMemo<PendingApproval[]>(() => brand?.approvals || [], [brand?.approvals])
   const unifiedApprovals = useMemo<PendingApproval[]>(() => {
-    const explicit = approvals
+    const liveIds = new Set(liveCalendarStats.livePosts.map((p) => p.id))
+    const liveTaskIds = new Set(liveCalendarStats.liveTasks.map((t) => t.id))
+    const explicit = approvals.filter((a) => {
+      if (a.actionType !== 'post' || !a.refId) return true
+      return liveIds.has(a.refId) || liveTaskIds.has(a.refId)
+    })
     const existingRefIds = new Set(explicit.filter((a) => a.refId).map((a) => a.refId as string))
-    const approvedTaskIds = new Set(postTasks.filter((t) => t.status === 'approved').map((t) => String(t.payload?.postId || t.id)))
-    const pendingPosts: PendingApproval[] = (brand?.calendar || [])
+    const { approvedTaskIds } = liveCalendarStats
+    const pendingPosts: PendingApproval[] = liveCalendarStats.livePosts
       .filter((p) => (p.stage2Ready || Boolean(p.outerCaption)) && !approvedTaskIds.has(p.id) && !existingRefIds.has(p.id))
       .map((p) => {
         const verifStatus = getVerificationStatus(p)
@@ -843,8 +1158,8 @@ function StudioInner() {
           kind: `${p.platform} ${p.format}`,
           title: `${p.date}: ${p.topic}`,
           detail: isBlocked
-            ? `${getVerificationLabel(verifStatus, issueCount)}. Open this post and run verification before approving.`
-            : (p.outerCaption || p.conceptSummary || 'Draft ready for founder sign-off.').slice(0, 180),
+            ? `${getVerificationLabel(verifStatus, issueCount)}. Open this post to review before approving.`
+            : (p.outerCaption || p.conceptSummary || 'Draft ready for your sign-off.').slice(0, 180),
           actionType: 'post' as const,
           refId: p.id,
           blockedByVerification: isBlocked,
@@ -852,7 +1167,7 @@ function StudioInner() {
         }
       })
     return [...explicit, ...pendingPosts]
-  }, [approvals, brand?.calendar, postTasks])
+  }, [approvals, liveCalendarStats])
 
   // Keep postTasks hydrated into agencyTasks if calendar existed from legacy store
   useEffect(() => {
@@ -932,7 +1247,7 @@ function StudioInner() {
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `I have briefed Planner, Copywriter, Art Director, and QC Gate on ${targetBrandInfo.name}. Your 6-slide Strategy Presentation with Content Pillars and Content Buckets is ready.`,
+        content: `Your 6-slide strategy deck for ${targetBrandInfo.name} is ready to review.`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
@@ -978,7 +1293,7 @@ function StudioInner() {
         ),
       ])
       if (!res.success || !('data' in res) || !res.data || res.data.length === 0) {
-        const msg = res.error || 'Planner could not build the calendar. Please retry.'
+        const msg = res.error || 'Could not build the calendar. Please retry.'
         if (useBrandStore.getState().activeBrandId === targetBrandId) {
           setBriefingError(msg)
           setCalendarError(msg)
@@ -986,15 +1301,31 @@ function StudioInner() {
         return
       }
       const posts = res.data
-      const kept = describeKeptPosts(applyAgentCalendar(targetBrandId, baseCalendar, posts))
+      const mergedResult = applyAgentCalendar(targetBrandId, baseCalendar, posts)
+      const kept = describeKeptPosts(mergedResult)
       if (targetStage !== 'live') setOnboardingStageForBrand(targetBrandId, 'calendar')
+
+      if (postsTableAvailable || postsMigrated) {
+        const syncedRows = await upsertStudioPostRows(targetBrandId, mergedResult.calendar, 'plan')
+        if (syncedRows.ok && syncedRows.rows?.length) {
+          markBrandPostsMigratedForBrand(targetBrandId)
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setPostsMigrated(true)
+            setPostRowsById((prev) => {
+              const next = { ...prev }
+              for (const r of syncedRows.rows || []) next[r.id] = r
+              return next
+            })
+          }
+        }
+      }
 
       appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_cal_${Date.now()}`,
         mode: 'normal',
         role: 'niks',
         deskLabel: 'BLANC',
-        content: `Planner has built your Calendar Squares (${posts.length} posts) with zero auto-approvals. Click any date square to inspect, comment, or approve.${kept ? ` ${kept}` : ''}`,
+        content: `Your calendar is ready (${posts.length} posts). Click any post to inspect, edit, or approve.${kept ? ` ${kept}` : ''}`,
         createdAt: new Date().toISOString(),
       })
       await flushBrandSync(useBrandStore.getState().brands).catch(() => {})
@@ -1008,7 +1339,7 @@ function StudioInner() {
         setCalendarError(msg)
       }
     }
-  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, applyAgentCalendar, setOnboardingStageForBrand, appendNiksMessageForBrand])
+  }, [brand, brandInfo, resolvedDeck, effectiveStage, setStrategyApprovedForBrand, applyAgentCalendar, setOnboardingStageForBrand, appendNiksMessageForBrand, markBrandPostsMigratedForBrand, postsMigrated, postsTableAvailable])
 
   // Honor ?kickoff=fork or ?kickoff=briefing ONLY for brand-new brands, then strip stale ?kickoff= from URL immediately
   useEffect(() => {
@@ -1054,7 +1385,7 @@ function StudioInner() {
   if (!mounted || !storeHydrated || (hydratingCloud && !brand)) {
     return (
       <div
-        data-studio-theme={theme}
+        data-studio-theme="white"
         className="min-h-screen flex items-center justify-center p-6"
         style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
       >
@@ -1116,7 +1447,7 @@ function StudioInner() {
     chatThreads.find((t) => t.id === brand.activeChatThreadId) || chatThreads[0] || null
   const messages = activeChatThread ? activeChatThread.messages : legacyMessages
   const pendingApprovalCount = unifiedApprovals.filter((a) => !a.resolved).length
-  const unapprovedPostsCount = postTasks.filter((t) => t.status !== 'approved').length
+  const unapprovedPostsCount = liveCalendarStats.unapprovedCount
 
   /** Every way into a post opens the same post screen: the one on the calendar. */
   const handleOpenPost = (taskOrPostId: string) => {
@@ -1204,7 +1535,7 @@ function StudioInner() {
       })
       if (mode === 'exact') {
         setStrategyApprovedForBrand(targetBrandId, true)
-        setOnboardingStageForBrand(targetBrandId, 'visual_kit')
+        setOnboardingStageForBrand(targetBrandId, 'calendar')
       } else {
         setStrategyApprovedForBrand(targetBrandId, false)
         setOnboardingStageForBrand(targetBrandId, 'strategy')
@@ -1220,24 +1551,56 @@ function StudioInner() {
 
   const isProducingBatch = bulkBrandId === brand.id
 
-  const handleSaveVisualKit = async (kit: BrandVisualKit) => {
+  const handleSaveVisualKit = async (kit: BrandVisualKit, opts?: { navigate?: boolean }) => {
     const targetBrandId = brand.id
-    setVisualKitForBrand(targetBrandId, sanitizeObjectNoDashes(kit))
-    const result = await buildImageProfileAction(targetBrandId, brandInfo, kit).catch(() => null)
+    const synced = syncVisualKitPalette(sanitizeObjectNoDashes(kit))
+    setVisualKitForBrand(targetBrandId, synced)
+    const result = await buildImageProfileAction(targetBrandId, brandInfo, synced).catch(() => null)
     useBrandStore.setState(state => {
       const live = state.brands[targetBrandId]
       if (!live?.brandInfo) return state
-      return { brands: { ...state.brands, [targetBrandId]: {
-        ...live, brandInfo: { ...live.brandInfo, imageProfile: result?.success ? result.profile : imageProfile(live.brandInfo, kit),
-          visualDirective: kit.externalBrief || live.brandInfo.visualDirective },
-      } } }
+      const kitHexes = synced.colours?.length
+        ? synced.colours.map((c) => c.hex).filter(Boolean)
+        : synced.palette || []
+      const bgHex = synced.colours?.find((c) => c.job === 'background')?.hex || kitHexes[0]
+      const accentHex = synced.colours?.find((c) => c.job === 'accent')?.hex || kitHexes[1]
+      const extraHexes = kitHexes.filter((h) => h && h !== bgHex && h !== accentHex)
+      const nextLogos = synced.logoDataUrl
+        ? [
+            { id: 'kit_logo', name: synced.logoName || 'Brand logo', url: synced.logoDataUrl, type: 'image' as const, addedAt: new Date().toISOString() },
+            ...(live.brandInfo.brandLogos || []).filter((l) => l.url !== synced.logoDataUrl && l.id !== 'kit_logo'),
+          ]
+        : live.brandInfo.brandLogos
+      const nextInfo = {
+        ...live.brandInfo,
+        headingFont: synced.font || live.brandInfo.headingFont,
+        ...(bgHex ? { primaryColorHex: bgHex } : {}),
+        ...(accentHex ? { secondaryColorHex: accentHex } : {}),
+        ...(extraHexes.length ? { additionalColors: extraHexes } : {}),
+        ...(nextLogos ? { brandLogos: nextLogos } : {}),
+        visualDirective: synced.externalBrief || live.brandInfo.visualDirective,
+      }
+      return {
+        brands: {
+          ...state.brands,
+          [targetBrandId]: {
+            ...live,
+            brandInfo: {
+              ...nextInfo,
+              imageProfile: result?.success ? result.profile : imageProfile(nextInfo, synced),
+            },
+          },
+        },
+      }
     })
-    if (postTasks.length === 0) {
-      await runCalendarBriefing()
-    } else if (effectiveStage !== 'live') {
-      setOnboardingStageForBrand(targetBrandId, 'calendar')
-    } else {
-      setActiveTab('calendar')
+    if (opts?.navigate !== false) {
+      if (liveCalendarStats.totalPosts === 0) {
+        await runCalendarBriefing()
+      } else if (effectiveStage !== 'live') {
+        setOnboardingStageForBrand(targetBrandId, 'calendar')
+      } else {
+        setActiveTab('calendar')
+      }
     }
     void flushBrandSync(useBrandStore.getState().brands)
   }
@@ -1279,13 +1642,27 @@ function StudioInner() {
         'The full month took longer than 5 minutes. Nothing was changed. Please retry.'
       )
       if (!res.success || !res.data?.length) {
-        throw new Error(res.error || 'Planner could not build the full month. Nothing was changed. Please retry.')
+        throw new Error(res.error || 'Could not build the full month. Nothing was changed. Please retry.')
       }
       const liveBrand = useBrandStore.getState().brands[targetBrandId] || targetBrand
       const { calendar, added } = addPlannedPosts(liveBrand.calendar || [], res.data, localIsoDate())
       setCalendarForBrand(targetBrandId, calendar)
       setAgencyTasksForBrand(targetBrandId, reconcilePostTasks(targetBrandId, liveBrand.agencyTasks || [], calendar, []))
       setCalendarExpandedToMonthForBrand(targetBrandId, true)
+      if ((postsTableAvailable || postsMigrated) && added.length > 0) {
+        const syncedRows = await upsertStudioPostRows(targetBrandId, added, 'plan')
+        if (syncedRows.ok && syncedRows.rows?.length) {
+          markBrandPostsMigratedForBrand(targetBrandId)
+          if (useBrandStore.getState().activeBrandId === targetBrandId) {
+            setPostsMigrated(true)
+            setPostRowsById((prev) => {
+              const next = { ...prev }
+              for (const r of syncedRows.rows || []) next[r.id] = r
+              return next
+            })
+          }
+        }
+      }
       appendNiksMessageForBrand(targetBrandId, {
         id: `blanc_fullmonth_${Date.now()}`,
         mode: 'normal',
@@ -1294,7 +1671,7 @@ function StudioInner() {
         content: `I added ${added.length} new ${added.length === 1 ? 'post' : 'posts'} to your month. Everything already in your calendar is unchanged, and nothing was auto-approved.`,
         createdAt: new Date().toISOString(),
       })
-      void flushBrandSync(useBrandStore.getState().brands)
+      await flushBrandSync(useBrandStore.getState().brands)
     } catch (err) {
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
         setCalendarError(err instanceof Error ? err.message : 'Could not expand full-month calendar right now.')
@@ -1336,11 +1713,19 @@ function StudioInner() {
         applyTaskRevision(matchingTask, {
           newPayload: nextPayload,
           authorRole: 'user',
-          changeSummary: editSummary || 'Founder updated post in Stage 1/2 Studio',
+          changeSummary: editSummary || 'Owner updated post',
         })
       )
     }
-    void flushBrandSync(useBrandStore.getState().brands)
+    if (postsMigrated || postRowsById[postId]) {
+      void saveSinglePostRow(brand.id, postId, {
+        ...cleanPatch,
+        ...(baseline ? { draftEditBaseline: baseline } : {}),
+        ...(rulesChanged ? { qcPassed: false, verificationReport: markVerificationStale(before?.verificationReport) } : {}),
+      })
+    } else {
+      void flushBrandSync(useBrandStore.getState().brands)
+    }
   }
 
   const writePost = async (postId: string, revisionInstruction?: string, ownerInput = false, automatic = false) => {
@@ -1406,6 +1791,7 @@ function StudioInner() {
     }
 
     updateCalendarPostForBrand(targetBrandId, postId, {
+      stage1Approved: true,
       ownerFacts, operationalAlerts,
       ...(updatedOfferSelection !== targetPost.offerSelection ? { offerSelection: updatedOfferSelection } : {}),
       ...(ownerInput ? { verificationReport: markVerificationStale(targetPost.verificationReport), qcPassed: false } : {}),
@@ -1414,61 +1800,68 @@ function StudioInner() {
     })
     setProducingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]))
     setCalendarError(null)
-    let timeout: ReturnType<typeof setTimeout> | undefined
     try {
+      // Ensure the server brand document has the latest kept idea/edits before starting the server job.
+      await withClientTimeout(
+        flushBrandSync(useBrandStore.getState().brands),
+        BUDGETS.saveMs,
+        COULD_NOT_FINISH_MESSAGE,
+      ).catch(() => false)
+
       const lightBrandInfo: BrandInfo = {
         ...brandInfo,
         ...latestBrand?.brandInfo,
         ...(rememberedOffers ? { offers: rememberedOffers } : {}),
         uploadedDocs: undefined,
       }
-      const produce = automatic ? (input: Parameters<typeof produceStage2PostAction>[0]) => runStudioProduction('copy', input) : produceStage2PostAction
-      const res = await Promise.race([
-        produce({
-          brandId: targetBrandId,
-          brandInfo: lightBrandInfo,
-          strategy: latestBrand?.strategy || brand.strategy,
-          deck: resolvedDeck,
-          visualKit: latestBrand?.visualKit || brand.visualKit || null,
-          interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
-          post: { ...targetPost, offerSelection: updatedOfferSelection, ownerFacts, operationalAlerts },
-          claimBank: latestBrand?.claimBank || brand.claimBank || [],
-          inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
-          savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
-          growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
-          localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
-          revisionInstruction,
-        }),
-        new Promise<{ success: false; error: string }>((resolve) =>
-          (timeout = setTimeout(() => resolve({ success: false, error: 'I could not finish the draft in time. Please retry.' }), 300000))
-        ),
-      ])
+      const outcome = await startPostCopyJob({
+        brandId: targetBrandId,
+        brandInfo: lightBrandInfo,
+        strategy: latestBrand?.strategy || brand.strategy,
+        deck: resolvedDeck,
+        visualKit: latestBrand?.visualKit || brand.visualKit || null,
+        interactive: !automatic && (!targetPost.pendingQuestions?.length || ownerInput) && (!revisionInstruction || ownerInput),
+        post: { ...targetPost, stage1Approved: true, offerSelection: updatedOfferSelection, ownerFacts, operationalAlerts },
+        claimBank: latestBrand?.claimBank || brand.claimBank || [],
+        inhibitedClaims: latestBrand?.inhibitedClaims || brand.inhibitedClaims || [],
+        savedReelReferences: latestBrand?.savedReelReferences || brand.savedReelReferences || [],
+        growthDigest: latestBrand?.growthIntelDigest || brand.growthIntelDigest || null,
+        localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
+        revisionInstruction,
+      })
 
       const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
-      if (!current || evidenceKey(current) !== evidenceKey({ownerFacts, operationalAlerts})) {
-        if (current) updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
+      if (!current) return
+      if (evidenceKey(current) !== evidenceKey({ ownerFacts, operationalAlerts })) {
+        updateCalendarPostForBrand(targetBrandId, postId, { productionStatus: 'queued' })
         return
       }
-      if ('questions' in res && res.questions?.length) {
+      if (outcome.success && outcome.status === 'running') {
+        // Durable `post_jobs` row is running on the server; Realtime delivers live updates.
+        return
+      }
+      if (outcome.success && outcome.status === 'questions') {
         updateCalendarPostForBrand(targetBrandId, postId, {
+          ...(outcome.post || {}),
           productionStatus: 'queued',
-          pendingQuestions: res.questions,
-          pendingQuestionFields: 'missingFacts' in res ? res.missingFacts : undefined,
+          pendingQuestions: outcome.questions,
+          pendingQuestionFields: outcome.missingFacts,
           needsDetails: true,
         })
         return
       }
-      if (!res.success || !('data' in res) || !res.data) {
-        const errMsg = res.error || 'Could not produce Stage 2 content right now. Please retry.'
+      if (!outcome.success) {
         updateCalendarPostForBrand(targetBrandId, postId, {
           productionStatus: 'failed',
-          productionError: errMsg,
+          productionError: outcome.error || COULD_NOT_FINISH_MESSAGE,
         })
-        setCalendarError(errMsg)
+        if (useBrandStore.getState().activeBrandId === targetBrandId) {
+          setCalendarError(outcome.error || COULD_NOT_FINISH_MESSAGE)
+        }
         return
       }
 
-      const produced = res.data
+      const savedPost = (outcome.post || (outcome.data ? { ...current, ...(outcome.data as Partial<CalendarPost>) } : current)) as CalendarPost
       const latestSlotBeforeWrite = (useBrandStore.getState().brands[targetBrandId]?.calendar || []).find(
         (p) => p.id === postId
       )
@@ -1478,28 +1871,17 @@ function StudioInner() {
         latestSlotBeforeWrite?.outerCaption !== targetPost.outerCaption
 
       updateCalendarPostForBrand(targetBrandId, postId, {
+        ...savedPost,
         stage1Approved: true,
         stage2Ready: true,
         productionStatus: 'ready',
         productionError: null,
-        pendingQuestions: [], pendingQuestionFields: [], needsDetails: produced.needsDetails, holdReason: produced.holdReason, automaticMissingFacts: produced.automaticMissingFacts,
-        ...(produced.offerSelection && !latestSlotBeforeWrite?.offerSelection ? { offerSelection: produced.offerSelection } : {}),
-        deliverableMode: produced.deliverableMode,
-        assetBrief: produced.assetBrief,
-        visualLayout: produced.visualLayout,
-        innerCopyHeadline: produced.innerCopyHeadline,
-        innerCopySubcopy: produced.innerCopySubcopy,
-        carouselSlides: produced.carouselSlides,
-        reelShootSheet: produced.reelShootSheet,
-        ...(userEditedCaptionInFlight
-          ? {}
-          : {
-              outerCaption: produced.outerCaption,
-              platformCaptions: produced.platformCaptions,
-              qcScore: produced.qcReport.score,
-              qcPassed: produced.qcReport.passed,
-              verificationReport: produced.verificationReport,
-            }),
+        ...(userEditedCaptionInFlight && latestSlotBeforeWrite
+          ? {
+              outerCaption: latestSlotBeforeWrite.outerCaption,
+              platformCaptions: latestSlotBeforeWrite.platformCaptions,
+            }
+          : {}),
       })
 
       const matchingTask = (useBrandStore.getState().brands[targetBrandId]?.agencyTasks || []).find(
@@ -1511,23 +1893,36 @@ function StudioInner() {
           applyTaskRevision(matchingTask, {
             newPayload: sanitizeObjectNoDashes({
               ...(matchingTask.payload || {}),
-              hook: produced.innerCopyHeadline,
-              caption: produced.outerCaption,
-              visualDirective: produced.innerCopySubcopy,
+              hook: savedPost.innerCopyHeadline,
+              caption: userEditedCaptionInFlight ? latestSlotBeforeWrite?.outerCaption : savedPost.outerCaption,
+              visualDirective: savedPost.innerCopySubcopy,
             }),
             authorRole: 'copywriter',
             changeSummary: revisionInstruction
               ? `BLANC revised post (${revisionInstruction.slice(0, 60)})`
-              : `Stage 2 specialists produced ${produced.format} + Verified Caption (${produced.modelUsed})`,
-            qcReport: produced.qcReport,
+              : `Produced ${savedPost.format} draft`,
+            qcReport: {
+              score: savedPost.qcScore ?? 0,
+              passed: Boolean(savedPost.qcPassed),
+              issues: [],
+              slopHits: [],
+              summary: '',
+              checkedAt: savedPost.verificationReport?.checkedAt || new Date().toISOString(),
+              autoRetryCount: 0,
+              visionChecked: false,
+            },
             nextStatus: 'needs_review',
           })
         )
       }
 
       if (revisionInstruction?.trim() && !automatic && !revisionInstruction.startsWith('AUTO_FIX_VERIFICATION:')) {
-        const baseline = baselineForEdit(targetPost, { outerCaption: produced.outerCaption, innerCopyHeadline: produced.innerCopyHeadline,
-          innerCopySubcopy: produced.innerCopySubcopy, platformCaptions: produced.platformCaptions })
+        const baseline = baselineForEdit(targetPost, {
+          outerCaption: savedPost.outerCaption || '',
+          innerCopyHeadline: savedPost.innerCopyHeadline || '',
+          innerCopySubcopy: savedPost.innerCopySubcopy || '',
+          platformCaptions: savedPost.platformCaptions,
+        })
         if (baseline) {
           updateCalendarPostForBrand(targetBrandId, postId, { draftEditBaseline: baseline })
           if (useBrandStore.getState().activeBrandId === targetBrandId) setStage2LearningNotice('BLANC will review this edit after you approve the draft.')
@@ -1535,17 +1930,17 @@ function StudioInner() {
       }
 
       void flushBrandSync(useBrandStore.getState().brands)
-    } catch (err) {
-      const errMsg = stripLongDashes(err instanceof Error ? err.message : 'Could not produce Stage 2 post. Please retry.')
+    } catch {
       updateCalendarPostForBrand(targetBrandId, postId, {
         productionStatus: 'failed',
-        productionError: errMsg,
+        productionError: COULD_NOT_FINISH_MESSAGE,
+        copyJobStatus: 'failed',
+        copyJobDeadlineAt: undefined,
       })
       if (useBrandStore.getState().activeBrandId === targetBrandId) {
-        setCalendarError(errMsg)
+        setCalendarError(COULD_NOT_FINISH_MESSAGE)
       }
     } finally {
-      clearTimeout(timeout)
       setProducingPostIds((prev) => prev.filter((id) => id !== postId))
     }
   }
@@ -1561,33 +1956,22 @@ function StudioInner() {
     // A post the owner opened or clicked goes to the front of the line; automatic batch jobs keep their place.
     return productionQueue.current.add(key, async () => {
       if (!before.stage2Ready || before.productionStatus === 'failed' || !automatic || revisionInstruction) await writePost(postId, revisionInstruction, ownerInput, automatic)
-      let live = useBrandStore.getState().brands[targetBrandId]
-      let post = live?.calendar?.find(p => p.id === postId)
-      // Plan each slide's layout before any picture: many posts are stronger set in type and need no picture at all.
-      if (post?.stage2Ready && post.productionStatus !== 'failed' && usesPostPicture(post, live.brandInfo?.industry)
-        && (!post.designPlan?.length || revisionInstruction || post.designPlan.length !== designSlides(post).length)) {
-        const planned = await planPostLayoutAction({ brandId: targetBrandId, industry: live.brandInfo?.industry || '', post,
-          hasProductPhoto: Boolean(live.visualKit?.productShots?.length || post.uploadedPhotoUrl) }).catch(() => null)
-        if (planned?.success) {
-          updateCalendarPostForBrand(targetBrandId, postId, { designPlan: post.generatedImageUrl || post.uploadedPhotoUrl ? withPhotoCover(planned.plan) : planned.plan })
-          live = useBrandStore.getState().brands[targetBrandId]
-          post = live?.calendar?.find(p => p.id === postId)
-        }
-      }
+      const live = useBrandStore.getState().brands[targetBrandId]
+      const post = live?.calendar?.find(p => p.id === postId)
       if (!post?.stage2Ready || post.productionStatus === 'failed' || !usesPostPicture(post, live.brandInfo?.industry)
-        || !planNeedsPhoto(post.designPlan) || post.generatedImageUrl || post.uploadedPhotoUrl || post.codeArtboardHtml || post.pendingQuestions?.length || post.needsDetails) return
+        || post.finishedPictures?.author === 'claude' && !revisionInstruction || post.pendingQuestions?.length || post.needsDetails) return
       updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'making', pictureError: undefined })
       try {
         const patch = await makePostPicture({ brandId: targetBrandId, info: live.brandInfo || brandInfo, visualKit: live.visualKit, post, background: automatic,
           sync: () => flushBrandSync(useBrandStore.getState().brands) })
         if (patch.offerSceneId) await syncBrandsFromServer()
         const current = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(item => item.id === postId)
-        if (current && !current.uploadedPhotoUrl && !current.generatedImageUrl) {
-          updateCalendarPostForBrand(targetBrandId, postId, { ...patch, pictureStatus: 'ready' })
-        } else if (current) updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: 'ready' })
-      } catch (error) {
+        if (current) {
+          updateCalendarPostForBrand(targetBrandId, postId, { ...patch, pictureStatus: 'ready', pictureError: undefined })
+        }
+      } catch {
         updateCalendarPostForBrand(targetBrandId, postId, { pictureStatus: undefined,
-          pictureError: error instanceof Error ? error.message : 'Could not make the picture. Try again.' })
+          pictureError: COULD_NOT_FINISH_MESSAGE })
       } finally {
         void flushBrandSync(useBrandStore.getState().brands)
       }
@@ -1595,37 +1979,88 @@ function StudioInner() {
   }
 
   const needsProduction = (post: CalendarPost) => !post.pendingQuestions?.length && !post.needsDetails && (
-    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry) && planNeedsPhoto(post.designPlan)
-      && !post.generatedImageUrl && !post.uploadedPhotoUrl && !post.codeArtboardHtml
+    !post.stage2Ready || post.productionStatus === 'failed' || usesPostPicture(post, brandInfo.industry) && post.finishedPictures?.author !== 'claude'
   )
   const handleApproveConcept = (postId: string) => {
     const post = useBrandStore.getState().brands[brand.id]?.calendar?.find(item => item.id === postId)
     if (!post) return
     updateCalendarPostForBrand(brand.id, postId, { stage1Approved: true, stage1Reviewed: true })
+    if (postsMigrated || postRowsById[postId]) {
+      void saveSinglePostRow(brand.id, postId, { stage1Approved: true, stage1Reviewed: true })
+    } else {
+      void flushBrandSync(useBrandStore.getState().brands)
+    }
     if (needsProduction(post)) void handleProduceSinglePost(postId, undefined, false, true)
-    void flushBrandSync(useBrandStore.getState().brands)
   }
 
   const handleDropIdea = (postId: string) => {
-    const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
-    setCalendarForBrand(brand.id, posts.filter(post => post.id !== postId))
-    void flushBrandSync(useBrandStore.getState().brands)
+    const targetBrandId = brand.id
+    const liveBrand = useBrandStore.getState().brands[targetBrandId]
+    const posts = liveBrand?.calendar || []
+    const droppedPost = posts.find((post) => post.id === postId)
+    const nextPosts = posts.filter(post => post.id !== postId)
+    setCalendarForBrand(targetBrandId, nextPosts)
+    if (liveBrand?.agencyTasks?.length) {
+      setAgencyTasksForBrand(
+        targetBrandId,
+        liveBrand.agencyTasks.filter(t => t.linkedPostId !== postId && String(t.payload?.postId || '') !== postId)
+      )
+    }
+    if (liveBrand?.approvals?.length) {
+      setApprovalsForBrand(
+        targetBrandId,
+        liveBrand.approvals.filter(a => a.refId !== postId && a.id !== `post_signoff_${postId}`)
+      )
+    }
+    if (postsMigrated || postRowsById[postId]) {
+      void deleteSinglePostRow(targetBrandId, postId)
+    } else {
+      void flushBrandSync(useBrandStore.getState().brands)
+    }
+    // Gate 1 (BLA-110): Drop asks BLANC for a replacement idea in the exact same slot.
+    if (droppedPost && !droppedPost.stage1Approved) {
+      const existingTopics = nextPosts.map((p) => p.topic).filter(Boolean)
+      void replaceDroppedIdeaSlot(targetBrandId, droppedPost, existingTopics).then((res) => {
+        if (!res.ok || !res.post) return
+        const latest = useBrandStore.getState().brands[targetBrandId]?.calendar || []
+        if (!latest.some((p) => p.id === res.post!.id)) {
+          const updatedCal = [...latest, res.post].sort((a, b) => a.date.localeCompare(b.date))
+          setCalendarForBrand(targetBrandId, updatedCal)
+        }
+        if (res.row && useBrandStore.getState().activeBrandId === targetBrandId) {
+          setPostRowsById((prev) => ({ ...prev, [res.row!.id]: res.row! }))
+        }
+      })
+    }
   }
 
   const handleRetryFailedSlots = async () => {
+    if (retryingFailed) return
     const posts = useBrandStore.getState().brands[brand.id]?.calendar || []
-    await Promise.all(posts.filter(post => post.stage1Approved && needsProduction(post))
-      .map(post => handleProduceSinglePost(post.id, undefined, false, true)))
+    const targets = posts.filter(post => post.stage1Approved && (post.productionStatus === 'failed' || Boolean(post.pictureError) || needsProduction(post)))
+    if (!targets.length) return
+    setRetryingFailed(true)
+    setCalendarError(null)
+    try {
+      await Promise.all(targets.map(post => handleProduceSinglePost(post.id, undefined, false, true)))
+    } finally {
+      setRetryingFailed(false)
+    }
   }
 
   const handleApproveCalendarAndProduce = async () => {
     const targetBrandId = brand.id
     const posts = useBrandStore.getState().brands[targetBrandId]?.calendar || []
     if (!posts.length || isProducingBatch) return
-    for (const post of posts) updateCalendarPostForBrand(targetBrandId, post.id, { stage1Approved: true })
+    for (const post of posts) {
+      updateCalendarPostForBrand(targetBrandId, post.id, { stage1Approved: true })
+      if (postsMigrated || postRowsById[post.id]) {
+        void saveSinglePostRow(targetBrandId, post.id, { stage1Approved: true, stage1Reviewed: true })
+      }
+    }
     setCalendarPhaseForBrand(targetBrandId, 'production')
     const jobs = posts.filter(needsProduction).map(post => handleProduceSinglePost(post.id, undefined, false, true))
-    void flushBrandSync(useBrandStore.getState().brands)
+    if (!postsMigrated) void flushBrandSync(useBrandStore.getState().brands)
     if (!jobs.length) return
     setBulkBrandId(targetBrandId)
     try { await Promise.all(jobs) }
@@ -1635,11 +2070,6 @@ function StudioInner() {
   const handleOpenStage2Post = (postId: string) => {
     setStage2PublishNotice(null)
     setActiveStage2PostId(postId)
-    const target = (useBrandStore.getState().brands[brand.id]?.calendar || brand.calendar || []).find((p) => p.id === postId)
-    if (target && !target.pendingQuestions?.length && !producingPostIds.includes(postId)) {
-      if (!target.stage2Ready) void handleProduceSinglePost(postId)
-      else if (target.pictureStatus === 'making' && !target.generatedImageUrl) void handleProduceSinglePost(postId, undefined, false, true)
-    }
   }
 
   const handleStartNewChat = (opts?: { title?: string; scopeLabel?: string; starter?: string }) => {
@@ -1710,8 +2140,8 @@ function StudioInner() {
           inhibitedClaims: liveBrandStart.inhibitedClaims || [],
           localFallbackRules: activeLocalBrainRules.map((r) => r.statement),
         }),
-        150_000,
-        'The check took too long. Please try again.'
+        BUDGETS.verifyMs,
+        COULD_NOT_FINISH_MESSAGE
       )
 
       const liveBrandAfter = useBrandStore.getState().brands[targetBrandId]
@@ -1849,7 +2279,11 @@ function StudioInner() {
       })
       return
     }
-    void flushBrandSync(useBrandStore.getState().brands)
+    if (postsMigrated || postRowsById[postId]) {
+      void approveSinglePostRow(targetBrandId, postId)
+    } else {
+      void flushBrandSync(useBrandStore.getState().brands)
+    }
     const post = useBrandStore.getState().brands[targetBrandId]?.calendar?.find(p => p.id === postId)
     if (!post || !visuals) return
     const platforms = post.platforms?.length ? post.platforms : [post.platform]
@@ -2070,7 +2504,7 @@ function StudioInner() {
       id: `app_learn_${Date.now()}`,
       kind: `Learned From ${sourceLabel}`,
       title: `Confirm Brand Brain rule: ${cleanStmt}`,
-      detail: `BLANC distilled this reusable preference from your recent feedback (${insight.polarity.toUpperCase()} / ${insight.kind}). Confirm to wire it into your 3D Brand Brain.`,
+      detail: `I picked up this preference from your feedback (${insight.polarity.toUpperCase()} / ${insight.kind}). Confirm to save it to what BLANC knows about you.`,
       actionType: 'belief',
       statement: cleanStmt,
       scope,
@@ -2284,7 +2718,7 @@ function StudioInner() {
                     visualDirective: drafted.visualDirective,
                   },
                   authorRole: 'copywriter' as SpecialistRole,
-                  changeSummary: 'BLANC Agent drafted post and ran QC Gate',
+                  changeSummary: 'Drafted post and ran checks',
                   qcReport: drafted.qcReport,
                   nextStatus: 'needs_review',
                 })
@@ -2379,6 +2813,13 @@ function StudioInner() {
     router.push('/dashboard')
   }
 
+  const schedulesByPostId: Record<string, ScheduledPostSummary> = {}
+  for (const s of scheduledPosts) {
+    if ((s.status === 'scheduled' || s.status === 'running') && !schedulesByPostId[s.post_id]) {
+      schedulesByPostId[s.post_id] = s
+    }
+  }
+
   const liveNavItems: Array<{
     id: Exclude<LiveWorkspaceTab, 'chat'>
     label: string
@@ -2386,15 +2827,14 @@ function StudioInner() {
     badge?: string
   }> = [
     { id: 'calendar', label: 'Calendar', icon: Calendar },
-    { id: 'today', label: 'Today & Queue', icon: CheckSquare, badge: pendingApprovalCount ? `${pendingApprovalCount}` : undefined },
-    ...(boostsAvailable ? [{ id: 'boosts' as const, label: 'Boosts', icon: CheckSquare }] : []),
-    ...(inboxAvailable ? [{ id: 'inbox' as const, label: 'Inbox', icon: Inbox }] : []),
+    { id: 'boosts', label: 'Boosts', icon: CheckSquare },
+    { id: 'inbox', label: 'Inbox', icon: Inbox },
     { id: 'schedules', label: 'Schedules', icon: CalendarClock, badge: `${schedules.filter((s) => s.active).length}` },
-    { id: 'brain', label: 'Brand Brain', icon: Brain },
-    { id: 'connectors', label: 'Connectors & MCP', icon: Plug },
+    { id: 'brain', label: 'What BLANC knows', icon: Brain },
+    { id: 'connectors', label: 'Accounts', icon: Plug },
     ...(billing.status?.canManage ? [{ id: 'billing' as const, label: 'Billing', icon: CheckSquare }] : []),
-    { id: 'onboarding', label: 'Onboarding', icon: FolderArchive },
-    { id: 'help', label: 'Help & support', icon: MessageSquare },
+    { id: 'onboarding', label: 'Settings & Setup', icon: FolderArchive },
+    { id: 'help', label: 'Help', icon: MessageSquare },
   ]
 
   const renderChatComposer = () => (
@@ -2429,17 +2869,17 @@ function StudioInner() {
 
   return (
     <div
-      data-studio-theme={theme}
+      data-studio-theme="white"
       className="min-h-screen flex"
       style={{ backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink)' }}
     >
-      {/* LEFT RAIL (Sticky so long Document Views never leave an empty black sidebar column) */}
+      {/* LEFT RAIL */}
       <aside
         className="w-60 shrink-0 border-r hidden md:flex flex-col justify-between sticky top-0 h-screen overflow-y-auto"
         style={{ backgroundColor: 'var(--studio-rail)', borderColor: 'var(--studio-border)' }}
       >
         <div className="p-4 space-y-5">
-          {/* Brand Switcher & Monochrome Theme Toggle */}
+          {/* Brand Switcher */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <a
@@ -2449,16 +2889,6 @@ function StudioInner() {
               >
                 <ArrowLeft className="w-3 h-3" /> Brands
               </a>
-              <button
-                type="button"
-                onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono"
-                style={{ borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-surface)' }}
-                title="Switch between Pitch Black and Pure White"
-              >
-                {theme === 'black' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-                {theme === 'black' ? 'White' : 'Black'}
-              </button>
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -2482,8 +2912,7 @@ function StudioInner() {
               {([
                 ['fork', '01. Strategy Fork'],
                 ['strategy', '02. Strategy Deck'],
-                ['visual_kit', '03. Logo & Visual Kit'],
-                ['calendar', '04. Calendar Squares'],
+                ['calendar', '03. Calendar'],
               ] as const).map(([stageKey, label]) => {
                 const active = effectiveStage === stageKey
                 return (
@@ -2629,7 +3058,7 @@ function StudioInner() {
         <div className="p-4 border-t text-[11px] space-y-1.5" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold" style={{ color: 'var(--studio-ink)' }}>
-              BLANC Autonomous OS
+              BLANC
             </span>
             <button
               type="button"
@@ -2641,18 +3070,18 @@ function StudioInner() {
                   ? 'border-emerald-500/30 text-emerald-400'
                   : 'border-white/20'
               }`}
-              title={syncSnap.lastError || 'Click to sync brand state to cloud database'}
+              title={syncSnap.lastError || 'Save changes'}
             >
               {syncSnap.state === 'syncing'
                 ? 'Saving...'
                 : syncSnap.state === 'saved'
-                ? 'Cloud Saved'
+                ? 'Saved'
                 : syncSnap.state === 'error'
-                ? 'Retry Sync'
-                : 'Sync'}
+                ? 'Retry Save'
+                : 'Save'}
             </button>
           </div>
-          <div>Zero auto-approvals · 3D Brain Active</div>
+          <div>Nothing posts without your click</div>
         </div>
       </aside>
 
@@ -2665,14 +3094,6 @@ function StudioInner() {
         >
           <span className="text-sm font-semibold truncate">{brandInfo.name}</span>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'black' ? 'white' : 'black'))}
-              className="px-2.5 py-1 rounded-lg border text-[11px] font-mono"
-              style={{ borderColor: 'var(--studio-border-strong)' }}
-            >
-              {theme === 'black' ? 'White' : 'Black'}
-            </button>
             {effectiveStage === 'live' && (
               <select
                 value={activeTab}
@@ -2742,11 +3163,12 @@ function StudioInner() {
                   onDiscussSlide={(slide) => openChatWithScope(slide)}
                   onApproveAndContinue={() => {
                     setStrategyApprovedForBrand(brand.id, true)
-                    // The logo, colours, font and taste were set in onboarding, so approving goes straight to the
-                    // calendar; the Logo & Visual Kit page stays in the sidebar for anyone who wants to change them.
-                    if (brand.visualKit) void handleSaveVisualKit(brand.visualKit)
-                    else {
-                      setOnboardingStageForBrand(brand.id, 'visual_kit')
+                    if (brand.visualKit) {
+                      void handleSaveVisualKit(brand.visualKit)
+                    } else if (liveCalendarStats.totalPosts === 0) {
+                      void runCalendarBriefing()
+                    } else {
+                      setOnboardingStageForBrand(brand.id, 'calendar')
                       void flushBrandSync(useBrandStore.getState().brands)
                     }
                   }}
@@ -2770,22 +3192,17 @@ function StudioInner() {
                 </div>
               ))}
 
-              {effectiveStage === 'visual_kit' && (
-                <VisualKitStage
+              {effectiveStage === 'calendar' && (
+                <StudioCalendarView
                   brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
-                  deck={resolvedDeck}
-                  initialKit={brand.visualKit}
-                  onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
-                />
-              )}
-
-              {effectiveStage === 'calendar' && (
-                <StudioCalendarView
-                  brandName={brandInfo.name}
                   calendarPosts={brand.calendar || []}
                   postTasks={postTasks}
+                  postRowsById={postRowsById}
+                  postJobsByPostId={postJobsByPostId}
+                  openQuestionsByPostId={openQuestionsByPostId}
+                  schedulesByPostId={schedulesByPostId}
                   producingPostIds={producingPostIds}
                   isGenerating={briefingPhase === 'calendar'}
                   isProducingBatch={isProducingBatch}
@@ -2797,6 +3214,8 @@ function StudioInner() {
                   onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                   onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                  onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                  isRetryingFailed={retryingFailed}
                   onDropIdea={handleDropIdea}
                   onOpenStage2Post={handleOpenStage2Post}
                   onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -2912,9 +3331,15 @@ function StudioInner() {
                     {/* Full-Width Autonomous Calendar Squares */}
                     <div className="rounded-3xl border overflow-hidden" style={{ borderColor: 'var(--studio-border)' }}>
                       <StudioCalendarView
+                        brandId={brand.id}
                         brandName={brandInfo.name}
+                        industry={brandInfo.industry}
                         calendarPosts={brand.calendar || []}
                         postTasks={postTasks}
+                        postRowsById={postRowsById}
+                        postJobsByPostId={postJobsByPostId}
+                        openQuestionsByPostId={openQuestionsByPostId}
+                        schedulesByPostId={schedulesByPostId}
                         producingPostIds={producingPostIds}
                         isGenerating={false}
                         isProducingBatch={isProducingBatch}
@@ -2925,6 +3350,8 @@ function StudioInner() {
                         onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                         onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                        onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                        isRetryingFailed={retryingFailed}
                         onDropIdea={handleDropIdea}
                         onOpenStage2Post={handleOpenStage2Post}
                         onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -3040,7 +3467,7 @@ function StudioInner() {
                   brandName={brandInfo.name}
                   approvals={unifiedApprovals}
                   unapprovedPostCount={unapprovedPostsCount}
-                  totalPostCount={postTasks.length}
+                  totalPostCount={liveCalendarStats.totalPosts}
                   onApproveItem={(id, resolution) => {
                     if (id.startsWith('post_signoff_')) {
                       const postId = id.replace('post_signoff_', '')
@@ -3084,7 +3511,6 @@ function StudioInner() {
                   brandId={brand.id}
                   brandName={brandInfo.name}
                   industry={brandInfo.industry}
-                  theme={theme}
                   visualKit={brand.visualKit}
                   onUpdateVisualKit={(nextKit) => {
                     setVisualKitForBrand(brand.id, nextKit)
@@ -3112,9 +3538,9 @@ function StudioInner() {
                 />
               </>)}
 
-              {activeTab === 'boosts' && boostsAvailable && <BoostsView key={brand.id} brandId={brand.id}
+              {activeTab === 'boosts' && <BoostsView key={brand.id} brandId={brand.id}
                 startingPostId={searchParams.get('boostPost') || undefined} startingPlatform={searchParams.get('boostPlatform') || undefined} />}
-              {activeTab === 'inbox' && inboxAvailable && <InboxView key={brand.id} brandId={brand.id} />}
+              {activeTab === 'inbox' && <InboxView key={brand.id} brandId={brand.id} />}
 
               {activeTab === 'connectors' && (
                 <>
@@ -3141,9 +3567,8 @@ function StudioInner() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {([
                         ['strategy', 'Strategy Deck', Presentation],
-                        ['visual_kit', 'Logo & Visual Kit', Palette],
                         ['fork', 'Strategy Fork', Sparkles],
-                        ['calendar', 'Calendar Grid', Calendar],
+                        ['calendar', 'Calendar', Calendar],
                         ['performance', 'Performance', BarChart3],
                         ['settings', 'Brand Settings', Settings],
                       ] as const).map(([subKey, label, Icon]) => (
@@ -3178,7 +3603,7 @@ function StudioInner() {
                       onUpdateDeck={handleUpdateDeck}
                       onProposedInsight={handleProposedInsight}
                       onDiscussSlide={(slide) => openChatWithScope(slide)}
-                      onApproveAndContinue={() => setOnboardingSubTab('visual_kit')}
+                      onApproveAndContinue={() => setOnboardingSubTab('calendar')}
                       onOpenCalendar={() => setActiveTab('calendar')}
                     />
                   ) : (
@@ -3199,17 +3624,6 @@ function StudioInner() {
                     </div>
                   ))}
 
-                  {onboardingSubTab === 'visual_kit' && (
-                    <VisualKitStage
-                      brandId={brand.id}
-                      brandName={brandInfo.name}
-                      industry={brandInfo.industry}
-                      deck={resolvedDeck}
-                      initialKit={brand.visualKit}
-                      onSaveAndContinue={(kit) => void handleSaveVisualKit(kit)}
-                    />
-                  )}
-
                   {onboardingSubTab === 'fork' && (
                     <StrategyForkStage
                       brandName={brandInfo.name}
@@ -3223,8 +3637,13 @@ function StudioInner() {
                   {onboardingSubTab === 'calendar' && (
                     <StudioCalendarView
                       brandName={brandInfo.name}
+                      industry={brandInfo.industry}
                       calendarPosts={brand.calendar || []}
                       postTasks={postTasks}
+                      postRowsById={postRowsById}
+                      postJobsByPostId={postJobsByPostId}
+                      openQuestionsByPostId={openQuestionsByPostId}
+                      schedulesByPostId={schedulesByPostId}
                       producingPostIds={producingPostIds}
                       isGenerating={false}
                       isProducingBatch={isProducingBatch}
@@ -3235,6 +3654,8 @@ function StudioInner() {
                       onApproveConcept={handleApproveConcept}
                   onApproveCalendarAndProduce={() => void handleApproveCalendarAndProduce()}
                       onRetryFailedSlots={() => void handleRetryFailedSlots()}
+                      onRetryPost={(postId) => void handleProduceSinglePost(postId, undefined, false, false)}
+                      isRetryingFailed={retryingFailed}
                       onDropIdea={handleDropIdea}
                       onOpenStage2Post={handleOpenStage2Post}
                       onChatWithBlancOnPost={handleChatWithBlancOnPost}
@@ -3259,6 +3680,7 @@ function StudioInner() {
                       brand={brand}
                       cartridge={cartridge}
                       onSaveBrandInfo={handleSaveSettings}
+                      onSaveVisualKit={(kit) => void handleSaveVisualKit(kit, { navigate: false })}
                       onDeleteBrand={handleDeleteCurrentBrand}
                     />
                   )}
@@ -3288,10 +3710,36 @@ function StudioInner() {
             website={brandInfo.website}
             visualDirective={brandInfo.visualDirective}
             post={activeStage2Post}
+            postRow={postRowsById[activeStage2Post.id]}
+            postJobs={postJobsByPostId[activeStage2Post.id] || []}
+            ownerQuestions={openQuestionsByPostId[activeStage2Post.id] || []}
+            isPlatformConnected={connectedPlatforms ? Boolean(connectedPlatforms[normalizePlatform(activeStage2Post.platform)]) : undefined}
+            onAnswerOwnerQuestion={async (questionId, answer) => {
+              const res = await answerSingleOwnerQuestion(brand.id, activeStage2Post.id, questionId, answer)
+              if (res.ok) {
+                setOpenQuestionsByPostId((prev) => ({
+                  ...prev,
+                  [activeStage2Post.id]: (prev[activeStage2Post.id] || []).filter((q) => q.id !== questionId),
+                }))
+                void handleProduceSinglePost(
+                  activeStage2Post.id,
+                  answer.text ? `Use this confirmed answer: ${answer.text}` : undefined,
+                  true,
+                )
+              }
+            }}
+            onRetryJob={(kind?: PostJobKind) => {
+              if (postsMigrated || postRowsById[activeStage2Post.id]) {
+                void retrySinglePostJob(brand.id, activeStage2Post.id, kind || 'copy')
+              } else {
+                void handleProduceSinglePost(activeStage2Post.id)
+              }
+            }}
             visualKit={brand.visualKit}
             claimBank={brand.claimBank || []}
             approved={Boolean(isApproved)}
             isProducing={producingPostIds.includes(activeStage2Post.id)}
+            hasProductionJob={() => productionQueue.current.has(brand.id + ':' + activeStage2Post.id)}
             isVerifying={verifyingPostIds.includes(activeStage2Post.id)}
             isPublishing={stage2Publishing}
             publishNotice={stage2PublishNotice}
@@ -3328,9 +3776,9 @@ function StudioInner() {
         )
       })()}
 
-      {/* SLIDE-OVER BLANC DRAWER (when discussing a slide or post outside BLANC tab) */}
+      {/* SLIDE-OVER BLANC DRAWER */}
       {chatDrawerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex justify-end">
+        <div className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm flex justify-end">
           <div
             className="w-full max-w-md h-full border-l flex flex-col"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
@@ -3377,7 +3825,7 @@ const BRIEFING_WAIT_MS = 295_000
 
 export default function StudioPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-black" />}>
+    <Suspense fallback={<div className="min-h-screen bg-white" />}>
       <StudioInner />
     </Suspense>
   )

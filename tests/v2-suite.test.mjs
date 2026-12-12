@@ -820,7 +820,8 @@ test('phase 2 visual studio & calm verification UX: HTML sanitizer blocks XSS, G
   assert.equal(/Adversarial Verification Gate/.test(stage2Src), false, 'Noisy all-caps Verification Gate box header should be replaced by calm 1-row bar')
   // One picture, one caption, other versions, one edit box: no picture tabs, no check bar for the owner to run
   assert.equal(/Code Artboard|AI Photo \(fal\.ai\)|Real Photo \/ Hybrid|Run check/.test(stage2Src), false, 'Stage 2 modal must not show picture tabs or a manual check')
-  assert.match(stage2Src, /Other versions\. Click one to use it\./, 'Stage 2 modal must offer other caption versions')
+  assert.match(stage2Src, /Other versions/, 'Stage 2 modal must offer other caption versions')
+  assert.match(stage2Src, /Use this version/, 'Stage 2 modal must provide a separate Use this version button')
   assert.match(stage2Src, /Tell BLANC what to change/, 'Stage 2 modal must have one edit box')
   assert.match(studioSrc, /<a\s+href="\/dashboard"/, 'Studio <- Brands link must use native anchor href so Guided Setup never drops navigation')
 })
@@ -885,7 +886,7 @@ test('round-4 final launch polish regressions (AUD-26..AUD-33): true PNG export 
   // The 75s copy timeout lived in the old second post screen, removed when every post opened in one screen.
   assert.ok(!studioSrc.includes('StudioPostWorkbench'), 'one post screen only')
   assert.match(calSrc, /const readyStage2Count/, 'StudioCalendarView must compute mutually exclusive ready/failed/queued counts')
-  assert.match(calSrc, /Keep this tab open/, 'StudioCalendarView explains that the queue runs in the open tab')
+  assert.match(calSrc, /close this tab and come back anytime/, 'StudioCalendarView explains that durable jobs survive closing the tab')
   assert.match(calSrc, /cell\.posts\.length > 1/, 'Calendar date cells must omit stray count badge when only 1 post is scheduled')
 
   // AUD-29: Concise default CTA + deck-bound platform formats

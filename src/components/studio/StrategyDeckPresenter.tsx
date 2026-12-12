@@ -1165,7 +1165,7 @@ export function StrategyDeckPresenter({
                 <div className="text-center max-w-xl mx-auto space-y-6">
                   <div className="space-y-2">
                     <div className="text-xs uppercase tracking-[0.16em]" style={{ color: 'var(--studio-ink-muted)' }}>
-                      {approved ? 'Strategy Locked Into 3D Brand Brain' : 'Next Step: Logo & Visual Kit'}
+                      {approved ? 'Strategy Saved' : 'Next Step: Calendar'}
                     </div>
                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
                       {approved && hasCalendar
@@ -1241,7 +1241,7 @@ export function StrategyDeckPresenter({
 
       {/* Manual Slide Editor Modal (Full freedom: add/remove ICPs, edit Competitors/Wins, etc.) */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-center justify-center p-4">
           <div
             className="w-full max-w-xl rounded-2xl border p-6 space-y-4 max-h-[85vh] overflow-y-auto"
             style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}

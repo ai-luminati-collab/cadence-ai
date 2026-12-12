@@ -56,8 +56,8 @@ const FAQ: Array<{ q: string; a: React.ReactNode }> = [
     a: (
       <>
         <p>
-          Your brands and drafts are saved in your Blanc account. To write, Blanc sends the brand details it needs to
-          open models hosted by Scaleway. If you ask for an AI picture, the brief goes to fal.ai.
+          Your brands and drafts are saved in your Blanc account. To write, Blanc sends only the brand details it needs to
+          open-weight AI models. If you ask for an AI picture, only the picture brief goes to our image generator.
         </p>
         <p>
           LinkedIn and Meta access tokens are encrypted. You can disconnect an account in one click, and delete your data

@@ -5,13 +5,13 @@ import { BillingMessage } from './BillingMessage'
 import { ItemFeedback } from './ItemFeedback'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { inboxDay, inboxHour, inboxPlatforms, inboxTypes } from '@/lib/inbox/types'
 import type { inboxOwnerView } from '@/lib/inbox/worker'
 import type { WhatsAppTemplate } from '@/lib/inbox/graph'
 
 type Item = ReturnType<typeof inboxOwnerView>
 type InboxPage = {
+  enabled?: boolean
   items: Item[]
   hasMore: boolean
   trust: Array<{ type: string; approvals: number; enabled: boolean }>
@@ -113,10 +113,25 @@ export function InboxView({ brandId }: { brandId: string }) {
       </select>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={needsMe} onChange={event => setNeedsMe(event.target.checked)} /> Needs me</label>
     </div>
-    {error && <p role="alert" className={panel}><BillingMessage text={error} /></p>}
     {notice && <p role="status" className={muted}>{notice}</p>}
-    {!page && !error && <p className={muted}>Loading inbox…</p>}
-    {page && !page.items.length && <p className={muted}>{platform || type || needsMe ? 'No items match these filters.' : 'No conversations yet.'}</p>}
+    {error ? (
+      <div className={panel + ' space-y-2'} data-testid="inbox-empty-state">
+        <p className="text-sm font-medium">Connect Instagram to see replies here.</p>
+        <p className={muted}><BillingMessage text={error} /></p>
+      </div>
+    ) : !page ? (
+      <p className={muted}>Loading inbox…</p>
+    ) : page.enabled === false ? (
+      <div className={panel} data-testid="inbox-empty-state">
+        <p className="text-sm font-medium">Connect Instagram to see replies here.</p>
+      </div>
+    ) : !page.items.length ? (
+      <div className={panel} data-testid="inbox-empty-state">
+        <p className={muted}>
+          {platform || type || needsMe ? 'No items match these filters.' : 'Connect Instagram to see replies here.'}
+        </p>
+      </div>
+    ) : null}
     {page?.items.map(item => <InboxCard key={item.id} item={item} now={now} page={page} brandId={brandId} busy={!!busy} run={action} />)}
     {page?.hasMore && <button type="button" className={button} disabled={!!busy}
       onClick={() => void load(page.items.length).catch(err => setError(err.message))}>Load more</button>}
@@ -172,7 +187,6 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
   const validOrders = orders.length <= 30 && orders.every(order => /^(?:gid:\/\/shopify\/Order\/)?[1-9]\d{0,29}$/.test(order))
   const available = windowFor(item, now)
   const reviewed = item.status === 'review' && page.canPublish
-  const offerLink = item.offerId ? '/offers?' + new URLSearchParams({ brandId, offerId: item.offerId }) : ''
   const send = (action: 'reply' | 'private') => {
     void run(item.id, { id: item.id, action, ...(editing ? { text } : {}) }, action === 'private' ? 'Private reply sent.' : 'Reply sent.')
       .then(sent => { if (sent) setEditing(false) })
@@ -194,7 +208,6 @@ function InboxCard({ item, now, page, brandId, busy, run }: {
     {item.platform === 'google_business_profile' && <p className="text-sm">{item.stars} out of 5 stars{item.attribution ? ' · ' + item.attribution : ''}</p>}
     <p className="whitespace-pre-wrap break-words" dir="auto">{item.message || (item.attachment ? 'Attachment in original inbox' : item.platform === 'google_business_profile' ? 'Rating only' : 'Message unavailable')}</p>
     <p className={muted}>{available.label}{item.human ? ' · Customer requested a person' : ''}</p>
-    {offerLink && <Link href={offerLink} className="text-sm underline">Open Offer card</Link>}
     {item.note && <p className="text-sm font-medium">{item.note}</p>}
     {(item.sent || item.draft) && <div className="rounded-lg border border-[var(--studio-border)] p-3">
       <h3 className="text-sm font-medium">{item.sent ? 'Sent reply' : 'Draft reply'}</h3>

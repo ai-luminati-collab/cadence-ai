@@ -20,7 +20,7 @@ type Job = {
   note?: string
   motionAttempts?: ReelMotionAttempt[]
 }
-type Setup = { motion: boolean; tracks: Array<Pick<ReelMusic, 'id' | 'title' | 'creator' | 'licenseUrl'>>; library: ReelAsset[]; job: Job | null }
+type Setup = { enabled?: boolean; motion: boolean; tracks: Array<Pick<ReelMusic, 'id' | 'title' | 'creator' | 'licenseUrl'>>; library: ReelAsset[]; job: Job | null }
 const labels: Record<ReelMode, string> = { owner: 'Owner clips · editing', template: 'Photo template · low cost', motion: 'AI motion insert · higher cost' }
 
 type Props = {
@@ -53,6 +53,11 @@ export function ReelEditor({ brandId, post, linkedOffer, blocked, onChange }: Pr
       if (!response?.ok || controller.signal.aborted) return
       const data: Setup = await response.json()
       if (controller.signal.aborted) return
+      if (data.enabled === false) {
+        setSetup(undefined)
+        setJob(null)
+        return
+      }
       setSetup(data)
       setJob(data.job)
       if (data.job?.status === 'queued' || data.job?.status === 'running') timer = setTimeout(() => { void refresh() }, 2500)
@@ -145,7 +150,7 @@ export function ReelEditor({ brandId, post, linkedOffer, blocked, onChange }: Pr
       <h3 className="font-semibold">Render a reel</h3>
       {preview && <div className="space-y-2">
         <video controls playsInline preload="metadata" poster={preview.coverUrl} src={preview.url}
-          className="max-h-[420px] w-full rounded-lg bg-black" aria-label="Reel preview" />
+          className="max-h-[420px] w-full rounded-lg bg-slate-100" aria-label="Reel preview" />
         <div className="flex flex-wrap gap-2 text-xs">
           <span>{labels[preview.costClass]}</span>
           {preview.aiMade && <span className="rounded border px-1.5">Includes AI-made footage</span>}

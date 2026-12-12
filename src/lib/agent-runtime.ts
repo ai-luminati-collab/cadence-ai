@@ -51,7 +51,6 @@ export type SpecialistId =
   | 'owner_edit'
   | 'inbox_triage'
   | 'inbox_reply'
-  | 'design_to_code'
 
 export type BrainScopeKey =
   | 'growth_intel'
@@ -111,6 +110,10 @@ export function buildScopedBrainContext(input: ScopedBrainInput, scope: BrainSco
     sliceLines.push(`- Competitors: ${brandInfo.competitors || strategy?.competitorAnalysis || 'Category incumbents'}`)
     sliceLines.push(`- Active Platforms: ${(brandInfo.platforms || ['LinkedIn', 'Instagram']).join(', ')}`)
     sliceLines.push(`- North-Star Goals: ${(brandInfo.primaryGoals || ['Qualified inbound demand']).join(', ')}`)
+    if (brandInfo.onboardingPlanBrief) sliceLines.push(`- First-month brief: ${brandInfo.onboardingPlanBrief}`)
+    if (brandInfo.onboardingPostingScope) {
+      sliceLines.push(`- Confirmed posting scope: ${JSON.stringify(brandInfo.onboardingPostingScope)}`)
+    }
   } else if (scope === 'calendar') {
     const activePillars = (deck?.pillars || []).filter((p) => p.selected !== false)
     const pillarSummary = activePillars

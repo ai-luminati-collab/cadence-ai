@@ -59,7 +59,7 @@ export function BrandMemoryImportModal({
   const [answers, setAnswers] = useState<Record<string, string>>({})
 
   const chatGptExportPrompt = `You have been working with me on "${brandName}" (${industry}).
-Export EVERYTHING you know about my brand, my personal taste, and our plans into one clean, structured Markdown (.md) document so I can import it into my BLANC 3D Brand Brain.
+Export EVERYTHING you know about my brand, my personal taste, and our plans into one clean, structured Markdown (.md) document so I can import it into BLANC.
 
 Include ONLY concrete, verified facts and real preferences (zero fluff, zero generic marketing advice, zero em-dashes):
 1. BRAND & VERIFIED PRODUCTS: Exact product/feature names, pricing/free tier, and what makes ${brandName} genuinely different.
@@ -195,10 +195,10 @@ Output clean Markdown bullet points.`
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
               {step === 'import'
                 ? `Import ${brandName} Context from ChatGPT, Claude, or Markdown`
-                : 'Review Every Memory Before It Touches Your 3D Brand Brain'}
+                : 'Review each note before saving it'}
             </h1>
             <p className="text-xs sm:text-sm leading-relaxed max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
-              <strong style={{ color: 'var(--studio-ink)' }}>Undivided attention requested:</strong> Everything approved here directly shapes how BLANC and your specialist agents think. Nothing enters your 3D Brand Brain without your explicit Yes so zero gibberish ever pollutes your memory.
+              <strong style={{ color: 'var(--studio-ink)' }}>Take a quick look:</strong> Everything you approve here guides how I write and design for your brand. Nothing is saved without your OK.
             </p>
           </div>
           <button
@@ -334,7 +334,7 @@ Output clean Markdown bullet points.`
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">
-                  1. Add These Insights to Your 3D Brand Brain? ({acceptedCount}/{candidates.length} selected)
+                  1. Save these notes? ({acceptedCount}/{candidates.length} selected)
                 </h2>
                 <button
                   type="button"
@@ -519,7 +519,7 @@ Output clean Markdown bullet points.`
                 style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Lock Verified Memory Into 3D Brand Brain
+                Save confirmed notes
               </button>
             </div>
           </div>

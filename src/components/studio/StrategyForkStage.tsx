@@ -32,7 +32,7 @@ export function StrategyForkStage({
             Do you already have a content strategy for {brandName}?
           </h1>
           <p className="text-xs max-w-2xl" style={{ color: 'var(--studio-ink-muted)' }}>
-            Your verified research is locked into the 3D Brand Brain. Bring your own strategy to discuss or follow word-for-word, or let BLANC brief your team and pitch a 6-slide presentation.
+            Your confirmed research is saved. Bring your own strategy to follow, or let me plan your strategy and put together a 6-slide presentation.
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full border text-emerald-500 border-emerald-500/40">
@@ -106,7 +106,7 @@ export function StrategyForkStage({
             style={{ borderColor: 'var(--studio-ink)' }}
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-            {mode === 'exact' ? 'Lock Exact Strategy -> Logo & Visual Kit' : 'Send To BLANC For Review'}
+            {mode === 'exact' ? 'Lock Exact Strategy -> Calendar' : 'Send To BLANC For Review'}
           </button>
         </div>
 
@@ -121,7 +121,7 @@ export function StrategyForkStage({
             </div>
             <h2 className="text-lg font-semibold">Build a content strategy presentation for me</h2>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--studio-ink-muted)' }}>
-              BLANC debriefs your calibrated Planner, Copywriter, Art Director, and QC Gate on the approved research and delivers an interactive 6-slide presentation.
+              BLANC reads your saved brand research and builds a 6-slide strategy presentation for you to review.
             </p>
 
             <div className="rounded-xl border p-4 space-y-1.5 text-xs" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
@@ -143,7 +143,7 @@ export function StrategyForkStage({
             style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-bg)' }}
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            Brief My Team &amp; Build Presentation <ArrowRight className="w-3.5 h-3.5" />
+            Plan my strategy <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

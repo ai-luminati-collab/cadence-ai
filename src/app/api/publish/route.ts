@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import { sameArtworkUrls } from '@/lib/post-design'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import { NextRequest, NextResponse } from 'next/server'
@@ -27,6 +28,8 @@ import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules
 import { notePublishedCheck } from '@/lib/agents/published-check'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { claimPublish, finishPublish, markLive } from '@/lib/server/ledger'
+import { calendarPostFromRow, getPostRow, updatePostRowVersioned } from '@/lib/posts'
+import { mergeCalendarPublishResult } from '@/lib/publish-contract'
 
 // Preparing (60s) + publishing (15s) + link (3s) always end before this, and before the browser gives up
 export const maxDuration = 100
@@ -61,10 +64,13 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
       if (newChannel && !channelEnabled(channel)) return CHANNEL_NAMES[channel] + ' is turned off.'
       const row = await admin?.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
       const doc = row?.data?.data as BrandData | undefined
-      const post = doc?.calendar?.find(item => item.id === postId)
+      const postLookup = admin ? await getPostRow(brandId, postId, admin) : { row: null, fromTable: false }
+      const post = postLookup.row ? calendarPostFromRow(postLookup.row) : doc?.calendar?.find(item => item.id === postId)
       if (!doc || !post || getVerificationStatus(post) !== 'passed' || getPublishText(post, platform).trim() !== text) {
         return 'Save and check this exact draft before publishing.'
       }
+      if (post.chatMonth && !postLookup.row?.approved_at) return 'Approve the finished post in Month first.'
+      if (manualChatDelivery(brandId, Boolean(post.chatMonth))) return 'Download the finished post and share it yourself.'
       if (pausePromotion(doc, post)) return 'Sales and offers are paused while a service problem is open.'
       if (needsServiceRecheck(doc, post)) return 'There is a new service alert. Check this draft again before publishing.'
       if (post.format === 'Reel') {
@@ -114,10 +120,31 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
     finish: finishPublish,
   })
   if (admin && checkedPost && sentText !== undefined && 'status' in result.body && result.body.status === 'published') {
+    const published = result.body
+    const publishedBrandId = String(rawBody.brandId).trim()
+    const nowIso = new Date().toISOString()
+    await updatePostRowVersioned(
+      publishedBrandId,
+      checkedPost.id,
+      (existing) => ({
+        published_at: nowIso,
+        published_url: published.url || existing.published_url,
+        content: {
+          ...existing.content,
+          ...mergeCalendarPublishResult(existing.content, published.platform || channel, {
+            status: 'published',
+            at: nowIso,
+            externalId: published.externalId,
+            url: published.url,
+          }),
+        },
+      }),
+      admin,
+    ).catch(() => {})
     const mediaCount = reel ? 1 : Array.isArray(rawBody?.imageUrls) ? rawBody.imageUrls.length : rawBody?.imageUrl ? 1 : 0
-    const notice = await notePublishedCheck(admin, String(rawBody.brandId).trim(), checkedPost, result.body.platform,
-      result.body.externalId, mediaCount, result.body.url, sentText).catch(() => 'The post was sent but its live version could not be checked.')
-    if (notice) return NextResponse.json({ ...result.body, message: notice }, { status: result.httpStatus })
+    const notice = await notePublishedCheck(admin, publishedBrandId, checkedPost, published.platform,
+      published.externalId, mediaCount, published.url, sentText).catch(() => 'The post was sent but its live version could not be checked.')
+    if (notice) return NextResponse.json({ ...published, message: notice }, { status: result.httpStatus })
   }
   return NextResponse.json(result.body, { status: result.httpStatus })
 })

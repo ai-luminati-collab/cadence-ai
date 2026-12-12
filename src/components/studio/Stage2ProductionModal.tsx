@@ -1,12 +1,10 @@
 'use client'
 
-import Link from 'next/link'
-
-import { syncBrandsFromServer, useBrandStore } from '@/stores/brand'
+import { flushBrandSettingsSync as flushBrandSync, syncBrandsFromServer, useBrandStore } from '@/stores/brand'
 import { readOffers, type Offer } from '@/lib/offers/catalog'
-import { autoOfferFor, autoOfferSelection, hasOfferClaims, pickOfferQuestion, postOfferText } from '@/lib/offers/checks'
 import { applyUploadedPhotoToOffer } from '@/lib/offers/remember'
 import { explainIssue } from '@/lib/owner-facts'
+import { getOpenPostQuestions, isLegacyOfferCardIssue, resolvePostQuestion } from '@/lib/post-questions'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   X,
@@ -20,15 +18,29 @@ import {
   Film,
   Upload,
   Download,
+  Copy,
 } from 'lucide-react'
-import { composePostPictures } from '@/lib/post-compositor'
-import { channelArtworkUrls, needsSavedArtwork, pictureInputs, postDesign } from '@/lib/post-design'
-import { withPhotoCover } from '@/lib/post-layouts'
+import type { OwnerQuestion } from '@/lib/v1/contract'
+import {
+  formatEtaPlain,
+  formatMetricsOneLine,
+  postState,
+  screenStateLabel,
+} from '@/lib/posts/state'
+import { normalizeProducedPostForFormat } from '@/lib/posts/formats'
+import {
+  normalizeFormat,
+  normalizePlatform,
+  type PostJobKind,
+  type PostJobRow,
+  type PostRow,
+  type ScheduledPostSummary,
+} from '@/lib/posts/types'
+import { channelArtworkUrls, pictureInputs, postDesign } from '@/lib/post-design'
 import type { FinishedPictures } from '@/lib/post-artwork'
+import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { withClientTimeout } from '@/lib/client-timeout'
 import { makePostPicture, postPictureAspect, usesPostPicture } from '@/lib/post-pictures'
-import { missingFactQuestion } from '@/lib/required-fact-copy'
-import { flushBrandSync } from '@/lib/sync/brandSync'
 import { compressAndUploadBrandImage } from '@/lib/media-upload'
 import {
   displayPlatformName,
@@ -43,7 +55,7 @@ import {
   markVerificationStale,
 } from '@/lib/verification-status'
 import { computePostTextFingerprint } from '@/lib/verification-status'
-import { getVisibleCaption } from '@/lib/post-copy'
+import { cleanCaptionOption, getVisibleCaption } from '@/lib/post-copy'
 import { downloadPostPictures, type PublishVisual } from '@/lib/publish-media'
 import type { ScheduledPost } from '@/lib/schedule-contract'
 import { ReelEditor } from '@/components/studio/ReelEditor'
@@ -71,6 +83,7 @@ interface Stage2ProductionModalProps {
   claimBank?: VerifiedClaimItem[]
   approved: boolean
   isProducing: boolean
+  hasProductionJob: () => boolean
   isVerifying?: boolean
   isPublishing?: boolean
   publishNotice?: PublishNoticeBanner | null
@@ -91,6 +104,12 @@ interface Stage2ProductionModalProps {
   onChatWithBlanc: (post: CalendarPost) => void
   onAddSavedReelRef: (url: string, note: string) => void
   onVerifyClaimIntoBank?: (claim: string) => void
+  postRow?: PostRow
+  postJobs?: PostJobRow[]
+  ownerQuestions?: OwnerQuestion[]
+  onAnswerOwnerQuestion?: (questionId: string, answer: { values?: string[]; text?: string }) => Promise<void>
+  onRetryJob?: (kind?: PostJobKind) => void
+  isPlatformConnected?: boolean
 }
 
 // What the owner's edit box is about: the picture, the words, or both.
@@ -114,6 +133,7 @@ export function Stage2ProductionModal({
   visualKit,
   approved,
   isProducing,
+  hasProductionJob,
   isVerifying = false,
   isPublishing = false,
   publishNotice = null,
@@ -132,6 +152,12 @@ export function Stage2ProductionModal({
   onCancelSchedule,
   onAddSavedReelRef,
   onVerifyClaimIntoBank,
+  postRow,
+  postJobs = [],
+  ownerQuestions = [],
+  onAnswerOwnerQuestion,
+  onRetryJob,
+  isPlatformConnected,
 }: Stage2ProductionModalProps) {
   const isCarousel = post.format === 'Carousel'
   const isReel = post.format === 'Reel'
@@ -141,6 +167,8 @@ export function Stage2ProductionModal({
   const [activeSlideIdx, setActiveSlideIdx] = useState(0)
   const [activePlatformTab, setActivePlatformTab] = useState(platforms[0] || post.platform)
   const [blancEditPrompt, setBlancEditPrompt] = useState('')
+  const [questionAnswers, setQuestionAnswers] = useState<Record<string, string>>({})
+  const [savingQuestionId, setSavingQuestionId] = useState<string | null>(null)
   const [autoFixing, setAutoFixing] = useState(false)
   const [optionsLoading, setOptionsLoading] = useState(false)
   const [pendingFutureConfirm, setPendingFutureConfirm] = useState(false)
@@ -152,12 +180,87 @@ export function Stage2ProductionModal({
   const activePlatformKey = normalizePublishPlatformKey(activePlatformTab)
   const newChannel = isChannel(activePlatformKey)
   const supportsRenderedReel = ['instagram', 'facebook', 'linkedin', 'tiktok', 'youtube', 'pinterest'].includes(normalizePublishPlatformKey(post.platform))
-  const copyCanApprove = verifStatus === 'passed' && (!isReel || !supportsRenderedReel || Boolean(post.reel &&
-    (post.reel.mode === 'template' && !post.reel.aiMade || post.reel.approvedAt)))
+  // Verified Reel shoot sheets can be approved directly without waiting for a separate video render.
+  const copyCanApprove = verifStatus === 'passed'
   const activePublishEntry = getEffectivePublishEntry(post, activePlatformTab)
   const activePlatformLabel = displayPlatformName(activePlatformTab)
-  const firstIssue = post.verificationReport?.issues?.[0]
-  const hasActionableIssues = hasActionableVerificationIssues(post.verificationReport)
+  const openOwnerQuestions = useMemo(
+    () => ownerQuestions.filter((q) => q.status === 'open' && (!q.postId || q.postId === post.id)),
+    [ownerQuestions, post.id],
+  )
+  const openQuestions = useMemo(() => {
+    if (openOwnerQuestions.length > 0) {
+      return openOwnerQuestions.map((q, idx) => ({
+        id: q.id,
+        prompt: q.prompt,
+        answers: q.answers || [],
+        allowText: q.allowText !== false,
+        source: 'owner_question' as const,
+        index: idx,
+      }))
+    }
+    return getOpenPostQuestions(post).map((q) => ({
+      ...q,
+      answers: [] as Array<{ label: string; value: string; imageUrl?: string }>,
+      allowText: true,
+    }))
+  }, [openOwnerQuestions, post])
+
+  const computedState = useMemo(() => {
+    const activeSchedule: ScheduledPostSummary | null =
+      schedules.find((s) => s.status === 'scheduled' || s.status === 'running') || null
+    const row = postRow || {
+      id: post.id,
+      platform: normalizePlatform(post.platform),
+      format: normalizeFormat(post.format),
+      content: post,
+      approved_at: approved ? new Date().toISOString() : null,
+      published_at: activePublishEntry?.status === 'published' ? (activePublishEntry.at || new Date().toISOString()) : null,
+      published_url: activePublishEntry?.url || null,
+    }
+    const jobs = postJobs.length > 0
+      ? postJobs
+      : isProducing
+        ? [{
+            id: `active_${post.id}`,
+            post_id: post.id,
+            brand_id: brandId || '',
+            kind: 'copy' as const,
+            status: 'running' as const,
+            lane: 'now' as const,
+            attempt: 1,
+            max_attempts: 3,
+            input_hash: post.id,
+            deadline_at: new Date(Date.now() + 60_000).toISOString(),
+            error: null,
+            error_detail: null,
+            result: null,
+            started_at: new Date().toISOString(),
+            finished_at: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }]
+        : []
+    return postState({
+      post: row,
+      jobs,
+      openQuestions: openOwnerQuestions,
+      scheduled: activeSchedule,
+    })
+  }, [postRow, post, approved, activePublishEntry, postJobs, isProducing, brandId, openOwnerQuestions, schedules])
+
+  const resultsOneLine = useMemo(
+    () => (computedState.state === 'posted' ? formatMetricsOneLine(post.performanceMetrics) : null),
+    [computedState.state, post.performanceMetrics],
+  )
+  const [copiedCaption, setCopiedCaption] = useState(false)
+  const realIssues = useMemo(
+    () => (post.verificationReport?.issues || []).filter(issue => !isLegacyOfferCardIssue(issue)),
+    [post.verificationReport?.issues],
+  )
+  const hasActionableIssues = hasActionableVerificationIssues(
+    post.verificationReport ? { ...post.verificationReport, issues: realIssues } : post.verificationReport,
+  )
 
   // Close Stage 2 modal on Escape key (matching standard keyboard UX)
   useEffect(() => {
@@ -176,28 +279,6 @@ export function Stage2ProductionModal({
   const codeAspect = postPictureAspect(post)
   const finalPhoto = post.generatedImageUrl || post.uploadedPhotoUrl
   const info = useBrandStore(state => brandId ? state.brands[brandId]?.brandInfo : undefined)
-  const postOffers = useMemo(() => {
-    const live = readOffers(info).filter(item => !item.removedAt && item.name?.trim())
-    const confirmed = live.filter(item => item.confirmedAt)
-    return confirmed.length ? confirmed : live
-  }, [info])
-  const needsOfferChoice = activePlatformKey === 'pinterest' || activePlatformKey === 'google_business_profile' ||
-    Boolean(post.pendingQuestions?.includes(pickOfferQuestion)) || Boolean(post.verificationReport?.mediaHasOfferClaims) ||
-    hasOfferClaims(postOfferText(post)) || (isReel && postOffers.length > 0)
-  // BLANC links the post to an Offer card by itself; the owner can still change it in the dropdown.
-  useEffect(() => {
-    if (post.offerSelection || !needsOfferChoice || !postOffers.length) return
-    const picked = autoOfferFor(postOffers, post)
-    if (!picked) return
-    const selection = autoOfferSelection(picked)
-    const photo = picked.photos.find(item => item.id === selection.photoId)
-    onUpdatePost({
-      offerSelection: selection,
-      ...(photo && !post.uploadedPhotoUrl ? { uploadedPhotoUrl: photo.url, designPlan: withPhotoCover(post.designPlan) } : {}),
-      ...(post.pendingQuestions?.includes(pickOfferQuestion) ? { pendingQuestions: post.pendingQuestions.filter(q => q !== pickOfferQuestion) } : {}),
-    }, `Linked to ${picked.name}`)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post.id, post.offerSelection, needsOfferChoice, postOffers])
   const [ownUploadPhoto, setOwnUploadPhoto] = useState(false)
   const [falGenerating, setFalGenerating] = useState(false)
   const [falError, setFalError] = useState<string | null>(null)
@@ -227,7 +308,7 @@ export function Stage2ProductionModal({
     setFalGenerating(false)
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
     onUpdatePost(
-      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial', designPlan: withPhotoCover(post.designPlan) },
+      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' },
       'Uploaded real brand photo'
     )
 
@@ -314,7 +395,7 @@ export function Stage2ProductionModal({
       }), 250_000, 'The picture took too long. Try again.')
       if (controller.signal.aborted || photoVersionRef.current !== startVersion || startPostId !== post.id) return
       if (patch.offerSceneId) await syncBrandsFromServer()
-      onUpdatePost({ ...patch, designPlan: withPhotoCover(post.designPlan), pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
+      onUpdatePost({ ...patch, pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
     } catch (err) {
       if (controller.signal.aborted) return
       setFalError(err instanceof Error ? err.message : 'Could not make the picture. Try again.')
@@ -326,14 +407,21 @@ export function Stage2ProductionModal({
     }
   }
 
-  const needsStored = Boolean(brandId && needsSavedArtwork({ brandInfo: info || null }, post))
-  const legacy = !needsStored && !finalPhoto && post.codeArtboardHtml ? post.codeArtboardHtml : undefined
-  const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, post), [
-    info, visualKit, post,
+  const normalizedPost = useMemo(() => normalizeProducedPostForFormat(post), [post])
+  const needsStored = Boolean(brandId)
+  const legacy = !brandId && !finalPhoto ? normalizedPost.codeArtboardHtml : undefined
+  const design = useMemo(() => postDesign({ brandInfo: info || null, visualKit }, normalizedPost), [
+    info, visualKit, normalizedPost,
   ])
   const slides = design.slides
+  const safeSlideIdx = activeSlideIdx < slides.length ? activeSlideIdx : 0
+  useEffect(() => {
+    if (activeSlideIdx >= slides.length && slides.length > 0) {
+      setActiveSlideIdx(0)
+    }
+  }, [activeSlideIdx, slides.length])
   const designBinding = pictureInputs({ brandInfo: info || null, visualKit }, post)
-  const canRender = !isTextOnly && !isReel && !legacy && (!needsStored || Boolean(finalPhoto && (post.stage2Ready || post.outerCaption)))
+  const canRender = !isTextOnly && !isReel && needsStored && Boolean(post.stage2Ready || post.outerCaption) && post.pictureStatus !== 'making' && !falGenerating
   const [rendered, setRendered] = useState<{ binding: string; urls: string[] }>()
   const [renderError, setRenderError] = useState<{ binding: string; message: string }>()
   const [renderAttempt, setRenderAttempt] = useState(0)
@@ -342,23 +430,16 @@ export function Stage2ProductionModal({
     if (!canRender) return
     const controller = new AbortController()
     async function render() {
-      if (!needsStored || !brandId) {
-        // Read the immutable input captured by this effect so a caption-only change does not restart the work.
-        const [, snapshot] = JSON.parse(designBinding) as [string, typeof design]
-        return composePostPictures(snapshot)
-      }
-      const key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(designBinding))),
-        byte => byte.toString(16).padStart(2, '0')).join('')
+      if (!brandId) return []
       if (controller.signal.aborted) return []
-      await flushBrandSync(useBrandStore.getState().brands)
+      if (!await flushBrandSync(useBrandStore.getState().brands)) throw new Error('Could not save the draft. Try again.')
       if (controller.signal.aborted) return []
       const response = await fetch('/api/studio/pictures', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId, postId }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(240_000)]),
       })
       const result = await response.json() as FinishedPictures & { error?: string }
-      if (!response.ok || !result.urls?.length) throw new Error(result.error || 'Could not prepare the pictures.')
-      if (result.key !== key) throw new Error('The draft changed while the pictures were being made. Try again.')
+      if (!response.ok || !result.urls?.length || result.author !== 'claude') throw new Error(result.error || 'Could not prepare the pictures.')
       const store = useBrandStore.getState()
       const brand = store.brands[brandId]
       const live = brand?.calendar?.find(item => item.id === postId)
@@ -380,7 +461,6 @@ export function Stage2ProductionModal({
   const failure = renderError?.binding === designBinding ? renderError.message : undefined
   const downloadVisuals = (): PublishVisual[] => {
     if (isReel || isTextOnly) return []
-    if (legacy) return [{ html: legacy, aspect: codeAspect }]
     return sources.map(src => ({ src, useOriginal: needsStored }))
   }
   const publishVisuals = (): PublishVisual[] => {
@@ -388,7 +468,7 @@ export function Stage2ProductionModal({
     return channelArtworkUrls(sources, activePlatformKey).length < sources.length ? visuals.slice(0, 1) : visuals
   }
   const imageCount = publishVisuals().length
-  const canApproveOrPublish = copyCanApprove && !(post.pictureError && !finalPhoto) && !post.needsDetails && !post.pendingQuestions?.length && post.pictureStatus !== 'making' && !falGenerating && (isTextOnly || isReel || imageCount > 0)
+  const canApproveOrPublish = copyCanApprove && !(post.pictureError && !post.finishedPictures?.urls.length) && openQuestions.length === 0 && post.pictureStatus !== 'making' && !falGenerating && (isTextOnly || isReel || imageCount > 0)
 
   async function downloadPictures() {
     setDownloading(true)
@@ -403,18 +483,13 @@ export function Stage2ProductionModal({
   const checkingNow = isVerifying || autoFixing || (isProducing && produced) ||
     ((verifStatus === 'stale' || verifStatus === 'unavailable') && !autoStarted.has(`check:${textKey}`))
 
-  // 1. Opening a post that is not made yet makes it.
+  // 1. Opening a kept post with no copy yet starts writing copy.
+  // Opening a post NEVER starts a paid picture: pictures start only from the production queue or "New picture".
   useEffect(() => {
-    if (produced || isProducing || post.pendingQuestions?.length || post.productionStatus === 'producing' || post.productionStatus === 'failed') return
+    if (produced || isProducing || openQuestions.length > 0 || post.productionStatus === 'producing' || post.productionStatus === 'failed') return
     if (startOnce(`produce:${post.id}`)) void onProduce()
-  }, [produced, isProducing, post.pendingQuestions, post.productionStatus, post.id, onProduce])
-
-  // 2. A made post gets its picture without anyone asking.
-  useEffect(() => {
-    if (!produced || post.needsDetails || post.pendingQuestions?.length || isReel || isTextOnly || finalPhoto || post.codeArtboardHtml || falGenerating || isProducing || post.pictureStatus || post.pictureError) return
-    if (startOnce(`picture:${post.id}`)) void handleGenerateFalVisual()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per post; the handler reads the latest post itself
-  }, [produced, isReel, isTextOnly, finalPhoto, post.codeArtboardHtml, falGenerating, isProducing, post.id, post.pictureStatus, post.pictureError, post.needsDetails, post.pendingQuestions])
+  }, [produced, isProducing, openQuestions.length, post.productionStatus, post.id, onProduce])
+  void hasProductionJob
 
   // 3. BLANC checks the post itself, and fixes what the check finds (twice at most), once the text stops changing.
   useEffect(() => {
@@ -440,8 +515,12 @@ export function Stage2ProductionModal({
     const timer = setTimeout(() => {
       if (!startOnce(`options:${post.id}:${activeCaption.length}:${activeCaption.slice(0, 40)}`)) return
       setOptionsLoading(true)
-      generateCaptionOptionsAction({ brandId, brandName, industry, tone: info?.tone, platform: activePlatformTab, format: post.format,
-        topic: post.topic, caption: activeCaption })
+      withClientTimeout(
+        generateCaptionOptionsAction({ brandId, brandName, industry, tone: info?.tone, platform: activePlatformTab, format: post.format,
+          topic: post.topic, caption: activeCaption }),
+        BUDGETS.captionOptionsMs,
+        COULD_NOT_FINISH_MESSAGE,
+      )
         .then(res => { if (res.success && res.options?.length) onUpdatePost({ captionOptions: res.options }) })
         .catch(() => undefined)
         .finally(() => setOptionsLoading(false))
@@ -467,12 +546,17 @@ export function Stage2ProductionModal({
     }
   }
 
+  const displayCaptionOptions = useMemo(
+    () => (post.captionOptions || []).map(cleanCaptionOption).filter(Boolean).slice(0, 2),
+    [post.captionOptions]
+  )
+
   /** Swaps in another version; the current caption becomes one of the options, so nothing is lost. */
   function pickCaptionOption(idx: number) {
-    const options = [...(post.captionOptions || [])]
+    const options = [...displayCaptionOptions]
     const chosen = options[idx]
     if (!chosen) return
-    options[idx] = activeCaption
+    options[idx] = cleanCaptionOption(activeCaption) || activeCaption
     handleCaptionChange(chosen, { captionOptions: options })
   }
 
@@ -492,38 +576,74 @@ export function Stage2ProductionModal({
 
 
 
+  const handleSaveQuestionAnswer = async (questionId: string) => {
+    const draftAnswer = (questionAnswers[questionId] || '').trim()
+    if (!draftAnswer || isProducing || savingQuestionId) return
+    const resolved = resolvePostQuestion(post, questionId, draftAnswer)
+    if (!resolved) return
+    setSavingQuestionId(questionId)
+    setQuestionAnswers(prev => {
+      const next = { ...prev }
+      delete next[questionId]
+      return next
+    })
+    try {
+      onUpdatePost(resolved.patch, 'Answered post question')
+      if (resolved.remainingCount === 0) {
+        await onProduce(`Use this confirmed answer in the draft: ${resolved.answeredPrompt} ${draftAnswer}`, true)
+      }
+    } finally {
+      setSavingQuestionId(null)
+    }
+  }
+
   const handleRunBlancEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!blancEditPrompt.trim() || isProducing) return
     const instruction = blancEditPrompt.trim()
     setBlancEditPrompt('')
     // One box steers everything: picture requests remake the picture, everything else rewrites the copy.
-    const aboutPicture = !post.needsDetails && !post.pendingQuestions?.length && !isReel && !isTextOnly && PICTURE_WORDS.test(instruction)
+    const aboutPicture = openQuestions.length === 0 && !isReel && !isTextOnly && PICTURE_WORDS.test(instruction)
     if (aboutPicture) {
       await handleGenerateFalVisual(instruction)
       if (!COPY_WORDS.test(instruction)) return
     }
-    onUpdatePost({ captionOptions: [] })
+    onUpdatePost({
+      captionOptions: [],
+      ...(produced ? { holdReason: undefined, needsDetails: false, pendingQuestions: [], automaticMissingFacts: [] } : {}),
+    })
     await onProduce(instruction, true)
   }
 
 
-  const captionVersions = produced && activeCaption && (optionsLoading || (post.captionOptions?.length || 0) > 0) && (
-                  <div data-testid="caption-versions" className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
-                    <div className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
+  const captionVersions = produced && activeCaption && (optionsLoading || displayCaptionOptions.length > 0) && (
+                  <div data-testid="caption-versions" className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--studio-ink-muted)' }}>
                       {optionsLoading && <Loader2 className="w-3 h-3 animate-spin" />}
-                      {optionsLoading ? 'Writing other versions...' : 'Other versions. Click one to use it.'}
+                      {optionsLoading ? 'Writing other versions...' : 'Other versions'}
                     </div>
-                    {(post.captionOptions || []).map((option, idx) => (
-                      <button
+                    {displayCaptionOptions.map((option, idx) => (
+                      <div
                         key={`${idx}:${option.slice(0, 24)}`}
-                        type="button"
-                        onClick={() => pickCaptionOption(idx)}
-                        className="block w-full text-left rounded-xl border px-3 py-2 text-xs leading-relaxed hover:opacity-85"
+                        data-testid={`caption-version-card-${idx}`}
+                        className="rounded-xl border px-3 py-2.5 space-y-2"
                         style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}
                       >
-                        <span className="line-clamp-3 whitespace-pre-wrap">{option}</span>
-                      </button>
+                        <p className="text-xs leading-relaxed whitespace-pre-wrap select-text">
+                          {option}
+                        </p>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            data-testid={`use-caption-version-${idx}`}
+                            onClick={() => pickCaptionOption(idx)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium hover:opacity-85"
+                            style={{ backgroundColor: 'var(--studio-surface)', borderColor: 'var(--studio-border-strong)' }}
+                          >
+                            Use this version
+                          </button>
+                        </div>
+                      </div>
                     ))}
                   </div>
                 )
@@ -557,7 +677,7 @@ export function Stage2ProductionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/30 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
@@ -579,6 +699,30 @@ export function Stage2ProductionModal({
               <span className="px-2 py-0.5 rounded-full border" style={{ borderColor: 'var(--studio-border-strong)', color: 'var(--studio-ink)' }}>
                 {post.platform.toLowerCase().includes('youtube') && post.format === 'Reel' ? 'Short' : post.format}
               </span>
+              <span
+                role="status"
+                data-testid="post-screen-state"
+                data-screen-state={computedState.state}
+                className="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                style={
+                  computedState.state === 'posted' || computedState.state === 'scheduled'
+                    ? { borderColor: 'var(--studio-ok-border)', backgroundColor: 'var(--studio-ok-bg)', color: 'var(--studio-ok-ink)' }
+                    : computedState.state === 'needs_you' || computedState.state === 'couldnt_finish'
+                      ? { borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)', color: 'var(--studio-warn-ink)' }
+                      : { borderColor: 'var(--studio-border-strong)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }
+                }
+              >
+                {screenStateLabel(computedState)}
+              </span>
+              {resultsOneLine && (
+                <span
+                  data-testid="post-results-line"
+                  className="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                  style={{ borderColor: 'var(--studio-ok-border)', backgroundColor: 'var(--studio-ok-bg)', color: 'var(--studio-ok-ink)' }}
+                >
+                  {resultsOneLine}
+                </span>
+              )}
               <span>·</span>
               <span>{post.pillar}{post.bucketName ? ` / ${post.bucketName}` : ''}</span>
             </div>
@@ -690,7 +834,7 @@ export function Stage2ProductionModal({
                     </div>
                   ) : (
                     <div className="text-xs px-3 py-2.5 rounded-xl border border-dashed" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-ink-muted)' }}>
-                      No verified Reel link saved yet. Run Growth Intelligence or click &quot;Save a Reel link you like&quot; above. BLANC never invents fake links.
+                      No reference Reel link saved yet. Click &quot;Save a Reel link you like&quot; above to add one.
                     </div>
                   )}
                 </div>
@@ -703,7 +847,7 @@ export function Stage2ProductionModal({
                         Shot-by-Shot Script
                       </div>
                       <div className="space-y-2">
-                        {post.reelShootSheet.shots.map((shot, idx) => (
+                        {(post.reelShootSheet.shots || []).map((shot, idx) => (
                           <div key={idx} className="rounded-xl border p-3 space-y-1 text-xs" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
                             <div className="font-mono text-[10px] text-emerald-400 uppercase">{shot.timeWindow}</div>
                             <div><strong className="opacity-70">Shoot:</strong> {shot.visualAction}</div>
@@ -717,15 +861,15 @@ export function Stage2ProductionModal({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div className="rounded-xl border p-3 space-y-1" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
                         <div className="font-mono text-[10px] uppercase opacity-60">Shoot &amp; Edit Specs</div>
-                        <div><strong>Setup:</strong> {post.reelShootSheet.shootSpecs.locationAndLighting}</div>
-                        <div><strong>Framing:</strong> {post.reelShootSheet.shootSpecs.framingAndMovement}</div>
-                        <div><strong>Pacing:</strong> {post.reelShootSheet.shootSpecs.editingPace}</div>
+                        <div><strong>Setup:</strong> {post.reelShootSheet.shootSpecs?.locationAndLighting || 'Clean natural light, steady camera'}</div>
+                        <div><strong>Framing:</strong> {post.reelShootSheet.shootSpecs?.framingAndMovement || 'Vertical 9:16, tight subject framing'}</div>
+                        <div><strong>Pacing:</strong> {post.reelShootSheet.shootSpecs?.editingPace || 'Crisp cuts every 2 to 4 seconds'}</div>
                       </div>
                       <div className="rounded-xl border p-3 space-y-1" style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border)' }}>
                         <div className="font-mono text-[10px] uppercase opacity-60">Audio &amp; Music</div>
-                        <div><strong>Voice:</strong> {post.reelShootSheet.audioDirection.voiceoverStyle}</div>
-                        <div><strong>Music:</strong> {post.reelShootSheet.audioDirection.musicVibe}</div>
-                        <div><strong>Mix:</strong> {post.reelShootSheet.audioDirection.balanceNote}</div>
+                        <div><strong>Voice:</strong> {post.reelShootSheet.audioDirection?.voiceoverStyle || 'Direct, natural voiceover'}</div>
+                        <div><strong>Music:</strong> {post.reelShootSheet.audioDirection?.musicVibe || 'Subtle low-key instrumental'}</div>
+                        <div><strong>Mix:</strong> {post.reelShootSheet.audioDirection?.balanceNote || 'Keep voice clearly ahead of music'}</div>
                       </div>
                     </div>
                   </>
@@ -756,19 +900,59 @@ export function Stage2ProductionModal({
                 <div className="relative rounded-xl overflow-hidden border" style={{ borderColor: 'var(--studio-border-strong)' }}>
                   {legacy ? (
                     <CodeArtboardPreview html={legacy} aspect={codeAspect} title={post.topic} showCodeToggle={false} />
-                  ) : sources[activeSlideIdx] && !(activeSlideIdx === 0 && !finalPhoto && (falGenerating || isProducing || post.pictureStatus === 'making')) ? (
+                  ) : sources[safeSlideIdx] ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img data-testid="post-picture" src={sources[activeSlideIdx]} alt={slides[activeSlideIdx]?.headline || post.topic} className="w-full h-auto block" />
+                    <img data-testid="post-picture" src={sources[safeSlideIdx]} alt={slides[safeSlideIdx]?.headline || post.topic} className="w-full h-auto block" />
                   ) : (
-                    <div className="flex flex-col items-center justify-center gap-2 text-xs" style={{ aspectRatio: codeAspect.replace(':', ' / '), color: 'var(--studio-ink-muted)' }}>
-                      {!failure && <Loader2 className="w-5 h-5 animate-spin" />}
-                      {failure || ( isProducing && !produced ? 'BLANC is writing the post…' : 'BLANC is making the picture…')}
-                      {failure && <button type="button" className="underline" onClick={() => { setRenderError(undefined); setRenderAttempt(n => n + 1) }}>Try again</button>}
+                    <div
+                      data-testid="slide-type-preview"
+                      className="flex flex-col justify-between p-6 sm:p-8"
+                      style={{
+                        aspectRatio: codeAspect.replace(':', ' / '),
+                        backgroundColor: design.palette.background,
+                        color: design.palette.ink,
+                        fontFamily: `"${design.font}", sans-serif`,
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono opacity-75">
+                        <span style={{ color: design.palette.accent }}>{post.pillar || brandName}</span>
+                        {slides.length > 1 && (
+                          <span>{String(safeSlideIdx + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}</span>
+                        )}
+                      </div>
+                      <div className="my-auto py-4 space-y-3">
+                        <div className="w-10 h-1 rounded-full" style={{ backgroundColor: design.palette.accent }} />
+                        <h3 className="text-xl sm:text-2xl font-bold leading-tight tracking-tight">
+                          {slides[safeSlideIdx]?.headline || post.topic}
+                        </h3>
+                        {slides[safeSlideIdx]?.body && (
+                          <p className="text-xs sm:text-sm leading-relaxed opacity-80 whitespace-pre-line">
+                            {slides[safeSlideIdx].body}
+                          </p>
+                        )}
+                        {failure && (
+                          <div className="pt-2 flex items-center gap-2 text-xs">
+                            <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                            <button type="button" className="underline font-semibold" onClick={() => { setRenderError(undefined); setRenderAttempt(n => n + 1) }}>
+                              Retry
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold opacity-80">
+                        <span>{brandName}</span>
+                        {safeSlideIdx === 0 && slides.length > 1 && (
+                          <span style={{ color: design.palette.accent }}>Swipe &rarr;</span>
+                        )}
+                      </div>
                     </div>
                   )}
-                  {falGenerating && activeSlideIdx === 0 && (finalPhoto || post.codeArtboardHtml) && (
-                    <div className="absolute inset-0 flex items-center justify-center gap-2 text-xs bg-black/55 text-white">
-                      <Loader2 className="w-4 h-4 animate-spin" /> Making a new picture...
+                  {safeSlideIdx === 0 && (falGenerating || post.pictureStatus === 'making') && (
+                    <div
+                      data-testid="picture-pending-badge"
+                      className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium bg-white/95 text-slate-900 border border-slate-200 shadow-sm backdrop-blur-sm"
+                    >
+                      <Loader2 className="w-3 h-3 animate-spin" /> Picture on the way · about a minute
                     </div>
                   )}
                 </div>
@@ -826,7 +1010,21 @@ export function Stage2ProductionModal({
                     </label>
                   </div>
                 </div>
-                {(falError || post.pictureError) && <p className="text-xs" style={{ color: 'var(--studio-warn-ink)' }}>{falError || post.pictureError}</p>}
+                {(falError || post.pictureError) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--studio-warn-ink)' }}>
+                    <span>{COULD_NOT_FINISH_MESSAGE}</span>
+                    {!falGenerating && (
+                      <button
+                        type="button"
+                        data-testid="retry-picture-btn"
+                        onClick={() => void handleGenerateFalVisual()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Try again
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>}
@@ -864,14 +1062,30 @@ export function Stage2ProductionModal({
 
                 {!produced ? (
                   <div className="py-10 text-center space-y-3">
-                    {isProducing ? (
+                    {isProducing || computedState.state === 'being_made' ? (
                       <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> BLANC is writing the post...
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Writing this post · {formatEtaPlain(computedState.etaSeconds)}
                       </p>
-                    ) : post.productionStatus === 'queued' ? (
+                    ) : computedState.state === 'couldnt_finish' || post.productionStatus === 'failed' ? (
+                      <div className="space-y-2.5" data-testid="post-copy-failed">
+                        <p className="text-xs font-medium" style={{ color: 'var(--studio-warn-ink)' }}>
+                          {computedState.plainError || COULD_NOT_FINISH_MESSAGE}
+                        </p>
+                        <div>
+                          <button
+                            type="button"
+                            data-testid="retry-copy-btn"
+                            onClick={() => (onRetryJob ? onRetryJob('copy') : void onProduce())}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 text-slate-900 text-xs font-semibold hover:opacity-90"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" /> Try again
+                          </button>
+                        </div>
+                      </div>
+                    ) : postJobs.some((j) => j.status === 'queued') || post.productionStatus === 'queued' ? (
                       <div className="space-y-2.5" data-testid="post-waiting-in-line">
                         <p className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting in line. BLANC writes 3 posts at a time.
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting in line · {formatEtaPlain(computedState.etaSeconds)}
                         </p>
                         <div>
                           <button
@@ -896,30 +1110,53 @@ export function Stage2ProductionModal({
                     )}
                   </div>
                 ) : (
-                  <textarea
-                    rows={10}
-                    value={activeCaption}
-                    onChange={(e) => handleCaptionChange(e.target.value)}
-                    className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
-                    style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
-                  />
+                  <div className="space-y-2">
+                    {(computedState.state === 'couldnt_finish' || post.productionStatus === 'failed') && !isProducing && (
+                      <div
+                        data-testid="post-copy-failed"
+                        className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)', color: 'var(--studio-warn-ink)' }}
+                      >
+                        <span>{computedState.plainError || COULD_NOT_FINISH_MESSAGE}</span>
+                        <button
+                          type="button"
+                          data-testid="retry-copy-btn"
+                          onClick={() => (onRetryJob ? onRetryJob('copy') : void onProduce())}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 text-slate-900 text-[11px] font-semibold hover:opacity-90"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Try again
+                        </button>
+                      </div>
+                    )}
+                    <textarea
+                      rows={10}
+                      value={activeCaption}
+                      onChange={(e) => handleCaptionChange(e.target.value)}
+                      className="w-full rounded-xl border px-3.5 py-3 text-xs leading-relaxed focus:outline-none"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                    />
+                  </div>
                 )}
 
                 {(isTextOnly || isReel) && captionVersions}
               </div>
 
-              {produced && !post.needsDetails && !post.pendingQuestions?.length && verifStatus !== 'passed' && (
+              {produced && openQuestions.length === 0 && verifStatus !== 'passed' && (
                 <div className="text-xs space-y-1.5" style={{ color: 'var(--studio-ink-muted)' }}>
                   {checkingNow ? (
-                    <p className="inline-flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> BLANC is checking the post before it can go out.</p>
-                  ) : verifStatus === 'blocked' && firstIssue ? (
-                    <p>
-                      BLANC could not fix this on its own: {explainIssue(firstIssue)} Tell it what to change below.
-                      {onVerifyClaimIntoBank && firstIssue.category === 'unsupported_claim' && firstIssue.phrase && (
-                        <button type="button" className="ml-1.5 underline" style={{ color: 'var(--studio-ok-ink)' }}
-                          onClick={() => onVerifyClaimIntoBank(firstIssue.phrase)}>It is true</button>
-                      )}
-                    </p>
+                    <p className="inline-flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Reviewing the facts · about 15 seconds</p>
+                  ) : verifStatus === 'blocked' && realIssues.length > 0 ? (
+                    <div className="space-y-1">
+                      {realIssues.map((issue, idx) => (
+                        <p key={`${issue.category}:${issue.phrase}:${idx}`}>
+                          BLANC could not fix this on its own: {explainIssue(issue)} Tell it what to change below.
+                          {onVerifyClaimIntoBank && issue.category === 'unsupported_claim' && issue.phrase && (
+                            <button type="button" className="ml-1.5 underline" style={{ color: 'var(--studio-ok-ink)' }}
+                              onClick={() => onVerifyClaimIntoBank(issue.phrase)}>It is true</button>
+                          )}
+                        </p>
+                      ))}
+                    </div>
                   ) : verifStatus !== 'blocked' ? (
                     <p>
                       The check could not run.
@@ -929,33 +1166,101 @@ export function Stage2ProductionModal({
                 </div>
               )}
 
-              {post.holdReason && <p className="text-xs opacity-65">{verifStatus === 'passed' ? 'This draft uses a different approach.' : 'This draft is on hold.'}</p>}
-              {(post.offerSelection || needsOfferChoice) && postOffers.length > 0 && (
-                <label className="block text-sm" data-testid="post-offer-link">
-                  This post is about
-                  <select className="ml-2 rounded border p-1" value={post.offerSelection?.offerId || ''} onChange={event => {
-                    const option = postOffers.find(item => item.id === event.target.value)
-                    if (!option || option.id === post.offerSelection?.offerId) return
-                    const selection = autoOfferSelection(option)
-                    const photo = option.photos.find(item => item.id === selection.photoId)
-                    onUpdatePost({ offerSelection: selection, ...(photo ? { uploadedPhotoUrl: photo.url, designPlan: withPhotoCover(post.designPlan) } : {}),
-                      pendingQuestions: [], stage1Approved: false, verificationReport: undefined })
-                  }}>
-                    {!post.offerSelection && <option value="">Select an offer</option>}
-                    {postOffers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
-                </label>
+              {openQuestions.length > 0 && (
+                <div
+                  data-testid="open-questions-panel"
+                  className="rounded-2xl border p-4 space-y-3"
+                  style={{ borderColor: 'var(--studio-warn-border)', backgroundColor: 'var(--studio-warn-bg)' }}
+                >
+                  <div className="text-xs font-semibold" style={{ color: 'var(--studio-warn-ink)' }}>
+                    {openQuestions.length === 1 ? 'Needs you' : `Needs you (${openQuestions.length})`}
+                  </div>
+                  <div className="space-y-2.5">
+                    {openQuestions.map((q, idx) => {
+                      const val = questionAnswers[q.id] ?? ''
+                      const isSavingThis = savingQuestionId === q.id
+                      return (
+                        <div key={q.id} className="space-y-1.5">
+                          <label htmlFor={`question-input-${idx}`} className="block text-xs font-medium">
+                            {q.prompt}
+                          </label>
+                          {q.answers && q.answers.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {q.answers.map((opt) => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  disabled={isProducing || isSavingThis}
+                                  onClick={async () => {
+                                    if (q.source === 'owner_question' && onAnswerOwnerQuestion) {
+                                      setSavingQuestionId(q.id)
+                                      try {
+                                        await onAnswerOwnerQuestion(q.id, { values: [opt.value] })
+                                      } finally {
+                                        setSavingQuestionId(null)
+                                      }
+                                    } else {
+                                      setQuestionAnswers((prev) => ({ ...prev, [q.id]: opt.label }))
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg border text-xs font-medium hover:opacity-85 disabled:opacity-45"
+                                  style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {q.allowText !== false && (
+                            <div className="flex items-center gap-2">
+                              <input
+                                id={`question-input-${idx}`}
+                                data-testid={`question-input-${idx}`}
+                                type="text"
+                                value={val}
+                                onChange={(e) => setQuestionAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    if (q.source === 'owner_question' && onAnswerOwnerQuestion && val.trim()) {
+                                      setSavingQuestionId(q.id)
+                                      void onAnswerOwnerQuestion(q.id, { text: val.trim() }).finally(() => setSavingQuestionId(null))
+                                    } else {
+                                      void handleSaveQuestionAnswer(q.id)
+                                    }
+                                  }
+                                }}
+                                placeholder="Type your answer..."
+                                className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                                style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
+                              />
+                              <button
+                                type="button"
+                                data-testid={`question-save-${idx}`}
+                                disabled={!val.trim() || isProducing || isSavingThis}
+                                onClick={() => {
+                                  if (q.source === 'owner_question' && onAnswerOwnerQuestion && val.trim()) {
+                                    setSavingQuestionId(q.id)
+                                    void onAnswerOwnerQuestion(q.id, { text: val.trim() }).finally(() => setSavingQuestionId(null))
+                                  } else {
+                                    void handleSaveQuestionAnswer(q.id)
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
+                                style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
+                              >
+                                {isSavingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                                Save
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
               )}
-              {!post.offerSelection && needsOfferChoice && postOffers.length === 0 && (
-                <p className="text-sm">
-                  {pickOfferQuestion} <Link href="/offers" className="underline">Add an Offer card</Link>
-                </p>
-              )}
-              {post.pendingQuestions?.length && !post.pendingQuestions.includes(pickOfferQuestion) ? (
-                <p role="status" className="text-xs opacity-75">{post.pendingQuestions[0]} Reply below.</p>
-              ) : post.needsDetails && !post.pendingQuestions?.length ? (
-                <p role="status" className="text-xs opacity-75">{missingFactQuestion(post.automaticMissingFacts?.[0])} Reply below.</p>
-              ) : null}
+
               <form
                 onSubmit={handleRunBlancEdit}
                 className="rounded-2xl border p-4 space-y-2"
@@ -965,14 +1270,16 @@ export function Stage2ProductionModal({
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
+                    data-testid="blanc-edit-input"
                     value={blancEditPrompt}
                     onChange={(e) => setBlancEditPrompt(e.target.value)}
-                    placeholder="e.g. shorter caption, a warmer picture, a softer first line"
+                    placeholder={isTextOnly ? 'e.g. shorter post, warmer tone, softer first line' : 'e.g. shorter caption, a warmer picture, a softer first line'}
                     className="flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none"
                     style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-border-strong)' }}
                   />
                   <button
                     type="submit"
+                    data-testid="blanc-edit-send"
                     disabled={isProducing || falGenerating || !blancEditPrompt.trim()}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-45"
                     style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-ink)' }}
@@ -1123,7 +1430,7 @@ export function Stage2ProductionModal({
               )}
               <p className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
                 {isReel
-                  ? post.reel ? `Publishes to ${activePlatformLabel} with the checked video.` : 'Render and check the reel before publishing.'
+                  ? post.reel ? `Publishes to ${activePlatformLabel} with the checked video.` : 'Approve this shoot sheet to save it for filming.'
                   : isTextOnly
                     ? `Publishes to ${activePlatformLabel} as text.`
                     : imageCount === 0 ? 'Your pictures are being prepared.'
@@ -1131,11 +1438,56 @@ export function Stage2ProductionModal({
                     : `Publishes to ${activePlatformLabel} with ${imageCount} ${imageCount === 1 ? 'image' : 'images'}, as shown here.`}
               </p>
 
+              {approved && activePublishEntry?.status !== 'published' && isPlatformConnected === false && (
+                <div
+                  data-testid="post-it-yourself-banner"
+                  className="rounded-xl border px-3.5 py-3 text-xs space-y-2"
+                  style={{
+                    borderColor: 'var(--studio-ok-border)',
+                    backgroundColor: 'var(--studio-ok-bg)',
+                    color: 'var(--studio-ok-ink)',
+                  }}
+                >
+                  <div className="font-semibold">Ready. Post it yourself</div>
+                  <p className="opacity-85">
+                    {activePlatformLabel} isn&apos;t connected yet. Copy the caption and download your files below.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="copy-post-caption-btn"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard && activeCaption) {
+                          void navigator.clipboard.writeText(activeCaption)
+                          setCopiedCaption(true)
+                          setTimeout(() => setCopiedCaption(false), 2000)
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold"
+                      style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ok-border)', color: 'var(--studio-ok-ink)' }}
+                    >
+                      <Copy className="w-3 h-3" /> {copiedCaption ? 'Copied' : 'Copy caption'}
+                    </button>
+                    {!isTextOnly && !isReel && imageCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void downloadPictures()}
+                        disabled={downloading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold"
+                        style={{ backgroundColor: 'var(--studio-bg)', borderColor: 'var(--studio-ok-border)', color: 'var(--studio-ok-ink)' }}
+                      >
+                        <Download className="w-3 h-3" /> Download
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
                 <button
                   type="button"
                   data-testid="stage2-approve-btn"
-                  disabled={!canApproveOrPublish || (approved && canApproveOrPublish)}
+                  disabled={Boolean(post.chatMonth) || !canApproveOrPublish || approved}
                   onClick={() => onApprovePost(publishVisuals())}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 border"
                   style={
@@ -1153,9 +1505,9 @@ export function Stage2ProductionModal({
                   }
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {approved && canApproveOrPublish
+                  {post.chatMonth && !approved ? 'Review in Month' : approved && canApproveOrPublish
                     ? 'Approved'
-                    : !produced ? 'Approve' : checkingNow ? 'Checking...' : 'Approve'}
+                    : !produced ? 'Approve' : checkingNow ? 'Reviewing...' : 'Approve'}
                 </button>
 
                 {activeCaption && (

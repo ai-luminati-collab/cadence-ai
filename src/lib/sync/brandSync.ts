@@ -5,13 +5,16 @@
  * 1. Never stays permanently disabled after an initial unauthenticated load.
  *    If a user signs in later, any sync/flush call automatically bootstraps the workspace.
  * 2. Exposes observable sync status (`idle | syncing | saved | error | offline`) so the UI
- *    always confirms when brand work is persisted to the cloud database.
+ *    always confirms when brand work is persisted.
  * 3. Recovers cleanly from duplicate-key conflicts (`23505`) by fetching the server version
  *    and merging/saving instead of silently dropping updates.
+ * 4. Persists the last server-acknowledged base copy + dirty flags across reloads so
+ *    reloading while saving NEVER wipes newly added ideas or edits (AG-05).
  */
 
 import { ensureWorkspace, listBrands, createBrandRecord, archiveBrand, type saveBrandState } from '@/actions/workspace'
 import { mergeBrandThreeWay } from '@/lib/brand-merge'
+import { BUDGETS } from '@/lib/copy-jobs'
 import { importLegacyRules } from '@/actions/beliefs'
 import type { BrandData } from '@/stores/brand'
 
@@ -27,6 +30,9 @@ export interface SyncStatusSnapshot {
   workspaceName: string | null
   brandCount: number
 }
+
+const DIRTY_STORAGE_KEY = 'blanc-dirty-brands-v1'
+const BASE_IDB_PREFIX = 'blanc-sync-base::'
 
 const synced = new Map<string, SyncedCopy>()
 let enabled = false
@@ -47,16 +53,127 @@ let statusSnapshot: SyncStatusSnapshot = {
 
 const statusListeners = new Set<(snap: SyncStatusSnapshot) => void>()
 
-async function saveOverHttp(id: string, data: BrandData, baseVersion: number): ReturnType<typeof saveBrandState> {
-  const res = await fetch('/api/brands/save', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ brandId: id, data, baseVersion }),
+function readDirtyBrands(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set()
+  try {
+    const raw = localStorage.getItem(DIRTY_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function writeDirtyBrands(set: Set<string>) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    if (set.size === 0) localStorage.removeItem(DIRTY_STORAGE_KEY)
+    else localStorage.setItem(DIRTY_STORAGE_KEY, JSON.stringify(Array.from(set)))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function markBrandDirty(brandId: string) {
+  const dirty = readDirtyBrands()
+  dirty.add(brandId)
+  writeDirtyBrands(dirty)
+}
+
+function clearBrandDirty(brandId: string) {
+  const dirty = readDirtyBrands()
+  if (dirty.delete(brandId)) writeDirtyBrands(dirty)
+}
+
+async function readPersistedBase(brandId: string): Promise<BrandData | null> {
+  if (typeof window === 'undefined') return null
+  try {
+    const { get } = await import('idb-keyval')
+    const raw = await get(BASE_IDB_PREFIX + brandId)
+    return typeof raw === 'string' ? (JSON.parse(raw) as BrandData) : null
+  } catch {
+    return null
+  }
+}
+
+async function writePersistedBase(brandId: string, json: string): Promise<void> {
+  if (typeof window === 'undefined') return
+  try {
+    const { set } = await import('idb-keyval')
+    await set(BASE_IDB_PREFIX + brandId, json)
+  } catch {
+    // Ignore IDB write failures
+  }
+}
+
+/**
+ * Fallback merge when a brand had unsaved local edits at reload time and no persisted base existed yet.
+ * Preserves newly added local calendar ideas/posts while keeping server-completed copy intact.
+ */
+export function mergeUnsavedLocalOnReload(local: BrandData, server: BrandData): BrandData {
+  const serverCal = server.calendar || []
+  const localCal = local.calendar || []
+  const serverById = new Map(serverCal.map(p => [p.id, p]))
+  const mergedCal = localCal.map(localPost => {
+    const serverPost = serverById.get(localPost.id)
+    if (!serverPost) return localPost // New local idea added before reload (e.g. Full Month)
+    return mergeBrandThreeWay(serverPost, localPost, serverPost)
   })
-  const json = await res.json().catch(() => null)
-  return json && typeof json.ok === 'boolean'
-    ? json
-    : { ok: false, error: res.status === 413 ? 'This brand is too large to save. Remove some embedded images.' : `Saving failed (${res.status}).` }
+  const localIds = new Set(localCal.map(p => p.id))
+  for (const sPost of serverCal) {
+    if (!localIds.has(sPost.id)) mergedCal.push(sPost)
+  }
+  return {
+    ...server,
+    ...local,
+    calendar: mergedCal,
+    calendarExpandedToMonth: Boolean(local.calendarExpandedToMonth || server.calendarExpandedToMonth),
+  }
+}
+
+async function saveOverHttp(
+  id: string,
+  data: BrandData,
+  baseVersion: number,
+  options?: { keepalive?: boolean },
+): ReturnType<typeof saveBrandState> {
+  try {
+    const body = JSON.stringify({ brandId: id, data, baseVersion })
+    const useKeepalive = Boolean(options?.keepalive) && body.length <= 60_000
+    const res = await fetch('/api/brands/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      ...(useKeepalive ? { keepalive: true } : { signal: AbortSignal.timeout(BUDGETS.saveMs) }),
+    })
+    const json = await res.json().catch(() => null)
+    return json && typeof json.ok === 'boolean'
+      ? json
+      : { ok: false, error: res.status === 413 ? 'This brand is too large to save. Remove some embedded images.' : `Saving failed (${res.status}).` }
+  } catch (err) {
+    const isTimeout = err instanceof DOMException && err.name === 'TimeoutError'
+    return { ok: false, error: isTimeout ? 'Saving took too long. Try again.' : 'Saving failed. Check your connection.' }
+  }
+}
+
+function flushPendingWithKeepalive() {
+  if (!latest || !enabled) return
+  for (const [id, brand] of Object.entries(latest)) {
+    if (!brand) continue
+    const copy = synced.get(id)
+    if (!copy) continue
+    const json = stable(brand)
+    if (copy.json === json) continue
+    const body = JSON.stringify({ brandId: id, data: brand, baseVersion: copy.version })
+    if (body.length <= 60_000) {
+      void fetch('/api/brands/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: true,
+      }).catch(() => {})
+    }
+  }
 }
 
 const SAVE_DELAY_MS = 900
@@ -104,6 +221,7 @@ export function resetBrandSyncSession() {
   synced.clear()
   enabled = false
   latest = null
+  writeDirtyBrands(new Set())
   if (timer) {
     clearTimeout(timer)
     timer = null
@@ -118,8 +236,8 @@ export function resetBrandSyncSession() {
 }
 
 /**
- * Load brands from Supabase, migrating any local-only unsynced brands up without
- * ever discarding work on transient failure.
+ * Load brands from Supabase, migrating any local-only unsynced brands up and
+ * merging any unsaved local changes from before a reload without ever wiping work.
  */
 export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | null> {
   if (bootstrapping) return bootstrapping
@@ -145,15 +263,36 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
         return null
       }
 
+      const dirtySet = readDirtyBrands()
       const result: BrandMap = {}
+      let needsPushBack = false
+
       for (const b of listed.data) {
         const data = { ...(b.data as BrandData), id: b.id }
         const json = stable(data)
-        // Already loaded once here: keep this browser's unsaved work AND what changed elsewhere
         const previous = synced.get(b.id)
         const local = localBrands?.[b.id]
-        result[b.id] = previous && local ? mergeBrandThreeWay(previous.data, local, data) : data
-        synced.set(b.id, { version: b.version, json, data: JSON.parse(json) as BrandData })
+
+        if (previous && local) {
+          result[b.id] = mergeBrandThreeWay(previous.data, local, data)
+        } else if (local && dirtySet.has(b.id)) {
+          // Reload happened while a local save was still pending/in-flight (AG-05):
+          // merge local IndexedDB changes against our persisted base instead of discarding them.
+          const persistedBase = await readPersistedBase(b.id)
+          const merged = persistedBase
+            ? mergeBrandThreeWay(persistedBase, local, data)
+            : mergeUnsavedLocalOnReload(local, data)
+          result[b.id] = merged
+          if (stable(merged) !== json) needsPushBack = true
+          else clearBrandDirty(b.id)
+        } else {
+          result[b.id] = data
+          clearBrandDirty(b.id)
+        }
+
+        const parsedServer = JSON.parse(json) as BrandData
+        synced.set(b.id, { version: b.version, json, data: parsedServer })
+        void writePersistedBase(b.id, json)
       }
 
       // Migrate brands that only exist locally in this browser up to Supabase.
@@ -161,8 +300,11 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
         if (result[id] || !brand) continue
         const created = await createBrandRecord(id, brand, { imported: true })
         if (created.ok) {
+          const brandJson = stable(brand)
           result[id] = brand
-          synced.set(id, { version: created.data.version, json: stable(brand), data: brand })
+          synced.set(id, { version: created.data.version, json: brandJson, data: brand })
+          clearBrandDirty(id)
+          void writePersistedBase(id, brandJson)
           const info = brand.brandInfo
           if (info?.aiKnowledgeBase?.length || info?.knowledgeRules?.length) {
             await importLegacyRules(id, info.aiKnowledgeBase || [], info.knowledgeRules || []).catch(() => {})
@@ -179,7 +321,13 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
       if (typeof window !== 'undefined' && !visibilityListenerAttached) {
         visibilityListenerAttached = true
         window.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'hidden') void flush()
+          if (document.visibilityState === 'hidden') {
+            flushPendingWithKeepalive()
+            void flush()
+          }
+        })
+        window.addEventListener('pagehide', () => {
+          flushPendingWithKeepalive()
         })
       }
 
@@ -190,9 +338,15 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
         workspaceName,
         brandCount: Object.keys(result).length,
       })
+
+      // Push recovered unsaved local changes back to the server right away.
+      if (needsPushBack) {
+        scheduleSave(result)
+      }
+
       return result
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Cloud sync unavailable.'
+      const msg = e instanceof Error ? e.message : 'Sync unavailable.'
       console.warn('Brand sync unavailable, keeping local copy:', e)
       emitStatus({ state: 'error', lastError: msg })
       return null
@@ -206,15 +360,36 @@ export async function loadFromServer(localBrands: BrandMap): Promise<BrandMap | 
 
 /** Called on every store write. Debounced, and auto-bootstraps if auth finished after first load. */
 export function scheduleSave(brands: BrandMap) {
+  for (const [id, brand] of Object.entries(brands || {})) {
+    if (!brand) continue
+    const copy = synced.get(id)
+    if (!copy || copy.json !== stable(brand)) {
+      markBrandDirty(id)
+    }
+  }
   latest = brands
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => void flush(), SAVE_DELAY_MS)
 }
 
-/** Force an immediate cloud sync after key milestones (brand creation, approvals, sign-in). */
+/** Force an immediate sync after key milestones (brand creation, Full Month, Keep, approvals, sign-in). */
 export async function flushBrandSync(brands?: BrandMap): Promise<boolean> {
-  if (brands) latest = brands
+  if (brands) {
+    for (const [id, brand] of Object.entries(brands)) {
+      if (!brand) continue
+      const copy = synced.get(id)
+      if (!copy || copy.json !== stable(brand)) markBrandDirty(id)
+    }
+    latest = brands
+  }
   await flush()
+  if (brands) {
+    for (const [id, brand] of Object.entries(brands)) {
+      if (!brand) continue
+      const copy = synced.get(id)
+      if (!copy) return false
+    }
+  }
   return statusSnapshot.state === 'saved'
 }
 
@@ -228,6 +403,7 @@ export async function archiveBrandOnServer(brandId: string): Promise<boolean> {
     const res = await archiveBrand(brandId)
     if (res.ok) {
       synced.delete(brandId)
+      clearBrandDirty(brandId)
       return true
     }
     return false
@@ -238,14 +414,13 @@ export async function archiveBrandOnServer(brandId: string): Promise<boolean> {
 
 async function flush(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null }
-  if (saving) { await saving }
+  while (saving) { await saving }
 
-  // Drain every queued snapshot sequentially so fast mutations (e.g. Chat calendar rebuild + thread save) NEVER drop
+  // Drain every queued snapshot sequentially so fast mutations NEVER drop
   while (latest) {
     const brands = latest
     latest = null
 
-    // Self-heal: if initial load happened before login, bootstrap server sync right now!
     if (!enabled) {
       const hydrated = await loadFromServer(brands)
       if (!hydrated || !enabled) return
@@ -271,15 +446,18 @@ async function pushChanges(brands: BrandMap) {
       const created = await createBrandRecord(id, brand)
       if (created.ok) {
         synced.set(id, { version: created.data.version, json, data: JSON.parse(json) as BrandData })
+        clearBrandDirty(id)
+        void writePersistedBase(id, json)
         wroteAny = true
       } else if (created.conflict) {
         // Brand already exists on server: fetch latest version and save our changes onto it
         const listed = await listBrands()
         const existing = listed.ok ? listed.data.find((b) => b.id === id) : null
         if (existing) {
+          const existingJson = stable(existing.data)
           const baseCopy: SyncedCopy = {
             version: existing.version,
-            json: stable(existing.data),
+            json: existingJson,
             data: { ...(existing.data as BrandData), id },
           }
           synced.set(id, baseCopy)
@@ -296,7 +474,10 @@ async function pushChanges(brands: BrandMap) {
       continue
     }
 
-    if (copy.json === json) continue
+    if (copy.json === json) {
+      clearBrandDirty(id)
+      continue
+    }
     const err = await saveWithMerge(id, brand, copy)
     if (err) hadError = err
     else wroteAny = true
@@ -327,6 +508,10 @@ async function saveWithMerge(id: string, local: BrandData, base: SyncedCopy, att
   const res = await saveOverHttp(id, local, base.version)
   if (res.ok) {
     synced.set(id, { version: res.data.version, json: localJson, data: JSON.parse(localJson) as BrandData })
+    if (!latest?.[id] || stable(latest[id]) === localJson) {
+      clearBrandDirty(id)
+    }
+    void writePersistedBase(id, localJson)
     return null
   }
   if (!res.conflict || !res.server || attempt >= 2) {

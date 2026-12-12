@@ -108,10 +108,25 @@ test('every layout renders a full-size picture, and old posts keep their design 
   }
 })
 
-test('production plans layouts first and skips the picture when no slide needs one', () => {
+test('production uses the saved-post pipeline for both photo and graphic posts', () => {
   const studio = fs.readFileSync('src/app/(dashboard)/studio/page.tsx', 'utf8')
-  assert.match(studio, /planPostLayoutAction\(/)
-  assert.match(studio, /!planNeedsPhoto\(post\.designPlan\)/)
+  assert.match(studio, /makePostPicture\(/)
+  assert.doesNotMatch(studio, /planPostLayoutAction\(|planNeedsPhoto\(/)
   const modal = fs.readFileSync('src/components/studio/Stage2ProductionModal.tsx', 'utf8')
-  assert.equal((modal.match(/withPhotoCover\(post\.designPlan\)/g) || []).length, 4, 'every way an owner adds a photo puts it on slide 1')
+  assert.match(modal, /api\/studio\/pictures/)
+  assert.doesNotMatch(modal, /composePostPictures\(/)
+})
+
+test('opening a draft respects queued picture work and type-only plans', async () => {
+  const { shouldAutoStartPicture } = await import('../src/lib/post-layouts.ts')
+  const type = [{ layout: 'statement' }]
+  const photo = [{ layout: 'photo-hero' }]
+  for (const stored of [false, true]) {
+    assert.equal(shouldAutoStartPicture(undefined, stored, true), false, 'layout pending')
+    assert.equal(shouldAutoStartPicture(photo, stored, true), false)
+    assert.equal(shouldAutoStartPicture(photo, stored, false), true)
+    assert.equal(shouldAutoStartPicture(undefined, stored, false), true, 'legacy draft')
+    assert.equal(shouldAutoStartPicture(type, stored, false), stored)
+    assert.equal(shouldAutoStartPicture(type, stored, true), stored, 'queue skips type-only plans')
+  }
 })

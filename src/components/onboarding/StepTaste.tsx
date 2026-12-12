@@ -15,6 +15,7 @@ export interface StepTasteProps {
   savedFeel?: string
   onAnswersChange: (answers: TasteAnswer[], summary: TasteSummary) => void
   onConfirmSummary: (summary: TasteSummary) => void
+  onRetryLoad?: () => void
   onBack: () => void
   onSkip: () => void
   onContinue: () => void
@@ -29,6 +30,7 @@ export function StepTaste({
   savedFeel,
   onAnswersChange,
   onConfirmSummary,
+  onRetryLoad,
   onBack,
   onSkip,
   onContinue,
@@ -55,6 +57,7 @@ export function StepTaste({
           onConfirmSummary(summary)
           onContinue()
         }}
+        onRetryLoad={onRetryLoad}
         onSkip={onSkip}
       />
 

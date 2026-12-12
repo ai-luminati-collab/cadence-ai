@@ -20,6 +20,52 @@ const hasIds = (v: unknown): v is Obj[] =>
 /** Values that only make sense whole. */
 const ATOMIC = new Set(['verificationReport', 'qcReport', 'reelShootSheet'])
 const PUBLISH_RANK: Record<string, number> = { failed: 1, publishing: 2, unknown: 3, published: 4 }
+const SERVER_COPY_FIELDS = new Set([
+  'stage1Approved',
+  'stage2Ready',
+  'productionStatus',
+  'productionError',
+  'copyJobId',
+  'copyJobStatus',
+  'copyJobStartedAt',
+  'copyJobDeadlineAt',
+  'copyJobUpdatedAt',
+  'copyJobRequestId',
+  'copyJobInputHash',
+  'pendingQuestions',
+  'pendingQuestionFields',
+  'needsDetails',
+  'holdReason',
+  'automaticMissingFacts',
+  'deliverableMode',
+  'assetBrief',
+  'visualLayout',
+  'innerCopyHeadline',
+  'innerCopySubcopy',
+  'carouselSlides',
+  'reelShootSheet',
+  'platformCaptions',
+  'qcScore',
+  'qcPassed',
+  'verificationReport',
+])
+
+function isServerCopyCompletion(base: Obj, local: Obj, server: Obj): boolean {
+  const serverFinished =
+    (server.copyJobStatus === 'ready' || server.copyJobStatus === 'questions' || server.copyJobStatus === 'failed') ||
+    (server.stage2Ready === true && server.productionStatus === 'ready')
+  if (!serverFinished) return false
+  const localStaleInFlight =
+    local.productionStatus === 'queued' ||
+    local.productionStatus === 'producing' ||
+    (!local.stage2Ready && Boolean(server.stage2Ready))
+  const serverAdvanced =
+    !same(server.productionStatus, base.productionStatus) ||
+    !same(server.copyJobStatus, base.copyJobStatus) ||
+    !same(server.stage2Ready, base.stage2Ready) ||
+    !same(server.outerCaption, base.outerCaption)
+  return localStaleInFlight && serverAdvanced
+}
 
 function mergePublishEntry(local: unknown, server: unknown): unknown {
   if (!isObj(local)) return server
@@ -69,8 +115,19 @@ function mergeValue(base: unknown, local: unknown, server: unknown, key = ''): u
 
   if (isObj(local) && isObj(server)) {
     const b = isObj(base) ? base : {}
+    const serverWonCopy = isServerCopyCompletion(b, local, server)
     const out: Obj = {}
     for (const k of new Set([...Object.keys(local), ...Object.keys(server)])) {
+      if (serverWonCopy && SERVER_COPY_FIELDS.has(k)) {
+        if (server[k] !== undefined) out[k] = server[k]
+        continue
+      }
+      if (serverWonCopy && k === 'outerCaption') {
+        const localEditedNonEmpty = typeof b.outerCaption === 'string' && b.outerCaption.trim().length > 0 && !same(local.outerCaption, b.outerCaption)
+        const chosen = localEditedNonEmpty ? local.outerCaption : server.outerCaption
+        if (chosen !== undefined) out[k] = chosen
+        continue
+      }
       const value =
         key === 'publishResults' && !same(local[k], b[k]) && !same(server[k], b[k])
           ? mergePublishEntry(local[k], server[k])

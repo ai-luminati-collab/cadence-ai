@@ -41,7 +41,17 @@ export interface AgentItem {
   moment?: MomentSuggestion
   momentMenu?: { month: string; cards: MomentCard[]; focusReview?: Array<{ id: string; text: string; stillSelling?: boolean }> }
   momentPause?: { scheduleIds: string[]; clearedAt?: string }
-  competitor?: { accountId: string; idea: string; angle: string; evidence: string[] }
+  competitor?: {
+    accountId: string
+    idea: string
+    angle: string
+    evidence: string[]
+    format?: string
+    hook?: string
+    topic?: string
+    whyItWorked?: string
+    ratio?: number
+  }
   undoneAt?: string
   evidence?: { metric: string; value: number; median: number; sample: number; result: 'winner' | 'loser' }
   learnedPattern?: EditPattern

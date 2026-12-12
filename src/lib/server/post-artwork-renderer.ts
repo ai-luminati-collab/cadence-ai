@@ -38,7 +38,7 @@ async function imageAsset(url: string, logo: boolean, readAsset: typeof readPubl
   return loadImage(await image.rotate().resize(2200, 2200, { fit: 'inside', withoutEnlargement: true }).png().toBuffer())
 }
 
-async function fontFiles(design: PostDesign, readAsset: typeof readPublicArtworkAsset) {
+async function fontFiles(design: Pick<PostDesign, 'font' | 'fontUrl'>, readAsset: typeof readPublicArtworkAsset) {
   const name = design.font.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 80) || 'Arial'
   if (design.fontUrl) {
     const data = design.fontUrl.match(fontData)
@@ -85,6 +85,85 @@ export async function renderSavedPostPictures(design: PostDesign, readAsset = re
       drawPostPicture(ctx, design, index, { photo, logo, family: '"' + alias + '", ' + fallbackFont() })
       return canvas.toBuffer('image/png')
     })
+  } finally {
+    if (keys.length) GlobalFonts.removeBatch(keys)
+  }
+}
+
+/** Executes Claude's drawing instructions without choosing a layout or inserting any content. */
+export async function renderClaudePicture(
+  code: import('@/lib/post-picture-contract').PictureDesign,
+  input: { aspect: PostDesign['aspect']; font: string; fontUrl?: string; photo?: string; logo?: string; words: Record<'headline' | 'body' | 'brand', string> },
+  readAsset = readPublicArtworkAsset,
+) {
+  const [photo, logo, font] = await Promise.all([
+    input.photo ? imageAsset(input.photo, false, readAsset) : undefined,
+    input.logo ? imageAsset(input.logo, true, readAsset) : undefined,
+    fontFiles(input, readAsset),
+  ])
+  const alias = font.files.length ? 'BLANC ' + sha256(font.files.map(file => sha256(file.toString('base64'))).join(':')).slice(0, 24) : font.name
+  const keys = font.files.flatMap(file => {
+    const key = GlobalFonts.register(file, alias)
+    return key ? [key] : []
+  })
+  try {
+    if (font.required && !keys.length) throw new Error('The saved font file could not be loaded.')
+    const { width, height } = ARTBOARD_DIMENSIONS[input.aspect]
+    const canvas = createCanvas(width, height)
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = code.background
+    ctx.fillRect(0, 0, width, height)
+    for (const mark of code.marks) {
+      const x = mark.x * width / 1000
+      const y = mark.y * height / 1000
+      const w = mark.w * width / 1000
+      const h = mark.h * height / 1000
+      ctx.save()
+      try {
+        if (mark.kind === 'rect' || mark.kind === 'ellipse') {
+          ctx.fillStyle = mark.fill
+          ctx.globalAlpha = mark.opacity
+          ctx.beginPath()
+          if (mark.kind === 'rect') ctx.roundRect(x, y, w, h, mark.radius * width / 1000)
+          else ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI)
+          ctx.fill()
+        } else if (mark.kind === 'type') {
+          const size = mark.size * width / 1000
+          ctx.font = `${mark.weight} ${size}px "${alias}", ${fallbackFont()}`
+          ctx.fillStyle = mark.color
+          ctx.textAlign = mark.align
+          ctx.textBaseline = 'top'
+          const lines: string[] = []
+          for (const paragraph of input.words[mark.word].split('\n')) {
+            let line = ''
+            for (const word of paragraph.trim().split(/\s+/)) {
+              const next = line ? line + ' ' + word : word
+              if (ctx.measureText(word).width > w) throw new Error('A word does not fit the design.')
+              if (line && ctx.measureText(next).width > w) { lines.push(line); line = word }
+              else line = next
+            }
+            lines.push(line)
+          }
+          const lineHeight = size * mark.lineHeight
+          if (lines.length * lineHeight > h) throw new Error('The copy does not fit the design.')
+          const textX = mark.align === 'left' ? x : mark.align === 'center' ? x + w / 2 : x + w
+          lines.forEach((line, i) => ctx.fillText(line, textX, y + i * lineHeight))
+        } else {
+          const image = mark.kind === 'photo' ? photo : logo
+          if (!image) throw new Error('A picture layer is missing its source.')
+          const scale = mark.kind === 'photo' && mark.fit === 'cover'
+            ? Math.max(w / image.width, h / image.height)
+            : Math.min(w / image.width, h / image.height)
+          ctx.beginPath()
+          ctx.rect(x, y, w, h)
+          ctx.clip()
+          ctx.drawImage(image, x + (w - image.width * scale) / 2, y + (h - image.height * scale) / 2, image.width * scale, image.height * scale)
+        }
+      } finally {
+        ctx.restore()
+      }
+    }
+    return canvas.toBuffer('image/png')
   } finally {
     if (keys.length) GlobalFonts.removeBatch(keys)
   }

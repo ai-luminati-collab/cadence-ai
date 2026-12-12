@@ -188,7 +188,7 @@ export async function resolveZdrModel(cfg: ZdrProviderConfig): Promise<string> {
   return chain[0] || SCALEWAY_FALLBACK_MODELS[0]
 }
 
-const postJobs = ['copy_narrative', 'visual_reel_director', 'art_director', 'caption_options', 'verification_auditor', 'required_facts_review',
+const postJobs = ['copy_narrative', 'visual_reel_director', 'caption_options', 'verification_auditor', 'required_facts_review',
   'autonomous_plan', 'moments_scorer', 'moment_reference', 'required_facts', 'moment_safety', 'owner_edit', 'inbox_triage', 'inbox_reply'] as const
 
 export function postModels(job?: string, provider = getZdrConfig()?.provider): string[] | undefined {
@@ -197,7 +197,7 @@ export function postModels(job?: string, provider = getZdrConfig()?.provider): s
   const checker = process.env.BLANC_CHECKER_MODEL?.trim() || 'qwen3-235b-a22b-instruct-2507'
   const fast = process.env.BLANC_FAST_MODEL?.trim() || 'gemma-4-26b-a4b-it'
   const thinking = process.env.BLANC_THINKING_MODEL?.trim() || (provider === 'scaleway' ? 'glm-5.3' : writer)
-  const chain = job === 'copy_narrative' || job === 'visual_reel_director' || job === 'art_director' || job === 'caption_options' ? [writer, fallback]
+  const chain = job === 'copy_narrative' || job === 'visual_reel_director' || job === 'caption_options' ? [writer, fallback]
     : (job === 'verification_auditor' || job === 'required_facts_review' || job === 'autonomous_plan') ? [checker]
     : job === 'moments_scorer' || job === 'moment_reference' ? [thinking]
     : job === 'required_facts' || job === 'moment_safety' || job === 'owner_edit' || job === 'inbox_triage' || job === 'inbox_reply' ? [fast] : undefined
@@ -233,6 +233,9 @@ export async function callZdrChat(params: {
   maxTokens?: number
   temperature?: number
 }): Promise<{ text: string; model: string; provider: string }> {
+  if (params.job === 'art_director' || params.job === 'design_to_code') {
+    throw new Error('Claude authors still-picture briefs and designs.')
+  }
   const cfg = getZdrConfig()
   if (!cfg) {
     throw new Error('No open-source AI provider configured. Set SCALEWAY_API_KEY in Vercel Environment Variables.')
@@ -241,16 +244,16 @@ export async function callZdrChat(params: {
   const automatic = agentBudget.getStore()
   const momentScoring = params.job === 'moments_scorer'
   const momentJudgement = momentScoring || params.job === 'moment_reference'
-  const requestTimeout = momentScoring ? 180_000 : params.job === 'art_director' ? 28_000 : automatic ? 45_000 : 75_000
+  const requestTimeout = momentScoring ? 180_000 : automatic ? 45_000 : 75_000
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseURL,
-    ...(automatic || momentJudgement || params.job === 'art_director' ? { maxRetries: 0, timeout: requestTimeout } : {}) })
+    ...(automatic || momentJudgement ? { maxRetries: 0, timeout: requestTimeout } : {}) })
   const routed = postModels(params.job, cfg.provider)
   const modelChain = routed ?? await resolveOpenModelChain(cfg)
   let lastError: unknown = null
 
   for (const model of modelChain.slice(0, 3)) {
     params.signal?.throwIfAborted()
-    const compactJob = params.job === 'art_director' || params.job === 'caption_options'
+    const compactJob = params.job === 'caption_options'
     const maxTokens = compactJob
       ? (params.maxTokens ?? 1600)
       : Math.max(routed?.length === 2 || (cfg.provider === 'scaleway' && momentJudgement) ? 8000 : 0, params.maxTokens ?? 8192)

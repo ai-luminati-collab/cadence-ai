@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { getSceneDiagnostics, type Placement } from './image-profile'
+import { getSceneDiagnostics, isScreenProductBrand, type Placement } from './image-profile'
 import { formatBrandKitForAgent } from './brand-kit'
 import type { BrandVisualKit } from '@/stores/brand'
 
@@ -43,10 +43,7 @@ export function selectFalEngine(params: {
   return 'gpt-image-2'
 }
 
-/** App, software and online-service brands: their product is a screen, which AI cannot draw truthfully. */
-export function isScreenProductBrand(industry: string): boolean {
-  return /\b(apps?|saas|software|ai|mac|ios|android|productivity|developer|api)\b/i.test(industry || '')
-}
+export { isScreenProductBrand } from './image-profile'
 
 /** One shootable moment, written by the art director (lib/art-director) before the picture is made. */
 export interface SceneBrief extends Placement {
@@ -118,9 +115,12 @@ export function compileAntiSlopVisualPrompt(params: {
       .trim()
   }
 
+  const kitHexes = params.visualKit?.colours?.length
+    ? params.visualKit.colours.map(c => c.hex).filter(Boolean)
+    : params.visualKit?.palette || []
   const paletteHint =
-    params.visualKit?.palette && params.visualKit.palette.length > 0
-      ? `Color palette anchored to ${params.visualKit.palette.slice(0, 6).join(', ')}.`
+    kitHexes.length > 0
+      ? `Color palette anchored to ${kitHexes.slice(0, 6).join(', ')}.`
       : ''
   const rawKitBrief = formatBrandKitForAgent(params.visualKit, { scope: 'art' })
   const rawStyleBrief = rawKitBrief
@@ -295,7 +295,11 @@ function extractFalImageUrl(body: unknown): string {
 
 function logFalPicture(payload: Record<string, unknown>) {
   if (process.env.NODE_ENV === 'test') return
-  console.info('[BLANC:picture]', JSON.stringify(payload))
+  const { compiledPrompt: _prompt, scene: _scene, errorReason, ...safe } = payload
+  const reason = typeof errorReason === 'string'
+    ? /timeout/i.test(errorReason) ? 'timeout' : /no image/i.test(errorReason) ? 'missing_output' : 'provider_error'
+    : null
+  console.info('[BLANC:picture]', JSON.stringify({ ...safe, reason }))
 }
 
 function buildSceneSummary(scene?: SceneBrief | null) {
@@ -347,28 +351,24 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
   refs = refs.slice(0, 16)
   const useEditEndpoint = Boolean(spec.supportsRefImages && spec.editEndpoint && refs.length > 0)
   const resolvedEndpoint = useEditEndpoint && spec.editEndpoint ? spec.editEndpoint : spec.endpoint
-  const stylePatterns = params.stylePatterns?.trim() || ''
-  const basePrompt = compileAntiSlopVisualPrompt({
+  const tastePrompt = () => compileAntiSlopVisualPrompt({
     brandName: params.brandName,
     industry: params.industry,
     subjectPrompt: params.subjectPrompt,
     engine,
     visualKit: params.visualKit,
-    preferTextFree: params.preferTextFree,
-    stylePatterns,
-    scene: params.scene,
+    preferTextFree: true,
+    stylePatterns: params.stylePatterns,
   })
-  const compiledPrompt = useEditEndpoint
-    ? stripLongDashes(
-        `The ${refs.length} attached photo(s) show the real product. Keep the product exactly as it is: shape, colour, material, label. Build a new scene around it; do not reuse the photo's background, crop or framing. ${basePrompt}`
-      )
-    : basePrompt
+  const compiledPrompt = params.basePhotoPrompt || (useEditEndpoint
+    ? "Keep the product exactly as it is in the attached photos; do not reuse the photo's background. " + tastePrompt()
+    : tastePrompt())
 
   if (!apiKey && !fakeBase) {
     return {
       ok: false,
       needsApiKey: true,
-      error: 'Pictures are not switched on yet. You can use your own photo meanwhile.',
+      error: 'Pictures are temporarily unavailable.',
     }
   }
 
@@ -380,6 +380,16 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
     prompt: compiledPrompt, num_images: 1, output_format: 'png', quality: 'high', image_size: { width, height },
   }
   if (useEditEndpoint) payload.image_urls = refs
+
+  let settleRejectedPicture: Awaited<ReturnType<typeof import('./brand-chat/picture-spend').reserveChatPicture>> = null
+  if (!fakeBase && params.brandId?.startsWith('brand_chat_')) {
+    try {
+      const { reserveChatPicture } = await import('./brand-chat/picture-spend')
+      settleRejectedPicture = await reserveChatPicture(params.brandId, resolvedEndpoint, refs.length, compiledPrompt)
+    } catch {
+      return { ok: false, error: 'I can’t use the picture budget right now.' }
+    }
+  }
 
   const startedAt = Date.now()
   const sceneSummary = buildSceneSummary(params.scene)
@@ -396,18 +406,26 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
       headers: {
         ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
         'Content-Type': 'application/json',
+        'x-app-fal-disable-fallback': 'true',
+        'X-Fal-No-Retry': 'true',
+        'X-Fal-Store-IO': '0',
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
 
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        await settleRejectedPicture?.(0, { httpStatus: response.status }).catch(() => undefined)
+      }
       const errBody = await response.text().catch(() => '')
       logFalPicture({ ok: false, httpStatus: response.status, errorReason: errBody.slice(0, 240) || `HTTP ${response.status}`, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
       return { ok: false, error: 'The picture could not be made. Try again.' }
     }
 
     const json = (await response.json()) as Record<string, unknown>
+    const requestId = typeof json?.request_id === 'string' ? json.request_id : response.headers.get('x-fal-request-id') || ''
+    if (requestId) await settleRejectedPicture?.noteRun(requestId).catch(() => undefined)
     const directUrl = extractFalImageUrl(json)
     if (directUrl) {
       logFalPicture({ ok: true, httpStatus: 200, errorReason: null, queueId: typeof json?.request_id === 'string' ? json.request_id : null, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
@@ -418,7 +436,6 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
       }
     }
 
-    const requestId = typeof json?.request_id === 'string' ? json.request_id : ''
     const statusUrl = typeof json?.status_url === 'string' ? json.status_url : ''
     const responseUrl = typeof json?.response_url === 'string' ? json.response_url : ''
     if (!fakeBase && requestId && FAL_QUEUE_STATUS_RE.test(statusUrl) && FAL_QUEUE_RESPONSE_RE.test(responseUrl)) {
@@ -447,7 +464,7 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
 /** Check a queued fal.ai GPT Image 2 job once (~200ms). Strictly restricted to fal.ai GPT Image 2 queue URLs. */
 export async function pollFalVisualJob(job: FalVisualQueuedJob): Promise<FalVisualPollResult> {
   const apiKey = (process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
-  if (!apiKey) return { ok: false, error: 'Pictures are not switched on yet. You can use your own photo meanwhile.' }
+  if (!apiKey) return { ok: false, error: 'Pictures are temporarily unavailable.' }
   if (!FAL_QUEUE_STATUS_RE.test(job.statusUrl) || !FAL_QUEUE_RESPONSE_RE.test(job.responseUrl)) {
     return { ok: false, error: 'The picture could not be made. Try again.' }
   }
@@ -528,6 +545,7 @@ export async function pollFalVisualJob(job: FalVisualQueuedJob): Promise<FalVisu
  * Fails gracefully with a clear setup hint when FAL_KEY is not configured yet.
  */
 export async function generateFalVisual(params: {
+  brandId?: string
   brandName: string
   industry: string
   subjectPrompt: string
@@ -543,6 +561,8 @@ export async function generateFalVisual(params: {
   preferTextFree?: boolean
   hasProductPhotos?: boolean
   timeoutMs?: number
+  /** Validated, overlay-free scene fields from the still-picture entry point. */
+  basePhotoPrompt?: string
 }): Promise<{ ok: true; data: FalVisualGenerationResult } | { ok: false; error: string; needsApiKey?: boolean }> {
   const started = await startFalVisualJob(params)
   if (!started.ok) return started

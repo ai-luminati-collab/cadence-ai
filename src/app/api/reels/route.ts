@@ -54,9 +54,17 @@ function present(row: ReelJob) {
 export const GET = withApiTelemetry("api/reels", async function GET(req: NextRequest) {
   const input = ids.safeParse(Object.fromEntries(req.nextUrl.searchParams))
   if (!input.success) return fail('Choose a draft first.', 400)
+  if (!reelsEnabled()) {
+    return Response.json({ enabled: false, job: null, library: [], tracks: [], motion: false })
+  }
   const { brandId, postId } = input.data
   const state = await context(brandId, postId, false)
-  if (state.error) return state.error
+  if (state.error) {
+    if (process.env.NODE_ENV === 'development') {
+      return Response.json({ enabled: false, job: null, library: [], tracks: [], motion: false })
+    }
+    return state.error
+  }
   const { admin, brand, post } = state
   const { data, error } = await admin.from('reel_jobs').select(reelJobColumns).eq('brand_id', brandId).eq('post_id', postId)
     .order('created_at', { ascending: false }).limit(1).maybeSingle()
@@ -77,7 +85,7 @@ export const GET = withApiTelemetry("api/reels", async function GET(req: NextReq
     return asset ? [asset] : []
   })
   const tracks = availableReelMusic().map(({ id, title, creator, source, licenseUrl }) => ({ id, title, creator, source, licenseUrl }))
-  return Response.json({ job: job && present(job), library, tracks, motion: motionEnabled() && !!offer?.detailListConfirmed })
+  return Response.json({ enabled: true, job: job && present(job), library, tracks, motion: motionEnabled() && !!offer?.detailListConfirmed })
 })
 
 export const POST = withApiTelemetry("api/reels", async function POST(req: NextRequest) {

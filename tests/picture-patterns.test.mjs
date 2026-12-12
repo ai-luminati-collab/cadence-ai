@@ -134,11 +134,11 @@ test('every design surface thinks first: judgement, not a checklist', () => {
   assert.match(DESIGN_JUDGEMENT, /should not look like copies of each other/)
   assert.match(designSkill('05'), /# Skill: Graphic design for slides/)
   assert.equal(designSkill('99'), '')
-  const slides = fsTest.readFileSync(new URL('../src/lib/code-visual-engine.ts', import.meta.url), 'utf8')
+  const slides = fsTest.readFileSync(new URL('../src/lib/server/post-picture-pipeline.ts', import.meta.url), 'utf8')
   assert.match(slides, /\$\{DESIGN_JUDGEMENT\}/)
   assert.match(slides, /designSkill\('05'\)/)
-  assert.match(slides, /"thinking":/)
-  assert.match(slides, /Never a plain flat card with centred text/)
+  assert.match(slides, /idea, concept and one visual brief/)
+  assert.match(slides, /exact coordinates, colours and sizing/)
   const writer = fsTest.readFileSync(new URL('../src/actions/agencySuite.ts', import.meta.url), 'utf8')
   assert.equal((writer.match(/\$\{DESIGN_JUDGEMENT\}\\n\\n\$\{designSkill\('01'\)\}/g) || []).length, 2, 'both post writers get the scene skill')
 })
@@ -148,20 +148,6 @@ test('the chosen kind of picture leads the scene; the reasoning stays out of the
   assert.match(text, /^Kind of picture: a real moment\. A woman in her thirties/)
   assert.doesNotMatch(text, /Tired professionals/)
   assert.equal(parseScene(JSON.stringify({ ...gistScene, approach: 'flat lay', thinking: 'why' }))?.approach, 'flat lay')
-})
-
-test('product scenes get art direction while the product rules still win', async () => {
-  const { generateOfferScene } = await import('../src/lib/offers/scenes.ts')
-  const prompts = []
-  const offer = { id: 'o1', name: 'Rose serum', detailListConfirmed: true, detailList: [{ label: 'Size', value: '30 ml', exact: true }],
-    photos: [{ id: 'p1', url: 'https://shop.test/a.jpg', ownPhoto: true }, { id: 'p2', url: 'https://shop.test/b.jpg', ownPhoto: true }], variants: [], scenes: [] }
-  await generateOfferScene({ brandId: 'b', brandName: 'Brand', industry: 'skincare', offer, prompt: 'Bathroom shelf', placement: 'in a setting' }, {
-    direct: async () => gistScene,
-    generate: async (args) => { prompts.push(args.subjectPrompt); return { ok: false, error: 'stop', needsApiKey: true } },
-  }).catch(() => null)
-  assert.ok(prompts.length > 0, 'a picture was requested')
-  assert.match(prompts[0], /Art direction: Kind of picture|Art direction: A woman in her thirties/)
-  assert.match(prompts[0], /Preserve the product pixel-for-pixel/)
 })
 
 const { captionOptionsRequest, parseCaptionOptions } = await import('../src/lib/caption-options.ts')
@@ -176,7 +162,7 @@ test('other caption versions keep the facts and change the angle', () => {
   const current = 'Fresh sourdough every Saturday from 8am. Come early.'
   const parsed = parseCaptionOptions(JSON.stringify({ thinking: 'x', options: [current, 'Saturday, 8am. The sourdough goes fast, so come early.',
     'short', 'Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.', 'Fourth one that is long enough too.'] }), current)
-  assert.deepEqual(parsed, ['Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.', 'Third one that is long enough.'])
+  assert.deepEqual(parsed, ['Saturday, 8am. The sourdough goes fast, so come early.', 'Ever had sourdough still warm? Saturdays from 8am.'])
   assert.deepEqual(parseCaptionOptions('nope', current), [])
 })
 
@@ -185,7 +171,7 @@ test('the post screen is one picture, one caption, other versions and one edit b
   for (const gone of ['Code Artboard', 'AI Photo (fal.ai)', 'Real Photo / Hybrid', 'Run check', 'Run Check To Approve', 'Attach Reference', 'Inner Copy'])
     assert.equal(modal.includes(gone), false, `${gone} should be gone`)
   assert.match(modal, /startOnce\(`produce:\$\{post\.id\}`\)/, 'makes the post when opened')
-  assert.match(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'makes the picture by itself')
+  assert.doesNotMatch(modal, /startOnce\(`picture:\$\{post\.id\}`\)/, 'opening a post never starts a paid picture')
   assert.match(modal, /fixes < 2 && startOnce\(`fix:/, 'fixes what the check finds, at most twice')
   assert.match(modal, /PICTURE_WORDS\.test\(instruction\)/, 'the edit box can change the picture too')
 })
@@ -408,4 +394,31 @@ test('screen-product brand visualDirective UI/brand leaks are scrubbed before hi
   assert.doesNotMatch(prompt, /panel in context|minimal ui|dashboard interface/i)
   assert.match(prompt, /Warm daylight on timber/)
   assert.match(prompt, /Calm natural grain\./)
+})
+
+test('a settled production job releases its key before an immediate retry', async () => {
+  const { ProductionQueue } = await import('../src/lib/production-queue.ts')
+  const queue = new ProductionQueue(1)
+  let runs = 0
+  try {
+    await queue.add('brand:p', async () => { throw new Error('dropped') })
+    assert.fail('expected rejection')
+  } catch (error) {
+    assert.equal(error.message, 'dropped')
+    assert.equal(queue.has('brand:p'), false)
+  }
+  await queue.add('brand:p', async () => { runs++ })
+  assert.equal(queue.has('brand:p'), false)
+  assert.equal(runs, 1)
+})
+
+test('a failed brand save stops offer picture generation before any request', async t => {
+  const { makePostPicture } = await import('../src/lib/post-pictures.ts')
+  const request = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected request') })
+  await assert.rejects(makePostPicture({
+    brandId: 'brand', info: { offers: [{ id: 'offer', name: 'Tea' }] },
+    post: { id: 'p', topic: 'Tea', offerSelection: { offerId: 'offer' } },
+    sync: async () => false,
+  }), /save the draft/i)
+  assert.equal(request.mock.callCount(), 0)
 })

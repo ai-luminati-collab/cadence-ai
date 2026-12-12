@@ -38,13 +38,24 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
 
+  const [disabled, setDisabled] = useState(false)
+  const [loading, setLoading] = useState(true)
+
   useEffect(() => {
     const abort = new AbortController()
     const query = new URLSearchParams({ brandId })
+    setLoading(true)
+    setDisabled(false)
+    setError('')
     void fetch('/api/boosts?' + query, { signal: abort.signal }).then(async res => {
-      const panel = await res.json()
-      if (!res.ok || !panel.enabled) throw new Error(panel.error || 'Boosts are unavailable.')
+      const panel = await res.json().catch(() => ({}))
       if (abort.signal.aborted) return
+      if (res.ok && panel.enabled === false) {
+        setDisabled(true)
+        setLoading(false)
+        return
+      }
+      if (!res.ok) throw new Error(panel.error || 'Connect Instagram and a Meta ad account under Connectors to boost posts here.')
       const settings = panel.settings as Panel['settings']
       const account = (panel.ads as Account[]).find(item => item.id === settings?.account_id) || panel.ads[0] as Account | undefined
       setData(panel)
@@ -55,7 +66,13 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
       setDaily(account ? String(account.defaults.dailyBudget / currencyFactor(account.currency)) : '')
       const index = (panel.posts as Post[]).findIndex(post => post.id === startingPostId && post.platform === startingPlatform)
       if (index >= 0) setPostIndex(String(index))
-    }).catch(cause => { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : 'Boosts are unavailable.') })
+      setLoading(false)
+    }).catch(cause => {
+      if (!abort.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : 'Connect Instagram and a Meta ad account under Connectors to boost posts here.')
+        setLoading(false)
+      }
+    })
     return () => abort.abort()
   }, [brandId, startingPostId, startingPlatform, version])
 
@@ -96,7 +113,18 @@ export function BoostsView({ brandId, startingPostId, startingPlatform }: { bran
   const audienceName = q && new Intl.DisplayNames(['en'], { type: 'region' }).of(q.audience.country)
   return <section className="mx-auto w-full max-w-3xl space-y-5 p-5" aria-label="Boosts">
     <h1 className="text-xl font-semibold">Boosts</h1>
-    {error && <p role="alert"><BillingMessage text={error} /></p>}
+    {loading && !disabled && !error && !data && <p className="text-sm text-[var(--studio-ink-muted)]">Loading boosts...</p>}
+    {disabled && (
+      <div className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-4" data-testid="boosts-empty-state">
+        <p className="text-sm font-medium">Connect Instagram and a Meta ad account under Connectors to boost posts here.</p>
+      </div>
+    )}
+    {error && (
+      <div className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-4 space-y-1" data-testid="boosts-empty-state">
+        <p className="text-sm font-medium">Connect Instagram and a Meta ad account under Connectors to boost posts here.</p>
+        <p role="alert" className="text-xs text-[var(--studio-ink-muted)]"><BillingMessage text={error} /></p>
+      </div>
+    )}
     {status && <p role="status">{status}</p>}
     {data && !data.connected && <p>Connect the brand’s Meta Page under Connectors.</p>}
     {data?.connected && !data.adsAvailable && <p>Meta ad accounts are unavailable. Check the connection’s ads permissions.</p>}

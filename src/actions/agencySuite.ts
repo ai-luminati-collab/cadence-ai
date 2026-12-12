@@ -33,31 +33,18 @@ import {
   type SemanticConflictResult,
 } from '@/lib/verification-agent'
 import { runPostVerificationAudit } from '@/lib/post-audit'
-import {
-  generateBespokeCodeArtboard,
-  type ArtboardAspect,
-  type BespokeCodeVisualResult,
-} from '@/lib/code-visual-engine'
-import {
-  generateFalVisual,
-  pollFalVisualJob,
-  signFalVisualJob,
-  startFalVisualJob,
-  verifyFalVisualJob,
-  type FalEngineId,
-  type FalVisualGenerationResult,
-} from '@/lib/fal-visual-router'
-import { imageProfile, profileStyleHints, type ImageProfile } from '@/lib/image-profile'
+import { imageProfile } from '@/lib/image-profile'
 import { resolveBrandPlatforms } from '@/lib/brand-kit'
 import { readStylePatterns } from '@/lib/style-patterns'
 import { writeCaptionOptions } from '@/lib/caption-options'
-import { DESIGN_JUDGEMENT, designSkill, directScene, type ScenePost } from '@/lib/art-director'
+import { DESIGN_JUDGEMENT, designSkill } from '@/lib/art-director'
 import { findConflictingRule } from '@/lib/brain-curator'
 import { analyzeInlineEdit, type AgencyTask, type SpecialistRole } from '@/lib/task-lifecycle'
 import { getVisualArtDirectionPlaybook, getIndiaCulturalPlaybook } from '@/lib/knowledge-loader'
 import { buildBrandOSContext } from '@/lib/brand-os-context'
 import { ANTI_SLOP_CONSTITUTION, AUDIENCE_REACH_RULE, NO_DASH_SYSTEM_RULE, sanitizeObjectNoDashes, stripLongDashes } from '@/lib/text-hygiene'
 import { runBlancAgent, type AgentProposedRule, type AgentToolStep } from '@/lib/blanc-agent'
+import { buildCalendarSlotsFromPlan, readBrandPlan } from '@/lib/posts/plan-calendar'
 import {
   draftCommunityReplySpecialist,
   extractImportedBrandMemory,
@@ -75,14 +62,14 @@ import type { BrandResearch } from '@/actions/research'
 function sanitizeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (/Scaleway returned 403|GenerativeApisModelAccess|Open-Source Models Only/i.test(msg)) {
-    return stripLongDashes(msg)
+    return stripLongDashes(msg).replace(/!+/g, '.')
   }
-  if (/credit|billing/i.test(msg)) return 'AI service temporarily unavailable.'
-  if (/rate.?limit|overloaded|too many/i.test(msg)) return 'AI engine is busy. Please try again in a moment.'
-  if (/api.?key|auth|permission|insufficient/i.test(msg)) return 'AI service configuration error. Check your Scaleway IAM permissions and API key.'
-  if (/timeout|ETIMEDOUT/i.test(msg)) return 'Request timed out. Please try again.'
-  if (!msg || msg.length > 260 || msg.startsWith('{')) return 'Something went wrong. Please try again.'
-  return stripLongDashes(msg)
+  if (/credit|billing/i.test(msg)) return "I couldn't reach the writing service right now. Try again in a minute."
+  if (/rate.?limit|overloaded|too many/i.test(msg)) return 'Things are busy right now. Try again in a minute.'
+  if (/api.?key|auth|permission|insufficient/i.test(msg)) return 'The writing service needs to be reconnected.'
+  if (/timeout|ETIMEDOUT/i.test(msg)) return 'That took too long. Try again.'
+  if (!msg || msg.length > 260 || msg.startsWith('{')) return "I couldn't finish that just now. Try again."
+  return stripLongDashes(msg).replace(/!+/g, '.')
 }
 
 function extractJsonBlock(raw: string): string {
@@ -262,7 +249,7 @@ INSTRUCTIONS:
 2. NEVER invent unverified features, stats, or roadmap items that the founder did not mention.
 3. Keep the length tight and appropriate for this exact section.
 4. Set "clarifyingQuestion" to null in almost all cases. NEVER ask pedantic questions about omitted things (e.g. never ask whether to explicitly mention something the user left out) and NEVER question or second-guess claims you just wrote in "proposedContent". Only include a question if the user's request is genuinely contradictory.
-5. SELF-LEARNING INSIGHT: Extract ONE reusable brand taste, audience, or positioning insight implied by the founder's feedback (if any) into "learnedInsight" so BLANC can ask the founder to confirm and save it to the 3D Brand Brain. If the feedback is purely a tiny typo fix with no lasting rule, set "learnedInsight" to null.
+5. SELF-LEARNING RULE: Extract ONE reusable brand taste, audience, or positioning preference implied by the owner's feedback (if any) into "learnedInsight" so BLANC can ask the owner to confirm and save it to what BLANC knows about them. If the feedback is purely a tiny typo fix with no lasting rule, set "learnedInsight" to null.
 
 Return ONLY raw JSON:
 {
@@ -418,7 +405,7 @@ SLIDE-SPECIFIC RULE:
 ${spec.rule}
 
 SELF-LEARNING INSIGHT:
-Also extract ONE reusable strategic preference, audience rule, or tone guardrail implied by the founder's instruction into "learnedInsight" so BLANC can propose it in Today & Approvals for confirmation into the 3D Brand Brain (or null if purely cosmetic).
+Also extract ONE reusable strategic preference, audience rule, or tone guardrail implied by the owner's instruction into "learnedInsight" so BLANC can ask to confirm it into what BLANC knows about them (or null if purely cosmetic).
 
 Return ONLY raw JSON containing the complete updated slide fields inside "slidePatch", a 1-sentence "explanation", 2 to 4 short bullet strings in "previewHighlights", and "learnedInsight":
 {
@@ -738,11 +725,47 @@ async function generateTwoWeekSprintCalendarActionImpl(
 ): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
   await guardAI()
   try {
-    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const [beliefRes, brandPlan] = await Promise.all([
+      listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' })),
+      readBrandPlan(brandId).catch(() => null),
+    ])
     const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
     const cartridge = detectSectorCartridge(brandInfo.industry, strategy.oneLineStrategy || brandInfo.usp)
 
     const today = new Date()
+    const todayYmd = today.toISOString().split('T')[0]
+
+    // Phase 1, Item I: When a saved BrandPlan exists in `brand_plans`, lay out the month from the plan.
+    // Old brands with no plan keep today's builder below.
+    if (brandPlan?.platforms?.length) {
+      const plannedSlots = buildCalendarSlotsFromPlan(brandPlan, { startDate: todayYmd, weeks: 4 })
+      const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
+      const plannedPosts: CalendarPost[] = plannedSlots.map((slot) => {
+        const format = slot.formatLabel as CalendarPost['format']
+        const platform = slot.platformLabel
+        return sanitizeObjectNoDashes({
+          id: slot.id,
+          date: slot.date,
+          platform,
+          platforms: [platform],
+          format,
+          deliverableMode: format === 'Text'
+            ? 'text_only'
+            : classifyDeliverableMode({ platform, format, industry: brandInfo.industry }),
+          pillar: slot.topic,
+          topic: slot.productHint ? `${slot.topic}: ${slot.productHint}` : slot.topic,
+          conceptSummary: slot.productHint
+            ? `Focused on ${slot.productHint} under ${slot.topic}.`
+            : `Planned ${format.toLowerCase()} for ${platform} on ${slot.topic}.`,
+          cta: conciseDefaultCta,
+          stage1Reviewed: false,
+          stage1Approved: false,
+          stage2Ready: false,
+        })
+      })
+      return { success: true, data: plannedPosts }
+    }
+
     const offsets = [1, 3, 5, 6, 8, 10, 12, 13]
     const dates = offsets.map((d) => {
       const dt = new Date(today.getTime() + d * 86400000)
@@ -1218,6 +1241,74 @@ export async function runTaskQCGate(
 }
 
 /**
+ * GATE 1 IDEA REPLACEMENT (BLA-110):
+ * When the owner drops an idea on the calendar, ask BLANC for one fresh replacement idea
+ * in the exact same date / platform / format slot.
+ */
+export async function replaceDroppedIdeaAction(params: {
+  brandId: string
+  brandInfo: BrandInfo
+  droppedPost: CalendarPost
+  existingTopics?: string[]
+}): Promise<{ success: boolean; data?: CalendarPost; error?: string }> {
+  return withOwnerAi(params.brandId, async () => {
+    await guardAI()
+    const newId = `post_rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    const baseSlot: CalendarPost = {
+      id: newId,
+      date: params.droppedPost.date,
+      platform: params.droppedPost.platform,
+      platforms: params.droppedPost.platforms?.length ? params.droppedPost.platforms : [params.droppedPost.platform],
+      format: params.droppedPost.format,
+      deliverableMode: classifyDeliverableMode({
+        platform: params.droppedPost.platform,
+        format: params.droppedPost.format,
+        industry: params.brandInfo.industry,
+      }),
+      pillar: params.droppedPost.pillar || 'Core',
+      topic: `Fresh angle on ${params.brandInfo.coreProducts?.[0] || params.brandInfo.name}`,
+      conceptSummary: `A different angle for ${params.droppedPost.platform} (${params.droppedPost.format.toLowerCase()}).`,
+      stage1Reviewed: false,
+      stage1Approved: false,
+      stage2Ready: false,
+    }
+    try {
+      const avoidList = [params.droppedPost.topic, ...(params.existingTopics || []).slice(0, 12)].filter(Boolean).join('; ')
+      const prompt = `Suggest ONE replacement social post idea for "${params.brandInfo.name}" (${params.brandInfo.industry}) on ${params.droppedPost.platform} (${params.droppedPost.format}) scheduled for ${params.droppedPost.date}.
+${ANTI_SLOP_CONSTITUTION}
+${NO_DASH_SYSTEM_RULE}
+DO NOT repeat or resemble these topics: ${avoidList}
+Verified products/facts: ${(params.brandInfo.coreProducts || []).join(', ') || params.brandInfo.name}
+
+Return ONLY raw JSON:
+{
+  "pillar": "short pillar label",
+  "topic": "specific plain-English post idea under 90 chars",
+  "conceptSummary": "2 short sentences explaining what this post covers"
+}`
+      const res = await withRetry(() => askFastStructuredAgent(prompt))
+      if (res.success && res.data) {
+        const parsed = requireParseJSON(extractJsonBlock(res.data)) as { pillar?: string; topic?: string; conceptSummary?: string }
+        if (parsed?.topic?.trim()) {
+          return {
+            success: true,
+            data: sanitizeObjectNoDashes({
+              ...baseSlot,
+              pillar: parsed.pillar?.trim() || baseSlot.pillar,
+              topic: parsed.topic.trim(),
+              conceptSummary: parsed.conceptSummary?.trim() || baseSlot.conceptSummary,
+            }),
+          }
+        }
+      }
+      return { success: true, data: sanitizeObjectNoDashes(baseSlot) }
+    } catch {
+      return { success: true, data: sanitizeObjectNoDashes(baseSlot) }
+    }
+  })
+}
+
+/**
  * Expand a 2-week calibration calendar into a full 30-day month (14 posts across
  * all Content Pillars & Content Buckets).
  */
@@ -1233,9 +1324,46 @@ async function generateFullMonthCalendarActionImpl(
 ): Promise<{ success: boolean; data?: CalendarPost[]; error?: string }> {
   await guardAI()
   try {
-    const beliefRes = await listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' }))
+    const [beliefRes, brandPlan] = await Promise.all([
+      listBeliefs(brandId, { status: 'active' }).catch(() => ({ ok: false as const, error: '' })),
+      readBrandPlan(brandId).catch(() => null),
+    ])
     const brainPrompt = compileActiveBeliefsPrompt(beliefRes.ok ? beliefRes.data : [])
     const today = new Date()
+    const todayYmd = today.toISOString().split('T')[0]
+
+    // Phase 1, Item I: When a saved BrandPlan exists in `brand_plans`, lay out the month
+    // strictly from the plan (platforms, posts a week, split, topic mix).
+    // Old brands with no plan keep today's builder below.
+    if (brandPlan?.platforms?.length) {
+      const plannedSlots = buildCalendarSlotsFromPlan(brandPlan, { startDate: todayYmd, weeks: 4 })
+      const conciseDefaultCta = buildConciseDefaultCta(brandInfo)
+      const plannedPosts: CalendarPost[] = plannedSlots.map((slot) => {
+        const format = slot.formatLabel as CalendarPost['format']
+        const platform = slot.platformLabel
+        return sanitizeObjectNoDashes({
+          id: slot.id,
+          date: slot.date,
+          platform,
+          platforms: [platform],
+          format,
+          deliverableMode: format === 'Text'
+            ? 'text_only'
+            : classifyDeliverableMode({ platform, format, industry: brandInfo.industry }),
+          pillar: slot.topic,
+          topic: slot.productHint ? `${slot.topic}: ${slot.productHint}` : slot.topic,
+          conceptSummary: slot.productHint
+            ? `Focused on ${slot.productHint} under ${slot.topic}.`
+            : `Planned ${format.toLowerCase()} for ${platform} on ${slot.topic}.`,
+          cta: conciseDefaultCta,
+          stage1Reviewed: false,
+          stage1Approved: false,
+          stage2Ready: false,
+        })
+      })
+      return { success: true, data: plannedPosts }
+    }
+
     const offsets = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 26, 28]
     const dates = offsets.map((d) => new Date(today.getTime() + d * 86400000).toISOString().split('T')[0])
     const platformNames = brandInfo.platforms?.length
@@ -1484,7 +1612,7 @@ Return ONLY raw JSON:
       typeof parsed?.blancNote === 'string' && parsed.blancNote
         ? parsed.blancNote
         : params.mode === 'exact'
-          ? 'Locked your exact strategy verbatim into your 3D Brand Brain.'
+          ? 'Saved your exact strategy into what BLANC knows about you.'
           : 'I read your strategy and kept what is sharp intact. Tell me which angle you want to refine together.'
     )
 
@@ -2015,122 +2143,6 @@ async function extractImportedMemoryActionImpl(params: {
  * Generates or surgically edits pixel-exact HTML + inline CSS + inline SVG artboards
  * (1080x1350, 1080x1080, 1200x675, 1080x1920) on Scaleway open-source LLM ($0 fal.ai spend).
  */
-export async function generateBespokeCodeVisualAction(params: Parameters<typeof generateBespokeCodeVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', () => generateBespokeCodeVisualActionImpl(params))
-}
-
-async function generateBespokeCodeVisualActionImpl(params: {
-  brandId?: string
-  brandName: string
-  industry: string
-  platform: string
-  format: string
-  pillar: string
-  topic: string
-  headline: string
-  subcopy: string
-  caption?: string
-  aspect?: ArtboardAspect
-  visualKit?: import('@/stores/brand').BrandVisualKit | null
-  claimBank?: VerifiedClaimItem[]
-  existingHtml?: string
-  editInstruction?: string
-}): Promise<{ success: boolean; data?: BespokeCodeVisualResult; error?: string }> {
-  await guardAI()
-  try {
-    const res = await generateBespokeCodeArtboard(params)
-    if (!res.ok) return { success: false, error: sanitizeError(res.error) }
-    return { success: true, data: res.data }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
-export async function generateFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', () => generateFalVisualActionImpl(params))
-}
-
-async function generateFalVisualActionImpl(params: {
-  brandId?: string
-  brandName: string
-  industry: string
-  subjectPrompt: string
-  requestedEngine?: FalEngineId
-  aspect?: ArtboardAspect
-  visualKit?: import('@/stores/brand').BrandVisualKit | null
-  referenceImageUrls?: string[]
-  /** Style references: read for patterns, never sent to the image model. */
-  styleReferenceUrls?: string[]
-  /** The post, so the art director can plan one scene before the picture is made. */
-  imageProfile?: ImageProfile
-  post?: ScenePost
-  hasProductPhotos?: boolean
-  preferTextFree?: boolean
-}): Promise<{ success: boolean; data?: FalVisualGenerationResult; error?: string; needsApiKey?: boolean }> {
-  await guardAI()
-  try {
-    const { styleReferenceUrls, post, ...rest } = params
-    const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
-    const stylePatterns = learned || rest.imageProfile?.feel || ''
-    const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-      stylePatterns, imageProfile: rest.imageProfile, visualKit: rest.visualKit, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-    const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
-    const res = await generateFalVisual({ ...rest, stylePatterns: combinedHints, scene })
-    if (!res.ok) {
-      return {
-        success: false,
-        error: res.error,
-        needsApiKey: res.needsApiKey,
-      }
-    }
-    return { success: true, data: res.data }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
-export async function startFalVisualAction(params: Parameters<typeof generateFalVisualActionImpl>[0]) {
-  return withOwnerAi(params.brandId ?? '', async (): Promise<
-    | { success: true; status: 'done'; data: FalVisualGenerationResult }
-    | { success: true; status: 'queued'; jobToken: string }
-    | { success: false; error: string; needsApiKey?: boolean }
-  > => {
-    await guardAI()
-    try {
-      const { styleReferenceUrls, post, ...rest } = params
-      const learned = styleReferenceUrls?.length ? await readStylePatterns(styleReferenceUrls) : ''
-      const stylePatterns = learned || rest.imageProfile?.feel || ''
-      const scene = post ? await directScene({ brandName: rest.brandName, industry: rest.industry, post, aspect: rest.aspect,
-        stylePatterns, imageProfile: rest.imageProfile, palette: rest.visualKit?.palette, productPhoto: Boolean(rest.referenceImageUrls?.length) }) : null
-      const combinedHints = [learned, profileStyleHints(rest.imageProfile)].filter(Boolean).join('; ')
-      const started = await startFalVisualJob({ ...rest, stylePatterns: combinedHints, scene })
-      if (!started.ok) return { success: false, error: started.error, needsApiKey: started.needsApiKey }
-      if (started.status === 'done') return { success: true, status: 'done', data: started.data }
-      return { success: true, status: 'queued', jobToken: signFalVisualJob(started.job, params.brandId ?? '') }
-    } catch (err) {
-      return { success: false, error: sanitizeError(err) }
-    }
-  })
-}
-
-export async function pollFalVisualAction(params: { brandId: string; jobToken: string }): Promise<
-  | { success: true; status: 'pending' }
-  | { success: true; status: 'done'; data: FalVisualGenerationResult }
-  | { success: false; error: string }
-> {
-  await guardAI()
-  try {
-    const job = verifyFalVisualJob(params.jobToken, params.brandId)
-    if (!job) return { success: false, error: 'The picture session expired. Please retry.' }
-    const polled = await pollFalVisualJob(job)
-    if (!polled.ok) return { success: false, error: polled.error }
-    if (polled.status === 'done') return { success: true, status: 'done', data: polled.data }
-    return { success: true, status: 'pending' }
-  } catch (err) {
-    return { success: false, error: sanitizeError(err) }
-  }
-}
-
 /** Three other versions of a caption, same facts, different angle. One click in the post screen swaps them in. */
 export async function generateCaptionOptionsAction(params: Parameters<typeof generateCaptionOptionsActionImpl>[0]) {
   return withOwnerAi(params.brandId, () => generateCaptionOptionsActionImpl(params))
@@ -2164,21 +2176,5 @@ export async function buildImageProfileAction(brandId: string, info: Partial<Bra
     await guardAI()
     const refs = kit.styleScreenshots.flatMap(shot => shot.dataUrl ? [shot.dataUrl] : [])
     return { success: true as const, profile: imageProfile(info, kit, await readStylePatterns(refs)) }
-  })
-}
-
-/** Plans how each slide of a post is designed (lib/layout-director). Never writes new words. */
-export async function planPostLayoutAction(params: { brandId: string; industry: string; post: CalendarPost; hasProductPhoto?: boolean }) {
-  return withOwnerAi(params.brandId, async () => {
-    await guardAI()
-    const { post } = params
-    const { directLayouts } = await import('@/lib/layout-director')
-    const { designSlides } = await import('@/lib/post-design')
-    const { isScreenProductBrand } = await import('@/lib/fal-visual-router')
-    const result = await directLayouts(
-      { platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption, cta: post.cta, slides: designSlides(post) },
-      { hasProductPhoto: params.hasProductPhoto, screenBrand: isScreenProductBrand(params.industry) },
-    )
-    return { success: true as const, ...result }
   })
 }

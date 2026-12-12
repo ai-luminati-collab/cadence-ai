@@ -2,11 +2,11 @@
 // each slide gets the layout that fits its words, the way a designer would set it.
 // Drawing uses the Canvas 2D subset shared by the browser and @napi-rs/canvas.
 import { ARTBOARD_DIMENSIONS } from './code-visual-utils'
-import { drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, roundRectPath, crop, type DrawingContext, type Picture } from './draw-kit'
+import { contain, drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, roundRectPath, type DrawingContext, type Picture } from './draw-kit'
 import type { PostDesign } from './post-design'
 
 export const DESIGN_LAYOUTS = [
-  'cover', 'statement', 'big-number', 'quote', 'comparison', 'steps', 'list', 'stat-row',
+  'cover', 'statement', 'editorial-card', 'split-text', 'big-number', 'quote', 'comparison', 'steps', 'list', 'stat-row',
   'photo-hero', 'poster', 'split', 'framed-photo', 'closing',
 ] as const
 export type DesignLayout = typeof DESIGN_LAYOUTS[number]
@@ -56,13 +56,113 @@ export function leadingFigure(text = ''): string {
 
 const isQuote = (text = '') => /^\s*[“"']/.test(text) && /[”"']\s*$/.test(text.trim())
 
+export function isFakeExploreCta(cta?: string): boolean {
+  return /^explore\s+\S+/i.test((cta || '').trim())
+}
+
+/** Stable hash of slide words so changed copy invalidates stale layout plans. */
+export function computeSlidesWordsHash(slides: Slide[]): string {
+  const payload = slides.map(s => `${(s.headline || '').trim()}\u001f${(s.body || '').trim()}`).join('\u001e')
+  let hash = 2166136261
+  for (let i = 0; i < payload.length; i++) {
+    hash ^= payload.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `sw_${(hash >>> 0).toString(16)}`
+}
+
+const PROSE_VARIETY: DesignLayout[] = ['statement', 'editorial-card', 'split-text']
+
+/**
+ * Ensures carousel slides vary visually:
+ * - No two adjacent slides share the same layout
+ * - Any carousel with 4+ slides uses at least 3 distinct layouts
+ * - Strips fake "Explore [Brand]" button CTAs from closing slides
+ */
+export function enforceCarouselVariety(plans: SlidePlan[]): SlidePlan[] {
+  const cleaned = plans.map(plan =>
+    plan.layout === 'closing' && isFakeExploreCta(plan.cta)
+      ? { ...plan, cta: undefined }
+      : { ...plan }
+  )
+  if (cleaned.length <= 1) return cleaned
+
+  const proseCounts = new Map<DesignLayout, number>(PROSE_VARIETY.map(l => [l, 0]))
+  for (const p of cleaned) {
+    if (proseCounts.has(p.layout)) proseCounts.set(p.layout, (proseCounts.get(p.layout) || 0) + 1)
+  }
+
+  const pickProse = (prev?: DesignLayout, next?: DesignLayout, preferUnused?: Set<DesignLayout>): DesignLayout => {
+    const allowed = PROSE_VARIETY.filter(l => l !== prev && l !== next)
+    const candidates = allowed.length ? allowed : PROSE_VARIETY.filter(l => l !== prev)
+    if (preferUnused?.size) {
+      const fresh = candidates.find(l => !preferUnused.has(l))
+      if (fresh) return fresh
+    }
+    return [...candidates].sort((a, b) => (proseCounts.get(a) || 0) - (proseCounts.get(b) || 0))[0] || 'editorial-card'
+  }
+
+  // First pass: rotate repeated plain prose slides and break any adjacent duplicate layouts.
+  const seenProseCount = new Map<DesignLayout, number>()
+  for (let i = 1; i < cleaned.length; i++) {
+    const cur = cleaned[i]
+    const prevLayout = cleaned[i - 1].layout
+    const nextLayout = i + 1 < cleaned.length ? cleaned[i + 1].layout : undefined
+    const isMiddleProse = i < cleaned.length - 1 && PROSE_VARIETY.includes(cur.layout)
+    const alreadyUsedProse = (seenProseCount.get(cur.layout) || 0) > 0
+    if (cur.layout === prevLayout || (isMiddleProse && alreadyUsedProse)) {
+      if (cur.layout === 'closing' && i === cleaned.length - 1 && prevLayout !== 'closing') continue
+      const old = cur.layout
+      const nextChoice = pickProse(prevLayout, nextLayout)
+      if (proseCounts.has(old)) proseCounts.set(old, Math.max(0, (proseCounts.get(old) || 1) - 1))
+      proseCounts.set(nextChoice, (proseCounts.get(nextChoice) || 0) + 1)
+      cleaned[i] = { ...(cur.eyebrow ? { eyebrow: cur.eyebrow } : {}), layout: nextChoice }
+    }
+    if (PROSE_VARIETY.includes(cleaned[i].layout)) {
+      seenProseCount.set(cleaned[i].layout, (seenProseCount.get(cleaned[i].layout) || 0) + 1)
+    }
+  }
+
+  // Second pass: guarantee >= 3 distinct layouts for carousels of 4 or more slides.
+  if (cleaned.length >= 4) {
+    let unique = new Set(cleaned.map(p => p.layout))
+    for (let guard = 0; unique.size < 3 && guard < cleaned.length; guard++) {
+      const layoutFreq = new Map<DesignLayout, number>()
+      for (const p of cleaned) layoutFreq.set(p.layout, (layoutFreq.get(p.layout) || 0) + 1)
+      let targetIdx = -1
+      for (let i = 1; i < cleaned.length - 1; i++) {
+        if ((layoutFreq.get(cleaned[i].layout) || 0) > 1) {
+          targetIdx = i
+          break
+        }
+      }
+      if (targetIdx < 0) {
+        for (let i = 1; i < cleaned.length - 1; i++) {
+          if (PROSE_VARIETY.includes(cleaned[i].layout)) {
+            targetIdx = i
+            break
+          }
+        }
+      }
+      if (targetIdx < 0) break
+      const choice = pickProse(cleaned[targetIdx - 1].layout, cleaned[targetIdx + 1]?.layout, unique)
+      if (unique.has(choice)) break
+      cleaned[targetIdx] = { ...(cleaned[targetIdx].eyebrow ? { eyebrow: cleaned[targetIdx].eyebrow } : {}), layout: choice }
+      unique = new Set(cleaned.map(p => p.layout))
+    }
+  }
+
+  return cleaned
+}
+
 /** A designed layout for every slide, read from the words alone. Used when the art director has not planned the post. */
 export function planSlides(input: { slides: Slide[]; hasPhoto: boolean; carousel: boolean; cta?: string }): SlidePlan[] {
   const { slides, hasPhoto, carousel } = input
-  return slides.map((slide, index): SlidePlan => {
+  const cleanCta = isFakeExploreCta(input.cta) ? undefined : input.cta
+  const raw = slides.map((slide, index): SlidePlan => {
     const last = carousel && slides.length > 1 && index === slides.length - 1
     if (index === 0 && hasPhoto) return { layout: 'photo-hero' }
-    if (last) return { layout: 'closing', cta: input.cta }
+    if (last) return { layout: 'closing', ...(cleanCta ? { cta: cleanCta } : {}) }
     const { items, numbered } = listItems(slide.body)
     if (items.length >= 2) return { layout: numbered ? 'steps' : 'list', items }
     const figure = leadingFigure(slide.headline)
@@ -70,11 +170,18 @@ export function planSlides(input: { slides: Slide[]; hasPhoto: boolean; carousel
     if (isQuote(slide.headline)) return { layout: 'quote' }
     return { layout: index === 0 && carousel ? 'cover' : 'statement' }
   })
+  return carousel ? enforceCarouselVariety(raw) : raw
 }
 
 /** True when any slide of the plan shows a photo. */
 export function planNeedsPhoto(plan?: SlidePlan[]) {
   return !plan?.length || plan.some(slide => PHOTO_LAYOUTS.has(slide.layout))
+}
+
+// The queue owns photo generation through layout planning. Stored artwork still
+// requires a source photo even when the queue skips a type-only plan.
+export function shouldAutoStartPicture(plan: SlidePlan[] | undefined, needsStored: boolean, hasJob: boolean) {
+  return planNeedsPhoto(plan) ? !hasJob : needsStored
 }
 
 /** After the owner makes or uploads a picture, the first slide shows it. */
@@ -199,6 +306,68 @@ export function drawPlannedSlide<Asset extends Picture>(
     rule(pad, block.y - pad * 0.42, Math.round(pad * 0.7), accent, Math.max(3, Math.round(min / 260)))
     if (bodyBlock) drawLines(ctx, bodyBlock.lines, family, 400, bodyBlock.size, pad, bottom + pad * 0.45, innerW * 0.86, 1.3, muted)
     footer(layout === 'cover' && count > 1 ? 'swipe' : undefined)
+    return true
+  }
+
+  if (layout === 'editorial-card') {
+    const cardTop = pad
+    const cardH = safeBottom - cardTop
+    const cardRadius = Math.round(pad * 0.36)
+    const inset = Math.round(pad * 0.65)
+    roundRectPath(ctx, pad, cardTop, innerW, cardH, cardRadius)
+    ctx.fillStyle = tint
+    ctx.fill()
+    ctx.strokeStyle = hair
+    ctx.lineWidth = Math.max(1.5, Math.round(min / 700))
+    ctx.stroke()
+    // Brand accent bar along top inside the card
+    rule(pad + inset, cardTop + inset, Math.round(innerW * 0.24), accent, Math.max(5, Math.round(min / 180)))
+    let curY = cardTop + inset + Math.round(pad * 0.45)
+    if (plan.eyebrow) {
+      curY += label(plan.eyebrow, pad + inset, curY, accent, innerW - inset * 2) + Math.round(pad * 0.4)
+    } else if (count > 1) {
+      curY += label(`Point ${String(index + 1).padStart(2, '0')}`, pad + inset, curY, accent, innerW - inset * 2) + Math.round(pad * 0.4)
+    }
+    const cardInnerW = innerW - inset * 2
+    const head = text(headline, pad + inset, curY, Math.round(min * 0.076), cardInnerW, ink, {
+      weight, leading: 1.06, maxH: (cardTop + cardH - inset - curY) * (body ? 0.56 : 0.92),
+    })
+    if (body) {
+      const divY = curY + head.height + Math.round(pad * 0.45)
+      rule(pad + inset, divY, cardInnerW, hair)
+      text(body, pad + inset, divY + Math.round(pad * 0.4), Math.round(min * 0.036), cardInnerW, muted, {
+        leading: 1.34, maxH: Math.max(60, cardTop + cardH - inset - (divY + Math.round(pad * 0.4))),
+      })
+    }
+    footer()
+    return true
+  }
+
+  if (layout === 'split-text') {
+    const railW = Math.max(6, Math.round(min / 150))
+    const textX = pad + railW + Math.round(pad * 0.4)
+    const textW = w - pad - textX
+    const topBandTop = pad
+    const bandSplitY = Math.round(topBandTop + (safeBottom - topBandTop) * (body ? 0.56 : 0.78))
+    // Left accent rail next to the headline
+    ctx.fillStyle = accent
+    ctx.fillRect(pad, topBandTop, railW, bandSplitY - topBandTop - Math.round(pad * 0.35))
+    let curY = topBandTop
+    if (plan.eyebrow) {
+      curY += label(plan.eyebrow, textX, curY, accent, textW) + Math.round(pad * 0.38)
+    }
+    text(headline, textX, curY, Math.round(min * 0.08), textW, ink, {
+      weight, leading: 1.05, maxH: Math.max(80, bandSplitY - curY - Math.round(pad * 0.45)),
+    })
+    // Lower editorial note strip
+    rule(pad, bandSplitY, innerW, accent, Math.max(2, Math.round(min / 420)))
+    if (body) {
+      const noteTop = bandSplitY + Math.round(pad * 0.45)
+      text(body, pad, noteTop, Math.round(min * 0.038), innerW * 0.92, ink, {
+        leading: 1.32, maxH: Math.max(60, safeBottom - noteTop),
+      })
+    }
+    footer()
     return true
   }
 
@@ -329,13 +498,19 @@ export function drawPlannedSlide<Asset extends Picture>(
   }
 
   if (layout === 'framed-photo' && photo) {
-    const frameH = Math.round(h * (wide ? 0.62 : 0.56))
+    const frameH = Math.round(h * (wide ? 0.58 : 0.54))
+    const frameRadius = Math.round(pad * 0.32)
+    const inset = Math.round(pad * 0.22)
     ctx.save()
-    roundRectPath(ctx, pad, pad, innerW, frameH, Math.round(pad * 0.32))
-    ctx.clip()
-    crop(ctx, photo, pad, pad, innerW, frameH)
+    roundRectPath(ctx, pad, pad, innerW, frameH, frameRadius)
+    ctx.fillStyle = hexToRgba(ink, luminance(bg) > 0.179 ? 0.04 : 0.06)
+    ctx.fill()
+    ctx.strokeStyle = hair
+    ctx.lineWidth = Math.max(1, Math.round(min / 900))
+    ctx.stroke()
     ctx.restore()
-    let y = pad + frameH + pad * 0.6
+    contain(ctx, photo, pad + inset, pad + inset, innerW - inset * 2, frameH - inset * 2)
+    let y = pad + frameH + pad * 0.55
     if (plan.eyebrow) y += label(plan.eyebrow, pad, y, accent) + pad * 0.35
     const head = text(headline, pad, y, Math.round(min * 0.066), innerW, ink, { weight, leading: 1.06, maxH: (safeBottom - y) * (body ? 0.62 : 1) })
     if (body) text(body, pad, y + head.height + pad * 0.3, Math.round(min * 0.032), innerW * 0.9, muted, { maxH: safeBottom - y - head.height - pad * 0.3 })
@@ -345,22 +520,19 @@ export function drawPlannedSlide<Asset extends Picture>(
 
   if (layout === 'closing') {
     const top = pad + eyebrow()
-    const cta = (plan.cta || input.cta || '').trim()
-    const pillH = Math.round(min * 0.082)
-    const bottom = safeBottom - (cta ? pillH + pad * 0.7 : 0) - (body && !cta ? h * 0.12 : 0)
-    const block = headlineBlock(Math.max(top, h * 0.26), bottom, Math.round(min * 0.084), true)
+    const rawCta = (plan.cta || input.cta || '').trim()
+    const cta = isFakeExploreCta(rawCta) ? '' : rawCta
+    const tailReserve = (body ? h * 0.14 : 0) + (cta ? pad * 1.1 : 0)
+    const bottom = safeBottom - tailReserve
+    const block = headlineBlock(Math.max(top, h * 0.24), bottom, Math.round(min * 0.084), true)
+    rule(pad, block.y - pad * 0.42, Math.round(pad * 1.1), accent, Math.max(4, Math.round(min / 240)))
+    let nextY = block.y + block.height + pad * 0.45
+    if (body) {
+      const b = text(body, pad, nextY, Math.round(min * 0.035), innerW * 0.88, muted, { maxH: Math.max(60, safeBottom - nextY - (cta ? pad * 0.8 : 0)) })
+      nextY += b.height + pad * 0.4
+    }
     if (cta) {
-      const size = Math.round(pillH * 0.36)
-      ctx.font = 700 + ' ' + size + 'px ' + family
-      const pillW = Math.min(innerW, ctx.measureText(cta).width + pillH * 1.1)
-      const py = block.y + block.height + pad * 0.7
-      roundRectPath(ctx, pad, py, pillW, pillH, pillH / 2)
-      ctx.fillStyle = accent
-      ctx.fill()
-      ctx.fillStyle = readable(accent, bg)
-      ctx.fillText(cta, pad + pillH * 0.55, py + (pillH - size) / 2, pillW - pillH * 1.1)
-    } else if (body) {
-      text(body, pad, block.y + block.height + pad * 0.45, Math.round(min * 0.034), innerW * 0.86, muted, { maxH: safeBottom - block.y - block.height })
+      text(cta, pad, Math.min(nextY, safeBottom - pad * 0.55), Math.round(min * 0.034), innerW * 0.88, accent, { weight: 700, leading: 1.2, maxH: pad * 0.9 })
     }
     footer()
     return true

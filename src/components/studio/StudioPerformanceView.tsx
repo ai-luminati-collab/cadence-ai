@@ -3,8 +3,9 @@
 import React, { useState } from 'react'
 import { CheckCircle2, ShieldCheck, BarChart3, ArrowUpRight, ExternalLink, Sparkles } from 'lucide-react'
 import { needsFreshCheck } from '@/lib/agent-calendar-merge'
+import { computeLiveCalendarStats } from '@/lib/calendar-stats'
 import { getVerificationLabel, getVerificationStatus } from '@/lib/verification-status'
-import type { BrandData, CalendarPost } from '@/stores/brand'
+import type { BrandData } from '@/stores/brand'
 import type { AgencyTask } from '@/lib/task-lifecycle'
 
 interface StudioPerformanceViewProps {
@@ -24,26 +25,17 @@ export function StudioPerformanceView({
 }: StudioPerformanceViewProps) {
   const [urlInputs, setUrlInputs] = useState<Record<string, string>>({})
 
-  const totalPosts = postTasks.length
-  const draftedCount = postTasks.filter(
-    (t) => typeof t.payload?.caption === 'string' && t.payload.caption.trim().length > 0
-  ).length
-  const approvedCount = postTasks.filter((t) => t.status === 'approved').length
-  const auditedTasks = postTasks.filter((t) => Boolean(t.qcReport))
-  const passedQcCount = auditedTasks.filter((t) => t.qcReport?.passed).length
-
-  const calendarById = new Map<string, CalendarPost>()
-  for (const p of brand.calendar || []) {
-    calendarById.set(p.id, p)
-  }
-
-  const publishedCount = (brand.calendar || []).filter((p) => p.publishStatus === 'published' || p.publishStatus === 'tracking').length
-
-  const platformCounts: Record<string, number> = {}
-  for (const t of postTasks) {
-    const plat = typeof t.payload?.platform === 'string' ? t.payload.platform : 'Social'
-    platformCounts[plat] = (platformCounts[plat] || 0) + 1
-  }
+  const stats = computeLiveCalendarStats(brand.calendar, postTasks, brand.brandInfo?.industry)
+  const {
+    livePosts,
+    totalPosts,
+    draftedCount,
+    approvedCount,
+    publishedCount,
+    checkedCount,
+    passedCheckCount,
+    platformCounts,
+  } = stats
 
   return (
     <div className="max-w-6xl mx-auto py-6 px-5 sm:px-8 space-y-6">
@@ -69,10 +61,10 @@ export function StudioPerformanceView({
       {/* Key Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: 'Sprint Posts Planned', value: `${totalPosts}`, sub: `${draftedCount} drafted` },
-          { label: 'Approved Ready', value: `${approvedCount}/${totalPosts || 0}`, sub: 'Locked for publishing' },
-          { label: 'Published Live', value: `${publishedCount}`, sub: 'Tracked in sprint' },
-          { label: 'QC Gate Passed', value: auditedTasks.length > 0 ? `${passedQcCount}/${auditedTasks.length}` : 'Pending', sub: `${auditedTasks.length} posts audited` },
+          { label: 'Posts Planned', value: `${totalPosts}`, sub: `${draftedCount} drafted` },
+          { label: 'Approved Ready', value: `${approvedCount}/${totalPosts || 0}`, sub: 'Ready for publishing' },
+          { label: 'Published Live', value: `${publishedCount}`, sub: 'Tracked in calendar' },
+          { label: 'Checks Passed', value: checkedCount > 0 ? `${passedCheckCount}/${checkedCount}` : 'Pending', sub: `${checkedCount} posts checked` },
         ].map((card) => (
           <div
             key={card.label}
@@ -120,12 +112,12 @@ export function StudioPerformanceView({
           </div>
         </div>
 
-        {postTasks.length === 0 ? (
+        {livePosts.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Sparkles className="w-6 h-6 mx-auto opacity-45" />
-            <div className="text-sm font-medium">No posts in sprint yet</div>
+            <div className="text-sm font-medium">No posts on your calendar yet</div>
             <p className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
-              Approve your Strategy Presentation to generate your first 2-week sprint.
+              Approve your Strategy Deck to build your calendar.
             </p>
           </div>
         ) : (
@@ -135,39 +127,37 @@ export function StudioPerformanceView({
                 <tr className="border-b text-[11px] uppercase tracking-wider" style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg)', color: 'var(--studio-ink-muted)' }}>
                   <th className="py-3 px-4 font-semibold">Date</th>
                   <th className="py-3 px-4 font-semibold">Post</th>
-                  <th className="py-3 px-4 font-semibold">QC</th>
+                  <th className="py-3 px-4 font-semibold">Checks</th>
                   <th className="py-3 px-4 font-semibold">Live Status</th>
                 </tr>
               </thead>
               <tbody>
-                {postTasks.map((task) => {
-                  const postId = task.linkedPostId || String(task.payload?.postId || '')
-                  const calPost = postId ? calendarById.get(postId) : undefined
-                  const isPublished = calPost?.publishStatus === 'published' || calPost?.publishStatus === 'tracking'
-                  // The same status Stage 2 shows, never the older style-only score
-                  const checkStatus = calPost && needsFreshCheck(calPost) ? getVerificationStatus(calPost) : null
+                {livePosts.map((calPost) => {
+                  const postId = calPost.id
+                  const isPublished = calPost.publishStatus === 'published' || calPost.publishStatus === 'tracking'
+                  const checkStatus = needsFreshCheck(calPost) ? getVerificationStatus(calPost) : null
                   return (
-                    <tr key={task.id} className="border-t first:border-t-0" style={{ borderColor: 'var(--studio-border)' }}>
+                    <tr key={postId} data-performance-post-id={postId} className="border-t first:border-t-0" style={{ borderColor: 'var(--studio-border)' }}>
                       <td className="py-3.5 px-4 text-xs font-mono whitespace-nowrap" style={{ color: 'var(--studio-ink-muted)' }}>
-                        {String(task.payload?.date || '')}
+                        {calPost.date}
                       </td>
                       <td className="py-3.5 px-4">
                         <button
                           type="button"
-                          onClick={() => onOpenPost(task.id)}
+                          onClick={() => onOpenPost(postId)}
                           className="text-left hover:underline"
                         >
-                          <div className="text-xs font-semibold">{task.title}</div>
+                          <div className="text-xs font-semibold">{calPost.topic}</div>
                           <div className="text-[11px]" style={{ color: 'var(--studio-ink-muted)' }}>
-                            {String(task.payload?.platform || '')} / {String(task.payload?.format || '')}
-                            {calPost?.performanceMetrics
+                            {(calPost.platforms?.length ? calPost.platforms.join(' + ') : calPost.platform)} / {calPost.format}
+                            {calPost.performanceMetrics
                               ? ` · ${calPost.performanceMetrics.likes} likes, ${calPost.performanceMetrics.comments} comments${calPost.performanceMetrics.reach ? `, ${calPost.performanceMetrics.reach} reached` : ''}`
                               : ''}
                           </div>
                         </button>
                       </td>
                       <td className="py-3.5 px-4 text-xs whitespace-nowrap">
-                        {calPost && checkStatus ? (
+                        {checkStatus ? (
                           <span className="inline-flex items-center gap-1 font-medium" style={{ color: checkStatus === 'passed' ? 'var(--studio-ok-ink)' : 'var(--studio-warn-ink)' }}>
                             <ShieldCheck className="w-3.5 h-3.5" />
                             {getVerificationLabel(checkStatus, calPost.verificationReport?.issues.length || 0)}
@@ -181,7 +171,7 @@ export function StudioPerformanceView({
                           <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Published</span>
-                            {calPost?.publishedUrl && (
+                            {calPost.publishedUrl && (
                               <a
                                 href={calPost.publishedUrl}
                                 target="_blank"
@@ -192,7 +182,7 @@ export function StudioPerformanceView({
                               </a>
                             )}
                           </div>
-                        ) : (
+                        ) : calPost.stage1Approved ? (
                           <div className="flex items-center gap-2">
                             <input
                               type="text"
@@ -211,6 +201,10 @@ export function StudioPerformanceView({
                               Mark Published
                             </button>
                           </div>
+                        ) : (
+                          <span className="text-xs" style={{ color: 'var(--studio-ink-muted)' }}>
+                            Idea
+                          </span>
                         )}
                       </td>
                     </tr>

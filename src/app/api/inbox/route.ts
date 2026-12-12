@@ -43,7 +43,19 @@ const listQuery = common.extend({ mode: z.enum(['capability', 'template']).optio
   offset: z.coerce.number().int().min(0).max(100_000).default(0) })
 
 export const GET = withApiTelemetry("api/inbox", async function GET(req: Request) {
-  if (!inboxEnabled()) return fail('Inbox is disabled.', 404)
+  if (!inboxEnabled()) {
+    return reply({
+      enabled: false,
+      items: [],
+      hasMore: false,
+      trust: [],
+      canPublish: false,
+      canManage: false,
+      canEraseOrders: false,
+      whatsappConnected: false,
+      templates: [],
+    })
+  }
   const query = Object.fromEntries(new URL(req.url).searchParams)
   const parsed = listQuery.safeParse(query)
   if (!parsed.success) return fail('Choose a brand and valid filters.', 400)

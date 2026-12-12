@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import { sameArtworkUrls } from '@/lib/post-design'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
@@ -17,6 +18,7 @@ import { scheduleHash } from '@/lib/server/scheduler'
 import { needsServiceRecheck, pausePromotion } from '@/lib/agents/autonomy-rules'
 import { checkedReelForPublish } from '@/lib/reels/records'
 import { getVerificationStatus } from '@/lib/verification-status'
+import { calendarPostFromRow, createOwnerQuestion, getPostRow } from '@/lib/posts'
 
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status })
 const COLUMNS = 'id, post_id, platform, run_at, status, note'
@@ -50,8 +52,11 @@ export const POST = withApiTelemetry("api/schedule", async function POST(req: Ne
   if (!provider && !newChannel) return fail(400, 'This platform cannot be scheduled yet.')
   const { data: row } = await admin.from('brand_documents').select('data').eq('brand_id', brandId).maybeSingle()
   const brand = row?.data as BrandData | undefined
-  const post = brand?.calendar?.find((p) => p.id === body.postId)
+  const postLookup = body.postId ? await getPostRow(brandId, String(body.postId), admin) : { row: null, fromTable: false }
+  const post = postLookup.row ? calendarPostFromRow(postLookup.row) : brand?.calendar?.find((p) => p.id === body.postId)
   if (!brand || !post) return fail(404, 'This post is not saved yet. Wait a moment and try again.')
+  if (post.chatMonth && !postLookup.row?.approved_at) return fail(409, 'Approve the finished post in Month first.')
+  if (manualChatDelivery(brandId, Boolean(post.chatMonth))) return fail(409, 'Download the finished post and share it yourself.')
   if (getVerificationStatus(post) !== 'passed') return fail(409, 'Run the check and make sure it passes before scheduling.')
   if (pausePromotion(brand, post)) return fail(409, 'Sales and offers are paused while a service problem is open.')
   if (needsServiceRecheck(brand, post)) return fail(409, 'There is a new service alert. Check this draft again before scheduling.')
@@ -62,7 +67,26 @@ export const POST = withApiTelemetry("api/schedule", async function POST(req: Ne
   const connected = connection && (platform === 'linkedin' ? connection.personUrn : platform === 'instagram' ? connection.igUserId : connection.pageId)
   if (!newChannel && !connected) return fail(409, 'Connect this account again under Connectors & MCP so BLANC can publish while you are away.')
   const runAt = new Date(String(body.runAt)).toISOString()
-  if (connection?.expiresAt && connection.expiresAt <= runAt) return fail(409, 'The account connection ends before that time. Connect it again first.')
+  if (connection?.expiresAt && connection.expiresAt <= runAt) {
+    if (provider) {
+      const label = provider === 'meta' ? 'Instagram and Facebook' : 'LinkedIn'
+      await createOwnerQuestion(
+        {
+          brandId,
+          postId: post.id,
+          kind: 'question',
+          source: 'post',
+          prompt: `Your ${label} login expires before this post is due. Reconnect it so I can send it on time.`,
+          answers: [{ label: `Reconnect ${label}`, value: `reconnect:${provider}` }],
+          multi: false,
+          allowText: false,
+          allowVoice: false,
+        },
+        admin,
+      ).catch(() => {})
+    }
+    return fail(409, 'Your account login ends before that time. Reconnect it first and your post will be ready to go out.')
+  }
 
   const submitted = (Array.isArray(body.imageUrls) ? body.imageUrls : [])
     .filter((u): u is string => typeof u === 'string' && u.startsWith('https://')).slice(0, 20)

@@ -1,6 +1,6 @@
 import { ARTBOARD_DIMENSIONS } from './code-visual-utils'
 import type { PostDesign } from './post-design'
-import { contain, crop, drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, type DrawingContext } from './draw-kit'
+import { contain, drawLines, hexToRgba, luminance, measureBlock, normalizeHex, readable, roundRectPath, type DrawingContext } from './draw-kit'
 import { classicPlacement, drawPlannedSlide } from './post-layouts'
 export type { DrawingContext } from './draw-kit'
 
@@ -35,7 +35,7 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
   let y = h * (isWide ? .22 : .28)
   let textWidth = w - 2 * pad
   let textHeight = safeBottom - y
-  let alignBottom = false
+  const alignBottom = false
   let drawTopHairline = false
   let bigFigure = ''
   let figSize = 0
@@ -43,77 +43,64 @@ export function drawPostPicture<Asset extends { width: number; height: number }>
   ctx.fillStyle = background
   ctx.fillRect(0, 0, w, h)
 
-  if (cover && photo && input.keepPhotoIntact) {
-    const top = layout === 'top-left' || layout !== 'bottom-band' && /\b(?:top|upper)\b/i.test(space)
-    const split = layout === 'split' && w >= h
+  // Whole-image rule (Astra §9.7): every photo is shown intact with deliberate margins,
+  // never cropped, with no cut-outs and no background removal across every layout and aspect.
+  if (cover && photo) {
+    const top = layout === 'top-left' || (layout !== 'bottom-band' && /\b(?:top|upper)\b/i.test(space))
+    const split = (layout === 'split' || isWide) && w >= h
     const right = /\bright\b/i.test(space)
-    const panelWidth = split ? w * .48 : w
-    const panelHeight = split ? h : h * .50 - (top ? pad : 0)
-    const panelX = split && !right ? w - panelWidth : 0
-    const panelY = !split && top ? h - panelHeight - pad : 0
-    contain(ctx, photo, panelX, panelY, panelWidth, panelHeight)
-    if (split && right) {
-      x = w * .48 + pad
+    const frameInset = Math.round(pad * 0.45)
+    const frameBg = hexToRgba(textInk, darkSurface ? 0.06 : 0.04)
+    const frameBorder = hexToRgba(textInk, 0.14)
+
+    if (split) {
+      const panelWidth = Math.round(w * 0.48)
+      const panelX = right ? 0 : w - panelWidth
+      const boxX = panelX + frameInset
+      const boxY = frameInset
+      const boxW = panelWidth - frameInset * 2
+      const boxH = h - frameInset * 2
+      ctx.save()
+      roundRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(pad * 0.28))
+      ctx.fillStyle = frameBg
+      ctx.fill()
+      ctx.strokeStyle = frameBorder
+      ctx.lineWidth = Math.max(1, Math.round(Math.min(w, h) / 900))
+      ctx.stroke()
+      ctx.restore()
+      const photoMargin = Math.round(pad * 0.25)
+      contain(ctx, photo, boxX + photoMargin, boxY + photoMargin, boxW - photoMargin * 2, boxH - photoMargin * 2)
+      x = right ? panelWidth + pad : pad
       footerX = x
-    }
-    y = split ? h * .22 : top ? pad : h * .55
-    textWidth = split ? w * .52 - pad * 1.7 : textWidth
-    textHeight = Math.min(safeBottom - y, split ? h * .55 : h * .34)
-    drawTopHairline = true
-  } else if (cover && photo) {
-    const right = /\bright\b/i.test(space)
-    const top = layout === 'top-left' || layout !== 'bottom-band' && /\b(?:top|upper)\b/i.test(space)
-    if (layout === 'split') {
-      const panel = w * .46
-      crop(ctx, photo, right ? 0 : panel, 0, w - panel, h, right ? .38 : .62)
-      ctx.fillStyle = background
-      ctx.fillRect(right ? w - panel : 0, 0, panel, h)
-      ctx.fillStyle = hexToRgba(accentInk, 0.28)
-      ctx.fillRect(right ? w - panel : panel - 1, 0, 1, h)
-      x = right ? w - panel + pad : pad
-      footerX = x
-      y = h * .22
-      textWidth = panel - 1.75 * pad
-      textHeight = Math.min(safeBottom - y, h * .52)
+      y = h * 0.20
+      textWidth = w - panelWidth - pad * 1.85
+      textHeight = Math.min(safeBottom - y, h * 0.58)
       drawTopHairline = true
     } else {
-      crop(ctx, photo, 0, 0, w, h)
-      const isBigNum = layout === 'big-number'
-      const scrimSpan = top
-        ? (isWide ? h * .60 : h * .52)
-        : (isBigNum ? (isWide ? h * .68 : h * .58) : (isWide ? h * .64 : h * .54))
-      const fade = top
-        ? ctx.createLinearGradient(0, 0, 0, scrimSpan)
-        : ctx.createLinearGradient(0, h, 0, h - scrimSpan)
-      fade.addColorStop(0, hexToRgba(background, 0.92))
-      fade.addColorStop(0.48, hexToRgba(background, 0.72))
-      fade.addColorStop(0.80, hexToRgba(background, 0.26))
-      fade.addColorStop(1, hexToRgba(background, 0))
-      ctx.fillStyle = fade
-      ctx.fillRect(0, top ? 0 : h - scrimSpan, w, scrimSpan)
+      const boxX = pad
+      const boxW = w - pad * 2
+      const boxH = Math.round(h * 0.48)
+      const boxY = top ? safeBottom - boxH : pad
+      ctx.save()
+      roundRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(pad * 0.28))
+      ctx.fillStyle = frameBg
+      ctx.fill()
+      ctx.strokeStyle = frameBorder
+      ctx.lineWidth = Math.max(1, Math.round(Math.min(w, h) / 900))
+      ctx.stroke()
+      ctx.restore()
+      const photoMargin = Math.round(pad * 0.22)
+      contain(ctx, photo, boxX + photoMargin, boxY + photoMargin, boxW - photoMargin * 2, boxH - photoMargin * 2)
+      y = top ? pad : boxY + boxH + Math.round(pad * 0.55)
+      textWidth = w - pad * 2
+      textHeight = top ? Math.max(h * 0.24, boxY - pad * 1.45) : Math.max(h * 0.24, safeBottom - y)
+      drawTopHairline = true
 
-      if (top) {
-        // Gentle footer scrim only in the bottom strip so the logo stays legible without a box.
-        const footFade = ctx.createLinearGradient(0, h, 0, h - pad * 2.2)
-        footFade.addColorStop(0, hexToRgba(background, 0.62))
-        footFade.addColorStop(1, hexToRgba(background, 0))
-        ctx.fillStyle = footFade
-        ctx.fillRect(0, h - pad * 2.2, w, pad * 2.2)
-        y = pad * 0.95
-        textWidth = Math.min(w - 2 * pad, w * 0.84)
-        textHeight = h * (isWide ? .44 : .36)
-      } else {
-        alignBottom = true
-        textWidth = Math.min(w - 2 * pad, w * (isWide ? 0.80 : 0.88))
-        textHeight = h * (isWide ? .44 : .36)
-        y = safeBottom - textHeight
-      }
-
-      if (isBigNum) {
+      if (layout === 'big-number') {
         const figure = headline.match(/^([\d,.]+(?:%|×|\+)?)(?:\s+|$)/u)
         if (figure) {
           bigFigure = figure[1]
-          figSize = Math.round(Math.min(w, h) * .115)
+          figSize = Math.round(Math.min(w, h) * 0.11)
           headline = headline.slice(figure[0].length)
         }
       }

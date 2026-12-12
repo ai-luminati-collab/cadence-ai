@@ -13,7 +13,7 @@ import { runDueAgents } from '@/lib/agents/scheduler'
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-export const GET = withApiTelemetry("api/cron/agents", async function GET(req: NextRequest) {
+export const GET = withApiTelemetry('api/cron/agents', async function GET(req: NextRequest) {
   const refused = refuseUnlessCron(req)
   if (refused) return refused
   const admin = getAdmin()
@@ -21,11 +21,20 @@ export const GET = withApiTelemetry("api/cron/agents", async function GET(req: N
   try {
     const now = new Date()
     after(() => runMonitoring(admin, now).catch(() => undefined))
-    const [agents] = await Promise.allSettled([runDueAgents(admin, now), runInboxMaintenance(admin, now), backfillShopOrders(admin, now), admin.rpc('expire_sales_data'), runBoostMaintenance(admin, now),
-      ...(boostsEnabled() ? [captureBoostMetrics(admin, now)] : [])])
-    if (agents.status === 'rejected') throw new Error('Agent jobs could not finish.')
+    const [agents] = await Promise.allSettled([
+      runDueAgents(admin, now),
+      runInboxMaintenance(admin, now),
+      backfillShopOrders(admin, now),
+      admin.rpc('expire_sales_data'),
+      runBoostMaintenance(admin, now),
+      ...(boostsEnabled() ? [captureBoostMetrics(admin, now)] : []),
+    ])
+    if (agents.status === 'rejected') throw new Error("I couldn't finish running the weekly brain jobs.")
     return Response.json(agents.value)
   } catch {
-    return Response.json({ error: 'BLANC could not run the background jobs.' }, { status: 503 })
+    return Response.json(
+      { error: "I couldn't run the background jobs right now. Try again in a minute." },
+      { status: 503 },
+    )
   }
 })

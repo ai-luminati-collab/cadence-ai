@@ -1,3 +1,4 @@
+import { manualChatDelivery } from '@/lib/brand-chat/manual-delivery'
 import { httpStatusForPublishResult, normalizePublishPlatformKey, unknownConfirmationMessage, displayPlatformName, type PublishResult } from './publish-contract'
 import { isChannel } from './channels/catalog'
 import { publishToPlatform, type PlatformCredentials, type PlatformVideo } from './publish-platforms'
@@ -55,6 +56,7 @@ export async function executePublishRequest(rawBody: unknown, deps: PublishServi
 
   const auth = await deps.authenticate(brandId)
   if ('errorStatus' in auth) return error(auth.errorStatus, auth.errorMessage)
+  if (manualChatDelivery(brandId)) return error(409, 'Download the finished post and share it yourself.')
 
   const platform = typeof body.platform === 'string' ? body.platform.trim() : ''
   // Sent exactly as verified. Long dashes cannot reach here: they block verification.

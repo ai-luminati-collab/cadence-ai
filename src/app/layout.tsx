@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Funnel_Display, Funnel_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import "./site.css";
 
-const funnelDisplay = Funnel_Display({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-funnel-display", display: "swap" });
-const funnelSans = Funnel_Sans({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-funnel-sans", display: "swap" });
+const funnelDisplay = localFont({ src: "./fonts/FunnelDisplay.ttf", weight: "300 800", variable: "--font-funnel-display", display: "swap" });
+const funnelSans = localFont({ src: "./fonts/FunnelSans.ttf", weight: "300 800", variable: "--font-funnel-sans", display: "swap" });
 
 export const maxDuration = 300;
 

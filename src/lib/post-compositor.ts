@@ -1,13 +1,19 @@
 'use client'
 
 import { ARTBOARD_DIMENSIONS } from './code-visual-utils'
+import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from './copy-jobs'
 import type { PostDesign } from './post-design'
 import { drawPostPicture } from './draw-post-picture'
 
-function loadImage(url: string) {
+function loadImage(url: string, timeoutMs = 12_000): Promise<HTMLImageElement> {
   const img = new Image()
   img.src = /^https:\/\//i.test(url) ? '/api/proxy-image?url=' + encodeURIComponent(url) : url
-  return img.decode().then(() => img)
+  return Promise.race([
+    img.decode().then(() => img),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(COULD_NOT_FINISH_MESSAGE)), timeoutMs),
+    ),
+  ])
 }
 
 const fonts = new Map<string, Promise<string>>()
@@ -43,20 +49,30 @@ function loadFont(family: string, url?: string): Promise<string> {
   return ready
 }
 
-export async function composePostPictures(input: PostDesign): Promise<string[]> {
-  const [photo, logo, family] = await Promise.all([
-    input.photo ? loadImage(input.photo) : undefined,
-    input.logo ? loadImage(input.logo) : undefined,
-    loadFont(input.font, input.fontUrl),
-  ])
-  return input.slides.map((_, index) => {
-    const { width, height } = ARTBOARD_DIMENSIONS[input.aspect]
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Could not prepare the picture.')
-    drawPostPicture<HTMLImageElement>(ctx, input, index, { photo, logo, family })
-    return canvas.toDataURL('image/png')
-  })
+export async function composePostPictures(input: PostDesign, timeoutMs: number = BUDGETS.browserRenderMs): Promise<string[]> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    const [photo, logo, family] = await Promise.race([
+      Promise.all([
+        input.photo ? loadImage(input.photo) : undefined,
+        input.logo ? loadImage(input.logo) : undefined,
+        loadFont(input.font, input.fontUrl),
+      ]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(COULD_NOT_FINISH_MESSAGE)), timeoutMs)
+      }),
+    ])
+    return input.slides.map((_, index) => {
+      const { width, height } = ARTBOARD_DIMENSIONS[input.aspect]
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error(COULD_NOT_FINISH_MESSAGE)
+      drawPostPicture<HTMLImageElement>(ctx, input, index, { photo, logo, family })
+      return canvas.toDataURL('image/png')
+    })
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }

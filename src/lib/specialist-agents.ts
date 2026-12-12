@@ -35,8 +35,8 @@ import {
 import { readFile } from 'node:fs/promises'
 import { assessPost, savedFacts } from './required-facts'
 import { contactCopyCleaner } from './contact-copy'
-import { offerFacts, readOffers, type Offer } from './offers/catalog'
-import { autoOfferFor, autoOfferSelection, hasOfferClaims, offerOnPost, offerWriterContext, pickOfferQuestion, postOfferText, unlinkedOfferHold } from './offers/checks'
+import { offerFacts, readOffers } from './offers/catalog'
+import { offerOnPost, offerWriterContext } from './offers/checks'
 import { runPostVerificationAudit } from './post-audit'
 import { AUDIENCE_REACH_RULE, sanitizeObjectNoDashes, stripLongDashes } from './text-hygiene'
 import type {
@@ -107,7 +107,7 @@ export interface Stage2ProducedAsset {
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
   deliverableMode: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
   assetBrief?: string
-  visualLayout: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
+  visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
   innerCopyHeadline: string
   innerCopySubcopy: string
   carouselSlides?: CarouselSlideItem[]
@@ -469,13 +469,6 @@ YOUR MANDATE:
  * - Carousel: 5 structured slides (Slide 1..5, tight word caps) + ONE Outer Caption
  * - Reel: 1-Page Shoot & Edit Sheet (verified refs only, shots, specs, audio) + ONE Outer Caption
  */
-/** Re-runs production once with the Offer card BLANC picked, and hands the pick back so it is saved on the post. */
-async function withAutoOffer(params: Parameters<typeof produceStage2PostSpecialist>[0], offer: Offer) {
-  const offerSelection = autoOfferSelection(offer)
-  const result = await produceStage2PostSpecialist({ ...params, post: { ...params.post, offerSelection } })
-  return result.ok ? { ...result, data: { ...result.data, offerSelection } } : result
-}
-
 export async function produceStage2PostSpecialist(params: {
   brandInfo: BrandInfo
   strategy?: Strategy | null
@@ -493,16 +486,27 @@ export async function produceStage2PostSpecialist(params: {
   const { post, brandInfo } = params
   const moment = post.momentContext
   const offer = offerOnPost(readOffers(brandInfo), post)
-  if (params.interactive === true && !post.offerSelection &&
-      (post.verificationReport?.mediaHasOfferClaims ||
-        hasOfferClaims([postOfferText(post), params.revisionInstruction, ...(post.ownerFacts || []).map(fact => fact.text)].join('\n')))) {
-    const picked = autoOfferFor(readOffers(brandInfo), post)
-    if (!picked) return { ok: false, error: '', questions: [pickOfferQuestion] }
-    return withAutoOffer(params, picked)
-  }
-  const catalogFacts = offer ? offerFacts(offer, post.offerSelection?.variantId) : []
+  const onboardingProducts = [
+    ...(brandInfo.coreProducts || []),
+    ...(brandInfo.onboardingOfferDrafts || []).map(item =>
+      [item.name, item.importedOffer?.price, ...(item.importedOffer?.claimsAllowed || [])].filter(Boolean).join(' - ')
+    ),
+  ].filter(Boolean)
+  const catalogFacts = [
+    ...(offer ? offerFacts(offer, post.offerSelection?.variantId) : []),
+    ...onboardingProducts,
+  ]
   const momentFacts = [...catalogFacts, ...(moment ? [moment.name, moment.date] : []), ...(post.serviceFacts || [])]
-  const details = await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
+  // When the owner submits a revision instruction on an existing draft ("Tell BLANC what to change"),
+  // rewrite the draft directly instead of trapping the post in an "on hold" questioning loop.
+  const isDirectEditRequest = Boolean(
+    params.revisionInstruction?.trim() &&
+    (post.stage2Ready || post.outerCaption?.trim()) &&
+    !post.pendingQuestions?.length
+  )
+  const details = isDirectEditRequest
+    ? { needsDetails: false, questions: [] as string[], missingFacts: [] as string[] }
+    : await assessPost(post, [...savedFacts(params), ...momentFacts], params.interactive)
   if (details.questions.length) return { ok: false, error: '', questions: details.questions, missingFacts: details.missingFacts }
   const normalized = normalizePlatformFormat(post.platform, post.format || 'Static')
   const format = normalized.format
@@ -592,22 +596,16 @@ export async function produceStage2PostSpecialist(params: {
       ? `EXISTING DRAFT TO REVISE SURGICALLY (Preserve all verified facts and details that the founder did NOT ask to remove!):\n- Current Headline: ${post.innerCopyHeadline || ''}\n- Current Subcopy: ${post.innerCopySubcopy || ''}\n- Current Slides: ${post.carouselSlides?.map((s) => `S${s.slideNum}: ${s.headline} | ${s.body}`).join(' // ') || '(none)'}\n- Current Outer Caption: ${post.outerCaption || ''}`
       : ''
 
-  const photoBriefField =
-    deliverableMode === 'photo_required'
-      ? `  "assetBrief": "Exact 1-2 sentence real photo/product shot brief the brand needs (e.g., close-up melted cheese pull with green chutney on buttered grill, or clean clinical bottle on neutral stone; never ask for generic black text cards).",\n`
-      : ''
-
   const formatSchema = isCarousel
     ? `{
-${photoBriefField}  "visualLayout": "carousel_cover" | "editorial_proof" | "comparison_split" | "metric_receipt",
   "innerCopyHeadline": "Slide 1 cover headline (MAX 10 words, punchy)",
   "innerCopySubcopy": "Slide 1 subtitle (MAX 16 words)",
   "carouselSlides": [
-    { "slideNum": 1, "headline": "Cover hook (max 10 words)", "body": "1 short line (max 16 words)", "visualNote": "Exact visual framing" },
-    { "slideNum": 2, "headline": "Slide 2 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 3, "headline": "Slide 3 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 4, "headline": "Slide 4 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 5, "headline": "Payoff + concrete CTA (max 10 words)", "body": "Max 18 words", "visualNote": "Clean branded close" }
+    { "slideNum": 1, "headline": "Cover hook (max 10 words)", "body": "1 short line (max 16 words)" },
+    { "slideNum": 2, "headline": "Slide 2 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 3, "headline": "Slide 3 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 4, "headline": "Slide 4 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 5, "headline": "Payoff + concrete CTA (max 10 words)", "body": "Max 18 words" }
   ],
   "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (do NOT label it 'Hook:'). End with a concrete CTA and 2-4 clean hashtags that obey ALL hard guardrails.",
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted outer caption for ${p}"`).join(', ')} }
@@ -638,7 +636,6 @@ ${photoBriefField}  "visualLayout": "carousel_cover" | "editorial_proof" | "comp
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted caption for ${p}"`).join(', ')} }
 }`
     : `{
-${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "metric_receipt" | "carousel_cover",
   "innerCopyHeadline": "Text ON the image: bold headline (MAX 11 words, crisp, zero paragraphs!)",
   "innerCopySubcopy": "Text ON the image: 1 supporting proof line (MAX 20 words, NEVER a long brief!)",
   "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (never write 'Hook:'). Short paragraphs, zero fluff, concrete CTA, 2-4 compliant hashtags at the bottom.",
@@ -658,9 +655,9 @@ ${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "me
 
   const conciseCta = (() => {
     const rawCta = (post.cta || '').trim()
-    if (rawCta && rawCta.length <= 48 && !/^build\s+high-trust\s+demand/i.test(rawCta)) return rawCta
-    if (canonicalHost) return `Explore ${canonicalHost}`
-    return `Learn more about ${brandInfo.name}`
+    if (rawCta && rawCta.length <= 48 && !/^build\s+high-trust\s+demand/i.test(rawCta) && !/^explore\s+/i.test(rawCta)) return rawCta
+    if (canonicalHost) return canonicalHost
+    return ''
   })()
 
   const ownerFacts = (post.ownerFacts || []).map(f => f.text)
@@ -698,9 +695,11 @@ CRITICAL FACTUAL & DISCIPLINE RULES:
 - ZERO literal bracket placeholders like "[link to docs]" or "[URL]" and ZERO literal "\\n" text escapes.
 - NEVER put a long execution brief or paragraph onto an image ("innerCopyHeadline" <= 11 words, "innerCopySubcopy" <= 20 words).
 - ONE unified "outerCaption" (Line 1 IS the hook; never output labels like "Opening Hook:" or "Caption:").
-- ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER end with generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
+- ANSWER THIS POST'S EXACT BRIEF & HOOK: Every line must directly serve THIS post's approved topic, hook, and angle. NEVER paste onboarding setup metadata (such as "No website. Orders come through...", "no domain provided", or raw brand-profile notes) into customer-facing copy.
+- NEVER paste the same repeated product spec sheet or brochure list into every post. Vary the concrete detail, moment, or customer question per post.
+- ONE POST = ONE PRODUCT WEDGE, ONE TENSION (CMO RULE): Focus each post on ONE single product or workflow tension. NEVER write a brochure laundry list naming 3+ products in the closing line (e.g., never "Explore Product A, Product B, and Product C"). NEVER output fake "Explore [Brand]" button labels or generic corporate brochure CTAs like "Ask for a technical walkthrough", "Book a demo to learn more", or "Contact us today". End with a sharp operator/founder-voice distribution hook (a concrete question, teardown prompt, or single-link proof check).
 ${AUDIENCE_REACH_RULE}
-- ZERO em-dashes, zero en-dashes, zero AI slop buzzwords.
+- BANNED PATTERNS (STRICT ZERO TOLERANCE): ZERO "not X, it's Y" contrasts, ZERO one-line mic-drop closers ("Read that again.", "Let that sink in.", "Full stop."), ZERO hype words ("revolutionary", "game-changer", "unleash", "supercharge", "seamless", "effortless", "next-level"), ZERO em-dashes or en-dashes, and ZERO rhythmic lists of three written only for cadence ("No X. No Y. No Z.", "Faster, smarter, better").
 - Return ONLY raw valid JSON.`
 
   const buildUserPrompt = (extraCorrection?: string) => `OWNER WORDS (verbatim, latest corrections win):
@@ -744,27 +743,10 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   const cleanContactCopy = contactCopyCleaner([...ownerFacts, ...catalogFacts, ...savedFacts(params)], brandInfo.name)
   const parseDraft = (raw: Record<string, unknown>) => {
-    const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
-    const visualLayout = (validLayouts.has(String(raw.visualLayout))
-      ? String(raw.visualLayout)
-      : isCarousel
-      ? 'carousel_cover'
-      : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
-
     const cleanNewlines = (s: string) => cleanContactCopy(stripLongDashes(s.replace(/\\n/g, '\n')))
     const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || '')).slice(0, 120)
     const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || '')).slice(0, 180)
     const outerCaption = cleanNewlines(String(raw.outerCaption || '')) || [innerCopyHeadline, innerCopySubcopy].filter(Boolean).join('\n\n')
-    const assetBrief =
-      deliverableMode === 'photo_required'
-        ? cleanNewlines(
-            String(
-              raw.assetBrief ||
-                `Capture an authentic, high-resolution ${brandInfo.industry} photograph featuring ${(brandInfo.coreProducts || [brandInfo.name])[0]} with natural brand-aligned lighting.`
-            )
-          )
-        : undefined
-
     const carouselSlides: CarouselSlideItem[] | undefined =
       isCarousel && Array.isArray(raw.carouselSlides)
         ? (raw.carouselSlides as Array<Record<string, unknown>>).slice(0, 6).map((s, i) =>
@@ -772,7 +754,7 @@ Use the same facts in the image and every platform caption.` : ''}`
               slideNum: Number(s.slideNum) || i + 1,
               headline: cleanNewlines(String(s.headline || `Slide ${i + 1}`)).slice(0, 110),
               body: cleanNewlines(String(s.body || '')).slice(0, 220),
-              visualNote: cleanNewlines(String(s.visualNote || 'Clean brand-native visual card')),
+              visualNote: '',
             })
           )
         : undefined
@@ -814,10 +796,10 @@ Use the same facts in the image and every platform caption.` : ''}`
     }
 
     return {
-      visualLayout,
+      visualLayout: isReel ? 'editorial_proof' as const : undefined,
       innerCopyHeadline,
       innerCopySubcopy,
-      assetBrief,
+      assetBrief: undefined,
       carouselSlides,
       reelShootSheet,
       outerCaption,
@@ -866,11 +848,6 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   // MAX 1 AUTOMATIC PREFRONTAL SURGICAL REWRITE if blockers were caught
   const blockers = audit.verificationReport.issues.filter((i) => i.severity === 'blocker')
-  if (!post.offerSelection && blockers.some(issue => issue.reason === unlinkedOfferHold)) {
-    const picked = autoOfferFor(readOffers(brandInfo), post)
-    if (picked) return withAutoOffer(params, picked)
-    if (params.interactive === true) return { ok: false, error: '', questions: [pickOfferQuestion] }
-  }
   const checkedHold = blockers.find(i => i.category === 'regulated_risk' && i.phrase.trim())?.reason
   if (blockers.length > 0) {
     const correctionNotes = blockers

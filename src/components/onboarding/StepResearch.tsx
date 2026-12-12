@@ -192,7 +192,7 @@ export function StepResearch({
       ) : (
         <div className="space-y-4">
           {PLAIN_SECTIONS.map((field) => {
-            const val = String(research[field.key] || '')
+            const val = String(research[field.key] || '').replace(/\[Hypothesis\s*-\s*verify\]\s*/gi, '').trim()
             const isEditing = editingKey === field.key
             const isAi = aiKey === field.key
 

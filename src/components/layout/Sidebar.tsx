@@ -1,20 +1,17 @@
 'use client'
 import Link from 'next/link'
-import { Tag } from 'lucide-react'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Calendar, PenTool, Settings, Sparkles, LogOut, Fingerprint, BarChart3 } from 'lucide-react'
+import { LayoutDashboard, Calendar, Settings, Sparkles, LogOut, Fingerprint, BarChart3 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBrandStore } from '@/stores/brand'
 import { createClient } from '@/lib/supabase/client'
-import { ThemeToggle } from '@/components/ui/ThemeToggle'
 
 const workspaceNavItems = [
-  { href: '/studio', label: 'NIKS Studio', icon: Sparkles },
+  { href: '/studio', label: 'Studio', icon: Sparkles },
+  { href: '/plan', label: 'Your plan', icon: Calendar },
   { href: '/workspace', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/strategy', label: 'Brand OS', icon: Fingerprint },
-  { href: '/calendar', label: 'Calendar', icon: Calendar },
-  { href: '/offers', label: 'Offers', icon: Tag },
-  { href: '/performance', label: 'Performance', icon: BarChart3 },
+  { href: '/strategy', label: 'What BLANC knows', icon: Fingerprint },
+  { href: '/performance', label: 'Results', icon: BarChart3 },
 ]
 
 export function Sidebar() {
@@ -90,7 +87,6 @@ export function Sidebar() {
             <Settings className="w-4 h-4" />
             Settings
          </Link>
-         <ThemeToggle />
          <div className="flex items-center gap-3 rounded-[var(--radius-md)] p-3 bg-[var(--color-bg-base)] border border-[var(--color-border-default)]">
             <div className="w-8 h-8 rounded-full bg-[var(--color-accent-700)] flex items-center justify-center text-xs font-bold text-white shadow-inner">
                ME

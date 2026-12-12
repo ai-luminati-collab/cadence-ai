@@ -1,0 +1,142 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, readdir } from 'node:fs/promises'
+import { makeFinishedPostPictures, isFinishedPictureBatch } from '../src/lib/server/post-picture-pipeline.ts'
+import { uploadFinishedPictureBatch } from '../src/lib/server/store-post-pictures.ts'
+import { basePhotoPrompt, briefSchema, designSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
+import { renderClaudePicture } from '../src/lib/server/post-artwork-renderer.ts'
+import { newOffer } from '../src/lib/offers/catalog.ts'
+
+const photoUrl = 'https://fixture.test/tube.jpg'
+const product = {
+  ...newOffer('tea', 'Green Tea'), confirmedAt: '2026-12-10T12:00:00.000Z',
+  photos: [{ id: 'tube', url: photoUrl, ownPhoto: true, grade: 'use_as_is', role: 'main' }],
+  detailList: [{ feature: 'Pack size', value: '250 g', exact: true }],
+}
+const brand = { id: 'fixture', brandInfo: { name: 'Brand', industry: 'Tea shop', offers: [product] } }
+const post = { id: 'p', platform: 'Instagram', topic: 'A quiet morning', format: 'Static', innerCopyHeadline: 'Pour slowly', outerCaption: 'Pour slowly.' }
+const graphic = { kind: 'graphic', productId: null, subject: '', setting: '', lighting: '', framing: '' }
+const photo = { kind: 'product', productId: 'tea', subject: 'Tea pouch', setting: 'On a pale ash table', lighting: 'Soft side light', framing: 'Close still life' }
+const plan = slides => ({ idea: 'A quiet morning', concept: 'A quiet still life', slides })
+const type = { kind: 'type', word: 'headline', x: 80, y: 690, w: 840, h: 230, size: 64, weight: 700, color: '#342010', align: 'left', lineHeight: 1.2 }
+const graphicDesign = { background: '#fcf4e9', marks: [type] }
+const photoDesign = { ...graphicDesign, marks: [{ kind: 'photo', x: 80, y: 60, w: 840, h: 550, fit: 'contain' }, type] }
+const photoResult = endpoint => ({ ok: true, data: { endpoint, imageUrl: 'https://fixture.test/base.png' } })
+const verified = { usable: true, reason: '', visibleText: ['250 g'], matches: [] }
+
+test('a carousel uses a Claude brief and Claude code for each slide and only edits the exact product photo', async () => {
+  let rendered = 0
+  const calls = []
+  const batch = await makeFinishedPostPictures({
+    brand, post: { ...post, format: 'Carousel', carouselSlides: [{ headline: 'Pour slowly' }, { headline: 'Take a breath' }] },
+  }, {
+    claude: async (_, __, input, ___, schema) => {
+      calls.push(schema)
+      if (schema === briefSchema) return plan([photo, graphic])
+      if (schema === photoCheckSchema) return verified
+      return Array.isArray(input) ? photoDesign : graphicDesign
+    },
+    photo: async input => {
+      assert.equal(input.requestedEngine, 'gpt-image-2')
+      assert.deepEqual(input.referenceImageUrls, [photoUrl])
+      assert.doesNotMatch(input.basePhotoPrompt, /Pour slowly|Take a breath/)
+      return photoResult('openai/gpt-image-2/edit')
+    },
+    render: async (_, options) => {
+      rendered++
+      if (rendered === 1) assert.equal(options.photo, 'https://fixture.test/base.png')
+      else assert.equal(options.photo, undefined)
+      return Buffer.from('fixture')
+    },
+  })
+  assert.deepEqual(calls, [briefSchema, photoCheckSchema, designSchema, designSchema])
+  assert.equal(batch.slides.length, 2)
+  assert.equal(isFinishedPictureBatch(batch), false)
+  await assert.rejects(uploadFinishedPictureBatch({}, 'fixture', batch), /Claude must finish/)
+})
+
+test('graphic-only art uses no image model and renders Claude drawing code', async () => {
+  const batch = await makeFinishedPostPictures({ brand, post }, {
+    claude: async (_, __, ___, ____, schema) => schema === briefSchema ? plan([graphic]) : graphicDesign,
+    photo: () => assert.fail('graphic requested a photograph'),
+    render: renderClaudePicture,
+  })
+  assert.equal(batch.slides[0].png.subarray(1, 4).toString(), 'PNG')
+})
+
+test('Claude corrects bad coordinates without another base photo', async () => {
+  let pictures = 0
+  let designs = 0
+  const { slides } = await makeFinishedPostPictures({ brand, post }, {
+    claude: async (_, prompt, __, ___, schema) => {
+      if (schema === briefSchema) return plan([photo])
+      if (schema === photoCheckSchema) return verified
+      designs++
+      if (designs === 1) return { ...photoDesign, marks: [{ ...photoDesign.marks[0], y: -5 }, ...photoDesign.marks.slice(1)] }
+      assert.match(prompt, /first design failed validation at marks\.0\.y/)
+      return photoDesign
+    },
+    photo: async () => { pictures++; return photoResult('openai/gpt-image-2/edit') },
+    render: async () => Buffer.from('picture'),
+  })
+  assert.equal(slides.length, 1)
+  assert.equal(designs, 2)
+  assert.equal(pictures, 1)
+})
+
+test('a text request cannot reach the photo model, and other models cannot produce the base', async () => {
+  for (const instruction of ['add a headline', 'write text on top', 'place the logo', 'use “HELLO” in the sky', 'paint a sign with the slogan']) {
+    assert.throws(() => basePhotoPrompt({ ...photo, setting: instruction }, true), /clean photo brief/)
+  }
+  await assert.rejects(makeFinishedPostPictures({ brand, post }, {
+    claude: async () => plan([photo]), photo: async () => photoResult('other/image/edit'), render: () => assert.fail('unapproved model rendered'),
+  }), /base photo is temporarily unavailable/)
+})
+
+test('unavailable Claude, missing design, mismatched product and missing carousel brief cannot create pictures', async () => {
+  for (const [scenario, expected] of [
+    ['brief', /Claude unavailable/], ['design', /Claude unavailable/], ['product', /product and picture check/], ['slides', /brief every picture/],
+  ]) {
+    await assert.rejects(makeFinishedPostPictures({ brand, post }, {
+      claude: async (_, __, ___, ____, schema) => {
+        if (schema === briefSchema) {
+          if (scenario === 'brief') throw Error('Claude unavailable')
+          return scenario === 'slides' ? plan([photo, graphic]) : plan([photo])
+        }
+        if (schema === photoCheckSchema) return scenario === 'product' ? { ...verified, visibleText: ['25 g'] } : verified
+        throw Error('Claude unavailable')
+      },
+      photo: async () => photoResult('openai/gpt-image-2/edit'),
+      render: () => assert.fail(scenario + ' rendered'),
+    }), expected)
+  }
+})
+
+test('production still paths cannot call a model transport or a template author directly', async () => {
+  const root = new URL('../src/', import.meta.url)
+  async function entries(dir) {
+    const files = await readdir(new URL(dir, root), { withFileTypes: true })
+    return (await Promise.all(files.map(file => {
+      const path = dir + file.name
+      return file.isDirectory() ? entries(path + '/') : [path]
+    }))).flat()
+  }
+  const allow = new Set(['lib/fal-visual-router.ts', 'lib/server/post-picture-pipeline.ts', 'actions/taste.ts'])
+  const files = (await entries('')).filter(path => /\.tsx?$/.test(path))
+  for (const path of files) {
+    const code = await readFile(new URL(path, root), 'utf8')
+    if (!allow.has(path)) assert.doesNotMatch(code, /\b(?:generateFalVisual|startFalVisualJob)\(/, path)
+    if (!path.startsWith('lib/reels/')) assert.doesNotMatch(code, /(?:images\.generate|images\.edit)\(/, path)
+    if (/^app\/api\//.test(path)) assert.doesNotMatch(code, /\b(?:renderSavedPostPictures|composePostPictures)\(/, path)
+  }
+  const claude = await readFile(new URL('lib/code-visual-engine.ts', root), 'utf8')
+  assert.match(claude, /Anthropic/)
+  assert.doesNotMatch(claude, /callZdrChat|scaleway|runSpecialistJson|planSlides|fallback/i)
+})
+
+test('the open-model provider refuses still brief and design jobs before any request', async () => {
+  const { callZdrChat } = await import('../src/lib/zdr-provider.ts')
+  for (const job of ['art_director', 'design_to_code']) {
+    await assert.rejects(callZdrChat({ job, system: 'test', user: 'test' }), /Claude authors still-picture/)
+  }
+})
