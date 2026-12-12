@@ -5,7 +5,7 @@ import { date, localChat, stranger } from './helpers/brand-chat-local.mjs'
 import { chatProviders } from '../src/lib/brand-chat/providers.ts'
 import { apifyCharge } from '../src/lib/brand-chat/apify-run.ts'
 import { chatWeek } from '../src/lib/brand-chat/delivery.ts'
-import { isGreeting, parseOwnerTurn, turnContext } from '../src/lib/brand-chat/turn.ts'
+import { isGreeting, parseOwnerTurn, turnContext, turnOutput } from '../src/lib/brand-chat/turn.ts'
 import { pageFacts } from '../src/lib/plan/reader.ts'
 import { BRAND_KIT_NAME, monthWaitCopy, onboardingSteps, setupProgressFor } from '../src/lib/brand-chat/setup-progress.ts'
 import { verifyBrandKit } from '../src/lib/brand-chat/kit-check.ts'
@@ -27,6 +27,21 @@ test('only plain greetings bypass contextual classification and model output is 
   assert.equal(context.setup.facts.length, 12)
   assert.deepEqual(context.brandData, { month: 'January' })
 })
+
+test('Claude gets a compact owner-turn grammar and cadence edits still pass strict validation', () => {
+  const turn = turnOutput.schema.properties.turn
+  assert.equal(turn.type, 'object')
+  assert.equal(turn.anyOf, undefined)
+  assert.equal(turn.properties.changesJson.type, 'string')
+  const changes = {
+    channels: [{ action: 'set', channel: 'instagram', postsPerWeek: 2, split: null }],
+    competitors: null, promote: null, avoid: null, autopilot: null, evergreenContinuity: null,
+  }
+  const reply = (value) => JSON.stringify({ turn: { action: 'change_scope', changesJson: JSON.stringify(value) } })
+  assert.deepEqual(parseOwnerTurn(reply(changes)), { action: 'change_scope', changes })
+  assert.throws(() => parseOwnerTurn(reply({ ...changes, channels: [{ action: 'set', channel: 'instagram', postsPerWeek: -1, split: null }] })))
+})
+
 
 test('new brand: website to account baseline, persisted goal, reply, and team note', async () => {
   const chat = await localChat()

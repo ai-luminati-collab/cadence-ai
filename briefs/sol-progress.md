@@ -17,11 +17,13 @@
 
 ## Spend and approvals
 
-- Round 4 live provider spend is **$0 of $30**. The three-business Preview run has not started. No Preview test brands were connected to any real social accounts.
+- Round 4 live provider spend is **$0 of $30**. The spend figure in this line predates the live run. See Preview run for live validation. No Preview test brands were connected to any real social accounts.
 - Yash approved the [eight SQL files](sol-sql-batch.md) with Claude and Fal each raised to the shared $30 cap. Verified the refreshed spend-file hash and ran 82 database checks plus seven Round 4 disposable tests before shared Supabase. Reinstate narrower per-owner provider caps before launch.
 
 ## Preview run
 
 - The initial Vercel branch deployment succeeded at `9207811`. The stable [blanc-chat Preview](https://cadence-ai-git-blanc-chat-ai-luminati-collabs-projects.vercel.app/brand-chat) is the test entry. The [Preview deployment at `aceb2ed`](https://vercel.com/ai-luminati-collabs-projects/cadence-ai/8AYrUnJDK3i8JcqWutmtXW758yoM) completed successfully with the live workspace screens. The 490-test regression suite passed on that commit. Instagram, Facebook and LinkedIn OAuth initiation for chat brands is disabled on Preview.
-- Brand 1 is queued for the Bombay Island Coffee Company café and roastery. [Official website](https://www.bombayisland.com/) · [Full City Roast product reference](https://www.bombayisland.com/products/full-city-roast). Start the brand from this website once a BLANC workspace member signs in to the Preview. The new branch alias opened the BLANC login form. No new brand or provider requests were started. Recorded provider spend is **$0**.
+- Brand 1 is the Bombay Island Coffee Company café and roastery. [Official website](https://www.bombayisland.com/) · [Full City Roast product reference](https://www.bombayisland.com/products/full-city-roast). Preview sign-in succeeded. The website-only setup created [the new test brand](https://cadence-ai-git-blanc-chat-ai-luminati-collabs-projects.vercel.app/brand-chat?brandId=brand_chat_584c942b0bdc4db08c0f0f193030cad3) and research began. The previous $0 spend was measured before this run. No social accounts were connected.
 - Confirm the full Month and its actual receipts before starting brands 2 and 3. The cross-platform weekly and delivery paths still need live acceptance. Until Yash picks a Brand Kit visualization, Orbit is the provisional one.
+
+- Bombay Island completed the Preview research step. BLANC surfaced the official public Instagram profile and 11,939 followers. The goal message failed twice before Claude returned a usage receipt. Four attempts reserved a combined $0.47711 against the cap. Confirmed Apify spend at this checkpoint was $0.046, with the Instagram run’s charge and the Claude attempts still unreconciled. None of these pending reservations are counted as measured provider charges. Simplified the goal and scope response grammar and retained local validation before retrying the same test brand.

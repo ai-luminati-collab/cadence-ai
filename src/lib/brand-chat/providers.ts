@@ -18,7 +18,9 @@ export class ClaudeUnavailable extends Error {}
 
 async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null
-  if (code === 401 || code === 403) await settle(0, { httpStatus: code })
+  if (typeof code === 'number' && [400, 401, 403, 404, 413, 422].includes(code)) {
+    await settle(0, { httpStatus: code })
+  }
   throw error
 }
 const knownCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined
