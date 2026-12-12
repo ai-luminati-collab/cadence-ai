@@ -53,7 +53,7 @@ export async function editChatPost(db: SupabaseClient, input: z.infer<typeof pos
     content = await checkMonthCaption(existing, input.caption, kit, claude)
   } else if (operation === 'direction') {
     content = { ...existing, stage2Ready: false, productionStatus: 'queued', pictureStatus: undefined, finishedPictures: undefined,
-      chatMonth: { ...month, held: undefined, confirmedFlags: [], creativeDirection: input.instruction } }
+      chatMonth: { ...month, held: undefined, reviewFlags: [], confirmedFlags: [], creativeDirection: input.instruction } }
     kind = 'copy'
   } else if (operation === 'photo') {
     const match = document?.data.brandInfo?.productImages?.find(asset => asset.url === input.src)
