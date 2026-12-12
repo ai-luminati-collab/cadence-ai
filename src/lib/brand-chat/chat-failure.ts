@@ -32,7 +32,14 @@ export function chatFailureDetails(error: unknown) {
   const codeBug = error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError
   const unexpected = reason === 'unexpected_step_failure'
     ? { errorName: name || typeof error, ...(codeBug ? { errorMessage: message.slice(0, 200) } : {}) } : {}
-  return { reason, ...unexpected, ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
+  // Field paths and check codes only: which part of a reply failed, never what it said.
+  const zodIssues = (details as { issues?: unknown }).issues
+  const issues = name === 'ZodError' && Array.isArray(zodIssues)
+    ? { issues: zodIssues.slice(0, 5).map(issue => {
+      const row = issue as { path?: unknown; code?: unknown }
+      return (Array.isArray(row.path) ? row.path.join('.') : '') + ':' + (typeof row.code === 'string' ? row.code : '')
+    }).join(' ') } : {}
+  return { reason, ...unexpected, ...issues, ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
 }
 
 export function logChatFailure(step: string, error: unknown, run?: Pick<ChatRun, 'id' | 'brandId' | 'attempt'>) {
