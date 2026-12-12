@@ -63,7 +63,10 @@ export const POST = withApiTelemetry("api/media/upload", async function POST(req
       const valid = ext === 'jpg' ? bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
         : ext === 'png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
           : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
-      if (!valid) return NextResponse.json({ error: 'I couldn’t open that photo. Choose a JPEG, PNG or WebP.' }, { status: 400 })
+      if (!valid) {
+        console.warn('[chat/photo-upload]', { brandId: chatBrandId, stage: 'format', type: file.type, bytes: bytes.length })
+        return NextResponse.json({ error: 'I couldn’t open that photo. Choose a JPEG, PNG or WebP.' }, { status: 400 })
+      }
     }
     const uploadFailure = (stage: string, error: unknown) => {
       if (!chatPhoto) return

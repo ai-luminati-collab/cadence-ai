@@ -265,10 +265,12 @@ test('Pinterest pin summaries keep valid size-keyed pictures and reject duplicat
     { id: '123458', is_video: true, imageUrl: 'https://i.pinimg.com/236x/video.jpg' },
     { id: '123459', images: { '474x': { url: 'https://i.pinimg.com/474x/beans.jpg' } } },
     { id: '123460', title: 'Unknown host', imageUrl: 'https://example.com/photo.jpg' },
+    { id: 'e1_opaque', url: null, thumbnailUrl: 'https://i.pinimg.com/236x/counter.jpg', altText: 'Coffee counter' },
   ]
   assert.deepEqual(pictureCandidates(rows, new Set()), [
     { imageUrl: image, pinUrl: 'https://www.pinterest.com/pin/123456/', title: 'Roastery window' },
     { imageUrl: 'https://i.pinimg.com/474x/beans.jpg', pinUrl: 'https://www.pinterest.com/pin/123459/', title: 'Pinterest style reference' },
+    { imageUrl: 'https://i.pinimg.com/236x/counter.jpg', pinUrl: 'https://i.pinimg.com/236x/counter.jpg', title: 'Coffee counter' },
   ])
 })
 

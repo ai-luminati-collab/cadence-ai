@@ -80,8 +80,8 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
             setSetsLeft(3 - result.setsUsed)
             setPickerRetried(false)
             return
-          } catch (issue) {
-            if (retried) throw issue
+          } catch {
+            if (retried) throw new Error('I couldn’t load the Pinterest pictures. You can try again.')
             retried = true
             setPickerRetried(true)
             setPickerStatus('I couldn’t load the Pinterest pictures. I’m trying again.')
