@@ -29,19 +29,19 @@ test('only plain greetings bypass contextual classification and model output is 
   assert.deepEqual(context.brandData, { month: 'January' })
 })
 
-test('Claude gets a compact owner-turn grammar and cadence edits still pass strict validation', () => {
-  const turn = turnOutput.schema.properties.turn
-  assert.equal(turn.type, 'object')
-  assert.equal(turn.anyOf, undefined)
-  assert.equal(turn.properties.changesJson.type, 'string')
+test('Claude compiles only the chat envelope and cadence edits still pass strict validation', () => {
+  assert.deepEqual(Object.keys(turnOutput.schema.properties), ['turnJson'])
+  assert.equal(turnOutput.schema.properties.turnJson.type, 'string')
   const changes = {
     channels: [{ action: 'set', channel: 'instagram', postsPerWeek: 2, split: null }],
     competitors: null, promote: null, avoid: null, autopilot: null, evergreenContinuity: null,
   }
-  const reply = (value) => JSON.stringify({ turn: { action: 'change_scope', changesJson: JSON.stringify(value) } })
+  const reply = (value) => JSON.stringify({ turnJson: JSON.stringify({ action: 'change_scope', changes: value }) })
   assert.deepEqual(parseOwnerTurn(reply(changes)), { action: 'change_scope', changes })
   assert.throws(() => parseOwnerTurn(reply({ ...changes, channels: [{ action: 'set', channel: 'instagram', postsPerWeek: -1, split: null }] })))
+  assert.throws(() => parseOwnerTurn(JSON.stringify({ turnJson: JSON.stringify({ action: 'publish_now' }) })))
 })
+
 
 
 test('new brand: website to account baseline, persisted goal, reply, and team note', async () => {
