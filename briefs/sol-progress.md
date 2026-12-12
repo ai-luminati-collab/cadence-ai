@@ -22,6 +22,6 @@
 
 ## Preview run
 
-- The initial Vercel branch deployment succeeded at `9207811`. The stable [blanc-chat Preview](https://cadence-ai-git-blanc-chat-ai-luminati-collabs-projects.vercel.app/brand-chat) is the test entry. `aceb2ed` adds the live workspace screens. Instagram, Facebook and LinkedIn OAuth initiation for chat brands is disabled on Preview.
+- The initial Vercel branch deployment succeeded at `9207811`. The stable [blanc-chat Preview](https://cadence-ai-git-blanc-chat-ai-luminati-collabs-projects.vercel.app/brand-chat) is the test entry. The [Preview deployment at `aceb2ed`](https://vercel.com/ai-luminati-collabs-projects/cadence-ai/8AYrUnJDK3i8JcqWutmtXW758yoM) completed successfully with the live workspace screens. The 490-test regression suite passed on that commit. Instagram, Facebook and LinkedIn OAuth initiation for chat brands is disabled on Preview.
 - Brand 1 is queued for the Bombay Island Coffee Company café and roastery. [Official website](https://www.bombayisland.com/) · [Full City Roast product reference](https://www.bombayisland.com/products/full-city-roast). Start the brand from this website once a BLANC workspace member signs in to the Preview. The new branch alias opened the BLANC login form. No new brand or provider requests were started. Recorded provider spend is **$0**.
 - Confirm the full Month and its actual receipts before starting brands 2 and 3. The cross-platform weekly and delivery paths still need live acceptance. Until Yash picks a Brand Kit visualization, Orbit is the provisional one.
