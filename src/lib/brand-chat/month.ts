@@ -111,8 +111,8 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
       continue
     }
     const check = grade.parse(kitJson(await claude(
-      'Check the actual post against the Brand Kit. Grade the product names and prices, supported claims, voice, banned words, customer moment and any need for consent. Reject unsupported details. Flag faces, new products, prices and claims. Ask the owner one short question only when the post must rely on a specific missing fact that cannot simply be removed.',
-      JSON.stringify({ draft, channel: post.platform, format: post.format, ownerAnswers: post.ownerFacts || [] }), stable, 700, zodOutputFormat(grade),
+      'Check the actual post against the Brand Kit. Grade product names and prices, supported claims, voice, banned words, customer moment and consent. The owner’s creativeDirection is part of the check. Reject any detail that direction specifically excludes, even if it appears in the Brand Kit. Reject unsupported details and promises. Flag faces, new products, prices and claims. Ask the owner one short question only when the post must rely on a specific missing fact that cannot simply be removed.',
+      JSON.stringify({ draft, channel: post.platform, format: post.format, creativeDirection: post.chatMonth?.creativeDirection, ownerAnswers: post.ownerFacts || [] }), stable, 700, zodOutputFormat(grade),
     )))
     // The independent check is the final decision about what this rewritten post needs.
     // The writer can report an uncertainty it already avoided in the actual caption.
@@ -147,15 +147,15 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
 export async function checkMonthCaption(post: CalendarPost, caption: string, kit: ChatBrandKit, claude: KitClaude): Promise<CalendarPost> {
   const edited = { ...post, outerCaption: caption }
   const checked = grade.parse(kitJson(await claude(
-    'Check this exact owner-edited caption and the existing visual copy against the Brand Kit. Check the names, prices, evidence for all claims, voice and permissions. Do not rewrite it. Flag any price, claim, face or new product. Fail when a claim cannot be supported.',
-    JSON.stringify({ caption, headline: post.innerCopyHeadline, body: post.innerCopySubcopy, slides: post.carouselSlides, platform: post.platform }),
+    'Check this exact owner-edited caption and the existing visual copy against the Brand Kit. Check the names, prices, evidence for all claims, voice and permissions. Do not rewrite it. Respect creativeDirection and reject details it excludes. Flag any price, claim, face or new product. Fail when a claim cannot be supported.',
+    JSON.stringify({ caption, headline: post.innerCopyHeadline, body: post.innerCopySubcopy, slides: post.carouselSlides, platform: post.platform, creativeDirection: post.chatMonth?.creativeDirection }),
     kitForAgent(kit), 700, zodOutputFormat(grade),
   )))
   if (!checked.passed || checked.missingQuestion) throw new Error(checked.missingQuestion || checked.reason || 'I couldn’t verify the edited caption.')
   return { ...edited, verificationReport: {
     status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true,
     checkedAt: new Date().toISOString(), modelUsed: 'claude-opus-5-5', checkedTextHash: computePostTextFingerprint(edited), issues: [],
-  }, chatMonth: { ...post.chatMonth!, reviewFlags: [...new Set([...post.chatMonth!.reviewFlags, ...checked.flags])],
-    confirmedFlags: post.chatMonth?.confirmedFlags?.filter(flag => flag !== 'claim' && flag !== 'price' && !checked.flags.includes(flag)),
+  }, chatMonth: { ...post.chatMonth!, reviewFlags: [...new Set([...post.chatMonth!.reviewFlags.filter(flag => flag === 'face'), ...checked.flags])],
+    confirmedFlags: post.chatMonth?.confirmedFlags?.filter(flag => flag === 'face'),
   } }
 }
