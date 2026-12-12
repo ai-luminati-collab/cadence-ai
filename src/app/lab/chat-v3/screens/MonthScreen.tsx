@@ -169,7 +169,7 @@ export default function MonthScreen({
               <li key={r.id}>
                 <span className={s.badge}>{r.weekTheme}</span>
                 <p style={{ margin: '6px 0 3px' }}>
-                  <strong>Because</strong> {r.because}, <strong>we’re doing</strong> {r.doing}
+                  <strong>Because</strong> {r.because} — {r.doing}
                 </p>
                 <span className={s.meta}>Evidence: {r.source}</span>
               </li>
