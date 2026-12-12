@@ -1,6 +1,7 @@
 import { after } from 'next/server'
 import { z } from 'zod'
 import { ApifyHttpError, reconcileChatApifyCharges } from '@/lib/brand-chat/apify-run'
+import { chatFailureDetails } from '@/lib/brand-chat/chat-failure'
 import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
 import { access } from '@/lib/plan/server'
 import { getOrRunPictureSet, savePicturePicks } from '@/lib/onboarding/pictures.server'
@@ -68,7 +69,7 @@ export async function POST(req: Request) {
   } catch (e) {
     console.error('[onboarding/pictures] POST failed', e instanceof ApifyHttpError ? { status: e.status, reason: e.reason }
       : e instanceof Error && /^(Pinterest search|Not enough Pinterest|Not enough strong|Could not verify capped|The picture search)/.test(e.message)
-        ? e.message : { kind: e instanceof Error ? e.name : 'unknown' })
+        ? e.message : chatFailureDetails(e))
     return Response.json(
       { error: 'I couldn’t load the Pinterest pictures. You can try again.' },
       { status: 500 },
