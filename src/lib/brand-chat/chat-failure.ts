@@ -28,7 +28,11 @@ export function chatFailureDetails(error: unknown) {
     : 'unexpected_step_failure'
   const providerRequestId = typeof details.requestID === 'string' && /^req_[a-z0-9_-]{5,100}$/i.test(details.requestID)
     ? details.requestID : undefined
-  return { reason, ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
+  // Code bugs carry code-made messages, never provider or owner text, so they are safe to log and say what broke.
+  const codeBug = error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError
+  const unexpected = reason === 'unexpected_step_failure'
+    ? { errorName: name || typeof error, ...(codeBug ? { errorMessage: message.slice(0, 200) } : {}) } : {}
+  return { reason, ...unexpected, ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
 }
 
 export function logChatFailure(step: string, error: unknown, run?: Pick<ChatRun, 'id' | 'brandId' | 'attempt'>) {
