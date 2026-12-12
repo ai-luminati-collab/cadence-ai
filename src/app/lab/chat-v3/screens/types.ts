@@ -668,6 +668,7 @@ export interface PostDetailScreenProps {
   onSaveCaption: (postId: string, caption: string) => void | Promise<void>
   onRequestChange: (postId: string, requestText: string) => void
   onRetryPicture?: (postId: string) => void
+  onResolveQuestion?: (answer?: string) => Promise<void>
   onSwapPicture: (postId: string, alternativeId: string) => void
   onUseMyPhoto: (postId: string, payload: { label: string; src: string; hasConsent: boolean }) => void
   onUploadPhoto?: (file: File) => Promise<string>

@@ -101,7 +101,8 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   for (let attempt = 0; attempt < 2; attempt++) {
     const draft = draftSchema.parse(kitJson(await claude(
       'Write one finished post and cite the exact Brand Kit evidence ids. Use the brand’s language mix and the real customer moment. Give people a specific reason to act or a question worth answering. When creativeDirection is present, follow it over the previous topic or customer moment. If it asks for a question or graphic without factual claims, cite the brand identity or voice as supporting evidence. Prefer a rewrite without any uncertain detail over asking the owner. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Supply content only; a designer will plan the picture separately.',
-      JSON.stringify({ slotDate: post.date, topic: post.topic, customerMoment: post.conceptSummary, creativeDirection: post.chatMonth?.creativeDirection, channel: post.platform, format: post.format, correction: revise,
+      JSON.stringify({ slotDate: post.date, ...(post.chatMonth?.creativeDirection ? { creativeDirection: post.chatMonth.creativeDirection }
+          : { topic: post.topic, customerMoment: post.conceptSummary }), channel: post.platform, format: post.format, correction: revise,
         ownerAnswers: post.ownerFacts || [], omitUnconfirmedDetail: post.chatMonth?.omitHeldClaim || false }),
       stable, 2600, zodOutputFormat(draftSchema),
     )))

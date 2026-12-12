@@ -419,6 +419,9 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   const sessionVisible = Boolean(month && month.session.id === activeMonth)
   const subpage = Boolean(postId || connectorsOpen)
   const currentPost = post?.post.id === postId ? post : null
+  const heldDetailQuestion = currentPost?.post.chatMonth?.held?.question
+  const openPostQuestion = heldDetailQuestion && dashboard?.questions.find(question =>
+    question.postId === currentPost?.post.id && question.prompt === heldDetailQuestion)
   const settingUp = home?.setup && !home.setup.firstMonthApprovedAt
 
   return <div className={`blancV3 ${s.shell}`}>
@@ -529,6 +532,9 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
         {home && currentPost && <PostDetailScreen key={currentPost.post.id + ':' + currentPost.version} {...postData(home, currentPost, dashboard)} live
           onBack={() => move(tab)} onUploadPhoto={uploadPhoto} onOpenMonthApproval={() => move('Month')}
           onApproveException={id => reportAction(approve([id]))}
+          onResolveQuestion={home.editable && openPostQuestion ? answer =>
+            act('held-question', { id: openPostQuestion.id, choice: answer ? 'answer' : 'skip', answer })
+              .then(() => { refreshDashboard(value => value + 1) }) : undefined}
           onSaveCaption={(id, caption) => act('post-edit', { postId: id, version: currentPost.version, operation: 'caption', caption }).then(() => { refreshDashboard(value => value + 1) })}
           onRetryPicture={id => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'retry_picture' }))}
           onRequestChange={(id, instruction) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'direction', instruction }))}

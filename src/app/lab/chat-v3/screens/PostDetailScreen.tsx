@@ -47,6 +47,7 @@ export default function PostDetailScreen({
   onSaveCaption,
   onRequestChange,
   onRetryPicture,
+  onResolveQuestion,
   onSwapPicture,
   onUseMyPhoto,
   onUploadPhoto,
@@ -69,6 +70,7 @@ export default function PostDetailScreen({
   const [captionDraft, setCaptionDraft] = useState(activeVariant.caption)
   const [savedCaptions, setSavedCaptions] = useState<Record<string, string>>({})
   const [changeRequest, setChangeRequest] = useState('')
+  const [factAnswer, setFactAnswer] = useState('')
   const [captionReceipt, setCaptionReceipt] = useState<string | null>(null)
   const [requestReceipt, setRequestReceipt] = useState<string | null>(null)
 
@@ -119,6 +121,20 @@ export default function PostDetailScreen({
       setCaptionReceipt('Caption checked and saved. I’ve kept the edit for your weekly review.')
     } catch (issue) {
       setActionError(issue instanceof Error ? issue.message : 'I couldn’t save your caption.')
+    } finally {
+      setActionPending(false)
+    }
+  }
+
+  async function resolveQuestion(answer?: string) {
+    if (!onResolveQuestion) return
+    setActionPending(true)
+    setActionError('')
+    try {
+      await onResolveQuestion(answer)
+      setFactAnswer('')
+    } catch (issue) {
+      setActionError(issue instanceof Error ? issue.message : 'I couldn’t save that detail.')
     } finally {
       setActionPending(false)
     }
@@ -553,6 +569,14 @@ export default function PostDetailScreen({
                 </div>
               </div>
             )}
+            {onResolveQuestion && <form className={s.actionRow} onSubmit={event => {
+              event.preventDefault()
+              if (factAnswer.trim()) void resolveQuestion(factAnswer.trim())
+            }}>
+              <label>Your answer <input className={s.input} value={factAnswer} maxLength={800} onChange={event => setFactAnswer(event.target.value)} /></label>
+              <button type="submit" className={s.primaryBtn} disabled={actionPending || !factAnswer.trim()}>Save answer</button>
+              <button type="button" className={s.secondaryBtn} disabled={actionPending} onClick={() => void resolveQuestion()}>Leave out this detail</button>
+            </form>}
             <strong style={{ fontSize: 13 }}>Brand Kit facts checked:</strong>
             <ul className={s.dividerList} style={{ marginTop: 6 }}>
               {post.whyThisPost.kitFactsUsed.map((fact) => (

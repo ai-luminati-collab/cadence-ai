@@ -502,6 +502,8 @@ export async function POST(request: Request) {
       if (!access.ok || access.userId !== user.id) return failed({ code: '42501' })
       const row = (await listOpenOwnerQuestions(targetBrandId, admin)).find(question => question.id === id)
       if (!row?.postId) return failed({ code: '40001' })
+      const post = (await getPostRow(targetBrandId, row.postId, admin)).row
+      if (post?.content.chatMonth?.held?.question !== row.prompt || post.approved_at) return failed({ code: '40001' })
       if (choice === 'answer' && !answer) return Response.json({ error: 'Enter the detail first.' }, { status: 422 })
       if (choice === 'answer') {
         const selected = row.answers.find(option => option.label === answer)
