@@ -530,6 +530,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onBack={() => move(tab)} onUploadPhoto={uploadPhoto} onOpenMonthApproval={() => move('Month')}
           onApproveException={id => reportAction(approve([id]))}
           onSaveCaption={(id, caption) => act('post-edit', { postId: id, version: currentPost.version, operation: 'caption', caption }).then(() => { refreshDashboard(value => value + 1) })}
+          onRetryPicture={id => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'retry_picture' }))}
           onRequestChange={(id, instruction) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'direction', instruction }))}
           onSwapPicture={() => undefined}
           onUseMyPhoto={(id, payload) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'photo', ...payload }))}

@@ -64,6 +64,26 @@ test('graphic-only art uses no image model and renders Claude drawing code', asy
   assert.equal(batch.slides[0].png.subarray(1, 4).toString(), 'PNG')
 })
 
+test('Claude corrects bad coordinates without another base photo', async () => {
+  let pictures = 0
+  let designs = 0
+  const { slides } = await makeFinishedPostPictures({ brand, post }, {
+    claude: async (_, prompt, __, ___, schema) => {
+      if (schema === briefSchema) return plan([photo])
+      if (schema === photoCheckSchema) return verified
+      designs++
+      if (designs === 1) return { ...photoDesign, marks: [{ ...photoDesign.marks[0], y: -5 }, ...photoDesign.marks.slice(1)] }
+      assert.match(prompt, /first design failed validation at marks\.0\.y/)
+      return photoDesign
+    },
+    photo: async () => { pictures++; return photoResult('openai/gpt-image-2/edit') },
+    render: async () => Buffer.from('picture'),
+  })
+  assert.equal(slides.length, 1)
+  assert.equal(designs, 2)
+  assert.equal(pictures, 1)
+})
+
 test('a text request cannot reach the photo model, and other models cannot produce the base', async () => {
   for (const instruction of ['add a headline', 'write text on top', 'place the logo', 'use “HELLO” in the sky', 'paint a sign with the slogan']) {
     assert.throws(() => basePhotoPrompt({ ...photo, setting: instruction }, true), /clean photo brief/)

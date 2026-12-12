@@ -84,6 +84,15 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
   }
 }
 
+export async function failedMonthPictureIds(db: SupabaseClient, brandId: string, postIds: string[]) {
+  if (!postIds.length) return new Set<string>()
+  const result = await db.from('post_jobs').select('post_id,status').eq('brand_id', brandId).eq('kind', 'picture')
+    .in('post_id', postIds).order('created_at', { ascending: false })
+  const latest = new Map<string, string>()
+  for (const job of result.data || []) if (!latest.has(job.post_id)) latest.set(job.post_id, job.status)
+  return new Set([...latest].filter(([, status]) => status === 'failed').map(([postId]) => postId))
+}
+
 export async function readChatMonth(db: SupabaseClient, brand: BrandData) {
   const session = brand.chatOnboarding?.monthSession
   if (!session) return null
@@ -91,15 +100,17 @@ export async function readChatMonth(db: SupabaseClient, brand: BrandData) {
   const samples = session.rethink?.sampleIds.length ? await postRows(db, brand.id, {
     ...session, postIds: session.rethink.sampleIds,
   }) : []
+  const failedPictures = await failedMonthPictureIds(db, brand.id, session.postIds)
   return {
     session: { ...session, kitSnapshot: undefined },
     rethinkSamples: samples.map(row => monthPostSummary(brand, row)),
-    posts: rows.map(row => monthPostSummary(brand, row)).sort((a, b) => (a.slot || '').localeCompare(b.slot || '')),
+    posts: rows.map(row => monthPostSummary(brand, row, failedPictures.has(row.id))).sort((a, b) => (a.slot || '').localeCompare(b.slot || '')),
   }
 }
 
-export function monthPostSummary(brand: BrandData, row: PostRow) {
+export function monthPostSummary(brand: BrandData, row: PostRow, failedPicture = false) {
   const post = calendarPostFromRow(row)
+  if (failedPicture && !post.finishedPictures) post.pictureError = 'I couldn’t finish this design. You can ask me to try again.'
   return { post, version: row.version, slot: row.scheduled_for, approvedAt: row.approved_at,
     publishedAt: row.published_at, publishedUrl: row.published_url, ready: monthPostReady(brand, post) }
 }
@@ -156,7 +167,8 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
   const existing = await db.from('post_jobs').select('id,post_id,kind,status').eq('brand_id', brandId)
     .in('post_id', session.postIds)
   if (existing.error) throw existing.error
-  const terminal = new Set(existing.data.filter(job => job.status === 'failed').map(job => job.post_id))
+  const runningPosts = new Set(existing.data.filter(job => job.status === 'queued' || job.status === 'running').map(job => job.post_id))
+  const terminal = new Set(existing.data.filter(job => job.status === 'failed' && !runningPosts.has(job.post_id)).map(job => job.post_id))
   for (const { post } of states) if (post.format === 'Reel' && existing.data.some(job => job.post_id === post.id && job.kind === 'reel' && job.status === 'done') && !post.reel?.url) {
     terminal.add(post.id)
   }

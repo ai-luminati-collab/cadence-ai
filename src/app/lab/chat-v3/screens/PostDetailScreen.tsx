@@ -46,6 +46,7 @@ export default function PostDetailScreen({
   onOpenMonthApproval,
   onSaveCaption,
   onRequestChange,
+  onRetryPicture,
   onSwapPicture,
   onUseMyPhoto,
   onUploadPhoto,
@@ -170,7 +171,7 @@ export default function PostDetailScreen({
       </div>
 
       {/* Failure or Held exception banner (P03 / E02 / E03) */}
-      {post.failureNote && (
+      {post.failureNote && (!live || !post.pictureFailed) && (
         <section className={s.section} data-tone="alert" style={{ marginBottom: 16 }} aria-labelledby="post-failure-heading">
           <h2 id="post-failure-heading" className={s.h2}>Needs attention before sending</h2>
           <p style={{ margin: '6px 0' }}>{post.failureNote}</p>
@@ -655,9 +656,10 @@ export default function PostDetailScreen({
             {post.pictureFailed && (
               <div className={s.receipt} data-tone="alert" role="status" style={{ marginBottom: 10 }}>
                 <div className={s.receiptText}>
-                  <strong>Last picture check held for label alignment</strong>
-                  <span>Pick an approved alternative below or attach your own product photo.</span>
+                  <strong>{live ? 'The design needs another try' : 'Last picture check held for label alignment'}</strong>
+                  <span>{live ? post.failureNote : 'Pick an approved alternative below or attach your own product photo.'}</span>
                 </div>
+                {onRetryPicture && <button type="button" className={s.secondaryBtn} onClick={() => onRetryPicture(post.id)}>Retry design</button>}
               </div>
             )}
 

@@ -15,6 +15,7 @@ export const postEditSchema = z.discriminatedUnion('operation', [
   z.object({ ...common, operation: z.literal('caption'), caption: z.string().trim().min(1).max(2200) }),
   z.object({ ...common, operation: z.literal('direction'), instruction: z.string().trim().min(1).max(800) }),
   z.object({ ...common, operation: z.literal('photo'), src: z.url({ protocol: /^https$/ }).max(2200), hasConsent: z.literal(true) }),
+  z.object({ ...common, operation: z.literal('retry_picture') }),
   z.object({ ...common, operation: z.literal('hold') }),
   z.object({ ...common, operation: z.literal('restore') }),
   z.object({ ...common, operation: z.literal('move'), slotId: z.iso.datetime() }),
@@ -59,6 +60,13 @@ export async function editChatPost(db: SupabaseClient, input: z.infer<typeof pos
     if (!match && !isOwnerPhoto(input.src, userId, brandId)) throw new Error('Choose a confirmed product photo or upload it here.')
     content = { ...existing, uploadedPhotoUrl: input.src, productionStatus: 'queued', pictureStatus: undefined, finishedPictures: undefined,
       chatMonth: { ...month, confirmedFlags: [], creativeDirection: 'Use the owner-supplied photo as the real reference for this post.' } }
+    kind = 'picture'
+  } else if (operation === 'retry_picture') {
+    if (!existing.stage2Ready || existing.finishedPictures || row.approved_at) throw new Error('There’s no failed design to retry.')
+    const last = await db.from('post_jobs').select('status').eq('brand_id', brandId).eq('post_id', postId)
+      .eq('kind', 'picture').order('created_at', { ascending: false }).limit(1).maybeSingle()
+    if (last.error || last.data?.status !== 'failed') throw new Error('Designer is already working on this post.')
+    content = { ...existing, productionStatus: 'ready', pictureStatus: undefined, pictureError: undefined }
     kind = 'picture'
   } else if (operation === 'hold') {
     content = { ...existing, chatMonth: { ...month, shareState: 'shelved', held: { question: 'You shelved this version.', discoveredAt: new Date().toISOString() } } }

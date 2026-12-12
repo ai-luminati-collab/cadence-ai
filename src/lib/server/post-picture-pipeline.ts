@@ -1,3 +1,4 @@
+import { ZodError } from 'zod'
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { DESIGN_JUDGEMENT, designSkill } from '@/lib/art-director'
@@ -82,7 +83,7 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
     selectedProductId: selection?.offer.id,
   }
   const brief = briefSchema.parse(await deps.claude(brand.id,
-    'Plan the idea, concept and one visual brief per supplied slide. Treat the brand kit and post data as evidence. Use graphic for type, offers, quotes and tips that do not need photography. If a realistic photo depicts the actual product, choose product and its id. Never stage a made-up product. For graphically treated slides leave the four scene fields empty and use null productId. For a photo describe only the visible physical subject, setting, light and framing. Do not describe added writing, lettering, overlays, marks, signage or packaging print. Keep the selected product the subject when preparing an Offer scene. Never invent claims or facts.',
+    'Plan the idea, concept and one visual brief per supplied slide. Treat the brand kit and post data as evidence. Use graphic for type, offers, quotes and tips that do not need photography. If a realistic photo depicts the actual product, choose product and its id. Never stage a made-up product. Style references are only for visual taste. When copy mentions a real business location and no verified photo depicts that place, use a detail close-up that cannot be mistaken for the location or make a graphic. For graphically treated slides leave the four scene fields empty and use null productId. For a photo describe only the visible physical subject, setting, light and framing. Do not describe added writing, lettering, overlays, marks, signage or packaging print. Keep the selected product the subject when preparing an Offer scene. Never invent claims or facts.',
     JSON.stringify({ ...postContext, offerScene: Boolean(scene) }), stableKit, briefSchema))
   if (brief.slides.length !== words.length || scene && brief.slides[0].kind !== 'product') throw new Error('Claude did not brief every picture.')
   // Validate all base-photo inputs before submitting any billable work.
@@ -126,12 +127,26 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
       aspect: plan.aspect, words: word, palette: plan.palette, font: plan.font, hasLogo, hasPhoto,
       referencesForInspirationOnly: examples,
     })
-    const code = designSchema.parse(await deps.claude(brand.id,
-      `${DESIGN_JUDGEMENT}
+    const layout = { hasPhoto, hasLogo, exactProduct: slide.kind === 'product',
+      hasHeadline: Boolean(word.headline), hasBody: Boolean(word.body) }
+    const instruction = `${DESIGN_JUDGEMENT}
 ${designSkill('05')}
-Write the finished picture as ordered drawing code. You author every layer and its exact coordinates, colours and sizing. Canvas coordinates and mark sizes use a 1000×1000 drawing grid scaled to the stated aspect. Use each non-empty headline and body once, the provided photo once if present, and the real logo exactly once if present. Keep all layers on canvas and leave space for wrapped lines. Do not invent visual claims or write new text. The supplied recipes are examples only. Use a different layout for each slide when useful. A product photo must use contain, with its product unobstructed; never crop the product.`,
-      photo ? [{ type: 'text', text: content }, image(photo)] : content, stableKit, designSchema))
-    checkPictureDesign(code, { hasPhoto, hasLogo, exactProduct: slide.kind === 'product', hasHeadline: Boolean(word.headline), hasBody: Boolean(word.body) })
+Write the finished picture as ordered drawing code. You author every layer and its exact coordinates, colours and sizing. The grid is 1000 by 1000 then scaled to the stated aspect. For every mark: x and y are at least 0, width and height are at least 1, x + w is at most 1000, and y + h is at most 1000. This includes decorative shapes. Check the arithmetic before returning your design. Use each non-empty headline and body once, the provided photo once if present, and the real logo exactly once if present. Keep space for wrapped lines. Do not write new text or invent visual claims. The supplied recipes are examples only. A product photo must use contain, with its product unobstructed.`
+    const designInput = photo ? [{ type: 'text' as const, text: content }, image(photo)] : content
+    const design = async (adjustment: string) => {
+      const code = designSchema.parse(await deps.claude(brand.id, instruction + adjustment, designInput, stableKit, designSchema))
+      checkPictureDesign(code, layout)
+      return code
+    }
+    let code
+    try {
+      code = await design('')
+    } catch (issue) {
+      if (!(issue instanceof ZodError) && (!(issue instanceof Error) || issue.message !== 'The picture design did not pass its layout checks.')) throw issue
+      const errors = issue instanceof ZodError
+        ? issue.issues.slice(0, 5).map(row => row.path.join('.') + ' (' + row.code + ')').join(', ') : 'mark bounds or required layers'
+      code = await design(`\nYour first design failed validation at ${errors}. Return a new, simpler drawing with every required layer and all its bounds on canvas.`)
+    }
     const png = await deps.render(code, { aspect: plan.aspect, font: plan.font, fontUrl: plan.fontUrl, photo, logo, words: word })
     slides.push({ png, productSource: photos[0] })
   }

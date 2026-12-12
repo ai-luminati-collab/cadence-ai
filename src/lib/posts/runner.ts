@@ -9,6 +9,7 @@ import { getConnection } from '@/lib/server/connections'
 import { claimPublish, finishPublish } from '@/lib/server/ledger'
 import { executePublishRequest } from '@/lib/publish-service'
 import { mergeCalendarPublishResult } from '@/lib/publish-contract'
+import { logChatFailure } from '@/lib/brand-chat/chat-failure'
 import { getPublishText } from '@/lib/post-copy'
 import { BUDGETS } from '@/lib/copy-jobs'
 import type { BrandData, CalendarPost } from '@/stores/brand'
@@ -112,7 +113,14 @@ export async function runPostJob(
     await completePostJob(claimed.id, { skipped: true }, db)
     return { ok: true, status: 'done' }
   } catch (error) {
+    const inChat = claimed.brand_id.startsWith('brand_chat_')
+    if (inChat) logChatFailure('post_' + claimed.kind, error, { id: claimed.id, brandId: claimed.brand_id, attempt: claimed.attempt })
     const failed = await failPostJob(claimed.id, error, db)
+    if (inChat && failed?.status === 'failed' && (claimed.kind === 'picture' || claimed.kind === 'slides')) {
+      await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
+        row.content.finishedPictures || row.approved_at ? null : { content: { ...row.content, pictureStatus: undefined,
+          pictureError: 'I couldn’t finish this design. You can ask me to try again.' } }, db)
+    }
     return {
       ok: false,
       status: failed?.status ?? 'failed',

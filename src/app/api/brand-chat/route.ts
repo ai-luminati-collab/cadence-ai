@@ -14,7 +14,7 @@ import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/br
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { acceptMonthRethink, beginMonthRethink, replacementFor, requestTimelyPost } from '@/lib/brand-chat/month-exceptions'
 import { channelSchema } from '@/lib/brand-chat/posting-scope'
-import { advanceChatMonth, monthPostSummary, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
+import { advanceChatMonth, failedMonthPictureIds, monthPostSummary, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
 import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { profileLink } from '@/lib/competitors/data'
 import { newOffer } from '@/lib/offers/catalog'
@@ -148,7 +148,8 @@ export async function GET(request: Request) {
       const doc = admin && await readBrandDocument(brand.data, admin)
       const found = id.success && admin && doc ? await getPostRow(brand.data, id.data, admin) : null
       if (!doc || !found?.row) return Response.json({ error: 'I couldn’t find that post.' }, { status: 404 })
-      return Response.json({ post: monthPostSummary(doc.data, found.row) })
+      const failedPictures = await failedMonthPictureIds(admin!, brand.data, [found.row.id])
+      return Response.json({ post: monthPostSummary(doc.data, found.row, failedPictures.has(found.row.id)) })
     }
     if (query.get('action') === 'month' && cursor === null) {
       const admin = getAdmin()
