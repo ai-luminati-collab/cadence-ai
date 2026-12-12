@@ -42,11 +42,14 @@ export async function finishSavedPostPictures(db: SupabaseClient, brand: BrandDa
   const productSource = batch.slides.find(slide => slide.productSource)?.productSource
   const shipped = await uploadFinishedPictureBatch(db, brand.id, batch)
   let retained = false
+  let saveAttempted = false
   try {
     const artifact = attestClaudeArtwork(brand, post, shipped.urls, productSource)
     const getPatch = (currentBrand: BrandData, current: CalendarPost) => {
       if (claudeArtworkKey(currentBrand, current) !== artifact.key) return null
-      return { ...current, finishedPictures: artifact, pictureStatus: 'ready' as const, pictureError: undefined }
+      const month = current.chatMonth
+      const chatMonth = month && batch.faceVisible ? { ...month, reviewFlags: [...new Set([...month.reviewFlags, 'face' as const])] } : month
+      return { ...current, chatMonth, kitVersion: current.kitVersion || batch.kitVersion, finishedPictures: artifact, pictureStatus: 'ready' as const, pictureError: undefined }
     }
     let selected: typeof artifact | undefined
     const postLookup = await getPostRow(brand.id, post.id, db)
@@ -62,7 +65,8 @@ export async function finishSavedPostPictures(db: SupabaseClient, brand: BrandDa
         const concurrent = checkedArtwork({ ...latest, id: brand.id }, currentPost)
         if (concurrent?.author === 'claude' && !direction) { selected = concurrent; return null }
         selected = artifact
-        return { content: { ...current.content, finishedPictures: patch.finishedPictures, pictureStatus: patch.pictureStatus, pictureError: undefined } }
+        saveAttempted = true
+        return { content: { ...current.content, chatMonth: patch.chatMonth, kitVersion: patch.kitVersion, finishedPictures: patch.finishedPictures, pictureStatus: patch.pictureStatus, pictureError: undefined } }
       }, db)
       if (!updated.ok) selected = undefined
     } else if (!isBrandDocumentPostsMigrated(brand)) {
@@ -74,6 +78,7 @@ export async function finishSavedPostPictures(db: SupabaseClient, brand: BrandDa
         const concurrent = checkedArtwork({ ...current, id: brand.id }, item)
         if (concurrent?.author === 'claude' && !direction) { selected = concurrent; return null }
         selected = artifact
+        saveAttempted = true
         return { ...current, calendar: current.calendar?.map(candidate => candidate.id === post.id ? patch : candidate) || [] }
       }, db)
       if (!updated) selected = undefined
@@ -82,6 +87,6 @@ export async function finishSavedPostPictures(db: SupabaseClient, brand: BrandDa
     retained = selected === artifact
     return selected
   } finally {
-    if (!retained) await shipped.remove().catch(() => undefined)
+    if (!retained && !saveAttempted) await shipped.remove().catch(() => undefined)
   }
 }

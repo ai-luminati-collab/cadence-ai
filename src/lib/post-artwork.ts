@@ -41,7 +41,7 @@ export function claudeArtworkKey(brand: BrandData, post: CalendarPost) {
   return sha256(JSON.stringify([
     'claude-post-artwork-v1', pictureInputs(brand, clean), post.offerSelection, offer?.photos, offer?.variants,
     (brand.brandInfo?.productImages || []).map(({ id, url, linkedProductName }) => [id, url, linkedProductName]),
-    brand.visualKit?.approvedAt, post.topic, post.conceptSummary, post.assetBrief,
+    brand.visualKit?.approvedAt, post.kitVersion ?? brand.chatOnboarding?.brandKit?.version, post.topic, post.conceptSummary, post.assetBrief,
   ]))
 }
 

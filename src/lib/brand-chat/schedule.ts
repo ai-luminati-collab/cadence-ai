@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
 import { calendarPostFromRow } from '@/lib/posts/types'
+import { resumeTimedChatPause, settleChatDeliverySlots } from './slot-recovery'
 import { monthPostReady } from './month-runtime'
 import { runChatTeam } from './weekly-team'
 import { sendOwnerLoops } from './owner-loops'
@@ -40,6 +41,8 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
       if (doc?.chatOnboarding?.monthSession) {
         const brandDoc = { ...doc, id: brand.id } as BrandData
         const session = doc.chatOnboarding.monthSession
+        if (doc.chatOnboarding.pause?.until) await resumeTimedChatPause(db, brandDoc, now).catch(() => undefined)
+        if (session.status === 'approved') await rpc('expire_chat_shares', { p_brand: brand.id, p_now: now.toISOString() }).catch(() => undefined)
         const selected = await db.from('posts').select('*').eq('brand_id', brand.id)
           .or('scheduled_for.gte.' + since + ',published_at.gte.' + since)
           .order('scheduled_for').limit(120)
@@ -51,9 +54,7 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
               approvedAt: row.approved_at, publishedAt: row.published_at, ready: monthPostReady(brandDoc, post) }
           }),
         }).catch(() => [])
-        if (session.status === 'approved') {
-          await rpc('expire_chat_shares', { p_brand: brand.id, p_now: now.toISOString() }).catch(() => undefined)
-        }
+        await settleChatDeliverySlots(db, brandDoc, selected.data, now).catch(() => undefined)
         delivered += states.filter(state => state === 'sent').length
         continue
       }

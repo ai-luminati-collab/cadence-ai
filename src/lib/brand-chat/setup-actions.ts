@@ -72,13 +72,15 @@ export function updateSetup(brand: BrandData, change: z.infer<typeof action>, ow
     if (photos.some(photo => !discoverable.has(photo.url) && !ownerUpload(photo.url))) throw new Error('Keep a photo we found or upload one of your own.')
     const assets: BrandAsset[] = photos.map(photo => ({ id: crypto.randomUUID(), type: 'image', name: photo.name,
       url: photo.url, linkedProductName: photo.name, addedAt: now }))
-    const existing = brand.brandInfo.offers || []
+    const offerPhotos = (name: string) => assets.filter(asset => asset.name.toLowerCase() === name.toLowerCase()).map(asset => ({
+      id: asset.id, url: asset.url, role: 'main' as const, ownPhoto: true, grade: 'use_as_is' as const,
+    }))
+    const existing = (brand.brandInfo.offers || []).map(offer => ({
+      ...offer, photos: [...new Map([...offer.photos, ...offerPhotos(offer.name)].map(photo => [photo.url, photo])).values()],
+    }))
     const named = [...new Set(assets.map(asset => asset.name))]
     const added = named.filter(name => !existing.some(offer => offer.name.toLowerCase() === name.toLowerCase())).map(name => ({
-      ...newOffer(crypto.randomUUID(), name, 'product'), confirmedAt: now,
-      photos: assets.filter(asset => asset.name === name).map(asset => ({
-        id: asset.id, url: asset.url, role: 'main' as const, ownPhoto: true, grade: 'use_as_is' as const,
-      })),
+      ...newOffer(crypto.randomUUID(), name, 'product'), confirmedAt: now, photos: offerPhotos(name),
     }))
     return {
       setup: { ...setup, onboardingStep: 'look', facts: [...setup.facts || [], ...assets.map(asset => ({

@@ -50,7 +50,7 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
     grant usage on schema auth, public to anon, authenticated, service_role;
   `)
   for (const name of ['20261123_slice1_foundation.sql','20261202_publishing.sql','20261220_v1_posts_jobs_questions.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
-    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql','20261227_chat_recommendation_actions.sql','20261228_chat_setup_checkpoints.sql','20261229_chat_month_review.sql','20261230_chat_owner_loops.sql','20261231_chat_round4_spend_gate.sql']) {
+    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql','20261227_chat_recommendation_actions.sql','20261228_chat_setup_checkpoints.sql','20261229_chat_month_review.sql','20261230_chat_owner_loops.sql','20261231_chat_round4_spend_gate.sql','20270101_chat_timely_swap.sql']) {
     await db.exec(await readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8'))
   }
   await db.query('insert into auth.users (id) values ($1),($2)', [owner, stranger])

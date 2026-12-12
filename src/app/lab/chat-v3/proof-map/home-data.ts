@@ -1,6 +1,6 @@
 import type { CalendarPost } from '@/stores/brand'
 import type { ChatHome } from '@/lib/brand-chat/workflow'
-import { chatJobs } from '@/lib/brand-chat/workflow'
+import { chatJobs } from '@/lib/brand-chat/roles'
 import { metricNames } from '@/lib/brand-chat/goal-signal'
 import type { HomeScreenProps, PerformancePostSummary, PlatformId, SchedulePostItem } from '../screens/types'
 
@@ -10,6 +10,7 @@ export type LiveDashboard = {
   questions: { id: string; prompt: string; postId?: string | null; expiresAt?: string | null }[];
   connectors: HomeScreenProps['connectors'];
   competitor?: HomeScreenProps['competitor'];
+  team?: { checkedAt?: string; pausedJobs: string[]; failedJobs: string[]; currentSignal?: number | null };
 }
 
 const known: Record<string, PlatformId> = {
@@ -47,7 +48,7 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
   const next = timeline.find(post => !['sent_confirmed', 'sent_manual', 'shelved'].includes(post.status))
   const approvedDate = setup.firstMonthApprovedAt || now.toISOString()
   const roi = setup.goalSignal
-  const measured = roi && setup.baseline?.[roi.metric]
+  const measured = data.team?.currentSignal ?? (roi && setup.baseline?.[roi.metric])
   const tasks: HomeScreenProps['tasks'] = [
     ...(home.recommendationTasks || []).filter(task => task.status === 'open').map(task => ({
       id: task.id, priority: 2, title: task.prompt, unlocks: 'Add it in Instagram under Edit profile, then Links.',
@@ -104,7 +105,19 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
         outputId: message.payload.references![0].href, completedAt: time(message.created_at, zone), nextRun: '',
       })),
     agents: (Object.entries(chatJobs) as [keyof typeof chatJobs, string][]).map(([role, jobKey]) => ({
-      id: jobKey, role, jobKey, summary: '', cadence: '', lastOutput: '', optional: false, enabled: true,
+      id: jobKey, role, jobKey, summary: ({
+        Strategist: 'Plans the month and adjusts the schedule.',
+        Writer: 'Writes and checks the captions.',
+        Designer: 'Makes and checks the finished pictures.',
+        'Trend scout': 'Finds timely ideas from confirmed dates.',
+        'Competitor watch': 'Looks for changes at the competitors you chose.',
+        Analyst: 'Checks the number you’re watching.',
+      })[role],
+      cadence: ['moments', 'competitors', 'refresh-metrics'].includes(jobKey) ? 'Every Monday' : 'While the month is being prepared',
+      lastOutput: data.team?.failedJobs.includes(jobKey) ? 'Last check didn’t finish'
+        : home.messages.findLast(message => message.payload.role === role)?.body.split('\n')[0] || '',
+      optional: ['moments', 'competitors', 'refresh-metrics'].includes(jobKey),
+      enabled: !data.team?.pausedJobs.includes(jobKey),
     })),
     chat: {
       turns: home.messages.flatMap(message => message.actor === 'system' ? [] : [{
@@ -118,7 +131,7 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
       }]),
       openPoints: tasks.filter(task => task.kind === 'answer').map(task => ({ id: task.id, prompt: task.title, role: task.role, unlocks: task.unlocks })),
     },
-    pauseState: { isPaused: Boolean(setup.pause), pausedUntil: setup.pause?.until, pausedManually: !setup.pause?.until,
+    pauseState: { isPaused: Boolean(setup.pause), pausedUntil: setup.pause?.until ? time(setup.pause.until, zone) : undefined, pausedManually: !setup.pause?.until,
       heldCount: timeline.filter(post => post.status === 'held').length, heldTitles: timeline.filter(post => post.status === 'held').map(post => post.title),
       resumePreview: 'I’ll move evergreen posts into open slots and hold time-sensitive prices for review.',
       lastConfirmedAt: time(setup.pause?.at || approvedDate, zone),

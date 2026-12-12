@@ -49,7 +49,7 @@ const mark = z.discriminatedUnion('kind', [
 ])
 export const designSchema = z.object({ background: hex, marks: z.array(mark).min(1).max(45) }).strict()
 export const photoCheckSchema = z.object({
-  usable: z.boolean(), reason: z.string().max(320), visibleText: z.array(z.string()),
+  usable: z.boolean(), faceVisible: z.boolean().optional(), reason: z.string().max(320), visibleText: z.array(z.string()),
   matches: z.array(z.object({ index: z.number().int().nonnegative(), observed: z.string(), matches: z.boolean() }).strict()),
 }).strict()
 export type PictureDesign = z.infer<typeof designSchema>

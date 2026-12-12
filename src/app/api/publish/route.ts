@@ -68,6 +68,8 @@ export const POST = withApiTelemetry("api/publish", async function POST(req: Nex
       if (!doc || !post || getVerificationStatus(post) !== 'passed' || getPublishText(post, platform).trim() !== text) {
         return 'Save and check this exact draft before publishing.'
       }
+      if (post.chatMonth && !postLookup.row?.approved_at) return 'Approve the finished post in Month first.'
+      if (post.chatMonth && normalizePublishPlatformKey(platform) === 'instagram') return 'This post is ready to share yourself on Instagram.'
       if (pausePromotion(doc, post)) return 'Sales and offers are paused while a service problem is open.'
       if (needsServiceRecheck(doc, post)) return 'There is a new service alert. Check this draft again before publishing.'
       if (post.format === 'Reel') {

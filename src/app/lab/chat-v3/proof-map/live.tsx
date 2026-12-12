@@ -391,7 +391,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onCompetitorAction={(id, action) => reportAction(sendFromHome(action === 'make_ours' ? 'Make our own version of ' + id : 'Skip ' + id))}
           onConnectorAction={() => openStudio('connectors')}
           onRetryJob={() => reportAction(request(api + '?' + new URLSearchParams({ brandId: brand, resume: '1' })))}
-          onToggleAgent={() => undefined}
+          onToggleAgent={(job, enabled) => reportAction(request(api + '?action=team-setting', { brandId: brand, job, enabled }))}
           onSendMessage={(body, subject) => sendFromHome(subject ? `About ${subject.label}: ${body}` : body)}
           onPause={(mode, date) => reportAction(sendFromHome(mode === 'until_date' ? `Pause delivery until ${date}.` : 'Pause delivery.'))}
           onResume={() => reportAction(sendFromHome('Resume delivery.'))}

@@ -15,13 +15,15 @@ export type MonthSlot = { id: string; date: string; scheduledFor: string; channe
 export type MonthPlan = {
   id: string; cutoff: string; startedAt: string; kitVersion: string; postIds: string[]; status: 'building' | 'review' | 'approved';
   kitSnapshot?: ChatBrandKit;
+  renewalMonth?: string;
+  rethink?: { requestId: string; reason: string; sampleIds: string[]; state: 'writing' | 'applied' };
   readyAt?: string; approvedAt?: string; rethinks?: number; reviewDeadline?: string;
 }
 export type MonthPost = {
   sessionId: string; evidence: string[]; reviewFlags: Array<'face' | 'product' | 'price' | 'claim'>;
   held?: { question: string; discoveredAt: string }; timelyUntil?: string;
   shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; replacedPostId?: string;
-  rethinkSample?: boolean; omitHeldClaim?: boolean;
+  recoveryId?: string; continuityUsedAt?: string; extra?: boolean; creativeDirection?: string; rethinkSample?: boolean; omitHeldClaim?: boolean;
 }
 
 const day = 86_400_000
@@ -44,8 +46,8 @@ export function localSlot(date: string, timeZone: string, hour = 9) {
   return new Date(candidate).toISOString()
 }
 
-export function monthSlots(brandId: string, scope: PostingScope, timeZone: string, now: Date, weeks = 4): MonthSlot[] {
-  const startDate = date(Date.parse(chatWeek(now, timeZone).date) + 2 * day)
+export function monthSlots(brandId: string, scope: PostingScope, timeZone: string, now: Date, weeks = 4, from?: string): MonthSlot[] {
+  const startDate = from || date(Date.parse(chatWeek(now, timeZone).date) + 2 * day)
   return scope.channels.flatMap(channel => {
     const plan = { platforms: [{ ...channel, platform: 'instagram' as Platform }], topicMix: [], pushProducts: [] } as unknown as BrandPlan
     return buildCalendarSlotsFromPlan(plan, { startDate, weeks }).map(slot => ({
@@ -97,7 +99,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   for (let attempt = 0; attempt < 2; attempt++) {
     const draft = draftSchema.parse(kitJson(await claude(
       'Write one finished post and cite the exact Brand Kit evidence ids. Use the brand’s language mix and real customer moment. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Supply content only; a designer will plan the picture separately.',
-      JSON.stringify({ topic: post.topic, customerMoment: post.conceptSummary, channel: post.platform, format: post.format, correction: revise,
+      JSON.stringify({ topic: post.topic, customerMoment: post.conceptSummary, creativeDirection: post.chatMonth?.creativeDirection, channel: post.platform, format: post.format, correction: revise,
         ownerAnswers: post.ownerFacts || [], omitUnconfirmedDetail: post.chatMonth?.omitHeldClaim || false }),
       stable, 2600, zodOutputFormat(draftSchema),
     )))
@@ -116,7 +118,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
       outerCaption: draft.caption, carouselSlides: draft.carousel.map((slide, index) => ({ ...slide, slideNum: index + 1, visualNote: '' })),
       stage2Ready: true, productionStatus: 'ready' as const,
       deliverableMode: post.format === 'Text' ? 'text_only' as const : post.deliverableMode,
-      chatMonth: { ...post.chatMonth!, held: undefined, evidence: draft.evidence, reviewFlags: [...new Set([...draft.flags, ...check.flags])] },
+      chatMonth: { ...post.chatMonth!, held: undefined, evidence: draft.evidence, reviewFlags: [...new Set([...post.chatMonth?.reviewFlags || [], ...draft.flags, ...check.flags])] },
     }
       return { ...verified, verificationReport: {
         status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true,

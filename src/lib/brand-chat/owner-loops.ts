@@ -36,10 +36,19 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
   const monthRef = { label: 'Open the month', href: href(brand.id, 'month'), role: 'Strategist' as const }
   if (month?.status === 'review' && month.readyAt) {
     const elapsed = (Date.parse(local) - Date.parse(dateZone(new Date(month.readyAt), zone))) / day
-    for (const delay of [1, 3]) if (elapsed >= delay && (delay === 3 || elapsed < 3)) {
+    if (!month.renewalMonth) for (const delay of [1, 3]) {
+      if (elapsed < delay || delay === 1 && elapsed >= 3) continue
       await emit('reminder', month.id + ':' + delay,
         'Your first month is ready to review. Nothing goes out until you approve it. It takes about 2 minutes.',
         [monthRef], 'Strategist', true)
+    } else {
+      const daysToReview = (Date.parse(month.renewalMonth) - Date.parse(local)) / day
+      const dueLabel = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })
+        .format(new Date(month.renewalMonth + 'T09:00Z'))
+      const text = `Nothing from the new month goes out from ${dueLabel} until you approve. It takes about 2 minutes.`
+      if (elapsed <= 1) await emit('reminder', month.id + ':opened', text, [monthRef], 'Strategist', true)
+      if (daysToReview === 2) await emit('reminder', month.id + ':before', text, [monthRef], 'Strategist', true)
+      if (daysToReview === 0) await emit('reminder', month.id + ':day', text, [monthRef], 'Strategist', true)
     }
   }
   if (!setup.firstMonthApprovedAt || setup.pause) return result
@@ -57,6 +66,7 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
       lines.push(finished === due[0]
         ? `Today’s ${finished.post.platform} post is ready: “${finished.post.topic}”.`
         : `I’ve finished your next ${finished.post.platform} post: “${finished.post.topic}”.`)
+      if (!finished.approvedAt) lines.push('It’ll stay in Month until you approve it.')
       references.push({ label: 'Open the finished post', href: href(brand.id, 'month', { postId: finished.post.id }), role: 'Designer', revision: finished.version })
     }
     if (trend) {
@@ -92,11 +102,19 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
       lines.push(`I’m seeing ${amount.toLocaleString('en-IN')} for ${metricNames[signal.metric]}${start !== null ? `, from ${start.toLocaleString('en-IN')} when we started` : ''}.`)
     } else if (signal) lines.push('I don’t have a fresh reading for your goal yet.')
     if (brand.chatTeam?.weekly?.failures?.length) lines.push('Some checks didn’t finish. You can retry the team run from Week.')
+    const lessons = setup.brandKit?.edits.filter(edit => edit.lesson === 'candidate') || []
+    if (lessons.length) lines.push(`I’ve saved ${lessons.length} ${lessons.length === 1 ? 'edit' : 'edits'} for you to review together. Choose which ones I should carry into future posts.`)
     const references: ChatReference[] = [{ label: 'Open this week', href: href(brand.id, 'week'), role: 'Analyst' }]
     if (typeof amount === 'number' && reading?.source.startsWith('https://www.instagram.com/')) references.push({
       label: 'Open the public profile', href: reading.source, role: 'Analyst',
     })
     await emit('week', week.monday, lines.join(' '), references, 'Analyst', true)
+  }
+  for (const row of posts) {
+    if (!row.publishedAt || !row.post.chatMonth?.continuityUsedAt) continue
+    await emit('reminder', 'continuity:' + row.post.id,
+      `I sent “${row.post.topic}” as an evergreen backup while the new month waits for approval.`,
+      [{ label: 'See the post', href: href(brand.id, 'week', { postId: row.post.id }), role: 'Strategist' }], 'Strategist')
   }
   for (const row of posts) {
     if (!row.approvedAt || !row.ready || row.publishedAt || !row.slot || row.post.chatMonth?.shareState === 'shared') continue
@@ -156,4 +174,3 @@ export function recoverPausedPosts(setup: ChatSetup, rows: RecoveryRow[], now: D
     ].filter(Boolean).join('. ')}.`
     : 'You’re back on. Your scheduled posts are still in place.' }
 }
-

@@ -8,8 +8,12 @@ import { drainBrandChat } from '@/lib/brand-chat/schedule'
 import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ShowBrand } from '@/lib/brand-chat/workflow'
 import { setupActionSchema, updateSetup } from '@/lib/brand-chat/setup-actions'
-import { readBrandDocument } from '@/lib/server/brand-document'
+import { settleKitLessons } from '@/lib/brand-chat/brand-kit-document'
+import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
 import { checkBrandAccess } from '@/lib/server/brand-access'
+import { acceptMonthRethink, beginMonthRethink, replacementFor, requestTimelyPost } from '@/lib/brand-chat/month-exceptions'
+import { channelSchema } from '@/lib/brand-chat/posting-scope'
+import { runChatTeam } from '@/lib/brand-chat/weekly-team'
 import { advanceChatMonth, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
 import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { getConnection } from '@/lib/server/connections'
@@ -79,6 +83,7 @@ export async function GET(request: Request) {
       home.recommendationTasks = await rpc<RecommendationTask[]>('read_chat_recommendation_tasks', { p_brand_id: brand.data })
     }
     if (home.setup?.monthSession) home.setup.monthSession.kitSnapshot = undefined
+    for (const previous of home.setup?.priorMonths || []) previous.kitSnapshot = undefined
     if (query.get('action') === 'dashboard' && cursor === null) {
       const admin = getAdmin()
       const doc = admin && await readBrandDocument(brand.data, admin)
@@ -113,6 +118,12 @@ export async function GET(request: Request) {
         posts: month?.posts || [],
         questions: questions.map(({ id, prompt, postId, expiresAt }) => ({ id, prompt, postId, expiresAt })),
         connectors,
+        team: {
+          checkedAt: doc.data.chatTeam?.weekly?.finishedAt,
+          pausedJobs: Object.entries(doc.data.chatTeam?.enabled || {}).filter(([, enabled]) => enabled === false).map(([job]) => job),
+          failedJobs: doc.data.chatTeam?.weekly?.failures || [],
+          currentSignal: home.setup.goalSignal && doc.data.chatTeam?.weekly?.current?.[home.setup.goalSignal.metric],
+        },
       }
       return Response.json({ dashboard: snapshot })
     }
@@ -196,6 +207,41 @@ export async function POST(request: Request) {
       return Response.json(saved)
     }
 
+    if (action === 'rethink-month' || action === 'use-rethink' || action === 'timely-post' || action === 'run-team') {
+      const base = z.object({ brandId, requestId: z.uuid().optional() }).safeParse(raw)
+      if (!base.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const target = base.data.brandId
+      const access = await checkBrandAccess(target, 'edit')
+      if (!access.ok || access.userId !== user.id) return failed({ code: '42501' })
+      try {
+        if (action === 'run-team') {
+          if (!isProofMapPreview() && process.env.BLANC_CHAT_ONBOARDING !== '1') return failed(null)
+          after(() => runChatTeam(admin, target, new Date(), true).then(() => undefined).catch(() => undefined))
+          return Response.json({ started: true })
+        }
+        if (!base.data.requestId) return Response.json({ error: 'Try opening the task again.' }, { status: 422 })
+        if (action === 'rethink-month') {
+          const reason = z.string().trim().min(1).max(300).safeParse(raw?.reason)
+          if (!reason.success) return Response.json({ error: 'Tell me in one line what you want to change.' }, { status: 422 })
+          const result = await beginMonthRethink(admin, target, reason.data, base.data.requestId)
+          after(async () => { await Promise.allSettled(result.jobs.map(job => runPostJob(job, { db: admin }))) })
+          return Response.json({ sampleIds: result.sampleIds })
+        }
+        if (action === 'use-rethink') {
+          const jobs = await acceptMonthRethink(admin, target, base.data.requestId)
+          after(async () => { await Promise.allSettled(jobs.slice(0, 3).map(job => runPostJob(job, { db: admin }))) })
+          return Response.json({ saved: true })
+        }
+        const timely = z.object({ topic: z.string().trim().min(3).max(160), quote: z.string().trim().min(3).max(1200),
+          date: z.iso.date(), channel: channelSchema, extra: z.boolean() }).safeParse(raw)
+        if (!timely.success) return Response.json({ error: 'Add the update, the day and the channel.' }, { status: 422 })
+        const result = await requestTimelyPost(admin, target, { ...timely.data, requestId: base.data.requestId })
+        after(() => runPostJob(result.job, { db: admin }).then(() => undefined).catch(() => undefined))
+        return Response.json({ id: result.id })
+      } catch (problem) {
+        return Response.json({ error: problem instanceof Error ? problem.message : 'Could not save the change.' }, { status: 422 })
+      }
+    }
     if (action === 'approve-month') {
       const input = approvalInput.safeParse(raw)
       if (!input.success) return Response.json({ error: 'Choose the finished posts to approve.' }, { status: 400 })
@@ -215,13 +261,47 @@ export async function POST(request: Request) {
         const platform = post.platform.toLowerCase()
         const schedule = Boolean(platform === 'linkedin' && linkedin?.personUrn || platform === 'facebook' && meta?.pageId)
         const urls = post.format === 'Reel' ? [] : channelArtworkUrls(post.finishedPictures?.urls || [], platform)
-        return { id: wanted.id, version: wanted.version, schedule, hash: scheduleHash(post, platform), urls }
+        const replacement = !row.approvedAt && replacementFor(row, current.posts, brand?.data.chatOnboarding)
+        return { id: wanted.id, version: wanted.version, schedule, hash: scheduleHash(post, platform), urls, ...(replacement || {}) }
       })
       if (selected.some(row => row === null)) return failed({ code: '40001' })
       const result = await chatRpc(admin)('approve_chat_month_posts', {
         p_brand: brandId, p_actor: user.id, p_session: session, p_posts: selected,
       })
       return Response.json(result)
+    }
+    if (action === 'team-setting') {
+      const input = z.object({ brandId, job: z.enum(['moments', 'competitors', 'refresh-metrics']), enabled: z.boolean() }).safeParse(raw)
+      if (!input.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const { brandId: target, job, enabled } = input.data
+      const access = await checkBrandAccess(target, 'edit')
+      if (!access.ok || access.userId !== user.id || !target.startsWith('brand_chat_')) return failed({ code: '42501' })
+      const saved = await updateBrandDocumentVersioned(target, live => {
+        if (!live.chatOnboarding?.firstMonthApprovedAt) return null
+        return { ...live, chatTeam: { ...live.chatTeam, enabled: { ...live.chatTeam?.enabled, [job]: enabled } } }
+      }, admin)
+      if (!saved.ok || saved.data?.chatTeam?.enabled?.[job] !== enabled) return failed({ code: '40001' })
+      return Response.json({ enabled })
+    }
+    if (action === 'kit-lessons') {
+      const input = z.object({ brandId, kitVersion: z.string().min(1), ids: z.array(z.uuid()).min(1).max(20),
+        choice: z.enum(['apply', 'skip', 'undo']) }).safeParse(raw)
+      if (!input.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const { brandId: targetBrandId, kitVersion, ids, choice } = input.data
+      const access = await checkBrandAccess(targetBrandId, 'edit')
+      if (!access.ok || access.userId !== user.id) return failed({ code: '42501' })
+      let saved = false
+      const next = await updateBrandDocumentVersioned(targetBrandId, document => {
+        saved = false
+        const current = document.chatOnboarding
+        const kit = current?.brandKit
+        if (!current || !kit || kit.version !== kitVersion) return null
+        const brandKit = settleKitLessons(kit, ids, choice)
+        saved = true
+        return { ...document, chatOnboarding: { ...current, brandKit } }
+      }, admin)
+      if (!next.ok || !saved) return failed({ code: '40001' })
+      return Response.json({ kit: next.data?.chatOnboarding?.brandKit })
     }
     if (action === 'undo-pause') {
       const input = z.object({ brandId, undoId: z.uuid() }).safeParse(raw)

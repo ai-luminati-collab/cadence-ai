@@ -11,15 +11,9 @@ import { BRAND_KIT_NAME, type MeasuredMonthWait, type OnboardingStep } from './s
 import { applyScopeChanges, describeScope, describeScopeSettings, scopeFromProposal, type PostingScope, type RecommendationChannel } from './posting-scope'
 import { askAboutSignal, goalSignal, metricNames, proposeSignal, type GoalMetric, type GoalOutcome, type GoalSignal, type PendingGoalSignal } from './goal-signal'
 
-export const chatJobs = {
-  Strategist: 'autonomous_plan',
-  Writer: 'copy_narrative',
-  Designer: 'art_director',
-  'Trend scout': 'moments',
-  'Competitor watch': 'competitors',
-  Analyst: 'refresh-metrics',
-} as const
-export type Role = keyof typeof chatJobs
+import { chatJobs, type Role } from './roles'
+
+export { chatJobs, type Role } from './roles'
 export type ChatReference = { label: string; href: string; role: Role; revision?: number }
 export type ChatMessage = {
   id: string; seq: number; actor: 'owner' | 'blanc' | 'system'; kind: string; body: string;
@@ -36,9 +30,11 @@ export type ChatSetup = {
   recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal; pendingGoalSignal?: PendingGoalSignal;
   failedStep?: 'research' | 'recommendation' | 'kit'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string; monthWait?: MeasuredMonthWait;
   brandKit?: ChatBrandKit; findingsReviewedAt?: string;
-  pauseUndo?: { id: string; changes: unknown[] };
-  pause?: { at: string; until?: string };
+  pauseUndo?: { id: string; started?: string; changes: unknown[] };
+  pause?: { at: string; until?: string; recovery?: import('./slot-recovery').TimedRecovery };
   trialWeeks?: 2;
+  kitLessons?: { at: string; reason: string; source: string }[];
+  priorMonths?: MonthPlan[]; renewal?: { start: string; reviewBy: string; requestedAt: string };
   monthSession?: MonthPlan; monthPlanFailure?: string; monthPlanLease?: { id: string; at: string };
   firstMonthStartedAt?: string; sharePreference?: 'done' | 'share';
   lookPicks?: BrandVisualKit['styleScreenshots'];
@@ -65,6 +61,7 @@ export type Work = {
   recommend: (run: ChatRun, setup: ChatSetup) => Promise<Recommendation>;
   synthesizeKit?: (run: ChatRun, setup: ChatSetup) => Promise<ChatBrandKit>;
   verifyKit?: (run: ChatRun, setup: ChatSetup) => Promise<KitCheck>;
+  timelyPost?: (run: ChatRun, input: Extract<OwnerTurn, { action: 'timely_post' }>) => Promise<{ id: string }>;
   recoverPause?: (run: ChatRun, setup: ChatSetup) => Promise<{ actions: unknown[]; message: string }>;
 }
 
@@ -146,6 +143,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
   }
 
   let setup = run.setup
+  let reference: ChatReference | undefined
   let name: string | null = null
   let role: Role = 'Strategist'
   let failed = false
@@ -281,6 +279,22 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           }
           body = 'There’s nothing I can retry on that step right now.'
           break
+        case 'timely_post':
+          if (!setup?.firstMonthApprovedAt || !work.timelyPost) {
+            body = 'I can make timely posts once the first month is approved.'
+            break
+          }
+          try {
+            const post = await work.timelyPost(run, turn)
+            reference = { label: 'Open the draft', href: '/lab/chat-v3/proof-map?' + new URLSearchParams({
+              brandId: run.brandId, tab: 'month', postId: post.id,
+            }), role: 'Writer' }
+            kind = 'action'
+            body = 'I’ll make the post now and bring it back for one approval.'
+          } catch (error) {
+            body = error instanceof Error ? error.message : 'I couldn’t start that post. Try again in a moment.'
+          }
+          break
         case 'change_post':
           body = 'I can help talk through the change here. Editing posts from this conversation is still being set up.'
           break
@@ -310,15 +324,30 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
         case 'resume': {
           if (!setup?.firstMonthApprovedAt) { body = 'There’s nothing scheduled to go out yet.'; break }
           const paused = turn.action === 'pause'
+          let until: string | null = null
+          if (turn.action === 'pause' && turn.until) {
+            const { localSlot } = await import('./month')
+            until = localSlot(turn.until, setup.timeZone)
+            if (Date.parse(until) <= Date.now()) {
+              body = 'That date has passed. When should I resume delivery?'
+              break
+            }
+          }
           const recovery = !paused && setup.pause ? await work.recoverPause?.(run, setup) : null
           return service<boolean>('finish_chat_pause_turn', {
             p_run: run.id, p_attempt: run.attempt, p_paused: paused,
-            p_until: null, p_actions: recovery?.actions ?? [], p_body: recovery?.message ?? null,
+            p_until: until, p_actions: recovery?.actions ?? [], p_body: recovery?.message ?? null,
           })
         }
         case 'remember_preference': {
           if (!setup) { body = 'Finish setting up the business first.'; break }
-          setup = { ...setup, kitAnswers: [
+          if (setup.brandKit) {
+            const { editBrandKit } = await import('./brand-kit-document')
+            setup = { ...setup, brandKit: editBrandKit(setup.brandKit, {
+              section: 'Voice', action: 'add', title: 'Owner preference', detail: turn.preference,
+              reason: 'Owner asked BLANC to remember this',
+            }) }
+          } else setup = { ...setup, kitAnswers: [
             ...setup.kitAnswers ?? [], { answer: turn.preference, question: 'Owner asked BLANC to remember this', section: 'Voice', date: new Date().toISOString() },
           ] }
           body = 'I’ve saved that for the Brand Kit.'
@@ -349,7 +378,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       setup = { ...setup, failedStep: run.kind === 'onboarding_read' ? 'research' : run.kind === 'onboarding_kit' ? 'kit' : 'recommendation' }
     }
   }
-  const payload = { version: 1, role, job: chatJobs[role], ...(setup?.baseline && kind === 'action' ? {
+  const payload = { version: 1, role, job: chatJobs[role], ...(reference ? { references: [reference] } : setup?.baseline && kind === 'action' ? {
     references: [{ label: 'Instagram source', href: setup.baseline.source, role: 'Analyst' }],
   } : {}) }
   return service<boolean>('finish_chat_run', {

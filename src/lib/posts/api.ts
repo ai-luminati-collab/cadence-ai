@@ -238,6 +238,7 @@ export async function approvePostRow(params: {
   const nowIso = new Date().toISOString()
   const row = postLookup.row
   const post = calendarPostFromRow(row)
+  if (post.chatMonth) return { ok: false, error: 'Approve the finished post in Month first.' }
   const platform = row.platform
 
   if (postLookup.fromTable) {

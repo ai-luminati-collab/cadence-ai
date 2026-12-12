@@ -10,6 +10,7 @@ import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/br
 import { chatProviders } from './providers'
 import { chatRpc, reserveBrandChatWorkspace } from './production'
 import { ChatSpendLimit } from './spend'
+import { chatWeek } from './delivery'
 import { monthSlots, planMonth, seededMonthPost, writeMonthPost, type MonthPlan } from './month'
 import { isProofMapPreview } from './preview'
 
@@ -29,8 +30,9 @@ export function monthPostReady(brand: BrandData, post: CalendarPost) {
 export async function writeChatMonthPost(db: SupabaseClient, brand: BrandData, post: CalendarPost) {
   const setup = brand.chatOnboarding
   const month = setup?.monthSession
-  const kit = month?.kitSnapshot || setup?.brandKit
-  if (!post.chatMonth || post.chatMonth.sessionId !== month?.id || !kit || kit.version !== post.kitVersion) {
+  const assigned = [month, ...setup?.priorMonths || []].find(candidate => candidate?.id === post.chatMonth?.sessionId)
+  const kit = assigned?.kitSnapshot || setup?.brandKit
+  if (!post.chatMonth || !assigned || !kit || kit.version !== post.kitVersion) {
     throw new Error('The Brand Kit version for this post is unavailable.')
   }
   const { claude } = chatProviders(chatRpc(db), { brandId: brand.id, id: null },
@@ -52,14 +54,14 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
   }, db)
   const setup = snapshot.data?.chatOnboarding
   if (!snapshot.ok || !claimed || !setup?.brandKit || !setup.postingScope) return
-  const start = setup.firstMonthStartedAt || lease.at
-  const slots = monthSlots(brandId, setup.postingScope, setup.timeZone, new Date(start), setup.trialWeeks || 4)
+  const start = setup.renewal?.requestedAt || setup.firstMonthStartedAt || lease.at
+  const slots = monthSlots(brandId, setup.postingScope, setup.timeZone, new Date(start), setup.trialWeeks || 4, setup.renewal?.start)
   try {
     const cutoff = slots.at(-1)?.date
     if (!cutoff) throw new Error('The confirmed plan has no posting slots.')
     const session: MonthPlan = {
       id: crypto.randomUUID(), status: 'building', cutoff, startedAt: start, postIds: slots.map(slot => slot.id),
-      kitVersion: setup.brandKit.version, kitSnapshot: setup.brandKit,
+      kitVersion: setup.brandKit.version, kitSnapshot: setup.brandKit, renewalMonth: setup.renewal?.reviewBy,
     }
     const { claude } = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
     const ideas = await planMonth(slots, setup.brandKit, setup, claude)
@@ -84,17 +86,48 @@ export async function readChatMonth(db: SupabaseClient, brand: BrandData) {
   const session = brand.chatOnboarding?.monthSession
   if (!session) return null
   const rows = await postRows(db, brand.id, session)
-  return { session: { ...session, kitSnapshot: undefined }, posts: rows.map(row => {
+  const samples = session.rethink?.sampleIds.length ? await postRows(db, brand.id, {
+    ...session, postIds: session.rethink.sampleIds,
+  }) : []
+  return { session: { ...session, kitSnapshot: undefined },
+    rethinkSamples: samples.map(row => ({ post: calendarPostFromRow(row), ready: monthPostReady(brand, calendarPostFromRow(row)) })),
+    posts: rows.map(row => {
     const post = calendarPostFromRow(row)
     return { post, version: row.version, slot: row.scheduled_for, approvedAt: row.approved_at, ready: monthPostReady(brand, post) }
   }).sort((a, b) => (a.slot || '').localeCompare(b.slot || '')) }
+}
+
+export function nextChatMonth(setup: NonNullable<BrandData['chatOnboarding']>, now: Date) {
+  const current = setup.monthSession
+  if (current?.status !== 'approved' || setup.pause || !current.cutoff || setup.trialWeeks) return null
+  const end = Date.parse(current.cutoff)
+  if (!Number.isFinite(end)) return null
+  const start = new Date(end + 86_400_000).toISOString().slice(0, 10)
+  const reviewBy = start.slice(0, 7) + '-01'
+  const local = chatWeek(now, setup.timeZone).date
+  const prepare = new Date(Math.max(Date.parse(reviewBy) - 7 * 86_400_000, end - 10 * 86_400_000)).toISOString().slice(0, 10)
+  if (local < prepare) return null
+  return { start: start >= local ? start : local, reviewBy, requestedAt: now.toISOString() }
+}
+
+async function queueRenewal(db: SupabaseClient, brandId: string, now: Date) {
+  await updateBrandDocumentVersioned(brandId, live => {
+    const setup = live.chatOnboarding
+    const next = setup && nextChatMonth(setup, now)
+    if (!setup || !next || !setup.monthSession) return null
+    return { ...live, chatOnboarding: {
+      ...setup, priorMonths: [...setup.priorMonths || [], setup.monthSession].slice(-3), monthSession: undefined, renewal: next,
+      monthPlanFailure: undefined, monthPlanLease: undefined, onboardingStep: 'prepare_month',
+    } }
+  }, db)
 }
 
 export async function advanceChatMonth(db: SupabaseClient, brandId: string, now = new Date(), runJobs = true) {
   if (!brandId.startsWith('brand_chat_')) return
   const current = await readBrandDocument(brandId, db)
   if (!current?.data.chatOnboarding) return
-  if (!current.data.chatOnboarding.monthSession) await planFirstMonth(db, brandId, now)
+  if (nextChatMonth(current.data.chatOnboarding, now)) await queueRenewal(db, brandId, now)
+  if (!current.data.chatOnboarding.monthSession || current.data.chatOnboarding.monthSession.status === 'approved') await planFirstMonth(db, brandId, now)
   const brand = (await readBrandDocument(brandId, db))?.data
   const session = brand?.chatOnboarding?.monthSession
   if (!brand || session?.status !== 'building') return
@@ -119,7 +152,8 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
   for (const { row, post } of states) {
     if (post.chatMonth?.held || monthPostReady(brand, post) || post.productionStatus === 'failed' || terminal.has(post.id)) continue
     const kind = !post.stage2Ready ? 'copy' : post.format === 'Reel' ? 'reel' : 'picture'
-    const old = existing.data.find(job => job.post_id === row.id && job.kind === kind)
+    const old = existing.data.filter(job => job.post_id === row.id && job.kind === kind).find(job => job.status === 'queued' || job.status === 'running')
+      || existing.data.find(job => job.post_id === row.id && job.kind === kind)
     if (old?.status === 'queued') { runnable.push(old.id); continue }
     if (old?.status === 'failed') continue
     if (old) continue
@@ -130,7 +164,8 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
     if (created.ok && created.job.status === 'queued') runnable.push(created.job.id)
   }
   if (runJobs && runnable.length) {
-    await Promise.all(runnable.slice(0, 2).map(id => runPostJob(id, { db })))
+    await Promise.all(runnable.slice(0, 3).map(id => runPostJob(id, { db })))
+    await advanceChatMonth(db, brandId, new Date(), false)
   }
 }
 
@@ -139,7 +174,8 @@ export async function progressDueChatMonths(db: SupabaseClient) {
   if (candidates.error) throw candidates.error
   const ongoing = candidates.data.filter(({ brand_documents: doc }) => {
     const brand = (Array.isArray(doc) ? doc[0] : doc)?.data as BrandData | undefined
-    return brand?.chatOnboarding?.onboardingStep === 'prepare_month' || brand?.chatOnboarding?.monthSession?.status === 'building'
+    const setup = brand?.chatOnboarding
+    return setup?.onboardingStep === 'prepare_month' || setup?.monthSession?.status === 'building' || Boolean(setup && nextChatMonth(setup, new Date()))
   }).slice(0, 4)
   await Promise.allSettled(ongoing.map(brand => advanceChatMonth(db, brand.id)))
 }

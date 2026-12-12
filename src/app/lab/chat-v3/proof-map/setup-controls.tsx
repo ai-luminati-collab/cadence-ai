@@ -17,6 +17,9 @@ async function json<T>(response: Response) {
 
 export function SetupControls({ home, onSave }: { home: ChatHome; onSave: (change: Change) => Promise<void> }) {
   const [actions, setActions] = useState<Record<number, 'keep' | 'fix' | 'remove'>>({})
+  const [additionalType, setAdditionalType] = useState<'Account' | 'Product' | 'Competitor' | 'Location'>('Account')
+  const [additionalValue, setAdditionalValue] = useState('')
+  const [additions, setAdditions] = useState<{ type: typeof additionalType; value: string }[]>([])
   const [corrections, setCorrections] = useState<Record<number, string>>({})
   const [photos, setPhotos] = useState<{ name: string; url: string }[]>([])
   const [picks, setPicks] = useState<Pick[]>([])
@@ -84,7 +87,20 @@ export function SetupControls({ home, onSave }: { home: ChatHome; onSave: (chang
         {actions[record.index] === 'fix' && <label>Correction<input value={corrections[record.index] ?? ''}
           onChange={event => setCorrections(values => ({ ...values, [record.index]: event.target.value }))} /></label>}
       </div>)}
-      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'findings', changes: records.map(({ index }) => ({
+      <details><summary>Add another detail</summary>
+        <label>What are you adding?<select value={additionalType} onChange={event => setAdditionalType(event.target.value as typeof additionalType)}>
+          <option value="Account">Social account</option><option value="Product">Product</option>
+          <option value="Competitor">Competitor</option><option value="Location">Location</option>
+        </select></label>
+        <label>{additionalType === 'Account' ? 'Profile link' : 'Detail'}<input value={additionalValue} onChange={event => setAdditionalValue(event.target.value)} /></label>
+        <button type="button" className={s.back} disabled={disabled || !additionalValue.trim()} onClick={() => {
+          setAdditions(rows => [...rows, { type: additionalType, value: additionalValue.trim() }]); setAdditionalValue('')
+        }}>Add detail</button>
+      </details>
+      {additions.map((addition, i) => <div key={addition.type + i}><span>{addition.value}</span>
+        <button className={s.back} type="button" onClick={() => setAdditions(rows => rows.filter((_, index) => index !== i))}>Remove</button>
+      </div>)}
+      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'findings', additions, changes: records.map(({ index }) => ({
         index, choice: actions[index] ?? 'keep', value: corrections[index],
       })) })}>Save findings</button>
     </>}

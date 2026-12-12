@@ -142,3 +142,38 @@ test('recovery shelves an expired event and sends a price back for review', () =
   assert.deepEqual(Object.fromEntries(result.actions.map(item => [item.id, item.state])), { expired: 'shelve', price: 'review', sourdough: 'move' })
   assert.match(result.message, /3 posts didn’t go out/)
 })
+
+test('a single timely approval changes its evergreen replacement atomically', async () => {
+  const chat = await localChat()
+  try {
+    const { brandId } = await start(chat)
+    await chat.step(brandId)
+    const setup = (await chat.read(brandId)).setup
+    const lease = randomUUID()
+    const session = { id: randomUUID(), status: 'building', cutoff: '2027-02-01', postIds: ['old_evergreen', 'new_timely'] }
+    const oldSlot = new Date(Date.now() + 2 * 86_400_000).toISOString()
+    const newSlot = new Date(Date.now() + 3 * 86_400_000).toISOString()
+    const relocated = new Date(Date.now() + 5 * 86_400_000).toISOString()
+    await chat.db.query("update brand_documents set data=jsonb_set(data,'{chatOnboarding}',$2::jsonb) where brand_id=$1",
+      [brandId, JSON.stringify({ ...setup, monthPlanLease: { id: lease } })])
+    const rows = session.postIds.map((id, index) => ({ id, platform: 'instagram', format: 'static',
+      scheduled_for: index ? newSlot : oldSlot, content: { outerCaption: 'Caption', finishedPictures: { author: 'claude' },
+        chatMonth: { sessionId: session.id, reviewFlags: index ? ['product'] : [], ...(index ? { replacedPostId: 'old_evergreen' } : {}) } },
+    }))
+    assert.equal(await chat.rpc('commit_chat_month_plan', { p_brand: brandId, p_lease: lease, p_session: session, p_posts: rows }), true)
+    await chat.rpc('open_chat_month_review', { p_brand: brandId, p_session: session.id, p_ready: now.toISOString(), p_measured: false })
+    const change = (id, extra = {}) => chat.rpc('approve_chat_month_posts', {
+      p_brand: brandId, p_actor: owner, p_session: session.id,
+      p_posts: [{ id, version: 1, schedule: false, hash: '', urls: [], ...extra }],
+    })
+    assert.deepEqual(await change('old_evergreen'), { approved: 1 })
+    await assert.rejects(change('new_timely', { replace_id: 'old_evergreen', replace_version: 1, replace_at: relocated }), { code: '40001' })
+    const before = await chat.db.query("select id,scheduled_for,approved_at from posts where brand_id=$1 order by id", [brandId])
+    assert.equal(before.rows[0].approved_at, null)
+    assert.equal(before.rows[1].scheduled_for.toISOString(), oldSlot)
+    assert.deepEqual(await change('new_timely', { replace_id: 'old_evergreen', replace_version: 2, replace_at: relocated }), { approved: 1 })
+    const after = await chat.db.query("select id,scheduled_for,approved_at from posts where brand_id=$1 order by id", [brandId])
+    assert.ok(after.rows[0].approved_at)
+    assert.equal(after.rows[1].scheduled_for.toISOString(), relocated)
+  } finally { await chat.db.close() }
+})

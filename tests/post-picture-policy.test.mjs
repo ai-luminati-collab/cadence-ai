@@ -113,3 +113,10 @@ test('production still paths cannot call a model transport or a template author 
   assert.match(claude, /Anthropic/)
   assert.doesNotMatch(claude, /callZdrChat|scaleway|runSpecialistJson|planSlides|fallback/i)
 })
+
+test('the open-model provider refuses still brief and design jobs before any request', async () => {
+  const { callZdrChat } = await import('../src/lib/zdr-provider.ts')
+  for (const job of ['art_director', 'design_to_code']) {
+    await assert.rejects(callZdrChat({ job, system: 'test', user: 'test' }), /Claude authors still-picture/)
+  }
+})

@@ -1487,7 +1487,7 @@ export function Stage2ProductionModal({
                 <button
                   type="button"
                   data-testid="stage2-approve-btn"
-                  disabled={!canApproveOrPublish || (approved && canApproveOrPublish)}
+                  disabled={Boolean(post.chatMonth) || !canApproveOrPublish || approved}
                   onClick={() => onApprovePost(publishVisuals())}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-45 border"
                   style={
@@ -1505,7 +1505,7 @@ export function Stage2ProductionModal({
                   }
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {approved && canApproveOrPublish
+                  {post.chatMonth && !approved ? 'Review in Month' : approved && canApproveOrPublish
                     ? 'Approved'
                     : !produced ? 'Approve' : checkingNow ? 'Reviewing...' : 'Approve'}
                 </button>

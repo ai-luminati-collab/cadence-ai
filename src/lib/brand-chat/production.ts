@@ -225,6 +225,13 @@ export function productionChatWork(db: SupabaseClient): Work {
       }, db)
       return check
     },
+    async timelyPost(run, input) {
+      const { requestTimelyPost } = await import('./month-exceptions')
+      const { dispatchPostJob } = await import('@/lib/posts/runner')
+      const stored = await requestTimelyPost(db, run.brandId, { ...input, requestId: run.id, quote: run.body })
+      dispatchPostJob(stored.job, { db })
+      return stored
+    },
     async recoverPause(run, setup) {
       const { recoverPausedPosts } = await import('./owner-loops')
       const { calendarPostFromRow } = await import('@/lib/posts/types')

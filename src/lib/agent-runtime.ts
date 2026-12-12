@@ -51,7 +51,6 @@ export type SpecialistId =
   | 'owner_edit'
   | 'inbox_triage'
   | 'inbox_reply'
-  | 'design_to_code'
 
 export type BrainScopeKey =
   | 'growth_intel'

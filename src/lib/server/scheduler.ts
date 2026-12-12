@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { continuityNote, permitsEvergreenContinuity } from '@/lib/brand-chat/evergreen'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { getPublishText } from '@/lib/post-copy'
 import { mergeCalendarPublishResult, normalizePublishPlatformKey, type CalendarPublishEntry, type PublishResult } from '@/lib/publish-contract'
@@ -28,6 +29,7 @@ export interface DueRow {
   created_by: string | null
   autopilot_type?: string | null
   autopilot_verified_hash?: string | null
+  note?: string | null
   channel_approval?: string | null
 }
 
@@ -61,6 +63,8 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   const brand = await deps.readBrand(row.brand_id)
   const post = brand?.calendar?.find((p) => p.id === row.post_id)
   if (!brand || !post) return stop('This post is no longer in the calendar.')
+  if (row.note === continuityNote && !permitsEvergreenContinuity({ ...brand, id: row.brand_id }, post))
+    return stop('The evergreen backup is no longer in your approved delivery settings.')
   if (brand.chatOnboarding?.pause) return stop('Paused in BLANC. This post is held.')
   if (isMomentSchedulePaused(brand, row.id)) return stop(pauseNote)
   if (pausePromotion(brand, post)) return stop('Sales and offers are paused while a service problem is open.')
@@ -156,7 +160,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
 /** Take due rows one at a time; the status change makes sure no two runs take the same one. */
 export async function takeDueRow(admin: SupabaseClient, nowIso: string): Promise<DueRow | null> {
   const { data: due } = await admin.from('scheduled_posts').select('id').eq('status', 'scheduled').lte('run_at', nowIso).order('run_at').limit(5)
-  const standard = 'id, brand_id, post_id, platform, run_at, text_hash, image_urls, created_by'
+  const standard = 'id, brand_id, post_id, platform, run_at, text_hash, image_urls, created_by, note'
   const take = (id: string, columns: string) => admin.from('scheduled_posts')
     .update({ status: 'running', updated_at: nowIso }).eq('id', id).eq('status', 'scheduled').select(columns).maybeSingle()
   for (const { id } of due || []) {

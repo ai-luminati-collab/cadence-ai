@@ -13,7 +13,8 @@ export type KitSection = { name: Section; items: KitItem[]; question?: string }
 export type ChatBrandKit = {
   version: string; draftedAt: string; readyAt?: string;
   sections: KitSection[]; evidence: KitEvidence[]; reviewQueue: string[]; reviewed: string[];
-  edits: { item: string; section: Section; before: KitItem | null; after: KitItem | null; at: string; reason: string }[];
+  edits: { id?: string; item: string; section: Section; before: KitItem | null; after: KitItem | null; at: string; reason: string;
+    lesson?: 'candidate' | 'applied' | 'skipped' | 'undone' }[];
 }
 const policy: [string, string][] = [
   ['P1', 'Get permission before posting a customer’s name, photo or review.'],
@@ -112,7 +113,7 @@ export async function synthesizeBrandKit(setup: ChatSetup, claude: KitClaude): P
         id: key, title: 'Posting rule', detail, evidence: [key], review: false,
       })
     }
-    return { name, items: [...new Map(items.map(item => [item.id, item])).values()], question: items.length ? undefined : questions[name] }
+    return { name, items: [...new Map(items.map(item => [item.id, item])).values()], question: items.length || name === 'Learned from your edits' ? undefined : questions[name] }
   })
   const reviewQueue = sections.flatMap(section => section.items.filter(item => item.review).map(item => item.id)).slice(0, 8)
   return withVersion({ draftedAt: new Date().toISOString(), sections, evidence, reviewQueue, reviewed: [], edits: [] })
@@ -145,7 +146,7 @@ export function editBrandKit(kit: ChatBrandKit, change: KitChange, now = new Dat
     ? current.items.flatMap(item => item.id !== key ? [item] : after ? [after] : [])
     : [...current.items, after!]
   const sections = kit.sections.map((section, i) => i === index ? { ...section, items, question: items.length ? undefined : questions[section.name] } : section)
-  const edits = [...kit.edits, { item: key, section: change.section, before, after, at: now, reason: change.reason?.trim() || 'Owner corrected the Brand Kit' }]
+  const edits = [...kit.edits, { id: crypto.randomUUID(), lesson: 'candidate' as const, item: key, section: change.section, before, after, at: now, reason: change.reason?.trim() || 'Owner corrected the Brand Kit' }]
   return withVersion({ ...kit, sections, evidence, reviewed, edits })
 }
 
@@ -160,4 +161,30 @@ export function kitForAgent(kit: ChatBrandKit) {
     sections: kit.sections.map(({ name, items }) => ({ name, items: items.map(({ id, title, detail, evidence }) => ({ id, title, detail, evidence })) })),
     evidence: kit.evidence.filter(item => kit.sections.some(section => section.items.some(entry => entry.evidence.includes(item.id)))),
   })
+}
+
+export function settleKitLessons(kit: ChatBrandKit, ids: string[], choice: 'apply' | 'skip' | 'undo') {
+  const selected = new Set(ids)
+  if (!ids.length || ids.some(key => !kit.edits.some(edit => edit.id === key && (choice === 'undo' ? edit.lesson === 'applied' : edit.lesson === 'candidate')))) {
+    throw new Error('Those lessons have already changed.')
+  }
+  const edits = kit.edits.map(edit => {
+    if (!edit.id || !selected.has(edit.id)) return edit
+    return { ...edit, lesson: choice === 'apply' ? 'applied' as const : choice === 'skip' ? 'skipped' as const : 'undone' as const }
+  })
+  const evidence = [...kit.evidence]
+  const learned = edits.filter(edit => edit.lesson === 'applied' && edit.id).map(edit => {
+    const quote = edit.after?.detail || edit.before?.detail || ''
+    const key = 'lesson:' + edit.id
+    if (!evidence.some(item => item.id === key)) evidence.push({
+      id: key, date: edit.at, source: 'owner edit', type: edit.section, quote, confidence: 'high', confirmed: true,
+    })
+    return {
+      id: key, title: edit.after?.title || edit.before?.title || 'Owner edit',
+      detail: edit.after ? edit.after.detail : 'Leave this out: ' + edit.before?.detail,
+      evidence: [key], review: false,
+    }
+  })
+  const sections = kit.sections.map(section => section.name === 'Learned from your edits' ? { ...section, items: learned } : section)
+  return withVersion({ ...kit, edits, sections, evidence })
 }

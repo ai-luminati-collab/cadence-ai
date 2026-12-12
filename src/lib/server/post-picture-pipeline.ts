@@ -47,7 +47,7 @@ function image(url: string): Exclude<MessageParam['content'], string>[number] {
   return { type: 'image', source: { type: 'url', url } }
 }
 
-export type FinishedPictureBatch = { slides: { png: Buffer; productSource?: string }[] }
+export type FinishedPictureBatch = { kitVersion?: string; faceVisible: boolean; slides: { png: Buffer; productSource?: string }[] }
 const completed = new WeakSet<FinishedPictureBatch>()
 export const isFinishedPictureBatch = (batch: FinishedPictureBatch) => completed.has(batch)
 
@@ -66,7 +66,8 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
   if (!selection && post.uploadedPhotoUrl) products.push({
     id: 'owner-upload', name: 'The real subject in the owner’s uploaded photo', photos: [post.uploadedPhotoUrl],
   })
-  const monthKit = brand.chatOnboarding?.monthSession?.kitSnapshot
+  const snapshots = [brand.chatOnboarding?.monthSession, ...brand.chatOnboarding?.priorMonths || []]
+  const monthKit = snapshots.find(session => session?.id === post.chatMonth?.sessionId)?.kitSnapshot
   const canonical = post.kitVersion && monthKit?.version === post.kitVersion ? monthKit : brand.chatOnboarding?.brandKit
   const stableKit = request.fullKit || (canonical && kitForAgent(canonical)) || JSON.stringify({
     visualKit: formatBrandKitForAgent(brand.visualKit, { maxChars: Infinity }),
@@ -97,6 +98,7 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
   })
   const examples = Object.values(loadRecipeLibrary()).slice(0, 5).map(recipeLine)
   const slides: FinishedPictureBatch['slides'] = []
+  let faceVisible = false
   for (const [index, slide] of brief.slides.entries()) {
     const { photos, product, prompt } = slideInputs[index]
     let photo: string | undefined
@@ -109,9 +111,10 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
       if (!base.ok || base.data.endpoint !== expected) throw new Error('The base photo is temporarily unavailable.')
       photo = base.data.imageUrl
       const verdict = photoCheckSchema.parse(await deps.claude(brand.id,
-        'First image is the draft. Remaining images are real owner references. Reject it if it adds headlined copy, lettering, a logo, or a watermark. Existing product packaging and its print must match the references. Reject missing or changed details, colour, size, shape, labels, text, numbers or parts. Transcribe the actual visible print word for word. For each listed detail, return the index, what you actually see, and whether it matches. Fail if uncertain.',
+        'First image is the draft. Remaining images are real owner references. Reject it if it adds headlined copy, lettering, a logo, or a watermark. Existing product packaging and its print must match the references. Reject missing or changed details, colour, size, shape, labels, text, numbers or parts. Set faceVisible whenever the draft has a person’s face and false otherwise. Transcribe the actual visible print word for word. For each listed detail, return the index, what you actually see, and whether it matches. Fail if uncertain.',
         [{ type: 'text', text: JSON.stringify({ referenceCount: photos.length, product: product?.name, details: product?.facts }) },
           image(photo), ...photos.map(image)], stableKit, photoCheckSchema, 700))
+      faceVisible ||= verdict.faceVisible !== false
       if (!verdict.usable || product?.facts && compareSceneDetails(product.facts, { ...verdict, complete: true })) throw new Error('The photograph did not pass Claude’s product and picture check.')
     }
     const word = { headline: words[index].headline, body: words[index].body || '', brand: plan.brandName }
@@ -132,7 +135,7 @@ Write the finished picture as ordered drawing code. You author every layer and i
     const png = await deps.render(code, { aspect: plan.aspect, font: plan.font, fontUrl: plan.fontUrl, photo, logo, words: word })
     slides.push({ png, productSource: photos[0] })
   }
-  const result = { slides }
+  const result = { slides, faceVisible, kitVersion: canonical?.version }
   // Only real production calls mint a batch that can be attested for publishing.
   if (deps.claude === authorPictureCode && deps.photo === generateFalVisual && deps.render === renderClaudePicture) completed.add(result)
   return result
