@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAdmin } from '@/lib/server/admin'
 import { refuseUnlessCron } from '@/lib/server/cron-auth'
 import { runDueRoutines } from '@/lib/server/routines'
+import { reconcileChatFalCharges } from '@/lib/brand-chat/picture-spend'
 import { reconcileChatApifyCharges } from '@/lib/brand-chat/apify-run'
 import { progressDueChatMonths } from '@/lib/brand-chat/month-runtime'
 import { drainBrandChat, runDueChatTeams } from '@/lib/brand-chat/schedule'
@@ -25,7 +26,7 @@ export const GET = withApiTelemetry('api/cron/run-routines', async function GET(
   const [results, chatRuns] = await Promise.all([
     runDueRoutines(admin, now, 180_000),
     process.env.BLANC_CHAT_ONBOARDING === '1'
-      ? Promise.all([drainBrandChat(admin), reconcileChatApifyCharges(admin), progressDueChatMonths(admin), runDueChatTeams(admin, now)])
+      ? Promise.all([drainBrandChat(admin), reconcileChatApifyCharges(admin), reconcileChatFalCharges(admin), progressDueChatMonths(admin), runDueChatTeams(admin, now)])
         .then(([runs]) => runs).catch(() => 0)
       : 0,
   ])

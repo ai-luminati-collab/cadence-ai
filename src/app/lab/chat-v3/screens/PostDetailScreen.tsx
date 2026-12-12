@@ -32,7 +32,7 @@ function statusLabel(status: PostStatus): string {
     case 'ready_to_share': return 'Ready to share'
     case 'sent_confirmed': return 'Sent (confirmed by platform)'
     case 'sent_manual': return 'Shared by you'
-    case 'failed': return 'Failed to publish'
+    case 'failed': return 'Needs attention'
     case 'shelved': return 'Removed (shelved)'
   }
 }

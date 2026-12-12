@@ -208,11 +208,14 @@ export function recommendationBrief(suggestion: Recommendation) {
   return suggestion.plans.map(plan => plan.job).join('\n')
 }
 
+export function recommendationReason(setup: ChatSetup, plan: Recommendation['plans'][number]) {
+  const evidence = plan.evidence
+  const raw = evidence === 'unmeasured' ? undefined : observedMetrics(setup, plan.channel)[evidence]
+  return evidence === 'unmeasured' ? plan.reason
+    : typeof raw === 'number' ? plan.reason.replace('{number}', displayMetric(evidence, raw, plan.channel))
+      : 'I’ll check how this channel responds once I have a fresh reading.'
+}
+
 export function recommendationMessage(setup: ChatSetup, suggestion: Recommendation) {
-  return suggestion.plans.map(plan => {
-    const evidence = plan.evidence
-    const why = evidence === 'unmeasured' ? plan.reason
-      : plan.reason.replace('{number}', displayMetric(evidence, observedMetrics(setup, plan.channel)[evidence]!, plan.channel))
-    return `${plan.job} ${why}`
-  }).join('\n\n')
+  return suggestion.plans.map(plan => `${plan.job} ${recommendationReason(setup, plan)}`).join('\n\n')
 }

@@ -295,7 +295,11 @@ function extractFalImageUrl(body: unknown): string {
 
 function logFalPicture(payload: Record<string, unknown>) {
   if (process.env.NODE_ENV === 'test') return
-  console.info('[BLANC:picture]', JSON.stringify(payload))
+  const { compiledPrompt: _prompt, scene: _scene, errorReason, ...safe } = payload
+  const reason = typeof errorReason === 'string'
+    ? /timeout/i.test(errorReason) ? 'timeout' : /no image/i.test(errorReason) ? 'missing_output' : 'provider_error'
+    : null
+  console.info('[BLANC:picture]', JSON.stringify({ ...safe, reason }))
 }
 
 function buildSceneSummary(scene?: SceneBrief | null) {

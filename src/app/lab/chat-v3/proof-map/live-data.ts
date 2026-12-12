@@ -2,6 +2,7 @@ import type { ChatHome } from '@/lib/brand-chat/workflow'
 import type { readChatMonth } from '@/lib/brand-chat/month-runtime'
 import { BRAND_KIT_NAME } from '@/lib/brand-chat/setup-progress'
 import { metricNames } from '@/lib/brand-chat/goal-signal'
+import { recommendationReason } from '@/lib/brand-chat/recommendation'
 import { channelLabels } from '@/lib/brand-chat/posting-scope'
 import type {
   BrandIdentity, BrandKitScreenProps, ConnectorsScreenProps, KitSectionKey, MonthPostPreview,
@@ -113,8 +114,10 @@ export function monthData(home: ChatHome, month: MonthSnapshot, snapshot?: LiveD
     brand: identity(home, snapshot), monthLabel,
     planSummary: { themes: byWeek, formatMix: channels.map(row => channelLabels[row.channel] + ' · ' + row.postsPerWeek + ' a week').join(' · '),
       keyDates: month.posts.flatMap(row => row.post.chatMonth?.timelyUntil ? [row.post.topic + ' · ' + row.post.date] : []),
-      rationales: (home.setup?.recommendation?.plans || []).map((item, index) => ({
-        id: item.channel, because: item.reason || '', doing: item.job, source: '', weekTheme: 'Channel ' + (index + 1),
+      rationales: (home.setup?.recommendation?.plans || []).map(item => ({
+        id: item.channel, because: recommendationReason(home.setup!, item), doing: item.job,
+        source: (home.setup?.channelBaselines?.[item.channel] || (item.channel === 'instagram' ? home.setup?.baseline : undefined))?.source ?? '',
+        weekTheme: channelLabels[item.channel],
       })) },
     posts: datedPosts.filter(row => row.status !== 'held' && row.status !== 'failed'), heldPosts,
     batchApproval: { readyCount: month.session.status === 'approved' && !ready.length ? month.posts.filter(row => row.approvedAt).length : ready.filter(post => !post.flags.some(flag => flag.status === 'needs_check')).length, heldCount: heldPosts.length, redoCount: datedPosts.filter(row => row.isRedo && row.status === 'preparing').length,

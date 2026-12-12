@@ -153,6 +153,14 @@ async function queueRenewal(db: SupabaseClient, brandId: string, now: Date) {
   }, db)
 }
 
+async function advanceChatReviewJobs(db: SupabaseClient, brandId: string, session: MonthPlan, now: Date) {
+  const jobs = await db.from('post_jobs').select('id').eq('brand_id', brandId).in('post_id', session.postIds)
+    .eq('lane', 'now').eq('status', 'queued').in('kind', ['copy', 'picture'])
+    .or('attempt.eq.0,deadline_at.lte.' + now.toISOString()).order('created_at').limit(3)
+  if (jobs.error) throw jobs.error
+  await Promise.all(jobs.data.map(job => runPostJob(job.id, { db })))
+}
+
 export async function advanceChatMonth(db: SupabaseClient, brandId: string, now = new Date(), runJobs = true) {
   if (!brandId.startsWith('brand_chat_')) return
   const current = await readBrandDocument(brandId, db)
@@ -161,7 +169,11 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
   if (!current.data.chatOnboarding.monthSession || current.data.chatOnboarding.monthSession.status === 'approved') await planFirstMonth(db, brandId, now)
   const brand = (await readBrandDocument(brandId, db))?.data
   const session = brand?.chatOnboarding?.monthSession
-  if (!brand || session?.status !== 'building') return
+  if (!brand || !session) return
+  if (session.status !== 'building') {
+    if (runJobs) await advanceChatReviewJobs(db, brandId, session, now)
+    return
+  }
   const rows = await postRows(db, brandId, session)
   const states = rows.map(row => ({ row, post: calendarPostFromRow(row) }))
   const existing = await db.from('post_jobs').select('id,post_id,kind,status').eq('brand_id', brandId)
@@ -207,7 +219,7 @@ export async function progressDueChatMonths(db: SupabaseClient) {
   const ongoing = candidates.data.filter(({ brand_documents: doc }) => {
     const brand = (Array.isArray(doc) ? doc[0] : doc)?.data as BrandData | undefined
     const setup = brand?.chatOnboarding
-    return setup?.onboardingStep === 'prepare_month' || setup?.monthSession?.status === 'building' || Boolean(setup && nextChatMonth(setup, new Date()))
+    return setup?.onboardingStep === 'prepare_month' || setup?.monthSession?.status === 'building' || setup?.monthSession?.status === 'review' || Boolean(setup && nextChatMonth(setup, new Date()))
   }).slice(0, 4)
   await Promise.allSettled(ongoing.map(brand => advanceChatMonth(db, brand.id)))
 }

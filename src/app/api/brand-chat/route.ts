@@ -15,6 +15,7 @@ import { checkBrandAccess } from '@/lib/server/brand-access'
 import { acceptMonthRethink, beginMonthRethink, replacementFor, requestTimelyPost } from '@/lib/brand-chat/month-exceptions'
 import { channelSchema } from '@/lib/brand-chat/posting-scope'
 import { advanceChatMonth, failedMonthPictureIds, monthPostSummary, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
+import { reconcileChatFalCharges } from '@/lib/brand-chat/picture-spend'
 import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { profileLink } from '@/lib/competitors/data'
 import { newOffer } from '@/lib/offers/catalog'
@@ -154,12 +155,18 @@ export async function GET(request: Request) {
     if (query.get('action') === 'month' && cursor === null) {
       const admin = getAdmin()
       const brandDoc = admin && await readBrandDocument(brand.data, admin)
-      return Response.json({ month: admin && brandDoc ? await readChatMonth(admin, brandDoc.data) : null })
+      const month = admin && brandDoc ? await readChatMonth(admin, brandDoc.data) : null
+      if (admin && month && month.session.status !== 'building' && home.editable && isProofMapPreview()) {
+        after(async () => {
+          await Promise.allSettled([reconcileChatFalCharges(admin, brand.data), advanceChatMonth(admin, brand.data)])
+        })
+      }
+      return Response.json({ month })
     }
     if (query.get('resume') === '1' && cursor === null && home.editable && chatOnboardingOpen()) {
       const admin = getAdmin()
       if (admin && home.pending) after(() => drainBrandChat(admin, brand.data).catch(() => undefined))
-      if (admin && home.setup?.onboardingStep === 'prepare_month') after(() => advanceChatMonth(admin, brand.data).catch(() => undefined))
+      if (admin && (home.setup?.onboardingStep === 'prepare_month' || home.setup?.onboardingStep === 'approve_month')) after(() => advanceChatMonth(admin, brand.data).catch(() => undefined))
     }
     return Response.json(home)
   } catch (error) {

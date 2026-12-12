@@ -318,3 +318,14 @@ test('chat photo upload keeps the original bytes and asks for a hosted brand pho
     globalThis.fetch = original
   }
 })
+
+
+test('Fal receipts settle only provider-reported discounted amounts by request ID', async () => {
+  const { falActualCharges } = await import('../src/lib/brand-chat/picture-spend.ts')
+  assert.deepEqual(falActualCharges([
+    { request_id: 'request-one', cost_total: '0.032', cost_estimate_nano_usd: 40000000 },
+    { request_id: 'request-one', cost_estimate_nano_usd: 50000 },
+    { request_id: 'request-two', cost_total: 0 },
+    { request_id: 'request-three', cost_total: 'unknown' },
+  ]), new Map([['request-one', 32050], ['request-two', 0]]))
+})
