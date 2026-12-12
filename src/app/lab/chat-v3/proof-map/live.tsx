@@ -56,6 +56,13 @@ function Turn({ message, children }: { message: ChatMessage; children?: React.Re
   </article>
 }
 
+const REPLY_IDEAS: Record<string, string[]> = {
+  findings: ['Looks right', 'Some details are wrong'],
+  goal: ['More people finding us', 'More enquiries or sales', 'More website visits or app installs', 'More followers who trust us'],
+  scope: ['Looks good, go ahead', 'Fewer posts per week', 'More reels'],
+  brand_kit: ['Looks right to me', 'The voice doesn’t sound like us'],
+}
+
 function SetupProgress({ setup, tab, pending, onChat }: {
   setup: ChatSetup | null; tab: Tab; pending: boolean; onChat: () => void;
 }) {
@@ -97,8 +104,8 @@ function SetupProgress({ setup, tab, pending, onChat }: {
   }[tab]
   return <section className={s.setupProgress} aria-label="Setup progress">
     <p className={s.setupCount}>Step {progress.number} of {progress.total}</p>
-    <h2>{tabCopy.heading}</h2>
-    <p>{tabCopy.next}</p>
+    {tab !== 'Home' && <><h2>{tabCopy.heading}</h2>
+    <p>{tabCopy.next}</p></>}
     {tab === 'Month' && wait && progress.id !== 'approve_month' && <p>{wait}</p>}
     {tab !== 'Home' && <p className={s.currentStep}>Current step · {progress.label}</p>}
     {pending && !failed && <p role="status">{progress.id === 'research'
@@ -267,9 +274,9 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     } finally { setBusy(false) }
   }
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const text = draft.trim()
+  async function send(event: FormEvent<HTMLFormElement> | null, chosen?: string) {
+    event?.preventDefault()
+    const text = (chosen ?? draft).trim()
     if (busy || !text || !brand || !home?.editable) return
     const attempt = retry.current?.text === text ? retry.current : { id: crypto.randomUUID(), text }
     retry.current = attempt
@@ -423,6 +430,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   const openPostQuestion = heldDetailQuestion && dashboard?.questions.find(question =>
     question.postId === currentPost?.post.id && question.prompt === heldDetailQuestion)
   const settingUp = home?.setup && !home.setup.firstMonthApprovedAt
+  const replyIdeas = settingUp && home?.setup && !home.pending && !busy ? REPLY_IDEAS[setupProgressFor(home.setup).id] ?? [] : []
 
   return <div className={`blancV3 ${s.shell}`}>
     <header className={s.brand}><Image src={logo} width={108} height={24} alt="Blanc" unoptimized />
@@ -548,10 +556,10 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onUndo={() => undefined} onAskAbout={askAbout} />}
       </main>
     </div>
-    {home?.editable && !subpage && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}><form onSubmit={send}>
+    {home?.editable && !subpage && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}>{replyIdeas.length > 0 && <div aria-label="Suggested replies" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, maxWidth: 830, margin: '0 auto 8px' }}>{replyIdeas.map(idea => <button key={idea} type="button" onClick={() => { void send(null, idea) }} style={{ width: 'auto', height: 'auto', minWidth: 0, background: 'var(--white)', color: 'inherit', border: '1px solid var(--line)', borderRadius: 999, padding: '6px 14px', fontSize: 14, fontWeight: 500, display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>{idea}</button>)}</div>}<form onSubmit={send}>
       <label htmlFor="live-message">Message Blanc</label>
       <input id="live-message" ref={input} value={draft} onChange={event => setDraft(event.target.value)}
-        maxLength={4000} placeholder="Pick up the conversation…" />
+        maxLength={4000} autoComplete="off" placeholder="Reply to Blanc…" />
       <button aria-label="Send message" disabled={busy || !draft.trim()}><Send size={19} /></button>
     </form></div>}
   </div>
