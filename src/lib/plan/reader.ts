@@ -19,12 +19,16 @@ export type Fact = {
     | 'Account'
     | 'Industry'
     | 'BookingLink'
+    | 'Review'
+    | 'Competitor'
+    | 'Location'
   value: string
   source: string
   image?: string
   productId?: string
   platform?: Platform
   id?: string
+  review?: 'kept' | 'fixed'
 }
 function safe(raw: string | undefined, page: URL) {
   if (!raw) return
@@ -52,25 +56,18 @@ function items(offers: Offer[], source?: string) {
   }
   return facts
 }
-// Page titles often describe a service or location. Prefer the site's own name.
-function siteName(html: string): string | undefined {
-  for (const match of html.matchAll(
-    /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
-  )) {
+function publicMetadata(html: string) {
+  const nodes: Record<string, unknown>[] = []
+  for (const match of html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
       const data = JSON.parse(match[1])
-      const nodes = Array.isArray(data)
-        ? data
-        : [data, ...(Array.isArray(data?.['@graph']) ? data['@graph'] : [])]
-      for (const node of nodes) {
-        if (node?.['@type'] === 'WebSite' && typeof node.name === 'string' && node.name.trim())
-          return node.name
-      }
-    } catch {
-      // Ignore malformed metadata and continue to the next source.
-    }
+      const items = Array.isArray(data) ? data : [data, ...(Array.isArray(data?.['@graph']) ? data['@graph'] : [])]
+      nodes.push(...items.filter(item => item && typeof item === 'object'))
+    } catch { /* An unrelated script may be malformed. */ }
   }
+  return nodes
 }
+
 export function pageFacts(html: string, page: URL) {
   const source = page.href
   const facts: Fact[] = []
@@ -86,7 +83,9 @@ export function pageFacts(html: string, page: URL) {
     tags
       .find((t) => t.includes('"' + key + '"') || t.includes("'" + key + "'"))
       ?.match(/content=["']([^"']+)/i)?.[1]
-  const name = meta('og:site_name') || siteName(html) || html.match(/<title[^>]*>([^<|–]+)/i)?.[1]
+  const records = publicMetadata(html)
+  const site = records.find(node => node['@type'] === 'WebSite' && typeof node.name === 'string')
+  const name = meta('og:site_name') || String(site?.name || '') || html.match(/<title[^>]*>([^<|–]+)/i)?.[1]
   if (name) facts.push({ type: 'Name', value: text(name).slice(0, 80), source })
   const logo = safe(
     html.match(/<img\b(?=[^>]*logo)[^>]*?\s(?:data-)?src=["']([^"']+)/i)?.[1] ||
@@ -95,6 +94,25 @@ export function pageFacts(html: string, page: URL) {
     page,
   )
   if (logo) facts.push({ type: 'Logo', value: logo, source, image: logo })
+  for (const node of records) {
+    const address = node.address as Record<string, unknown> | undefined
+    if (typeof address?.addressLocality === 'string') {
+      const country = typeof address.addressCountry === 'string' ? address.addressCountry : ''
+      facts.push({ type: 'Location', source, value: [text(address.addressLocality), text(country)].filter(Boolean).join(', ') })
+    }
+    const reviews = Array.isArray(node.review) ? node.review : node.review ? [node.review] : []
+    for (const review of reviews.slice(0, 4)) {
+      if (typeof review?.reviewBody === 'string') {
+        facts.push({ type: 'Review', source, value: text(review.reviewBody) })
+      }
+    }
+    if (Array.isArray(node.sameAs)) for (const value of node.sameAs) {
+      if (typeof value !== 'string') continue
+      for (const [platform, profile] of Object.entries(linksInText(value))) {
+        facts.push({ type: 'Account', source, value: profile, platform: platform as Platform })
+      }
+    }
+  }
   const snippets = [
     meta('description'),
     ...[...html.matchAll(/<(h1|h2|p)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map((m) => m[2]),

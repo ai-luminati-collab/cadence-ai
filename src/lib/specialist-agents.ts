@@ -107,7 +107,7 @@ export interface Stage2ProducedAsset {
   format: 'Static' | 'Carousel' | 'Reel' | 'Text' | 'Thread' | 'Story'
   deliverableMode: 'type_editorial' | 'photo_required' | 'text_only' | 'reel_shoot'
   assetBrief?: string
-  visualLayout: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
+  visualLayout?: 'editorial_proof' | 'comparison_split' | 'carousel_cover' | 'metric_receipt'
   innerCopyHeadline: string
   innerCopySubcopy: string
   carouselSlides?: CarouselSlideItem[]
@@ -596,22 +596,16 @@ export async function produceStage2PostSpecialist(params: {
       ? `EXISTING DRAFT TO REVISE SURGICALLY (Preserve all verified facts and details that the founder did NOT ask to remove!):\n- Current Headline: ${post.innerCopyHeadline || ''}\n- Current Subcopy: ${post.innerCopySubcopy || ''}\n- Current Slides: ${post.carouselSlides?.map((s) => `S${s.slideNum}: ${s.headline} | ${s.body}`).join(' // ') || '(none)'}\n- Current Outer Caption: ${post.outerCaption || ''}`
       : ''
 
-  const photoBriefField =
-    deliverableMode === 'photo_required'
-      ? `  "assetBrief": "Exact 1-2 sentence real photo/product shot brief the brand needs (e.g., close-up melted cheese pull with green chutney on buttered grill, or clean clinical bottle on neutral stone; never ask for generic black text cards).",\n`
-      : ''
-
   const formatSchema = isCarousel
     ? `{
-${photoBriefField}  "visualLayout": "carousel_cover" | "editorial_proof" | "comparison_split" | "metric_receipt",
   "innerCopyHeadline": "Slide 1 cover headline (MAX 10 words, punchy)",
   "innerCopySubcopy": "Slide 1 subtitle (MAX 16 words)",
   "carouselSlides": [
-    { "slideNum": 1, "headline": "Cover hook (max 10 words)", "body": "1 short line (max 16 words)", "visualNote": "Exact visual framing" },
-    { "slideNum": 2, "headline": "Slide 2 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 3, "headline": "Slide 3 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 4, "headline": "Slide 4 point (max 10 words)", "body": "Max 22 words, zero fluff", "visualNote": "Exact layout cue" },
-    { "slideNum": 5, "headline": "Payoff + concrete CTA (max 10 words)", "body": "Max 18 words", "visualNote": "Clean branded close" }
+    { "slideNum": 1, "headline": "Cover hook (max 10 words)", "body": "1 short line (max 16 words)" },
+    { "slideNum": 2, "headline": "Slide 2 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 3, "headline": "Slide 3 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 4, "headline": "Slide 4 point (max 10 words)", "body": "Max 22 words, zero fluff" },
+    { "slideNum": 5, "headline": "Payoff + concrete CTA (max 10 words)", "body": "Max 18 words" }
   ],
   "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (do NOT label it 'Hook:'). End with a concrete CTA and 2-4 clean hashtags that obey ALL hard guardrails.",
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted outer caption for ${p}"`).join(', ')} }
@@ -642,7 +636,6 @@ ${photoBriefField}  "visualLayout": "carousel_cover" | "editorial_proof" | "comp
   "platformCaptions": { ${crossPlatforms.map((p) => `"${p}": "Platform-adapted caption for ${p}"`).join(', ')} }
 }`
     : `{
-${photoBriefField}  "visualLayout": "editorial_proof" | "comparison_split" | "metric_receipt" | "carousel_cover",
   "innerCopyHeadline": "Text ON the image: bold headline (MAX 11 words, crisp, zero paragraphs!)",
   "innerCopySubcopy": "Text ON the image: 1 supporting proof line (MAX 20 words, NEVER a long brief!)",
   "outerCaption": "ONE complete ready-to-post caption. Line 1 IS the scroll-stopping hook (never write 'Hook:'). Short paragraphs, zero fluff, concrete CTA, 2-4 compliant hashtags at the bottom.",
@@ -750,27 +743,10 @@ Use the same facts in the image and every platform caption.` : ''}`
 
   const cleanContactCopy = contactCopyCleaner([...ownerFacts, ...catalogFacts, ...savedFacts(params)], brandInfo.name)
   const parseDraft = (raw: Record<string, unknown>) => {
-    const validLayouts = new Set(['editorial_proof', 'comparison_split', 'carousel_cover', 'metric_receipt'])
-    const visualLayout = (validLayouts.has(String(raw.visualLayout))
-      ? String(raw.visualLayout)
-      : isCarousel
-      ? 'carousel_cover'
-      : 'editorial_proof') as Stage2ProducedAsset['visualLayout']
-
     const cleanNewlines = (s: string) => cleanContactCopy(stripLongDashes(s.replace(/\\n/g, '\n')))
     const innerCopyHeadline = cleanNewlines(String(raw.innerCopyHeadline || '')).slice(0, 120)
     const innerCopySubcopy = cleanNewlines(String(raw.innerCopySubcopy || '')).slice(0, 180)
     const outerCaption = cleanNewlines(String(raw.outerCaption || '')) || [innerCopyHeadline, innerCopySubcopy].filter(Boolean).join('\n\n')
-    const assetBrief =
-      deliverableMode === 'photo_required'
-        ? cleanNewlines(
-            String(
-              raw.assetBrief ||
-                `Capture an authentic, high-resolution ${brandInfo.industry} photograph featuring ${(brandInfo.coreProducts || [brandInfo.name])[0]} with natural brand-aligned lighting.`
-            )
-          )
-        : undefined
-
     const carouselSlides: CarouselSlideItem[] | undefined =
       isCarousel && Array.isArray(raw.carouselSlides)
         ? (raw.carouselSlides as Array<Record<string, unknown>>).slice(0, 6).map((s, i) =>
@@ -778,7 +754,7 @@ Use the same facts in the image and every platform caption.` : ''}`
               slideNum: Number(s.slideNum) || i + 1,
               headline: cleanNewlines(String(s.headline || `Slide ${i + 1}`)).slice(0, 110),
               body: cleanNewlines(String(s.body || '')).slice(0, 220),
-              visualNote: cleanNewlines(String(s.visualNote || 'Clean brand-native visual card')),
+              visualNote: '',
             })
           )
         : undefined
@@ -820,10 +796,10 @@ Use the same facts in the image and every platform caption.` : ''}`
     }
 
     return {
-      visualLayout,
+      visualLayout: isReel ? 'editorial_proof' as const : undefined,
       innerCopyHeadline,
       innerCopySubcopy,
-      assetBrief,
+      assetBrief: undefined,
       carouselSlides,
       reelShootSheet,
       outerCaption,

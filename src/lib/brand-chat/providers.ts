@@ -27,7 +27,7 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
   async function claude(system: string, user: MessageParam['content'], stableKit?: string, max = 900, format?: OutputConfig['format']) {
     const key = process.env.ANTHROPIC_API_KEY?.trim()
     if (!key) throw new ClaudeUnavailable('Claude is unavailable.')
-    const promptContent = typeof user === 'string' ? user : JSON.stringify(user)
+    const promptContent = typeof user === 'string' ? user : JSON.stringify(user.filter(block => block.type !== 'image'))
     const imageTokens = typeof user === 'string' ? 0 : user.filter(block => block.type === 'image').length * 1600
     // Reserve conservatively for text, framing and reference thumbnails.
     const ceiling = (Buffer.byteLength(system + promptContent + (stableKit ?? '') + JSON.stringify(format ?? '')) + 512 + imageTokens) * 5 + max * 20
@@ -99,6 +99,23 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
     return apifyRead(`/datasets/${dataset}/items?clean=true&limit=${maxItems}`)
   }
 
+  async function search(queries: string[]) {
+    if (!queries.length) return []
+    const dataset = await readActorDataset('apify~google-search-scraper', {
+      queries: queries.slice(0, 3).join('\n'), maxPagesPerQuery: 1, languageCode: 'en',
+      mobileResults: false, saveHtml: false, saveHtmlToKeyValueStore: false,
+    }, 3)
+    return (Array.isArray(dataset) ? dataset : []).flatMap(value => {
+      const row = object(value)
+      const query = String(object(row.searchQuery).term ?? '')
+      return (Array.isArray(row.organicResults) ? row.organicResults : []).slice(0, 6).flatMap(value => {
+        const item = object(value)
+        if (typeof item.url !== 'string' || !item.url.startsWith('https://')) return []
+        return [{ url: item.url, title: String(item.title ?? '').slice(0, 200), description: String(item.description ?? '').slice(0, 350), query }]
+      })
+    })
+  }
+
   async function publicPosts(platform: 'facebook' | 'linkedin', profile: string) {
     const input = apifyInput(platform, profile)
     if (!input) return []
@@ -124,7 +141,8 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
     const links = Array.isArray(profile.externalUrls) ? profile.externalUrls.map(value => object(value).url) : []
     const bioLink = [profile.externalUrl, ...links].find(value => typeof value === 'string' && value.trim()) as string | undefined
     const includesBio = Array.isArray(profile.externalUrls) || Object.hasOwn(profile, 'externalUrl')
-    return { followers: knownCount(profile.followersCount) ?? null, posts, bioLink: bioLink?.trim() ?? (includesBio ? null : undefined) }
+    return { name: typeof profile.fullName === 'string' ? profile.fullName.slice(0, 100) : undefined,
+      bio: typeof profile.biography === 'string' ? profile.biography.slice(0, 350) : undefined, followers: knownCount(profile.followersCount) ?? null, posts, bioLink: bioLink?.trim() ?? (includesBio ? null : undefined) }
   }
-  return { claude, scaleway, instagram, publicPosts }
+  return { claude, scaleway, instagram, publicPosts, search }
 }

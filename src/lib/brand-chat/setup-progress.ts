@@ -2,6 +2,7 @@ export const BRAND_KIT_NAME = 'Brand Kit'
 
 export const onboardingSteps = [
   ['research', 'Business research', 'Getting to know your business', 'In about 2 minutes, I’ll bring back what I found and ask about your goal.'],
+  ['findings', 'Review findings', 'Check what BLANC found', 'Keep or correct the accounts, products and customer details I found.'],
   ['goal', 'Goal and measurement', 'Choose a goal for this month', 'We’ll pick a goal and one number to watch.'],
   ['scope', 'Posting plan', 'Agree on what to post', 'Next we’ll settle your channels, posts per week, formats, competitors, autopilot, and what to promote or avoid.'],
   ['photos', 'Product photos', 'Choose product photos', 'You can keep the photos I found, add your own, or skip this step.'],

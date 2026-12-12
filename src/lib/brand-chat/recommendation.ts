@@ -67,7 +67,8 @@ export function discoveredChannels(setup: ChatSetup): RecommendationChannel[] {
   for (const channel of recommendationChannels) {
     if (setup.channelBaselines?.[channel]) found.push(channel)
   }
-  return [...new Set(found)].filter(channel => availableFormats(channel, Boolean(setup.reelsAvailable)).length)
+  const available = [...new Set(found)].filter(channel => availableFormats(channel, Boolean(setup.reelsAvailable)).length)
+  return available.length ? available : ['instagram']
 }
 
 function eligibleChannels(setup: ChatSetup) {

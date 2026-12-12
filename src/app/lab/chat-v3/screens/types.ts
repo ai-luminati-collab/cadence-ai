@@ -46,7 +46,7 @@ export type AgentRole =
 
 export interface BrandIdentity {
   id: string
-  slug: BusinessSlug
+  slug: BusinessSlug | null
   name: string
   category: string
   location: string
@@ -55,7 +55,8 @@ export interface BrandIdentity {
   timeZone: string
   website: string
   handle: string
-  logoMark: 'grey-soul' | 'northline' | 'kora-clay'
+  logoMark: 'grey-soul' | 'northline' | 'kora-clay' | null
+  logoUrl?: string
   brandColors: { primary: string; accent: string; surface: string }
 }
 
@@ -145,6 +146,7 @@ export interface OwnerTaskItem {
   deadline?: string
   safeDefault?: string
   targetId: string
+  copyUrl?: string
   quickAnswers?: string[]
   canSkip: boolean
   doneLabel: string
@@ -218,6 +220,8 @@ export interface ChatTurn {
   role?: AgentRole
   body: string
   timestamp: string
+  links?: { href: string; label: string; role: AgentRole }[]
+  emailPreview?: { subject: string; body: string }
   subject?: AskSubject
   receipt?: ActionReceipt
 }
@@ -250,6 +254,7 @@ export interface WhatsNextData {
 }
 
 export interface HomeScreenProps {
+  live?: boolean
   brand: BrandIdentity
   whatsNext: WhatsNextData
   schedule: {
@@ -293,7 +298,7 @@ export interface HomeScreenProps {
   onConnectorAction: (connectorId: string, action: 'connect' | 'fix' | 'share') => void
   onRetryJob: (activityId: string) => void
   onToggleAgent: (agentId: string, enabled: boolean) => void
-  onSendMessage: (message: string, subject?: AskSubject) => void
+  onSendMessage: (message: string, subject?: AskSubject) => void | Promise<void>
   onPause: (mode: 'until_date' | 'manual', untilDate?: string) => void
   onResume: () => void
   onShareNow: (postId: string) => void

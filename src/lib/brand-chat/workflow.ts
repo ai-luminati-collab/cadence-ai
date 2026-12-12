@@ -1,5 +1,8 @@
 import type { Fact } from '@/lib/plan/reader'
 import type { CompetitorPost } from '@/lib/competitors/data'
+import type { MonthPlan } from './month'
+import type { ChatBrandKit } from './brand-kit-document'
+import type { BrandVisualKit } from '@/stores/brand'
 import type { KitCheck, kitSections } from './kit-check'
 import { discoveredChannels, openingRead, recommendationBrief, recommendationMessage, taskForRecommendation, validateRecommendation, type Recommendation, type RecommendationTask } from './recommendation'
 import { ChatSpendLimit } from './spend'
@@ -20,7 +23,7 @@ export type Role = keyof typeof chatJobs
 export type ChatReference = { label: string; href: string; role: Role; revision?: number }
 export type ChatMessage = {
   id: string; seq: number; actor: 'owner' | 'blanc' | 'system'; kind: string; body: string;
-  payload: { role?: Role; job?: string; references?: ChatReference[]; recommendationTask?: boolean }; created_at: string;
+  payload: { role?: Role; job?: string; references?: ChatReference[]; recommendationTask?: boolean; pauseUndo?: string; emailPreview?: { subject: string; body: string } }; created_at: string;
 }
 export type Baseline = {
   source: string; date: string; type: 'connected' | 'public' | 'owner' | 'unavailable'; sample: number;
@@ -31,7 +34,14 @@ export type ChatSetup = {
   domain: string; website: string; instagram: string; timeZone: string;
   stage: 'reading' | 'goal' | 'kit_review' | 'ready'; facts?: Fact[]; baseline?: Baseline; goal?: string; goalDate?: string;
   recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal; pendingGoalSignal?: PendingGoalSignal;
-  failedStep?: 'research' | 'recommendation'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string; monthWait?: MeasuredMonthWait;
+  failedStep?: 'research' | 'recommendation' | 'kit'; firstMonthReadyAt?: string; firstMonthApprovedAt?: string; monthWait?: MeasuredMonthWait;
+  brandKit?: ChatBrandKit; findingsReviewedAt?: string;
+  pauseUndo?: { id: string; changes: unknown[] };
+  pause?: { at: string; until?: string };
+  trialWeeks?: 2;
+  monthSession?: MonthPlan; monthPlanFailure?: string; monthPlanLease?: { id: string; at: string };
+  firstMonthStartedAt?: string; sharePreference?: 'done' | 'share';
+  lookPicks?: BrandVisualKit['styleScreenshots'];
   onboardingStep?: OnboardingStep; approvedChannels?: RecommendationChannel[];
   channelBaselines?: Partial<Record<RecommendationChannel, Baseline>>;
   reelsAvailable?: boolean; knownCompetitors?: string[];
@@ -39,20 +49,23 @@ export type ChatSetup = {
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
 export type ChatHome = {
-  brandId: string; name: string; setup: ChatSetup | null; messages: ChatMessage[];
+  brandId: string; name: string; setup: ChatSetup | null; setupVersion?: number; messages: ChatMessage[];
   before: number | null; pending: boolean; editable: boolean; recommendationTasks?: RecommendationTask[];
 }
 export type ShowBrand = { brandId: string; chat: boolean; created: boolean }
 export type ChatRun = {
-  id: string; attempt: number; brandId: string; name: string; kind: 'onboarding_read' | 'owner_turn' | 'onboarding_recommend';
+  id: string; attempt: number; brandId: string; name: string; kind: 'onboarding_read' | 'owner_turn' | 'onboarding_recommend' | 'onboarding_kit' | 'verify_kit';
   setup: ChatSetup | null; body: string; history: Pick<ChatMessage, 'actor' | 'body' | 'kind'>[];
 }
 export type ChatRpc = <T>(name: string, parameters: Record<string, unknown>) => Promise<T>
-export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines']; reelsAvailable?: boolean }
+export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines']; reelsAvailable?: boolean; reviewFindings?: boolean; instagram?: string; timeZone?: string }
 export type Work = {
   read: (run: ChatRun) => Promise<Research>;
   understand: (run: ChatRun) => Promise<OwnerTurn>;
   recommend: (run: ChatRun, setup: ChatSetup) => Promise<Recommendation>;
+  synthesizeKit?: (run: ChatRun, setup: ChatSetup) => Promise<ChatBrandKit>;
+  verifyKit?: (run: ChatRun, setup: ChatSetup) => Promise<KitCheck>;
+  recoverPause?: (run: ChatRun, setup: ChatSetup) => Promise<{ actions: unknown[]; message: string }>;
 }
 
 const average = (values: (number | undefined)[]) => {
@@ -145,9 +158,11 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
       if (!setup) throw Error('Onboarding details are missing')
       const result = await work.read(run)
       name = result.facts.find(fact => fact.type === 'Name')?.value.slice(0, 80) ?? null
-      setup = { ...setup, ...result, stage: 'goal', failedStep: undefined }
+      setup = { ...setup, ...result, stage: 'goal', onboardingStep: result.reviewFindings ? 'findings' : 'goal', failedStep: undefined }
       kind = 'action'
-      body = openingRead(result.baseline, name)
+      body = result.reviewFindings
+        ? `${name ? `I found ${name.replace(/[™®]/g, '')}.` : 'I’ve looked through the business link.'} Can you check the details I’ll use?`
+        : openingRead(result.baseline, name)
     } else if (run.kind === 'onboarding_recommend') {
       if (!setup?.goal) throw Error('A goal is required for the recommendation.')
       const recommendation = validateRecommendation(setup, await work.recommend(run, setup))
@@ -161,6 +176,21 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
         describeScopeSettings(proposed),
         'Does that work, or would you change anything?',
       ].join('\n\n')
+    } else if (run.kind === 'onboarding_kit') {
+      if (!setup || !work.synthesizeKit) throw Error('The Brand Kit writer is unavailable.')
+      const brandKit = await work.synthesizeKit(run, setup)
+      setup = { ...setup, brandKit, onboardingStep: 'brand_kit', failedStep: undefined }
+      kind = 'action'
+      body = brandKit.reviewQueue.length
+        ? `Your Brand Kit is ready to review. I’ve pulled out ${brandKit.reviewQueue.length} things for you to check.`
+        : 'Your Brand Kit is ready to review. Take a look and mark it ready when you’re happy with it.'
+    } else if (run.kind === 'verify_kit') {
+      if (!setup?.brandKit?.readyAt || !work.verifyKit) throw Error('The Brand Kit checker is unavailable.')
+      const kitCheck = await work.verifyKit(run, setup)
+      // The check is calibration for the writer. Owner approval remains the only kit readiness gate.
+      kind = 'job_update'
+      body = kitCheck.ready ? 'I’ve checked how the Brand Kit reads in a few draft posts.'
+        : 'I’ll rework any draft that goes beyond what we know.'
     } else if (isGreeting(run.body)) {
       body = 'Hi! What can I help with?'
     } else {
@@ -171,6 +201,14 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           body = turn.reply
           break
         case 'set_goal': {
+          if (setup?.onboardingStep === 'prepare_month') {
+            body = 'I’m making the first month now. I’ll keep this run on the goal we agreed so you can review it all at once.'
+            break
+          }
+          if (setup?.onboardingStep === 'findings') {
+            body = 'Check what I found about your business first. Then we can pick a goal that fits.'
+            break
+          }
           if (!setup || setup.stage === 'reading') {
             body = 'I’ll need to finish looking at your business first. Then we can pick a goal that fits.'
             break
@@ -269,10 +307,23 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
             'I’ll update the recommendation to match those changes.')
         }
         case 'pause':
-        case 'resume':
-        case 'remember_preference':
-          body = 'That setting can’t be changed from this conversation yet.'
+        case 'resume': {
+          if (!setup?.firstMonthApprovedAt) { body = 'There’s nothing scheduled to go out yet.'; break }
+          const paused = turn.action === 'pause'
+          const recovery = !paused && setup.pause ? await work.recoverPause?.(run, setup) : null
+          return service<boolean>('finish_chat_pause_turn', {
+            p_run: run.id, p_attempt: run.attempt, p_paused: paused,
+            p_until: null, p_actions: recovery?.actions ?? [], p_body: recovery?.message ?? null,
+          })
+        }
+        case 'remember_preference': {
+          if (!setup) { body = 'Finish setting up the business first.'; break }
+          setup = { ...setup, kitAnswers: [
+            ...setup.kitAnswers ?? [], { answer: turn.preference, question: 'Owner asked BLANC to remember this', section: 'Voice', date: new Date().toISOString() },
+          ] }
+          body = 'I’ve saved that for the Brand Kit.'
           break
+        }
       }
     }
   } catch (error) {
@@ -287,11 +338,15 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           ? setup?.pendingPostingScope
             ? 'I kept your changes. Ask me to try the revised recommendation again.'
             : 'Your goal is saved. I couldn’t finish working out where to focus. Ask me to try the recommendation again.'
-          : 'I couldn’t finish that reply. Try sending it again.'
+          : run.kind === 'onboarding_kit'
+            ? 'I couldn’t finish your Brand Kit. Your choices are saved and you can try again.'
+            : run.kind === 'verify_kit'
+              ? 'I couldn’t finish checking the test drafts. Your Brand Kit is ready.'
+              : 'I couldn’t finish that reply. Try sending it again.'
     }
     failed = true
-    if (setup && run.kind !== 'owner_turn') {
-      setup = { ...setup, failedStep: run.kind === 'onboarding_read' ? 'research' : 'recommendation' }
+    if (setup && run.kind !== 'owner_turn' && run.kind !== 'verify_kit') {
+      setup = { ...setup, failedStep: run.kind === 'onboarding_read' ? 'research' : run.kind === 'onboarding_kit' ? 'kit' : 'recommendation' }
     }
   }
   const payload = { version: 1, role, job: chatJobs[role], ...(setup?.baseline && kind === 'action' ? {

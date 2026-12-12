@@ -2,6 +2,7 @@ import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { DESIGN_JUDGEMENT, designSkill } from '@/lib/art-director'
 import { authorPictureCode } from '@/lib/code-visual-engine'
+import { kitForAgent } from '@/lib/brand-chat/brand-kit-document'
 import { formatBrandKitForAgent } from '@/lib/brand-kit'
 import { recipeLine } from '@/lib/design-recipe'
 import { generateFalVisual } from '@/lib/fal-visual-router'
@@ -65,7 +66,9 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
   if (!selection && post.uploadedPhotoUrl) products.push({
     id: 'owner-upload', name: 'The real subject in the owner’s uploaded photo', photos: [post.uploadedPhotoUrl],
   })
-  const stableKit = request.fullKit || JSON.stringify({
+  const monthKit = brand.chatOnboarding?.monthSession?.kitSnapshot
+  const canonical = post.kitVersion && monthKit?.version === post.kitVersion ? monthKit : brand.chatOnboarding?.brandKit
+  const stableKit = request.fullKit || (canonical && kitForAgent(canonical)) || JSON.stringify({
     visualKit: formatBrandKitForAgent(brand.visualKit, { maxChars: Infinity }),
     name: brand.brandInfo?.name, industry: brand.brandInfo?.industry,
     audience: brand.brandInfo?.primaryAudiences, tone: brand.brandInfo?.tone, palette: plan.palette,

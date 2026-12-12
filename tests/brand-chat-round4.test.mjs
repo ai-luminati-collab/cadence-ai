@@ -1,0 +1,144 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { localChat, owner, stranger, workspace } from './helpers/brand-chat-local.mjs'
+import { businessLink } from '../src/lib/brand-chat/business-link.ts'
+import { collectKitEvidence, editBrandKit, markKitReady, synthesizeBrandKit } from '../src/lib/brand-chat/brand-kit-document.ts'
+import { kitSections } from '../src/lib/brand-chat/kit-check.ts'
+import { localSlot, monthSlots, seededMonthPost } from '../src/lib/brand-chat/month.ts'
+import { recoverPausedPosts, sendOwnerLoops } from '../src/lib/brand-chat/owner-loops.ts'
+
+const scope = {
+  channels: [{ channel: 'instagram', postsPerWeek: 2, split: { static: 1, carousel: 1, reel: 0, text: 0 } }],
+  competitors: [], promote: [], avoid: [], autopilot: 'check_with_me', evergreenContinuity: false,
+}
+const now = new Date('2026-12-12T05:00:00Z')
+const start = (chat, url = 'https://bluebird.example.com') => {
+  const choice = businessLink(url)
+  return chat.rpc('start_chat_brand', { p_workspace: workspace, p_actor: owner,
+    p_domain: choice.key, p_site: choice.url.href, p_instagram: choice.instagram, p_zone: 'Asia/Kolkata' })
+}
+
+test('one input deduplicates a business link while keeping listings distinct', async () => {
+  assert.equal(businessLink('https://www.instagram.com/BlueBird/?igsh=tracking').key, businessLink('https://instagram.com/bluebird').key)
+  assert.notEqual(businessLink('https://linktr.ee/blueshop').key, businessLink('https://linktr.ee/redshop').key)
+  assert.throws(() => businessLink('https://instagram.com/p/post/'), /profile link/)
+  const chat = await localChat()
+  try {
+    const first = await start(chat, 'https://linktr.ee/blueshop')
+    const second = await start(chat, 'https://linktr.ee/redshop')
+    assert.notEqual(first.brandId, second.brandId)
+    assert.equal((await start(chat, 'https://linktr.ee/blueshop?utm_source=ad')).brandId, first.brandId)
+    assert.equal((await chat.read(first.brandId)).setup.instagram, '')
+  } finally { await chat.db.close() }
+})
+
+test('owner review readies a sourced ten-section kit independently of the test drafts', async () => {
+  const setup = {
+    facts: [
+      { type: 'Product', value: 'House loaf', source: 'https://bluebird.example.com/bread' },
+      { type: 'Voice', value: 'Log in to check out faster.', source: 'https://bluebird.example.com/cart' },
+      { type: 'Voice', value: '{let x = document.body}', source: 'https://bluebird.example.com' },
+      { type: 'Colour', value: '#000000', source: 'https://bluebird.example.com' },
+      { type: 'Account', value: 'https://instagram.com/bluebird', source: 'https://bluebird.example.com' },
+    ], postingScope: scope,
+  }
+  const facts = collectKitEvidence(setup)
+  const cite = facts.find(item => item.quote === 'House loaf').id
+  assert.equal(facts.filter(item => item.source === 'website').length, 1)
+  const kit = await synthesizeBrandKit(setup, async () => JSON.stringify({
+    sections: kitSections.map(name => ({ name, items: name === 'Facts' ? [
+      { title: 'House loaf', detail: 'The house loaf is listed.', evidence: [cite], needsOwner: true },
+      { title: 'Unknown item', detail: 'A made-up price.', evidence: ['invalid'], needsOwner: true },
+    ] : [] })),
+  }))
+  assert.equal(kit.sections.length, 10)
+  assert.equal(kit.sections[0].items.length, 1)
+  assert.match(kit.sections[1].question, /Who usually/)
+  assert.throws(() => markKitReady(kit), /highlighted items/)
+  const fixed = editBrandKit(kit, { section: 'Facts', itemId: kit.reviewQueue[0], action: 'fix', detail: 'The loaf is baked on Fridays.' })
+  const ready = markKitReady(fixed)
+  assert.notEqual(ready.version, kit.version)
+  assert.equal(ready.edits.length, 1)
+  assert.equal(ready.evidence.at(-1).confirmed, true)
+  assert.ok(ready.readyAt)
+})
+
+test('setup, Month approval and daily delivery are versioned, tenant scoped and replay-safe', async () => {
+  const chat = await localChat()
+  try {
+    const { brandId } = await start(chat)
+    await chat.step(brandId)
+    const ownerHome = await chat.read(brandId)
+    const current = { ...ownerHome.setup, onboardingStep: 'findings' }
+    await chat.db.query("update brand_documents set data=jsonb_set(data,'{chatOnboarding}',$2::jsonb) where brand_id=$1", [brandId, JSON.stringify(current)])
+    const checkpoint = {
+      p_brand: brandId, p_actor: owner, p_version: ownerHome.setupVersion, p_request: randomUUID(),
+      p_setup: { ...current, onboardingStep: 'goal' }, p_info: null, p_body: 'I saved the findings.', p_job: null,
+    }
+    await assert.rejects(chat.rpc('save_chat_setup_checkpoint', { ...checkpoint, p_actor: stranger }), { code: '42501' })
+    const saved = await chat.rpc('save_chat_setup_checkpoint', checkpoint)
+    assert.equal(saved.setup.onboardingStep, 'goal')
+    assert.deepEqual(await chat.rpc('save_chat_setup_checkpoint', checkpoint), saved)
+    await assert.rejects(chat.rpc('save_chat_setup_checkpoint', { ...checkpoint, p_request: randomUUID() }), { code: '40001' })
+
+    const slot = monthSlots(brandId, scope, 'Asia/Kolkata', now)[0]
+    assert.equal(slot.scheduledFor, localSlot(slot.date, 'Asia/Kolkata'))
+    const lease = randomUUID()
+    const session = { id: randomUUID(), status: 'building', cutoff: slot.date, startedAt: now.toISOString(), kitVersion: 'k1', postIds: [slot.id] }
+    await chat.db.query("update brand_documents set data=jsonb_set(data,'{chatOnboarding,monthPlanLease}',$2::jsonb) where brand_id=$1", [brandId, JSON.stringify({ id: lease })])
+    const post = { ...seededMonthPost(slot, session, 'House loaf', 'Breakfast'), outerCaption: 'Pick up a loaf in the morning.',
+      stage2Ready: true, finishedPictures: { author: 'claude' } }
+    const plan = { p_brand: brandId, p_lease: lease, p_session: session, p_posts: [
+      { id: slot.id, platform: slot.channel, format: 'static', scheduled_for: slot.scheduledFor, content: post },
+    ] }
+    assert.equal(await chat.rpc('commit_chat_month_plan', plan), true)
+    assert.equal(await chat.rpc('commit_chat_month_plan', plan), false)
+    const opening = { p_brand: brandId, p_session: session.id, p_ready: now.toISOString(), p_measured: false }
+    assert.equal(await chat.rpc('open_chat_month_review', opening), true)
+    assert.equal(await chat.rpc('open_chat_month_review', opening), false)
+    const approval = { p_brand: brandId, p_actor: owner, p_session: session.id,
+      p_posts: [{ id: slot.id, version: 1, schedule: false, hash: '', urls: [] }] }
+    await assert.rejects(chat.rpc('approve_chat_month_posts', { ...approval, p_actor: stranger }), { code: '42501' })
+    await assert.rejects(chat.rpc('approve_chat_month_posts', { ...approval, p_posts: [{ ...approval.p_posts[0], version: 9 }] }), { code: '40001' })
+    assert.deepEqual(await chat.rpc('approve_chat_month_posts', approval), { approved: 1 })
+    assert.deepEqual(await chat.rpc('approve_chat_month_posts', approval), { approved: 0 })
+    const after = await chat.read(brandId)
+    assert.ok(after.setup.firstMonthApprovedAt)
+    const eligible = { post, version: 2, ready: true, slot: slot.scheduledFor, approvedAt: after.setup.firstMonthApprovedAt }
+    const input = { brand: { id: brandId, chatOnboarding: after.setup }, now, posts: [eligible], items: [] }
+    await sendOwnerLoops(chat.rpc, input)
+    await sendOwnerLoops(chat.rpc, input)
+    const notes = (await chat.read(brandId)).messages.filter(message => message.payload.loopKind === 'daily')
+    assert.equal(notes.length, 1)
+    assert.match(notes[0].payload.references[0].href, new RegExp(slot.id))
+    assert.equal(notes[0].payload.references[0].role, 'Designer')
+  } finally { await chat.db.close() }
+})
+
+test('monthly spend is atomic across providers and a Fal receipt keeps the request ID', async () => {
+  const chat = await localChat()
+  try {
+    const { brandId } = await start(chat)
+    const reserve = (provider, reserved, id = randomUUID()) => chat.rpc('reserve_chat_spend', {
+      p_brand: brandId, p_id: id, p_run: null, p_provider: provider, p_model: 'test', p_currency: 'USD', p_reserved: reserved,
+    })
+    for (let i = 0; i < 5; i++) assert.equal(await reserve('apify', 5_000_000), true)
+    const fal = randomUUID()
+    assert.equal(await reserve('fal', 4_000_000, fal), true)
+    assert.equal(await chat.rpc('note_chat_fal_run', { p_id: fal, p_provider_run: 'fal-request-12345' }), true)
+    assert.equal(await reserve('claude', 1_001_000), false)
+    assert.equal(await reserve('claude', 1_000_000), true)
+  } finally { await chat.db.close() }
+})
+
+test('recovery shelves an expired event and sends a price back for review', () => {
+  const setup = { timeZone: 'Asia/Kolkata', pause: { at: '2026-12-07T01:00:00Z' }, monthSession: { cutoff: '2026-12-31' }, postingScope: scope }
+  const row = (id, timelyUntil, flags) => ({ id, ready: true, version: 2,
+    approvedAt: '2026-12-06', slot: localSlot('2026-12-08', 'Asia/Kolkata'), post: {
+      platform: 'Instagram', chatMonth: { timelyUntil, reviewFlags: flags },
+    } })
+  const result = recoverPausedPosts(setup, [row('expired','2026-12-09',[]), row('price', undefined, ['price']), row('sourdough',undefined,[])], now)
+  assert.deepEqual(Object.fromEntries(result.actions.map(item => [item.id, item.state])), { expired: 'shelve', price: 'review', sourdough: 'move' })
+  assert.match(result.message, /3 posts didn’t go out/)
+})

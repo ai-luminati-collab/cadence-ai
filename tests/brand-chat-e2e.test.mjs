@@ -321,14 +321,14 @@ test('an unmeasured channel gets a scoped recommendation with an explicit gap', 
 
 test('setup progress includes every checkpoint and month estimates come from elapsed live runtime', () => {
   assert.deepEqual(onboardingSteps.map(([id]) => id),
-    ['research', 'goal', 'scope', 'photos', 'look', 'brand_kit', 'connect', 'prepare_month', 'approve_month'])
+    ['research', 'findings', 'goal', 'scope', 'photos', 'look', 'brand_kit', 'connect', 'prepare_month', 'approve_month'])
   assert.equal(setupProgressFor({ stage: 'kit_review' }).id, 'scope')
   assert.match(setupProgressFor({ stage: 'kit_review' }).next, /channels, posts per week, formats, competitors, autopilot/)
   const kit = setupProgressFor({ stage: 'kit_review', onboardingStep: 'brand_kit' })
   assert.equal(kit.label, BRAND_KIT_NAME)
-  assert.equal(kit.number, 6)
-  assert.equal(kit.total, 9)
-  assert.equal(setupProgressFor({ stage: 'ready', onboardingStep: 'connect', firstMonthReadyAt: 'ready' }).number, 9)
+  assert.equal(kit.number, 7)
+  assert.equal(kit.total, 10)
+  assert.equal(setupProgressFor({ stage: 'ready', onboardingStep: 'connect', firstMonthReadyAt: 'ready' }).number, 10)
   assert.equal(monthWaitCopy(), null)
   assert.equal(monthWaitCopy({ source: 'fixture', startedAt: '2026-12-01T11:00:00Z', readyAt: '2026-12-01T11:15:00Z' }), null)
   assert.equal(monthWaitCopy({ source: 'live_preview', startedAt: '2026-12-01T11:00:00Z', readyAt: '2026-12-01T11:15:00Z' }),

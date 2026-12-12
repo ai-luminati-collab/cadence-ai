@@ -61,6 +61,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   const brand = await deps.readBrand(row.brand_id)
   const post = brand?.calendar?.find((p) => p.id === row.post_id)
   if (!brand || !post) return stop('This post is no longer in the calendar.')
+  if (brand.chatOnboarding?.pause) return stop('Paused in BLANC. This post is held.')
   if (isMomentSchedulePaused(brand, row.id)) return stop(pauseNote)
   if (pausePromotion(brand, post)) return stop('Sales and offers are paused while a service problem is open.')
   if (needsServiceRecheck(brand, post)) return stop('There is a new service alert. Check this draft again before scheduling.')

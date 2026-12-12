@@ -11,6 +11,15 @@ export const date = '2026-12-11T23:30:00Z'
 
 const args = {
   start_chat_brand: 'p_workspace p_actor p_domain p_site p_instagram p_zone',
+  save_chat_setup_checkpoint: 'p_brand p_actor p_version p_request p_setup p_info p_body p_job',
+  commit_chat_month_plan: 'p_brand p_lease p_session p_posts',
+  open_chat_month_review: 'p_brand p_session p_ready p_measured',
+  approve_chat_month_posts: 'p_brand p_actor p_session p_posts',
+  deliver_chat_owner_loop: 'p_brand p_date p_category p_key p_body p_payload',
+  undo_chat_pause_recovery: 'p_brand p_actor p_undo',
+  expire_chat_shares: 'p_brand p_now',
+  note_chat_fal_run: 'p_id p_provider_run',
+  finish_chat_pause_turn: 'p_run p_attempt p_paused p_until p_actions p_body',
   read_chat_home: 'p_brand_id p_before',
   read_chat_recommendation_tasks: 'p_brand_id',
   resolve_chat_recommendation_task: 'p_brand_id p_task_id p_choice',
@@ -40,8 +49,8 @@ export async function localChat({ live = false, overrideWork = {} } = {}) {
     create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
     grant usage on schema auth, public to anon, authenticated, service_role;
   `)
-  for (const name of ['20261123_slice1_foundation.sql','20261220_v1_posts_jobs_questions.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
-    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql','20261227_chat_recommendation_actions.sql']) {
+  for (const name of ['20261123_slice1_foundation.sql','20261202_publishing.sql','20261220_v1_posts_jobs_questions.sql','20261222_chat_phase_a_threads.sql','20261223_chat_onboarding_delivery.sql',
+    '20261224_chat_owner_spend.sql','20261225_chat_round4_steps.sql','20261226_chat_apify_receipts.sql','20261227_chat_recommendation_actions.sql','20261228_chat_setup_checkpoints.sql','20261229_chat_month_review.sql','20261230_chat_owner_loops.sql','20261231_chat_round4_spend_gate.sql']) {
     await db.exec(await readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8'))
   }
   await db.query('insert into auth.users (id) values ($1),($2)', [owner, stranger])

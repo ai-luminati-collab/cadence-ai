@@ -9,6 +9,9 @@ import type { ChatHome, ChatMessage, ChatSetup, ShowBrand } from '@/lib/brand-ch
 import { BRAND_KIT_NAME, monthWaitCopy, setupProgressFor } from '@/lib/brand-chat/setup-progress'
 import { logo } from '../data'
 import s from './map.module.css'
+import HomeScreen from '../screens/HomeScreen'
+import { homeData, type LiveDashboard } from './home-data'
+import { SetupControls } from './setup-controls'
 
 const tabs = ['Home', 'Week', 'Month', BRAND_KIT_NAME] as const
 type Tab = typeof tabs[number]
@@ -26,16 +29,14 @@ async function request<T>(url: string, data?: object): Promise<T> {
 
 function SafeLinks({ message }: { message: ChatMessage }) {
   return message.payload.references?.map(ref => {
-    if (ref.href.startsWith('/studio?')) return <Link key={ref.href} href={ref.href} className={s.refLink}>{ref.label} <ArrowRight size={14} /></Link>
+    if (ref.href.startsWith('/studio?') || ref.href.startsWith('/lab/chat-v3/proof-map?')) return <Link key={ref.href} href={ref.href} className={s.refLink}>{ref.label} <ArrowRight size={14} /></Link>
     if (/^https:\/\/(?:www\.)?instagram\.com\//.test(ref.href)) return <a key={ref.href} href={ref.href} className={s.refLink} target="_blank" rel="noreferrer">{ref.label} <ArrowRight size={14} /></a>
     return null
   })
 }
 
 function Turn({ message, children }: { message: ChatMessage; children?: React.ReactNode }) {
-  const body = message.kind === 'job_update' && message.seq === 1
-    ? 'I’ll take a look at your site and Instagram so we can decide where to start.'
-    : message.body
+  const body = message.body
   return <article className={s.liveTurn} data-owner={message.actor === 'owner'}>
     <strong>{message.actor === 'owner' ? 'You' : 'Blanc'}</strong>
     {message.payload.role && <small> · {message.payload.role}</small>}
@@ -189,13 +190,30 @@ function BrandKit({ setup }: { setup: ChatSetup | null }) {
 export default function LiveProofMap({ initialBrand }: { initialBrand: string }) {
   const [brand, setBrand] = useState(initialBrand)
   const [tab, setTab] = useState<Tab>('Home')
+  useEffect(() => {
+    const key = new URLSearchParams(location.search).get('tab')
+    const selected = tabs.find(item => item.toLowerCase().replaceAll(' ', '-') === key)
+    if (selected) setTab(selected)
+  }, [])
   const [home, setHome] = useState<ChatHome | null>(null)
+  const [dashboard, setDashboard] = useState<LiveDashboard | null>(null)
+  const [dashboardRevision, refreshDashboard] = useState(0)
+  const activeDashboard = home?.setup?.firstMonthApprovedAt
+  useEffect(() => {
+    if (!brand || !activeDashboard) return
+    let active = true
+    const load = () => request<{ dashboard: LiveDashboard | null }>(api + '?' + new URLSearchParams({ brandId: brand, action: 'dashboard' }))
+      .then(data => { if (active) setDashboard(data.dashboard) })
+      .catch(() => undefined)
+    void load()
+    const timer = setInterval(() => { if (!document.hidden) void load() }, 15_000)
+    return () => { active = false; clearInterval(timer) }
+  }, [brand, activeDashboard, dashboardRevision])
   const [older, setOlder] = useState<ChatMessage[]>([])
   const [olderBefore, setOlderBefore] = useState<number | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [workspace, setWorkspace] = useState('')
   const [website, setWebsite] = useState('')
-  const [instagram, setInstagram] = useState('')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [legacy, setLegacy] = useState('')
@@ -241,7 +259,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     setBusy(true); setError(''); setLegacy('')
     try {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      const result = await request<ShowBrand>(api + '?action=start', { workspaceId: workspace, website, instagram, timeZone })
+      const result = await request<ShowBrand>(api + '?action=start', { workspaceId: workspace, website, timeZone })
       if (result.chat) {
         const url = new URL(window.location.href)
         url.searchParams.set('brandId', result.brandId)
@@ -300,6 +318,31 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     }
   }
 
+  async function sendFromHome(body: string) {
+    if (!home?.editable) throw new Error('You need edit access to send a message.')
+    const attempt = retry.current?.text === body ? retry.current : { id: crypto.randomUUID(), text: body }
+    retry.current = attempt
+    const { message } = await request<{ message: ChatMessage }>(api, { brandId: brand, body, requestId: attempt.id })
+    retry.current = null
+    setHome(current => !current || current.messages.some(row => row.id === message.id)
+      ? current : { ...current, messages: [...current.messages, message], pending: true })
+  }
+
+  function openStudio(target: string, postId?: string) {
+    window.location.assign('/studio?' + new URLSearchParams({ brandId: brand, tab: target, ...(postId ? { postId } : {}) }))
+  }
+
+  function reportAction(action: Promise<unknown>) {
+    setError('')
+    void action.then(() => refreshDashboard(value => value + 1)).catch(issue => setError(issue.message || 'Try again.'))
+  }
+
+  function resolveLiveTask(id: string, choice: 'done' | 'skip', answer?: string) {
+    const booking = home?.recommendationTasks?.find(task => task.id === id)
+    if (booking) reportAction(resolveTask(booking, choice))
+    else reportAction(request(api + '?action=held-question', { brandId: brand, id, answer, choice: choice === 'done' ? 'answer' : 'skip' }))
+  }
+
   const messages = [...new Map([...older, ...(home?.messages ?? [])].map(message => [message.id, message])).values()]
   const latestTaskMessage = messages.findLast(message => message.payload.recommendationTask)?.id
   const firstTask = home?.recommendationTasks?.[0]
@@ -320,29 +363,56 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
         {error && <p className={s.notice} role="alert">{error}</p>}
         {!brand && <div className={s.livePane}>
           <h1>Tell me about your brand</h1>
-          <p>Share your website and Instagram handle. I’ll find what I can and come back with one question.</p>
+          <p>Paste your website, Instagram profile or business listing. I’ll look up your business and bring back what I find.</p>
           {checking && <p role="status">Opening your workspace…</p>}
           {!checking && !workspaces.length && !error && <p>Chat onboarding is currently closed for this workspace.</p>}
           {!!workspaces.length && <form className={s.liveSetup} onSubmit={start}>
             {workspaces.length > 1 && <label>Workspace<select value={workspace} onChange={event => setWorkspace(event.target.value)}>
               {workspaces.map(choice => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
             </select></label>}
-            <label>Website<input required value={website} onChange={event => setWebsite(event.target.value)} placeholder="yourbrand.com" maxLength={2000} /></label>
-            <label>Instagram handle<input required value={instagram} onChange={event => setInstagram(event.target.value)} placeholder="@yourbrand" maxLength={31} /></label>
-            <button className={s.primary} disabled={busy}>{busy ? 'Starting the account read…' : 'Start account read'}</button>
+            <label>Business link<input required value={website} onChange={event => setWebsite(event.target.value)} placeholder="yourbrand.com" maxLength={2000} /></label>
+            <button className={s.primary} disabled={busy}>{busy ? 'Looking up your business…' : 'Look up my business'}</button>
           </form>}
           {legacy && <p>This website is already in your workspace. <Link href={'/studio?' + new URLSearchParams({ brandId: legacy })}>Open the existing brand</Link></p>}
         </div>}
         {brand && !home && !error && <p role="status" className={s.livePane}>Opening your conversation…</p>}
-        {home && tab === 'Home' && <div className={s.livePane}>
+        {home && tab === 'Home' && !settingUp && dashboard && <HomeScreen live {...homeData({
+          ...home, messages, recommendationTasks: (home.recommendationTasks || []).map(row => row.id === resolvedTask?.id ? resolvedTask : row),
+        }, dashboard)}
+          onAskAbout={() => undefined}
+          onOpenPost={postId => openStudio('calendar', postId)}
+          onOpenWeek={() => move('Week')}
+          onOpenConnectors={() => openStudio('connectors')}
+          onDoneTask={(id, answer) => resolveLiveTask(id, 'done', answer)}
+          onSkipTask={id => resolveLiveTask(id, 'skip')}
+          onUndo={id => reportAction(request(api + '?action=undo-pause', { brandId: brand, undoId: id }))}
+          onMakeMoreLikeThis={id => reportAction(sendFromHome('Plan more posts like ' + id + '.'))}
+          onAddExperiment={id => reportAction(sendFromHome('Suggest an experiment based on ' + id + '.'))}
+          onCompetitorAction={(id, action) => reportAction(sendFromHome(action === 'make_ours' ? 'Make our own version of ' + id : 'Skip ' + id))}
+          onConnectorAction={() => openStudio('connectors')}
+          onRetryJob={() => reportAction(request(api + '?' + new URLSearchParams({ brandId: brand, resume: '1' })))}
+          onToggleAgent={() => undefined}
+          onSendMessage={(body, subject) => sendFromHome(subject ? `About ${subject.label}: ${body}` : body)}
+          onPause={(mode, date) => reportAction(sendFromHome(mode === 'until_date' ? `Pause delivery until ${date}.` : 'Pause delivery.'))}
+          onResume={() => reportAction(sendFromHome('Resume delivery.'))}
+          onShareNow={id => openStudio('calendar', id)}
+          onMovePost={id => openStudio('calendar', id)}
+        />}
+        {home && tab === 'Home' && (settingUp || !dashboard) && <div className={s.livePane}>
           {settingUp && <SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />}
+          {settingUp && <SetupControls home={home} onSave={async change => {
+            const query = new URLSearchParams({ brandId: brand })
+            const latest = await request<ChatHome>(api + '?' + query)
+            await request(api + '?action=setup', { brandId: brand, version: latest.setupVersion, requestId: crypto.randomUUID(), change })
+            setHome(await request<ChatHome>(api + '?' + query))
+          }} />}
           {(older.length ? olderBefore : home.before) && <button className={s.back} onClick={loadOlder}>Show earlier messages</button>}
           <div role="log" aria-label="Conversation with Blanc" className={s.liveLog}>
             {messages.map(message => <Turn key={message.id} message={message}>
-              {message.id === latestTaskMessage && taskControl}
+              {!settingUp && message.id === latestTaskMessage && taskControl}
             </Turn>)}
           </div>
-          {!latestTaskMessage && task?.status === 'open' && taskControl}
+          {!settingUp && !latestTaskMessage && task?.status === 'open' && taskControl}
           {!settingUp && home.pending && <p className={s.liveProgress} role="status">I’m working on your last message.</p>}
         </div>}
         {home && settingUp && tab !== 'Home' && <div className={s.livePane}>
@@ -355,7 +425,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
         {home && !settingUp && tab === BRAND_KIT_NAME && <BrandKit setup={home.setup} />}
       </main>
     </div>
-    {home?.editable && tab === 'Home' && <div className={s.command}><form onSubmit={send}>
+    {home?.editable && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}><form onSubmit={send}>
       <label htmlFor="live-message">Message Blanc</label>
       <input id="live-message" ref={input} value={draft} onChange={event => setDraft(event.target.value)}
         maxLength={4000} placeholder="Pick up the conversation…" />

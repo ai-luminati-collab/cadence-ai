@@ -1,24 +1,17 @@
 import type { CalendarPost } from '@/stores/brand'
-import {
-  computeSlidesWordsHash,
-  enforceCarouselVariety,
-  isFakeExploreCta,
-  planSlides,
-  withPhotoCover,
-} from '@/lib/post-layouts'
+import { isFakeExploreCta } from '@/lib/post-layouts'
 import { normalizeFormat, normalizePlatform } from './types'
 
 /**
  * Format-integrity guarantees (Phase 1, Item F):
- *  - static: always has a valid designPlan + non-empty slide 1 headline.
- *  - carousel: every slide has text, slide 1 is never blank, and slides vary through the layout picker.
+ *  - static: always has non-empty headline copy.
+ *  - carousel: every slide has text and slide 1 is never blank.
  *  - reel: preserves photo/template mode AND own-clips path cleanly.
  *  - linkedin text: always deliverableMode = 'text_only' with clean post text.
  */
 export function normalizeProducedPostForFormat(post: CalendarPost): CalendarPost {
   const format = normalizeFormat(post.format)
   const platform = normalizePlatform(post.platform)
-  const photo = post.generatedImageUrl || post.uploadedPhotoUrl
   const rawCta = post.cta && !isFakeExploreCta(post.cta) ? post.cta : undefined
 
   if (format === 'text' || (platform === 'linkedin' && post.deliverableMode === 'text_only')) {
@@ -92,7 +85,7 @@ export function normalizeProducedPostForFormat(post: CalendarPost): CalendarPost
           slideNum: index + 1,
           headline,
           body: body || (index === 0 ? (post.innerCopySubcopy || '').trim() : ''),
-          visualNote: (slide?.visualNote || '').trim() || `Clean editorial layout for slide ${index + 1}`,
+          visualNote: (slide?.visualNote || '').trim(),
         }
       })
 
@@ -103,19 +96,19 @@ export function normalizeProducedPostForFormat(post: CalendarPost): CalendarPost
             slideNum: 1,
             headline: fallbackCoverHeadline,
             body: (post.innerCopySubcopy || '').trim(),
-            visualNote: 'Cover slide with crisp brand typography',
+            visualNote: '',
           },
           {
             slideNum: 2,
             headline: (post.conceptSummary || post.topic || 'Why it matters').slice(0, 80),
             body: (post.outerCaption || '').split('\n').slice(0, 2).join(' ').slice(0, 180),
-            visualNote: 'Supporting breakdown slide',
+            visualNote: '',
           },
           {
             slideNum: 3,
             headline: rawCta || 'Take the next step',
             body: (post.outerCaption || '').split('\n').slice(-1)[0]?.slice(0, 160) || '',
-            visualNote: 'Closing slide with clear next step',
+            visualNote: '',
           },
         ]
 
@@ -124,25 +117,12 @@ export function normalizeProducedPostForFormat(post: CalendarPost): CalendarPost
       ensuredSlides[0] = { ...ensuredSlides[0], headline: fallbackCoverHeadline }
     }
 
-    const slideInputs = ensuredSlides.map(({ headline, body }) => ({ headline, body }))
-    const wordsHash = computeSlidesWordsHash(slideInputs)
-    const rawPlan = planSlides({
-      slides: slideInputs,
-      hasPhoto: Boolean(photo),
-      carousel: true,
-      cta: rawCta,
-    })
-    const coveredPlan = photo ? (withPhotoCover(rawPlan) ?? rawPlan) : rawPlan
-    const variedPlan = enforceCarouselVariety(coveredPlan)
-
     return {
       ...post,
       format: 'Carousel',
       carouselSlides: ensuredSlides,
       innerCopyHeadline: ensuredSlides[0].headline,
       innerCopySubcopy: ensuredSlides[0].body || post.innerCopySubcopy,
-      designPlan: variedPlan,
-      designPlanHash: wordsHash,
     }
   }
 
@@ -153,22 +133,10 @@ export function normalizeProducedPostForFormat(post: CalendarPost): CalendarPost
     (post.outerCaption || '').split('\n').find((line) => line.trim())?.trim() ||
     'New post'
   const body = (post.innerCopySubcopy || '').trim()
-  const slideInputs = [{ headline, body }]
-  const wordsHash = computeSlidesWordsHash(slideInputs)
-  const rawPlan = planSlides({
-    slides: slideInputs,
-    hasPhoto: Boolean(photo),
-    carousel: false,
-    cta: rawCta,
-  })
-  const plan = photo ? withPhotoCover(rawPlan) : rawPlan
-
   return {
     ...post,
     format: 'Static',
     innerCopyHeadline: headline,
     innerCopySubcopy: body,
-    designPlan: plan,
-    designPlanHash: wordsHash,
   }
 }

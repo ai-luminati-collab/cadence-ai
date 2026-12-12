@@ -28,6 +28,8 @@ import {
   sweepStalePostJobs,
   updatePostRowVersioned,
 } from '@/lib/posts'
+import { deliverDueBrandChats } from '@/lib/brand-chat/schedule'
+import { progressDueChatMonths } from '@/lib/brand-chat/month-runtime'
 import { mergeCalendarPublishResult } from '@/lib/publish-contract'
 
 export const maxDuration = 300
@@ -44,6 +46,9 @@ export const GET = withApiTelemetry('api/cron/publish-due', async function GET(r
   if (!admin) return NextResponse.json({ error: 'Not configured.' }, { status: 503 })
 
   after(() => runMonitoring(admin, new Date()).catch(() => undefined))
+  if (process.env.BLANC_CHAT_ONBOARDING === '1') after(async () => {
+    await Promise.allSettled([progressDueChatMonths(admin), deliverDueBrandChats(admin, new Date())])
+  })
 
   // 1. Sweep stalled/overdue post_jobs and check for logins expiring within 24 hours.
   const [sweep, connections] = await Promise.all([

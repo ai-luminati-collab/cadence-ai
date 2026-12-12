@@ -37,7 +37,6 @@ import {
   type ScheduledPostSummary,
 } from '@/lib/posts/types'
 import { channelArtworkUrls, pictureInputs, postDesign } from '@/lib/post-design'
-import { withPhotoCover } from '@/lib/post-layouts'
 import type { FinishedPictures } from '@/lib/post-artwork'
 import { BUDGETS, COULD_NOT_FINISH_MESSAGE } from '@/lib/copy-jobs'
 import { withClientTimeout } from '@/lib/client-timeout'
@@ -309,7 +308,7 @@ export function Stage2ProductionModal({
     setFalGenerating(false)
     const uploadedUrl = await compressAndUploadBrandImage(file, brandId, 1440)
     onUpdatePost(
-      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial', designPlan: withPhotoCover(post.designPlan) },
+      { uploadedPhotoUrl: uploadedUrl, generatedImageUrl: undefined, picturePlacement: undefined, deliverableMode: 'type_editorial' },
       'Uploaded real brand photo'
     )
 
@@ -396,7 +395,7 @@ export function Stage2ProductionModal({
       }), 250_000, 'The picture took too long. Try again.')
       if (controller.signal.aborted || photoVersionRef.current !== startVersion || startPostId !== post.id) return
       if (patch.offerSceneId) await syncBrandsFromServer()
-      onUpdatePost({ ...patch, designPlan: withPhotoCover(post.designPlan), pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
+      onUpdatePost({ ...patch, pictureError: undefined, pictureStatus: 'ready' }, direction || 'Made a new picture')
     } catch (err) {
       if (controller.signal.aborted) return
       setFalError(err instanceof Error ? err.message : 'Could not make the picture. Try again.')

@@ -7,15 +7,29 @@ import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
 import { drainBrandChat } from '@/lib/brand-chat/schedule'
 import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ShowBrand } from '@/lib/brand-chat/workflow'
+import { setupActionSchema, updateSetup } from '@/lib/brand-chat/setup-actions'
+import { readBrandDocument } from '@/lib/server/brand-document'
+import { checkBrandAccess } from '@/lib/server/brand-access'
+import { advanceChatMonth, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
+import { isProofMapPreview } from '@/lib/brand-chat/preview'
+import { getConnection } from '@/lib/server/connections'
+import { scheduleHash } from '@/lib/server/scheduler'
+import { channelArtworkUrls } from '@/lib/post-design'
+import { answerOwnerQuestion, listOpenOwnerQuestions, skipOwnerQuestion } from '@/lib/posts/questions'
+import { runPostJob } from '@/lib/posts/runner'
+import type { LiveDashboard } from '@/app/lab/chat-v3/proof-map/home-data'
 import { getAdmin } from '@/lib/server/admin'
 
-export const maxDuration = 180
+export const maxDuration = 300
 const brandId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/)
+const approvalInput = z.object({
+  brandId, session: z.uuid(), posts: z.array(z.object({ id: z.string().min(1).max(96), version: z.number().int().positive() })).min(1).max(400),
+})
 const messageInput = z.object({ brandId, requestId: z.uuid(), body: z.string().trim().min(1).max(4000) })
 const taskInput = z.object({ brandId, taskId: z.uuid(), choice: z.enum(['done', 'skip']) })
 const setupInput = z.object({
   workspaceId: z.uuid(), website: z.string().trim().min(1).max(2000),
-  instagram: z.string().trim().min(1).max(31), timeZone: z.string().min(1).max(100),
+  instagram: z.string().trim().max(31).optional(), timeZone: z.string().min(1).max(100).optional(),
 })
 
 // The local acceptance runner owns a disposable Postgres and fixture providers.
@@ -31,6 +45,7 @@ function failed(error: unknown) {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : null
   if (error instanceof AuthError) return Response.json({ error: 'Sign in to open this conversation.' }, { status: 401 })
   if (code === '42501') return Response.json({ error: 'Chat is unavailable for this brand.' }, { status: 404 })
+  if (code === '40001') return Response.json({ error: 'Your setup changed while you were working. Refresh and try again.' }, { status: 409 })
   if (code === '23505') return Response.json({ error: 'That request was already used for a different message.' }, { status: 409 })
   return Response.json({ error: 'Chat is temporarily unavailable.' }, { status: 503 })
 }
@@ -63,9 +78,53 @@ export async function GET(request: Request) {
     if (cursor === null) {
       home.recommendationTasks = await rpc<RecommendationTask[]>('read_chat_recommendation_tasks', { p_brand_id: brand.data })
     }
-    if (query.get('resume') === '1' && cursor === null && home.editable && home.pending && chatOnboardingOpen()) {
+    if (home.setup?.monthSession) home.setup.monthSession.kitSnapshot = undefined
+    if (query.get('action') === 'dashboard' && cursor === null) {
       const admin = getAdmin()
-      if (admin) after(() => drainBrandChat(admin, brand.data).catch(() => undefined))
+      const doc = admin && await readBrandDocument(brand.data, admin)
+      if (!admin || !doc || !home.setup?.firstMonthApprovedAt) return Response.json({ dashboard: null })
+      const scope = home.setup.postingScope?.channels || []
+      const [month, questions, meta, linkedin] = await Promise.all([
+        readChatMonth(admin, doc.data), listOpenOwnerQuestions(brand.data, admin),
+        getConnection(brand.data, 'meta'), getConnection(brand.data, 'linkedin'),
+      ])
+      const connectors: LiveDashboard['connectors'] = []
+      for (const channel of scope) {
+        const kind = channel.channel === 'whatsapp_status' ? 'whatsapp' : channel.channel === 'google_business_profile' ? 'google_business' : channel.channel
+        if (kind === 'x') continue
+        const connected = Boolean(kind === 'instagram' && meta?.igUserId || kind === 'facebook' && meta?.pageId || kind === 'linkedin' && linkedin?.personUrn)
+        const baseline = home.setup.channelBaselines?.[channel.channel] ?? (kind === 'instagram' ? home.setup.baseline : null)
+        const publicOnly = baseline?.type === 'public'
+        const direct = connected && kind !== 'instagram' && !isProofMapPreview() && home.setup.sharePreference === 'done'
+        const label = kind === 'instagram' ? 'Instagram' : kind === 'linkedin' ? 'LinkedIn' : kind === 'facebook' ? 'Facebook'
+          : kind === 'whatsapp' ? 'WhatsApp Status' : kind === 'google_business' ? 'Google Business Profile'
+            : kind === 'tiktok' ? 'TikTok' : kind === 'youtube' ? 'YouTube Shorts' : 'Pinterest'
+        connectors.push({ id: kind, platform: kind, label, handle: kind === 'instagram' && home.setup.instagram ? '@' + home.setup.instagram : '',
+          readStatus: connected ? 'connected' : publicOnly ? 'public_only' : 'disconnected',
+          readDetail: connected ? 'Connected' : publicOnly ? 'Public numbers' : 'No connected account',
+          postStatus: direct ? 'direct' : 'share_only', postDetail: direct ? 'BLANC can schedule approved posts.' : 'Share the finished post yourself.',
+          lastChecked: baseline?.date || '', canConnect: !connected, canDisconnect: false, isShareOnly: !direct,
+        })
+      }
+      const snapshot: LiveDashboard = {
+        category: doc.data.brandInfo?.industry || 'Your business',
+        location: home.setup.facts?.find(fact => fact.type === 'Location')?.value || '',
+        logoUrl: doc.data.visualKit?.logoDataUrl || home.setup.facts?.find(fact => fact.type === 'Logo')?.image,
+        posts: month?.posts || [],
+        questions: questions.map(({ id, prompt, postId, expiresAt }) => ({ id, prompt, postId, expiresAt })),
+        connectors,
+      }
+      return Response.json({ dashboard: snapshot })
+    }
+    if (query.get('action') === 'month' && cursor === null) {
+      const admin = getAdmin()
+      const brandDoc = admin && await readBrandDocument(brand.data, admin)
+      return Response.json({ month: admin && brandDoc ? await readChatMonth(admin, brandDoc.data) : null })
+    }
+    if (query.get('resume') === '1' && cursor === null && home.editable && chatOnboardingOpen()) {
+      const admin = getAdmin()
+      if (admin && home.pending) after(() => drainBrandChat(admin, brand.data).catch(() => undefined))
+      if (admin && home.setup?.onboardingStep === 'prepare_month') after(() => advanceChatMonth(admin, brand.data).catch(() => undefined))
     }
     return Response.json(home)
   } catch (error) {
@@ -86,10 +145,10 @@ export async function POST(request: Request) {
     if (action === 'start') {
       if (!chatOnboardingOpen() || !admin) return failed(null)
       const input = setupInput.safeParse(raw)
-      if (!input.success) return Response.json({ error: 'Enter a website, Instagram handle and time zone.' }, { status: 400 })
+      if (!input.success) return Response.json({ error: 'Paste a website, Instagram profile or business listing.' }, { status: 400 })
       let params: ReturnType<typeof onboardingParameters>
       try { params = onboardingParameters(input.data, user.id) } catch {
-        return Response.json({ error: 'Check the website, Instagram handle and time zone.' }, { status: 400 })
+        return Response.json({ error: 'Check that the business link is public.' }, { status: 400 })
       }
       const permission = await supabase.rpc('ws_can', { ws: input.data.workspaceId, need: 'edit' })
       if (permission.data !== true) return failed({ code: '42501' })
@@ -108,6 +167,88 @@ export async function POST(request: Request) {
       return Response.json(started.value)
     }
 
+    if (action === 'setup') {
+      const input = setupActionSchema.safeParse(raw)
+      if (!input.success) return Response.json({ error: 'Check the setup details and try again.' }, { status: 400 })
+      if (!admin || !chatOnboardingOpen()) return failed(null)
+      const { brandId, requestId, version, change } = input.data
+      const permission = await checkBrandAccess(brandId, 'edit')
+      if (!permission.ok || permission.userId !== user.id) return failed({ code: '42501' })
+      const brand = await readBrandDocument(brandId, admin)
+      if (!brand || brand.version !== version) return failed({ code: '40001' })
+      let next: ReturnType<typeof updateSetup>
+      try {
+        next = updateSetup(brand.data, change, rawUrl => {
+          const storage = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://not-configured.invalid')
+          const photo = new URL(rawUrl)
+          return photo.origin === storage.origin && photo.pathname.startsWith(`/storage/v1/object/public/brand-media/${user.id}/${brandId}/`)
+            && /\.(?:png|webp|jpe?g)$/i.test(photo.pathname)
+        })
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : 'Could not save setup.' }, { status: 422 })
+      }
+      const saved = await chatRpc(admin)('save_chat_setup_checkpoint', {
+        p_brand: brandId, p_actor: user.id, p_version: version, p_request: requestId,
+        p_setup: next.setup, p_info: next.info ?? null, p_body: next.message ?? null, p_job: next.job ?? null,
+      })
+      if (next.job) after(() => drainBrandChat(admin, brandId).catch(() => undefined))
+      if (next.setup.onboardingStep === 'prepare_month') after(() => advanceChatMonth(admin, brandId).catch(() => undefined))
+      return Response.json(saved)
+    }
+
+    if (action === 'approve-month') {
+      const input = approvalInput.safeParse(raw)
+      if (!input.success) return Response.json({ error: 'Choose the finished posts to approve.' }, { status: 400 })
+      const { brandId, session, posts } = input.data
+      if (!admin || !chatOnboardingOpen()) return failed(null)
+      const permission = await checkBrandAccess(brandId, 'publish')
+      if (!permission.ok || permission.userId !== user.id) return failed({ code: '42501' })
+      const brand = await readBrandDocument(brandId, admin)
+      const current = brand && await readChatMonth(admin, brand.data)
+      if (!current || current.session.id !== session || current.session.status === 'building') return failed({ code: '40001' })
+      const deliver = !isProofMapPreview() && brand?.data.chatOnboarding?.sharePreference === 'done'
+      const [linkedin, meta] = deliver ? await Promise.all([getConnection(brandId, 'linkedin'), getConnection(brandId, 'meta')]) : [null, null]
+      const selected = posts.map(wanted => {
+        const row = current.posts.find(item => item.post.id === wanted.id)
+        if (!row?.ready || !row.approvedAt && wanted.version !== row.version) return null
+        const post = row.post
+        const platform = post.platform.toLowerCase()
+        const schedule = Boolean(platform === 'linkedin' && linkedin?.personUrn || platform === 'facebook' && meta?.pageId)
+        const urls = post.format === 'Reel' ? [] : channelArtworkUrls(post.finishedPictures?.urls || [], platform)
+        return { id: wanted.id, version: wanted.version, schedule, hash: scheduleHash(post, platform), urls }
+      })
+      if (selected.some(row => row === null)) return failed({ code: '40001' })
+      const result = await chatRpc(admin)('approve_chat_month_posts', {
+        p_brand: brandId, p_actor: user.id, p_session: session, p_posts: selected,
+      })
+      return Response.json(result)
+    }
+    if (action === 'undo-pause') {
+      const input = z.object({ brandId, undoId: z.uuid() }).safeParse(raw)
+      if (!input.success || !admin) return failed(null)
+      const undone = await chatRpc(admin)('undo_chat_pause_recovery', {
+        p_brand: input.data.brandId, p_actor: user.id, p_undo: input.data.undoId,
+      })
+      return Response.json({ undone })
+    }
+    if (action === 'held-question') {
+      const input = z.object({ brandId, id: z.uuid(), choice: z.enum(['answer', 'skip']),
+        answer: z.string().trim().min(1).max(800).optional() }).safeParse(raw)
+      if (!input.success || !admin) return failed(null)
+      const { brandId: targetBrandId, id, choice, answer } = input.data
+      const access = await checkBrandAccess(targetBrandId, 'edit')
+      if (!access.ok || access.userId !== user.id) return failed({ code: '42501' })
+      const row = (await listOpenOwnerQuestions(targetBrandId, admin)).find(question => question.id === id)
+      if (!row?.postId) return failed({ code: '40001' })
+      if (choice === 'answer' && !answer) return Response.json({ error: 'Enter the detail first.' }, { status: 422 })
+      if (choice === 'answer') {
+        const result = await answerOwnerQuestion(id, { text: answer }, user.id, admin)
+        if (!result.ok) return Response.json({ error: 'Could not save the answer.' }, { status: 409 })
+      } else if (!await skipOwnerQuestion(id, user.id, admin)) return failed({ code: '40001' })
+      const next = await retryChatMonthPost(admin, targetBrandId, row.postId, { skip: choice === 'skip' })
+      after(() => runPostJob(next, { db: admin }).then(() => undefined).catch(() => undefined))
+      return Response.json({ saved: true })
+    }
     if (action === 'recommendation-task') {
       const input = taskInput.safeParse(raw)
       if (!input.success) return Response.json({ error: 'Choose Done or Skip on this task.' }, { status: 400 })

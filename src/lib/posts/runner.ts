@@ -61,7 +61,39 @@ export async function runPostJob(
   if (!claimed) return { ok: true, status: 'skipped' }
 
   try {
-    if (claimed.kind === 'copy') {
+    if (claimed.kind === 'copy' && claimed.brand_id.startsWith('brand_chat_')) {
+      const lookup = await getPostRow(claimed.brand_id, claimed.post_id, db)
+      const post = lookup.row && calendarPostFromRow(lookup.row)
+      if (post?.chatMonth) {
+        const brand = await readBrandDocument(claimed.brand_id, db)
+        if (!brand) throw new Error('Brand details are unavailable.')
+        const { writeChatMonthPost } = await import('@/lib/brand-chat/month-runtime')
+        const written = await writeChatMonthPost(db, brand.data, post)
+        const updated = await updatePostRowVersioned(claimed.brand_id, post.id, row => {
+          if (row.version !== lookup.row?.version) return null
+          return { content: written }
+        }, db)
+        if (!updated.ok || updated.version !== (lookup.row?.version ?? 0) + 1) throw new Error('The post changed while its caption was being written.')
+        if (written.chatMonth?.held) {
+          const question = await createOwnerQuestion({
+            brandId: claimed.brand_id, postId: post.id, source: 'post',
+            prompt: written.chatMonth.held.question, why: 'This post needs one fact before I can use it.',
+          }, db)
+          if (!question.ok) throw new Error('Could not save the post’s missing-fact question.')
+        }
+        if (!written.chatMonth?.held && usesPostPicture(written)) {
+          const picture = await enqueuePostJob({
+            postId: post.id, brandId: claimed.brand_id, kind: 'picture', lane: claimed.lane,
+            inputHash: computeJobInputHash(post.id, 'picture', { copyVersion: updated.version }),
+          }, db)
+          if (!picture.ok) throw new Error(picture.error)
+          if (claimed.lane === 'now' && picture.job.status === 'queued') dispatchPostJob(picture.job.id, { db })
+        }
+        await completePostJob(claimed.id, { outcome: written.chatMonth?.held ? 'questions' : 'ready' }, db)
+        return { ok: true, status: 'done' }
+      }
+    }
+      if (claimed.kind === 'copy') {
       await executeCopyJob(claimed, db, deps.produceCopy ?? produceStage2PostAction)
       return { ok: true, status: 'done' }
     }

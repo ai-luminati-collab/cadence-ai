@@ -1,4 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { BrandData } from '@/stores/brand'
+import { calendarPostFromRow } from '@/lib/posts/types'
+import { monthPostReady } from './month-runtime'
+import { runChatTeam } from './weekly-team'
+import { sendOwnerLoops } from './owner-loops'
 import type { AgentItem } from '@/lib/agents/state'
 import { deliverBrandChat } from './delivery'
 import { chatRpc, productionChatWork } from './production'
@@ -32,6 +37,26 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
       if (Date.now() >= deadline) break
       const doc = (Array.isArray(brand.brand_documents) ? brand.brand_documents[0] : brand.brand_documents)?.data as
         { chatOnboarding?: ChatSetup; agentItems?: AgentItem[] } | undefined
+      if (doc?.chatOnboarding?.monthSession) {
+        const brandDoc = { ...doc, id: brand.id } as BrandData
+        const session = doc.chatOnboarding.monthSession
+        const selected = await db.from('posts').select('*').eq('brand_id', brand.id)
+          .or('scheduled_for.gte.' + since + ',published_at.gte.' + since)
+          .order('scheduled_for').limit(120)
+        if (selected.error) continue
+        const states = await sendOwnerLoops(rpc, {
+          brand: brandDoc, now, items: doc.agentItems ?? [], posts: selected.data.map(row => {
+            const post = calendarPostFromRow(row)
+            return { post, version: row.version, slot: row.scheduled_for,
+              approvedAt: row.approved_at, publishedAt: row.published_at, ready: monthPostReady(brandDoc, post) }
+          }),
+        }).catch(() => [])
+        if (session.status === 'approved') {
+          await rpc('expire_chat_shares', { p_brand: brand.id, p_now: now.toISOString() }).catch(() => undefined)
+        }
+        delivered += states.filter(state => state === 'sent').length
+        continue
+      }
       if (doc?.chatOnboarding?.stage !== 'ready') continue
       const rows = await db.from('posts').select('id,platform,published_at,version,content').eq('brand_id', brand.id)
         .gte('published_at', since).lte('published_at', now.toISOString())
@@ -51,4 +76,15 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
     afterId = data[data.length - 1].id
   }
   return delivered
+}
+
+export async function runDueChatTeams(db: SupabaseClient, now: Date) {
+  const brands = await db.from('brands').select('id,brand_documents(data)').eq('chat_enabled', true)
+    .is('archived_at', null).order('id').limit(120)
+  if (brands.error) throw brands.error
+  const eligible = brands.data.filter(brand => {
+    const doc = (Array.isArray(brand.brand_documents) ? brand.brand_documents[0] : brand.brand_documents)?.data as BrandData | undefined
+    return doc?.chatOnboarding?.firstMonthApprovedAt
+  }).slice(0, 6)
+  return Promise.allSettled(eligible.map(brand => runChatTeam(db, brand.id, now)))
 }

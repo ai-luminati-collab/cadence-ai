@@ -339,6 +339,8 @@ export interface CalendarPost {
   codeArtboardHtml?: string // Phase 2 Tier 1: Bespoke custom-coded HTML/CSS/SVG artboard
   codeArtboardAspect?: '4:5' | '1:1' | '16:9' | '9:16'
   codeArtboardDesignType?: string
+  kitVersion?: string
+  chatMonth?: import('@/lib/brand-chat/month').MonthPost
   finishedPictures?: import('@/lib/post-artwork').FinishedPictures
   pictureStatus?: 'making' | 'ready'
   pictureError?: string
@@ -581,6 +583,7 @@ export interface BrandData {
   strategyDeck?: import('@/actions/agencySuite').StrategySlideDeck | null
   onboardingStage?: 'research' | 'fork' | 'strategy' | 'visual_kit' | 'calendar' | 'live'
   visualKit?: BrandVisualKit
+  chatOnboarding?: import('@/lib/brand-chat/workflow').ChatSetup
   schedules?: AgencySchedule[]
   approvals?: PendingApproval[]
   trendRadar?: TrendRadarItem[]

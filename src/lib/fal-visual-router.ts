@@ -402,6 +402,9 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
       headers: {
         ...(!fakeBase ? { Authorization: `Key ${apiKey}` } : {}),
         'Content-Type': 'application/json',
+        'x-app-fal-disable-fallback': 'true',
+        'X-Fal-No-Retry': 'true',
+        'X-Fal-Store-IO': '0',
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -417,6 +420,8 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
     }
 
     const json = (await response.json()) as Record<string, unknown>
+    const requestId = typeof json?.request_id === 'string' ? json.request_id : response.headers.get('x-fal-request-id') || ''
+    if (requestId) await settleRejectedPicture?.noteRun(requestId).catch(() => undefined)
     const directUrl = extractFalImageUrl(json)
     if (directUrl) {
       logFalPicture({ ok: true, httpStatus: 200, errorReason: null, queueId: typeof json?.request_id === 'string' ? json.request_id : null, elapsedMs: Date.now() - startedAt, engine, endpoint: resolvedEndpoint, aspect, size, quality: 'high', usedReferenceCount, hasScene: Boolean(params.scene), scene: sceneSummary, compiledPrompt })
@@ -427,7 +432,6 @@ export async function startFalVisualJob(params: Parameters<typeof generateFalVis
       }
     }
 
-    const requestId = typeof json?.request_id === 'string' ? json.request_id : ''
     const statusUrl = typeof json?.status_url === 'string' ? json.status_url : ''
     const responseUrl = typeof json?.response_url === 'string' ? json.response_url : ''
     if (!fakeBase && requestId && FAL_QUEUE_STATUS_RE.test(statusUrl) && FAL_QUEUE_RESPONSE_RE.test(responseUrl)) {

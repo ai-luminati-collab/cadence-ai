@@ -1,0 +1,133 @@
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
+import type { CalendarPost } from '@/stores/brand'
+import { computePostTextFingerprint } from '@/lib/verification-status'
+import { buildCalendarSlotsFromPlan } from '@/lib/posts/plan-calendar'
+import type { BrandPlan, Platform, PostFormat } from '@/lib/v1/contract'
+import { chatWeek } from './delivery'
+import { kitForAgent, type ChatBrandKit } from './brand-kit-document'
+import { kitJson, type KitClaude } from './kit-check'
+import { channelLabels, type PostingScope, type RecommendationChannel } from './posting-scope'
+import type { ChatSetup } from './workflow'
+
+export type MonthSlot = { id: string; date: string; scheduledFor: string; channel: RecommendationChannel; format: PostFormat }
+export type MonthPlan = {
+  id: string; cutoff: string; startedAt: string; kitVersion: string; postIds: string[]; status: 'building' | 'review' | 'approved';
+  kitSnapshot?: ChatBrandKit;
+  readyAt?: string; approvedAt?: string; rethinks?: number; reviewDeadline?: string;
+}
+export type MonthPost = {
+  sessionId: string; evidence: string[]; reviewFlags: Array<'face' | 'product' | 'price' | 'claim'>;
+  held?: { question: string; discoveredAt: string }; timelyUntil?: string;
+  shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; replacedPostId?: string;
+  rethinkSample?: boolean; omitHeldClaim?: boolean;
+}
+
+const day = 86_400_000
+const date = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const label: Record<PostFormat, CalendarPost['format']> = { static: 'Static', carousel: 'Carousel', text: 'Text', reel: 'Reel' }
+
+/** Translate a local slot to UTC using its date, including offset changes during the month. */
+export function localSlot(date: string, timeZone: string, hour = 9) {
+  const target = Date.parse(date + 'T' + String(hour).padStart(2, '0') + ':00:00Z')
+  const wall = new Intl.DateTimeFormat('en-GB', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
+  let candidate = target
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const fields = Object.fromEntries(wall.formatToParts(candidate).map(part => [part.type, Number(part.value)]))
+    const displacement = target - Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute)
+    if (!displacement) break
+    candidate += displacement
+  }
+  return new Date(candidate).toISOString()
+}
+
+export function monthSlots(brandId: string, scope: PostingScope, timeZone: string, now: Date, weeks = 4): MonthSlot[] {
+  const startDate = date(Date.parse(chatWeek(now, timeZone).date) + 2 * day)
+  return scope.channels.flatMap(channel => {
+    const plan = { platforms: [{ ...channel, platform: 'instagram' as Platform }], topicMix: [], pushProducts: [] } as unknown as BrandPlan
+    return buildCalendarSlotsFromPlan(plan, { startDate, weeks }).map(slot => ({
+      id: 'post_chat_' + createHash('sha256').update([brandId, startDate, channel.channel, slot.planSlot].join(':')).digest('hex').slice(0, 24),
+      date: slot.date, scheduledFor: localSlot(slot.date, timeZone), channel: channel.channel, format: slot.format,
+    }))
+  }).sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor) || a.channel.localeCompare(b.channel))
+}
+
+const draftSchema = z.object({
+  topic: z.string().trim().min(1).max(160), concept: z.string().trim().min(1).max(360),
+  headline: z.string().trim().max(100), body: z.string().trim().max(250), caption: z.string().trim().min(1).max(1800),
+  carousel: z.array(z.object({ headline: z.string().trim().min(1).max(100), body: z.string().trim().max(250) }).strict()).max(8),
+  evidence: z.array(z.string()).min(1).max(12),
+  flags: z.array(z.enum(['face', 'product', 'price', 'claim'])).max(4),
+  missingQuestion: z.string().trim().max(180).nullable(),
+}).strict()
+const conceptSchema = z.object({ slots: z.array(z.object({
+  slot: z.string(), idea: z.string().trim().min(2).max(170), moment: z.string().trim().min(2).max(170),
+}).strict()).min(1).max(200) }).strict()
+const grade = z.object({ passed: z.boolean(), reason: z.string().trim().max(240), missingQuestion: z.string().trim().max(180).nullable(),
+  flags: z.array(z.enum(['face', 'product', 'price', 'claim'])).max(4) }).strict()
+
+export async function planMonth(slots: MonthSlot[], kit: ChatBrandKit, setup: ChatSetup, claude: KitClaude) {
+  const prompt = JSON.stringify({ goal: setup.goal, signal: setup.goalSignal, postingScope: setup.postingScope, advice: setup.recommendation,
+    slots: slots.map(slot => ({ slot: slot.id, date: slot.date, channel: slot.channel, format: slot.format })) })
+  const answer = conceptSchema.parse(kitJson(await claude(
+    'Plan one distinct customer-facing idea for every given slot. Respect the confirmed work, available facts and claims, language mix, dates, cadence and channel jobs. Use different customer moments. Concepts are internal; the owner reviews finished designs once. Do not invent offers, facts, feedback, competitor claims or deadlines. Return each supplied slot ID exactly once.',
+    prompt, kitForAgent(kit), Math.max(1400, slots.length * 110), zodOutputFormat(conceptSchema),
+  )))
+  const mapped = new Map(answer.slots.map(item => [item.slot, item]))
+  if (answer.slots.length !== slots.length || mapped.size !== slots.length || slots.some(slot => !mapped.has(slot.id))) {
+    throw new Error('Claude did not plan every slot.')
+  }
+  return mapped
+}
+
+export function seededMonthPost(slot: MonthSlot, session: MonthPlan, idea: string, moment: string): CalendarPost {
+  return { id: slot.id, date: slot.date, platform: channelLabels[slot.channel], format: label[slot.format],
+    topic: idea, conceptSummary: moment, pillar: 'Monthly plan', kitVersion: session.kitVersion,
+    productionStatus: 'queued', chatMonth: { sessionId: session.id, evidence: [], reviewFlags: [] } }
+}
+
+export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, claude: KitClaude): Promise<CalendarPost> {
+  const valid = new Set(kit.evidence.map(item => item.id))
+  let revise = ''
+  let question: string | null = null
+  const stable = kitForAgent(kit)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const draft = draftSchema.parse(kitJson(await claude(
+      'Write one finished post and cite the exact Brand Kit evidence ids. Use the brand’s language mix and real customer moment. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Supply content only; a designer will plan the picture separately.',
+      JSON.stringify({ topic: post.topic, customerMoment: post.conceptSummary, channel: post.platform, format: post.format, correction: revise,
+        ownerAnswers: post.ownerFacts || [], omitUnconfirmedDetail: post.chatMonth?.omitHeldClaim || false }),
+      stable, 2600, zodOutputFormat(draftSchema),
+    )))
+    if (draft.evidence.some(key => !valid.has(key)) || post.format === 'Carousel' && draft.carousel.length < 2) {
+      revise = 'Use only valid evidence IDs from the Brand Kit and supply the full carousel when requested.'
+      continue
+    }
+    const check = grade.parse(kitJson(await claude(
+      'Check the actual post against the Brand Kit. Grade the product names and prices, supported claims, voice, banned words, customer moment and any need for consent. Reject unsupported details. Flag faces, new products, prices and claims. Ask the owner one short question only when the post must rely on a specific missing fact that cannot simply be removed.',
+      JSON.stringify({ draft, channel: post.platform, format: post.format, ownerAnswers: post.ownerFacts || [] }), stable, 700, zodOutputFormat(grade),
+    )))
+    question = check.missingQuestion ?? draft.missingQuestion
+    if (check.passed && !question) {
+      const verified: CalendarPost = {
+      ...post, topic: draft.topic, conceptSummary: draft.concept, innerCopyHeadline: draft.headline, innerCopySubcopy: draft.body,
+      outerCaption: draft.caption, carouselSlides: draft.carousel.map((slide, index) => ({ ...slide, slideNum: index + 1, visualNote: '' })),
+      stage2Ready: true, productionStatus: 'ready' as const,
+      deliverableMode: post.format === 'Text' ? 'text_only' as const : post.deliverableMode,
+      chatMonth: { ...post.chatMonth!, held: undefined, evidence: draft.evidence, reviewFlags: [...new Set([...draft.flags, ...check.flags])] },
+    }
+      return { ...verified, verificationReport: {
+        status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true,
+        checkedAt: new Date().toISOString(), modelUsed: 'claude-opus-5-5',
+        checkedTextHash: computePostTextFingerprint(verified), issues: [],
+      } }
+    }
+    revise = check.reason || 'Remove unsupported details and write this post using a more grounded angle.'
+  }
+  if (question) return { ...post, productionStatus: 'ready' as const, chatMonth: {
+    ...post.chatMonth!, held: { question, discoveredAt: new Date().toISOString() },
+  } }
+  throw new Error('The post failed its Brand Kit checks.')
+}

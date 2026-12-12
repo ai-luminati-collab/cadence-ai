@@ -1,0 +1,149 @@
+'use client'
+
+import { useState, type ChangeEvent } from 'react'
+import type { z } from 'zod'
+import type { setupActionSchema } from '@/lib/brand-chat/setup-actions'
+import type { ChatHome } from '@/lib/brand-chat/workflow'
+import s from './map.module.css'
+
+type Change = z.infer<typeof setupActionSchema>['change']
+type Pick = { imageUrl: string; pinUrl: string; title: string; look: string }
+
+async function json<T>(response: Response) {
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Try again in a moment.')
+  return data as T
+}
+
+export function SetupControls({ home, onSave }: { home: ChatHome; onSave: (change: Change) => Promise<void> }) {
+  const [actions, setActions] = useState<Record<number, 'keep' | 'fix' | 'remove'>>({})
+  const [corrections, setCorrections] = useState<Record<number, string>>({})
+  const [photos, setPhotos] = useState<{ name: string; url: string }[]>([])
+  const [picks, setPicks] = useState<Pick[]>([])
+  const [selected, setSelected] = useState<Pick[]>([])
+  const [setsLeft, setSetsLeft] = useState(3)
+  const [editing, setEditing] = useState<string>()
+  const [detail, setDetail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const setup = home.setup
+  if (!setup || !home.editable || !home.setupVersion) return null
+  const disabled = busy || home.pending
+  const handle = async (work: () => Promise<void>) => {
+    setBusy(true); setError('')
+    try { await work() } catch (error) { setError(error instanceof Error ? error.message : 'Try again in a moment.') }
+    finally { setBusy(false) }
+  }
+  const save = (change: Change) => void handle(() => onSave(change))
+  const current = setup.onboardingStep
+  const records = (setup.facts || []).flatMap((fact, index) => ['Account', 'Product', 'Location', 'Competitor', 'Review'].includes(fact.type)
+    ? [{ ...fact, index }] : [])
+  const kit = setup.brandKit
+  const checked = kit?.reviewQueue.filter(id => kit.reviewed.includes(id)).length ?? 0
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await handle(async () => {
+      const body = new FormData()
+      body.set('brandId', home.brandId); body.set('file', file)
+      const result = await json<{ url: string }>(await fetch('/api/media/upload', { method: 'POST', body }))
+      setPhotos(current => [...current, { name: '', url: result.url }])
+    })
+  }
+  async function loadPicks(more: boolean) {
+    await handle(async () => {
+      const result = await json<{ pictures: Pick[]; setsUsed?: number; pending?: boolean }>(await fetch('/api/onboarding/pictures', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId: home.brandId, more }),
+      }))
+      setPicks(result.pictures)
+      if (result.setsUsed !== undefined) setSetsLeft(3 - result.setsUsed)
+      if (result.pending) throw new Error('I’m looking for pictures now. Try again in a moment.')
+    })
+  }
+  function confirmPicks() {
+    void handle(async () => {
+      await json(await fetch('/api/onboarding/pictures', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId: home.brandId, picks: selected, seenLooks: picks.map(pick => pick.look) }),
+      }))
+      await onSave({ action: 'look', choice: 'use' })
+    })
+  }
+
+  return <div className={s.liveSetup}>
+    {error && <p role="alert">{error}</p>}
+    {current === 'findings' && <>
+      {setup.baseline?.followers !== null && setup.baseline?.followers !== undefined && <p>{setup.baseline.followers.toLocaleString()} Instagram followers</p>}
+      {records.map(record => <div key={record.index}>
+        <strong>{record.type}</strong><p>{record.value}</p>
+        <label>For the Brand Kit<select value={actions[record.index] || 'keep'} onChange={event => {
+          const choice = event.target.value as 'keep' | 'fix' | 'remove'
+          setActions(values => ({ ...values, [record.index]: choice }))
+        }}><option value="keep">Keep</option><option value="fix">Fix</option><option value="remove">Remove</option></select></label>
+        {actions[record.index] === 'fix' && <label>Correction<input value={corrections[record.index] ?? ''}
+          onChange={event => setCorrections(values => ({ ...values, [record.index]: event.target.value }))} /></label>}
+      </div>)}
+      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'findings', changes: records.map(({ index }) => ({
+        index, choice: actions[index] ?? 'keep', value: corrections[index],
+      })) })}>Save findings</button>
+    </>}
+    {current === 'photos' && <>
+      {records.filter(record => record.type === 'Product' && record.image).map(record => <button key={record.index} type="button" className={s.back}
+        disabled={disabled || photos.some(photo => photo.url === record.image)}
+        onClick={() => setPhotos(values => [...values, { url: record.image!, name: record.value.split(' · ')[0] }])}>
+        Keep the photo for {record.value.split(' · ')[0]}
+      </button>)}
+      <label>Add a product photo<input disabled={disabled} type="file" accept="image/png,image/jpeg,image/webp" onChange={upload} /></label>
+      {photos.map((photo, i) => <label key={photo.url}>Product name
+        <input value={photo.name} onChange={event => setPhotos(values => values.map((row, index) => index === i ? { ...row, name: event.target.value } : row))} />
+        <button type="button" className={s.back} onClick={() => setPhotos(values => values.filter(row => row.url !== photo.url))}>Remove photo</button>
+      </label>)}
+      <button className={s.primary} disabled={disabled || photos.some(photo => !photo.name.trim())}
+        onClick={() => save({ action: 'photos', photos })}>{photos.length ? 'Save product photos' : 'Skip photos'}</button>
+    </>}
+    {current === 'look' && <>
+      {!!picks.length && <div>{picks.map(pick => <button key={pick.pinUrl} className={s.back} aria-pressed={selected.some(item => item.pinUrl === pick.pinUrl)}
+        onClick={() => setSelected(values => values.some(item => item.pinUrl === pick.pinUrl)
+          ? values.filter(item => item.pinUrl !== pick.pinUrl) : [...values, pick])}>
+        {/* The picker returns checked reference URLs and each image is labelled by its source. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={pick.imageUrl} alt={pick.title} width={96} height={96} loading="lazy" />{pick.look}
+      </button>)}</div>}
+      {setsLeft > 0 && <button className={s.back} disabled={disabled} onClick={() => void loadPicks(picks.length > 0)}>
+        {picks.length ? 'Find more pictures' : 'Find pictures'}
+      </button>}
+      {!!selected.length && <button className={s.primary} disabled={disabled || selected.length < 3} onClick={confirmPicks}>Use {selected.length} pictures</button>}
+      <button className={s.back} disabled={disabled} onClick={() => save({ action: 'look', choice: 'skip' })}>Skip look picks</button>
+    </>}
+    {current === 'brand_kit' && !kit && setup.failedStep === 'kit' &&
+      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'retry_kit' })}>Try the Brand Kit again</button>}
+    {current === 'brand_kit' && kit && <>
+      <p>{checked} of {kit.reviewQueue.length} checked</p>
+      {kit.sections.flatMap(section => section.items.filter(item => kit.reviewQueue.includes(item.id) && !kit.reviewed.includes(item.id)).map(item =>
+        <div key={item.id}><strong>{item.title}</strong><p>{item.detail}</p>
+          {editing === item.id ? <>
+            <label>What should BLANC use?<input value={detail} onChange={event => setDetail(event.target.value)} /></label>
+            <button className={s.back} disabled={disabled || !detail.trim()}
+              onClick={() => save({ action: 'edit_kit', section: section.name, itemId: item.id, choice: 'fix', detail })}>Save correction</button>
+          </> : <>
+            <button className={s.back} disabled={disabled}
+              onClick={() => save({ action: 'edit_kit', section: section.name, itemId: item.id, choice: 'keep' })}>Keep</button>
+            <button className={s.back} disabled={disabled} onClick={() => { setEditing(item.id); setDetail(item.detail) }}>Fix</button>
+            <button className={s.back} disabled={disabled}
+              onClick={() => save({ action: 'edit_kit', section: section.name, itemId: item.id, choice: 'remove' })}>Remove</button>
+          </>}
+        </div>))}
+      <button className={s.primary} disabled={disabled || checked < kit.reviewQueue.length} onClick={() => save({ action: 'ready_kit' })}>Mark Brand Kit ready</button>
+    </>}
+    {current === 'prepare_month' && setup.monthPlanFailure && <>
+      <p role="status">{setup.monthPlanFailure}</p>
+      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'retry_month' })}>Try the month again</button>
+    </>}
+    {current === 'connect' && <>
+      <a className={s.back} href={'/studio?' + new URLSearchParams({ brandId: home.brandId, tab: 'connectors' })} target="_blank" rel="noreferrer">Open account connections</a>
+      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'done' })}>Accounts are connected</button>
+      <button className={s.back} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'share' })}>I’ll share the posts myself</button>
+    </>}
+  </div>
+}

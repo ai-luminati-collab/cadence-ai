@@ -46,6 +46,7 @@ function statusLabel(status: PostStatus): string {
 
 export default function HomeScreen({
   brand,
+  live = false,
   whatsNext,
   schedule,
   last30Days,
@@ -88,6 +89,8 @@ export default function HomeScreen({
   const [topIdeaSaved, setTopIdeaSaved] = useState(false)
   const [quietExpSaved, setQuietExpSaved] = useState(false)
 
+  const [taskInputs, setTaskInputs] = useState<Record<string, string>>({})
+  const [copiedTask, setCopiedTask] = useState<string>()
   const [resolvedTasks, setResolvedTasks] = useState<Record<string, { action: 'done' | 'skip'; note: string; receiptId: string }>>({})
   const [connectorReceipts, setConnectorReceipts] = useState<Record<string, string>>({})
   const [competitorDecision, setCompetitorDecision] = useState<'make_ours' | 'not_for_us' | null>(null)
@@ -97,8 +100,9 @@ export default function HomeScreen({
   )
   const [showAgents, setShowAgents] = useState(false)
 
-  const [isPaused, setIsPaused] = useState(pauseState.isPaused)
-  const [pauseUntilInput, setPauseUntilInput] = useState(pauseState.pausedUntil ?? '2026-12-22')
+  const [localPause, setIsPaused] = useState(pauseState.isPaused)
+  const isPaused = live ? pauseState.isPaused : localPause
+  const [pauseUntilInput, setPauseUntilInput] = useState(pauseState.pausedUntil ?? (live ? '' : '2026-12-22'))
   const [pauseReceipt, setPauseReceipt] = useState<string | null>(null)
 
   const [chatTurns, setChatTurns] = useState<ChatTurn[]>(chat.turns)
@@ -137,6 +141,11 @@ export default function HomeScreen({
   function handleTaskAction(taskId: string, action: 'done' | 'skip', answer?: string) {
     const task = tasks.find((t) => t.id === taskId)
     if (!task) return
+    if (live) {
+      if (action === 'done') onDoneTask(taskId, answer)
+      else onSkipTask(taskId)
+      return
+    }
     const receiptId = `rcpt_${taskId}`
     const note = action === 'done'
       ? `${task.doneLabel}${answer ? ` (“${answer}”)` : ''}. ${task.unlocks}`
@@ -154,11 +163,23 @@ export default function HomeScreen({
     })
   }
 
+  async function sendLiveChat(message: string, subject?: AskSubject) {
+    try {
+      await onSendMessage(message, subject)
+      setChatDraft('')
+      setAttachedSubject(null)
+      setChatError(null)
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : 'Your message is still here. Try sending it again.')
+    }
+  }
+
   function handleSendChat(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const trimmed = chatDraft.trim()
     if (!trimmed) return
     const subject = attachedSubject ?? undefined
+    if (live) { void sendLiveChat(trimmed, subject); return }
     onSendMessage(trimmed, subject)
     if (chat.sendFailed && !chatError) {
       setChatError('Couldn’t reach Blanc just now. Your message is kept below—try sending again.')
@@ -210,7 +231,7 @@ export default function HomeScreen({
             {isPaused
               ? `Delivery is paused${pauseState.pausedUntil ? ` until ${pauseState.pausedUntil}` : ''}. Nothing goes out until you resume.`
               : visibleTasks.length === 0
-                ? 'Everything for this week is lined up. Nothing urgent is waiting on you.'
+                ? live ? 'Nothing urgent is waiting on you.' : 'Everything for this week is lined up. Nothing urgent is waiting on you.'
                 : `${visibleTasks.length} quick ${visibleTasks.length === 1 ? 'thing' : 'things'} need your eye—about 2 minutes total.`}
           </p>
         </div>
@@ -404,6 +425,14 @@ export default function HomeScreen({
                     <span className={s.meta}>{task.role}</span>
                   </div>
                   <p style={{ margin: '4px 0', fontSize: 14 }}>{task.unlocks}</p>
+                  {live && task.copyUrl && <div className={s.actionRow}>
+                    <input readOnly value={task.copyUrl} aria-label="Booking link" className={s.input} />
+                    <button className={s.secondaryBtn} onClick={() => void navigator.clipboard.writeText(task.copyUrl!).then(() => setCopiedTask(task.id))}>
+                      {copiedTask === task.id ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>}
+                  {live && task.kind === 'answer' && <label>Your answer<input className={s.input} value={taskInputs[task.id] || ''}
+                    onChange={event => setTaskInputs(current => ({ ...current, [task.id]: event.target.value }))} /></label>}
                   {task.deadline && (
                     <p className={s.meta}>
                       By {task.deadline}
@@ -429,7 +458,8 @@ export default function HomeScreen({
                       type="button"
                       className={s.primaryBtn}
                       aria-label={`Done: ${task.title}`}
-                      onClick={() => handleTaskAction(task.id, 'done')}
+                      disabled={live && task.kind === 'answer' && !taskInputs[task.id]?.trim()}
+                      onClick={() => handleTaskAction(task.id, 'done', taskInputs[task.id])}
                     >
                       <Check size={15} aria-hidden="true" /> Done
                     </button>
@@ -713,7 +743,7 @@ export default function HomeScreen({
           </div>
 
           <div className={s.mediaSplit}>
-            <Image src={topPost.thumbnail} alt={topPost.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />
+            {topPost.thumbnail && <Image src={topPost.thumbnail} alt={topPost.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />}
             <div>
               <h3 className={s.h3}>{topPost.title}</h3>
               <p style={{ margin: '6px 0 4px', fontWeight: 700 }}>
@@ -785,7 +815,7 @@ export default function HomeScreen({
           </div>
 
           <div className={s.mediaSplit}>
-            <Image src={quietestPost.thumbnail} alt={quietestPost.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />
+            {quietestPost.thumbnail && <Image src={quietestPost.thumbnail} alt={quietestPost.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />}
             <div>
               <h3 className={s.h3}>{quietestPost.title}</h3>
               <p style={{ margin: '6px 0 4px', fontWeight: 700 }}>
@@ -857,7 +887,7 @@ export default function HomeScreen({
           </div>
 
           <div className={s.chatLog} role="log" aria-label="Conversation with Blanc">
-            {chatTurns.map((turn) => (
+            {(live ? chat.turns : chatTurns).map((turn) => (
               <div key={turn.id} className={s.chatTurn} data-owner={turn.actor === 'owner'}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                   <strong>
@@ -871,7 +901,12 @@ export default function HomeScreen({
                     About: {turn.subject.section} — {turn.subject.label}
                   </span>
                 )}
-                <p style={{ margin: '4px 0 0' }}>{turn.body}</p>
+                <p style={{ margin: '4px 0 0', whiteSpace: 'pre-line' }}>{turn.body}</p>
+                {turn.links?.filter(ref => ref.href.startsWith('/studio?') || ref.href.startsWith('/lab/chat-v3/proof-map?') ||
+                  /^https:\/\/(?:www\.)?instagram\.com\//.test(ref.href)).map(ref =>
+                  <a key={ref.href} className={s.linkBtn} href={ref.href}>{ref.label} · {ref.role}</a>)}
+                {turn.emailPreview && <details><summary>Email preview</summary><strong>{turn.emailPreview.subject}</strong>
+                  <p style={{ whiteSpace: 'pre-line' }}>{turn.emailPreview.body}</p></details>}
                 {turn.receipt && turn.receipt.reversible && !undoneReceipts[turn.receipt.id] && (
                   <button
                     type="button"
@@ -915,6 +950,7 @@ export default function HomeScreen({
                 onClick={() => {
                   const text = chatDraft.trim() || 'Retry last note'
                   setChatError(null)
+                  if (live) { void sendLiveChat(text, attachedSubject ?? undefined); return }
                   onSendMessage(text, attachedSubject ?? undefined)
                   setChatTurns((prev) => [
                     ...prev,
@@ -1290,7 +1326,7 @@ export default function HomeScreen({
                 <div>
                   <strong>{item.role}</strong> · <span>{item.action}</span>
                   <div className={s.meta}>
-                    {item.completedAt} · Next: {item.nextRun}
+                    {item.completedAt}{item.nextRun ? ' · Next: ' + item.nextRun : ''}
                   </div>
                   {item.failed && item.failureDetail && !retriedJobs[item.id] && (
                     <div className={s.meta} style={{ color: 'var(--red)', fontWeight: 600 }}>{item.failureDetail}</div>
@@ -1319,7 +1355,8 @@ export default function HomeScreen({
                     type="button"
                     className={s.linkBtn}
                     onClick={() => {
-                      if (item.outputId === 'week') onOpenWeek()
+                      if (live && item.outputId.startsWith('/')) window.location.assign(item.outputId)
+                      else if (item.outputId === 'week') onOpenWeek()
                       else if (item.outputId === 'metrics') onOpenConnectors('conn_gbp')
                       else onOpenPost(item.outputId)
                     }}
