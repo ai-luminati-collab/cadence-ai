@@ -1,6 +1,6 @@
 # BLANC Round 4 SQL batch
 
-Run these files in order after Yash approves their exact contents. The disposable Postgres suite applies this order and covers setup, approval, deduplication, workspace access and the spend gate. The shared database has not received any of these files.
+Yash approved these eight files with the Claude and Fal caps set to $30 each. Run the files in order and stop at the first error. The $30 combined owner cap remains in force. The disposable Postgres suite applies this order and covers setup, approval, deduplication, workspace access and the spend gate. All eight scripts ran successfully in order on the shared SMM App Supabase project after their disposable checks passed.
 
 The batch adds functions, extends the accepted platform values for new post rows and uses existing tables. It requires no backfill and enables no legacy brands.
 
@@ -19,7 +19,7 @@ The batch adds functions, extends the accepted platform values for new post rows
 - [20261230_chat_owner_loops.sql](../supabase/migrations/20261230_chat_owner_loops.sql) — Deduplicate daily delivery and reminders and record recoverable pause and share changes.
   SHA-256 `43d313b157a8c147f071ba1f8a2c0115a75686ff38a677f255efa11fe6f66b15`
 - [20261231_chat_round4_spend_gate.sql](../supabase/migrations/20261231_chat_round4_spend_gate.sql) — Cap tracked monthly usage across providers and attach each Fal request ID.
-  SHA-256 `33cb901c8fa6eb6d487fe258f560718a19c69e20d0de65636df336c5ae0b6f1f`
+  SHA-256 `36066aee16de2c4d398e3e6fd5617f1e61674c007ecabc3f78fb82b70524cf2a`
 
 - [20270101_chat_timely_swap.sql](../supabase/migrations/20270101_chat_timely_swap.sql) — Approve a timely post and move or shelve its evergreen replacement in one transaction.
   SHA-256 `8d4ed3667ba6c070068a239db087e507ee7a4d75380bd443f7e2c48e3fda8bc7`
@@ -719,7 +719,7 @@ begin
     return false;
   end if;
   if p_provider in ('claude','fal') and p_currency is distinct from 'USD' then return false; end if;
-  v_cap := case p_provider when 'claude' then 5000000 when 'fal' then 4000000 end;
+  v_cap := case p_provider when 'claude' then 30000000 when 'fal' then 30000000 end;
   perform pg_advisory_xact_lock(hashtextextended(v_owner::text || ':' || v_month::text, 1));
   if exists (select 1 from public.chat_provider_usage where id = p_id) then return false; end if;
   if v_cap is not null then

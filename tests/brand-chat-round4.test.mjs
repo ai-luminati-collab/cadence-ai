@@ -130,15 +130,20 @@ test('monthly spend is atomic across providers and a Fal receipt keeps the reque
   const chat = await localChat()
   try {
     const { brandId } = await start(chat)
-    const reserve = (provider, reserved, id = randomUUID()) => chat.rpc('reserve_chat_spend', {
-      p_brand: brandId, p_id: id, p_run: null, p_provider: provider, p_model: 'test', p_currency: 'USD', p_reserved: reserved,
+    const { brandId: second } = await start(chat, 'https://second.example.com')
+    const { brandId: third } = await start(chat, 'https://third.example.com')
+    const reserve = (provider, reserved, id = randomUUID(), brand = brandId) => chat.rpc('reserve_chat_spend', {
+      p_brand: brand, p_id: id, p_run: null, p_provider: provider, p_model: 'test', p_currency: 'USD', p_reserved: reserved,
     })
-    for (let i = 0; i < 5; i++) assert.equal(await reserve('apify', 5_000_000), true)
+    for (let i = 0; i < 2; i++) assert.equal(await reserve('claude', 5_000_000), true)
     const fal = randomUUID()
-    assert.equal(await reserve('fal', 4_000_000, fal), true)
+    assert.equal(await reserve('fal', 4_000_000, fal, second), true)
+    assert.equal(await reserve('fal', 5_000_000, undefined, second), true)
     assert.equal(await chat.rpc('note_chat_fal_run', { p_id: fal, p_provider_run: 'fal-request-12345' }), true)
-    assert.equal(await reserve('claude', 1_001_000), false)
-    assert.equal(await reserve('claude', 1_000_000), true)
+    for (let i = 0; i < 2; i++) assert.equal(await reserve('apify', 5_000_000, undefined, third), true)
+    assert.equal(await reserve('claude', 1_000_001), false)
+    assert.equal(await reserve('fal', 1_000_000, undefined, third), true)
+    assert.equal(await reserve('claude', 1, undefined, second), false)
   } finally { await chat.db.close() }
 })
 

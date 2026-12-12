@@ -19,7 +19,7 @@ begin
     return false;
   end if;
   if p_provider in ('claude','fal') and p_currency is distinct from 'USD' then return false; end if;
-  v_cap := case p_provider when 'claude' then 5000000 when 'fal' then 4000000 end;
+  v_cap := case p_provider when 'claude' then 30000000 when 'fal' then 30000000 end;
   perform pg_advisory_xact_lock(hashtextextended(v_owner::text || ':' || v_month::text, 1));
   if exists (select 1 from public.chat_provider_usage where id = p_id) then return false; end if;
   if v_cap is not null then
