@@ -220,3 +220,19 @@ The local Home flow stores the kit version, trial drafts, repeated output, score
 - **design-principles**, already present at `~/.codex/skills/design-principles/SKILL.md`. Used to vary reading order and the relationship between work and conversation while keeping the existing brand system.
 - **imagegen**, bundled at `~/.codex/skills/.system/imagegen/SKILL.md`. Created one common fictional sandwich photo for the demos. The asset has no connection to Blanc’s production image flow.
 - Round 3 reused the design and copy skills, checked the four routes against the final brief, and retained both screenshot rounds. The [review report](sol-ui-round3.md) records the design decisions and critique changes. The Round 2 work used fixtures and local Next.js documentation.
+
+## Round 4 implementation notes
+
+- Setup records a checkpoint after the website or public listing, findings, goal, scope, photos, look picks, Brand Kit review, connection choice and first Month review. The owner’s completion of the Brand Kit review sets Ready. Separate test drafts can hold a post that depends on an unanswered fact.
+- The canonical Brand Kit lives in the existing brand document. Each item points to dated evidence with a source, quote or link, confidence and confirmation state. The Month session keeps the kit revision it used. Claude reads the full stable block with prompt caching. Short fallback turns receive compact context.
+- Every still and carousel slide uses the same saved-post path. Claude briefs it. A photographic slide calls GPT Image 2 with text and logo additions disabled. Product scenes use the edit endpoint with the owner’s matching reference photos. Claude checks the result and supplies the drawing code. A graphic uses the drawing path alone. A provider outage leaves the post waiting for retry.
+- Month review checks the exact saved revision. A timely post approval moves or shelves a replaced evergreen post in the same transaction. The one-rethink path prepares two finished alternatives before reworking the remaining drafts. Approved posts are excluded from that rework.
+- Notes and reminders use existing chat messages and post rows. The local-day key deduplicates daily delivery. Existing scheduled delivery and verification checks still apply to evergreen continuity. Proof Map records a manual share separately from a confirmed platform delivery.
+- Shared Supabase changes are in the exact [Round 4 SQL batch](sol-sql-batch.md). The disposable tests exercise tenant access, setup, budget, duplicate notes, approval and an atomic swap.
+
+## Before launch
+
+- Confirm the production chat flag and workspace and owner spend caps with a real new brand. Reconcile Fal usage by request ID and record the first full Month cost before starting the other two brands.
+- Verify brand-local delivery against the deployed cron. Enable a real owner reminder channel for Month approval, share reminders and the weekly note. The current build includes an in-app email preview for review.
+- Keep Instagram share-only until Meta verifies the required posting access. Verify the supported connectors and their reconnect, disconnect and share paths on Preview.
+- Plan a separate opt-in and data migration for existing brands.

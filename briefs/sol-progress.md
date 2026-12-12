@@ -1,18 +1,21 @@
 # BLANC Round 4 progress
 
-## Done
+## Built locally on blanc-chat
 
-- Phase 0 loop map and one brand brain decision. `3132db6`, `8525af7`.
-- Phase 1 local foundations for contextual turns, recoverable jobs, measured Apify receipts, goal measurement and owner-facing posting scope. `88ff181`, `2f76070`, `29d2650`, `201e86c`. The posting proposal is saved to Month only after acceptance or after advice has been refreshed for the owner's edits.
-- Gemini’s picture picker route and store fields integrated. Live provider validation remains open. `3d79922`.
+- Phase 0 loop map and one-brand-brain decision. `3132db6`, `8525af7`. Phase 1 recoverable chat, Apify receipts, goal measurement and scope confirmation. `88ff181`, `2f76070`, `29d2650`, `201e86c`.
+- Phase 2 one-link onboarding, findings review, photo selection and uploads, Gemini’s Pinterest picker, and the sourced ten-section Brand Kit. Owner review sets Ready. Test drafts have their own checks. `3d79922`, `6819d41`, `1b72e2d`.
+- Phase 3 background Month production and approval of finished revisions. Yash’s permanent picture rule is in AGENTS.md. One still-picture pipeline uses Claude for briefs, checks and design. GPT Image 2 makes photo bases and edits owner references for real products. Graphic slides are rendered directly from Claude’s code. `f75fbea`, `fee750b`, `6819d41`, `dc8a5e6`.
+- Phase 4 Home from Antigravity, `80f33ea`, merged locally in `43dbbee`. Home reads real messages, tasks, open questions, scheduled posts, delivery states and team activity. Post links open their existing Studio threads pending Antigravity’s post detail. `6819d41`, `1b72e2d`.
+- Phase 5 daily deduplication, weekly checks and email previews, Month reminders, dated updates, one rethink, held-post deadlines, evergreen continuity and pause recovery with Undo. The weekly note waits for the team run to finish. Brand Kit edits can be reviewed together and undone. `6819d41`, `dc8a5e6`, `1b72e2d`.
+- Phase 6 three [brand brain options and 12 screenshots](sol-brand-brain.md). The live Brand Kit link uses the selected brand’s own logo and kit. `56a85be`, `1b72e2d`. Funnel fonts are served locally. `7bac39e`.
 
-## In progress
+## Verification and remaining work
 
-- Implement Yash’s permanent still-picture rule across every post, carousel and offer path. The rule is in AGENTS.md. Existing GPT Image 2 routes are the starting point. Existing template and Scaleway authorship paths must be retired as production entry points.
-- Continue Phase 1 recovery and research gaps, Phase 2 onboarding and Brand Kit, Phase 3 Month and publishing, and Phase 5 team runs and reminder/recovery loops. Phase 4 screen components belong to Antigravity. Its checkout was not present at the first check.
-- Assemble the complete shared-database SQL batch as local contracts are verified. Run exact migrations in a disposable database before requesting approval.
+- Local `npm run test:v2` passed 490 tests, including guided setup through owner Brand Kit review, one daily message across two scheduler passes, one weekly note after the team run, exact Month revision approval, the atomic timely swap, the spend cap and the still-picture policy. `npm run test:db` passed 82 checks. TypeScript and a local production build passed. The build emitted the existing Reel renderer warning about the `opentype.js` default import.
+- Antigravity has committed Home. Brand Kit, Week, Month, post detail and connectors still need committed screens and real-data wiring. Remaining acceptance includes screen actions, the complete weekly and connector paths, the full posting review at phone and desktop widths, and third-party behavior on Preview. Reels are excluded from new setup while their automatic Month review path is incomplete.
+- Once the SQL is approved, apply the exact batch in order and confirm access on Preview. Use one new business to measure website, public Instagram and onboarding through a finished Month first. Reconcile provider receipts before estimating the other two. If three full months exceed $30, test two weeks each for the other two businesses. Use public data, and keep every Preview post in review or share-only.
 
 ## Spend and approvals
 
-- Round 4 provider spend so far is $0. Full live validation and first-month cost measurement are pending. Complete the first brand's finished month before spending on brands two and three.
-- No new Round 4 SQL has been applied to the shared database. No approval request is active until the batch is ready. Phases 6 and 7 follow Phase 5.
+- Round 4 live provider spend is **$0 of $30**. The three-business Preview run has not started. No shared database changes, deploys, publishes or external sends occurred in this round.
+- Waiting on Yash for the exact [eight SQL files](sol-sql-batch.md). All eight file hashes and the copies in the brief match. The original seven files are unchanged, and the eighth adds the atomic timely-post swap.
