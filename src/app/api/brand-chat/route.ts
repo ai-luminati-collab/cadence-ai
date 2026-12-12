@@ -7,6 +7,7 @@ import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
 import { drainBrandChat, runBrandChatTeamNow } from '@/lib/brand-chat/schedule'
 import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ShowBrand } from '@/lib/brand-chat/workflow'
+import { logChatFailure } from '@/lib/brand-chat/chat-failure'
 import { setupActionSchema, updateSetup } from '@/lib/brand-chat/setup-actions'
 import { settleKitLessons } from '@/lib/brand-chat/brand-kit-document'
 import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
@@ -219,6 +220,19 @@ export async function POST(request: Request) {
         })
       } catch (error) {
         return Response.json({ error: error instanceof Error ? error.message : 'Could not save setup.' }, { status: 422 })
+      }
+      if (change.action === 'reopen_look') {
+        // Reopening a picker adds no chat event or job. Keep the main checkpoint RPC for forward progress.
+        const reopened = await admin.from('brand_documents').update({
+          data: { ...brand.data, chatOnboarding: next.setup }, version: version + 1,
+          updated_at: new Date().toISOString(), updated_by: user.id,
+        }).eq('brand_id', brandId).eq('version', version).select('version').maybeSingle()
+        if (reopened.error) {
+          logChatFailure('reopen_look', reopened.error, { brandId, id: requestId, attempt: 1 })
+          return failed(reopened.error)
+        }
+        if (!reopened.data) return failed({ code: '40001' })
+        return Response.json({ setup: next.setup, version: reopened.data.version })
       }
       const saved = await chatRpc(admin)('save_chat_setup_checkpoint', {
         p_brand: brandId, p_actor: user.id, p_version: version, p_request: requestId,

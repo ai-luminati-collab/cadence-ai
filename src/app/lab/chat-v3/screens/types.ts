@@ -410,7 +410,7 @@ export interface BrandKitScreenProps {
     productId: string,
     action: 'confirm' | 'replace' | 'rename' | 'remove' | 'add',
     payload?: { name?: string; price?: string; photo?: string },
-  ) => void
+  ) => void | Promise<unknown>
   onAskAbout: (subject: AskSubject) => void
 }
 

@@ -5,10 +5,12 @@ type JsonObject = Record<string, unknown>
 
 export class ApifyHttpError extends Error {
   readonly status: number
+  readonly reason?: string
 
-  constructor(status: number, readonly reason?: string) {
+  constructor(status: number, reason?: string) {
     super('Apify rejected the request.')
     this.status = status
+    this.reason = reason
   }
 }
 

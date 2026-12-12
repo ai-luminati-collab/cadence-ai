@@ -506,7 +506,13 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onReviewDecision={(section, id, decision) => { if (decision !== 'fix') kitEdit(section, decision, id) }}
           onFinishReview={() => reportAction(saveSetup({ action: 'ready_kit' }))}
           onUndoRule={id => lessonAction('undo', [id])}
-          onProductAction={(id, action, payload) => reportAction(act('kit-product', { id, operation: action, ...payload }))}
+          onProductAction={(id, action, payload) => {
+            const save = act('kit-product', { id, operation: action, ...payload })
+            if (action === 'add' || action === 'replace' && payload?.photo) {
+              return save.then(() => refreshDashboard(value => value + 1))
+            }
+            reportAction(save)
+          }}
           onAskAbout={askAbout} />}
         {home && connectorsOpen && dashboard && <ConnectorsScreen {...connectorData(home, dashboard)}
           onConnect={() => openStudio('connectors')} onSkipConnect={() => reportAction(saveSetup({ action: 'connect', choice: 'share' }))}

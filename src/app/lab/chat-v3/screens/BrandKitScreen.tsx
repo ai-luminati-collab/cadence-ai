@@ -59,6 +59,7 @@ export default function BrandKitScreen({
   const [newProdPrice, setNewProdPrice] = useState('')
   const [productFile, setProductFile] = useState<File>()
   const [productError, setProductError] = useState('')
+  const [savingPhoto, setSavingPhoto] = useState(false)
   const [renamingProdId, setRenamingProdId] = useState<string | null>(null)
   const [renameProdValue, setRenameProdValue] = useState('')
   const [prodReceipt, setProdReceipt] = useState<string | null>(null)
@@ -237,31 +238,35 @@ export default function BrandKitScreen({
 
   async function handleAddProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!newProdName.trim()) return
+    if (!newProdName.trim() || savingPhoto) return
     if (onUploadPhoto && !productFile) { setProductError('Choose a product photo first.'); return }
     setProductError('')
-    let uploaded: string | undefined
-    try { if (productFile && onUploadPhoto) uploaded = await onUploadPhoto(productFile) } catch (issue) {
-      setProductError(issue instanceof Error ? issue.message : 'I couldn’t upload that picture.'); return
+    setSavingPhoto(true)
+    try {
+      const uploaded = productFile && onUploadPhoto ? await onUploadPhoto(productFile) : undefined
+      const created = {
+        id: `prod_custom_${Date.now()}`,
+        name: newProdName.trim(),
+        priceFormatted: newProdPrice.trim() || 'Price on request',
+        photo: uploaded || products[0]?.photo || '/sample/marlow/roast.jpg',
+        photoAlt: `${newProdName.trim()} product photo`,
+        isCurrent: true,
+        confirmed: true,
+        usedInPostsCount: 0,
+        updatedAt: 'Just now',
+      }
+      await onProductAction(created.id, 'add', { name: created.name, price: created.priceFormatted, photo: created.photo })
+      setProducts(previous => [...previous, created])
+      setNewProdName('')
+      setNewProdPrice('')
+      setProductFile(undefined)
+      setAddingProduct(false)
+      setProdReceipt(`Added “${created.name}” to your product library.`)
+    } catch (issue) {
+      setProductError(issue instanceof Error ? issue.message : 'I couldn’t save that photo.')
+    } finally {
+      setSavingPhoto(false)
     }
-    const created = {
-      id: `prod_custom_${Date.now()}`,
-      name: newProdName.trim(),
-      priceFormatted: newProdPrice.trim() || 'Price on request',
-      photo: uploaded || products[0]?.photo || '/sample/marlow/roast.jpg',
-      photoAlt: `${newProdName.trim()} product photo`,
-      isCurrent: true,
-      confirmed: true,
-      usedInPostsCount: 0,
-      updatedAt: 'Just now',
-    }
-    setProducts((prev) => [...prev, created])
-    onProductAction(created.id, 'add', { name: created.name, price: created.priceFormatted, photo: created.photo })
-    setNewProdName('')
-    setNewProdPrice('')
-    setProductFile(undefined)
-    setAddingProduct(false)
-    setProdReceipt(`Added “${created.name}” to your product library.`)
   }
 
   return (
@@ -764,7 +769,7 @@ export default function BrandKitScreen({
                 </div>
                 <div className={s.actionRow}>
                   {onUploadPhoto && <label>Product photo<input type="file" accept={chatPhotoAccept} onChange={event => setProductFile(event.currentTarget.files?.[0])} /></label>}
-                  <button type="submit" className={s.primaryBtn}>Save product</button>
+                  <button type="submit" className={s.primaryBtn} disabled={savingPhoto}>{savingPhoto ? 'Saving photo…' : 'Save product'}</button>
                   <button type="button" className={s.secondaryBtn} onClick={() => setAddingProduct(false)}>Cancel</button>
                 </div>
               </form>
@@ -850,16 +855,20 @@ export default function BrandKitScreen({
                         Rename
                       </button>
                       {onUploadPhoto ? <label className={s.linkBtn}>Replace photo
-                        <input type="file" accept={chatPhotoAccept} className={s.visuallyHidden} onChange={async event => {
+                        <input type="file" accept={chatPhotoAccept} disabled={savingPhoto} className={s.visuallyHidden} onChange={async event => {
                           const file = event.currentTarget.files?.[0]
+                          event.currentTarget.value = ''
                           if (!file) return
                           setProductError('')
+                          setSavingPhoto(true)
                           try {
                             const photo = await onUploadPhoto(file)
-                            onProductAction(prod.id, 'replace', { photo })
+                            await onProductAction(prod.id, 'replace', { photo })
                             setProducts(previous => previous.map(product => product.id === prod.id ? { ...product, photo } : product))
                           } catch (issue) {
                             setProductError(issue instanceof Error ? issue.message : 'I couldn’t upload that picture.')
+                          } finally {
+                            setSavingPhoto(false)
                           }
                         }} />
                       </label> :                       <button
