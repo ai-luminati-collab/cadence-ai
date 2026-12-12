@@ -17,7 +17,7 @@
 
 ## Spend and approvals
 
-- Round 4 live provider spend is **$0 of $30**. The spend figure in this line predates the live run. See Preview run for live validation. No Preview test brands were connected to any real social accounts.
+- Round 4 has a **$30 total cap**. The last measured subtotal was $0.126212, with $0.70711 awaiting receipts. See Preview run for each checkpoint. No Preview test brands were connected to any real social accounts.
 - Yash approved the [eight SQL files](sol-sql-batch.md) with Claude and Fal each raised to the shared $30 cap. Verified the refreshed spend-file hash and ran 82 database checks plus seven Round 4 disposable tests before shared Supabase. Reinstate narrower per-owner provider caps before launch.
 
 ## Preview run
@@ -31,3 +31,9 @@
 - The exact Vikhroli goal still failed on Preview at `d47dda6`. The new receipts show both Claude requests were rejected with HTTP 400 and each cost $0. The older receipts did not retain the provider’s reason. The next build records a safe reason and request ID, names the retry in chat, and saves a clear goal with an explicit metric independently of the model.
 
 - The exact Vikhroli goal saved on Preview at `d051434`. The brand document advanced to scope with average Instagram comments as the signal and a public baseline of four. Claude drafted the recommendation on the first attempt for $0.025072. The next scope edit reproduced the rejected goal-turn path. The test brand’s two new receipts recorded HTTP 400 and `schema_compilation`, confirming that Claude could not compile the general owner-turn schema. The automatic retry surfaced the saved-message update in chat. The provider now compiles a one-field envelope, with the same strict action checks enforced inside BLANC.
+
+- Preview at `86c339f` accepted the scope edit through Claude and saved two static Instagram posts a week. Two website product references were confirmed. The extra native file-upload attempt did not return a result. The live look picker returned an error after opening a Pinterest scraper reservation. Continued using the product references and the picker’s Skip control. The Brand Kit job was queued. Latest settled provider subtotal at that point was $0.126212, with $0.70711 reserved in records that had no final receipt.
+
+- The Preview log at 15:02 IST shows the Pinterest actor returned but the picker found fewer than three readable images before vision curation. The actor documents size-keyed image objects, `grid_title`, and aggregate IDs, which the picker did not read. Supabase has run identifiers for both pending Apify charges, so the actor results and billing can be recovered without another paid search. Preview has no matching upload request in the inspected deployment logs. The previous browser file attempt stalled before an application response. The chat upload also sends the unmodified device file, which can exceed Preview’s request-body limit.
+
+- The picker accepts the current Pinterest result format and rejects duplicate and video references. It now checks for 20 usable picks, retries once with a visible update and lets the owner reopen Look during Brand Kit review without losing their review. Device photos now use the same hosted upload in setup, Brand Kit and post detail, with size handling before the request, visible progress in setup, upload permission checks and safe server diagnostics. Live confirmation pending.

@@ -1,5 +1,6 @@
 'use client'
 
+import { chatPhotoAccept, uploadChatPhoto } from '@/lib/media-upload'
 import { useState, type ChangeEvent } from 'react'
 import type { z } from 'zod'
 import type { setupActionSchema } from '@/lib/brand-chat/setup-actions'
@@ -30,6 +31,9 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
   const [editing, setEditing] = useState<string>()
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [pickerStatus, setPickerStatus] = useState('')
+  const [pickerRetried, setPickerRetried] = useState(false)
   const [error, setError] = useState('')
   const setup = home.setup
   if (!setup || !home.editable || !home.setupVersion) return null
@@ -47,23 +51,46 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
   const checked = kit?.reviewQueue.filter(id => kit.reviewed.includes(id)).length ?? 0
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
     if (!file) return
-    await handle(async () => {
-      const body = new FormData()
-      body.set('brandId', home.brandId); body.set('file', file)
-      const result = await json<{ url: string }>(await fetch('/api/media/upload', { method: 'POST', body }))
-      setPhotos(current => [...current, { name: '', url: result.url }])
-    })
+    setUploading(true)
+    try {
+      await handle(async () => {
+        const url = await uploadChatPhoto(file, home.brandId)
+        setPhotos(current => [...current, { name: '', url }])
+      })
+    } finally {
+      setUploading(false)
+    }
   }
   async function loadPicks(more: boolean) {
     await handle(async () => {
-      const result = await json<{ pictures: Pick[]; setsUsed?: number; pending?: boolean }>(await fetch('/api/onboarding/pictures', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId: home.brandId, more }),
-      }))
-      setPicks(result.pictures)
-      if (result.setsUsed !== undefined) setSetsLeft(3 - result.setsUsed)
-      if (result.pending) throw new Error('I’m looking for pictures now. Try again in a moment.')
+      setPickerStatus('Looking for pictures that fit your business…')
+      let retried = false
+      try {
+        for (let polls = 0; polls < 5; polls++) {
+          try {
+            const result = await json<{ pictures: Pick[]; setsUsed: number; pending?: boolean }>(await fetch('/api/onboarding/pictures', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brandId: home.brandId, more }),
+            }))
+            if (result.pending) continue
+            if (!result.pictures.length) throw new Error('Pinterest is taking a while. Try again when you’re ready.')
+            setPicks(result.pictures)
+            setSetsLeft(3 - result.setsUsed)
+            setPickerRetried(false)
+            return
+          } catch (issue) {
+            if (retried) throw issue
+            retried = true
+            setPickerRetried(true)
+            setPickerStatus('I couldn’t load the Pinterest pictures. I’m trying again.')
+          }
+        }
+        throw new Error('Pinterest is taking a while. Try again when you’re ready.')
+      } finally {
+        setPickerStatus('')
+      }
     })
   }
   function confirmPicks() {
@@ -112,7 +139,8 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
         onClick={() => setPhotos(values => [...values, { url: record.image!, name: record.value.split(' · ')[0] }])}>
         Keep the photo for {record.value.split(' · ')[0]}
       </button>)}
-      <label>Add a product photo<input disabled={disabled} type="file" accept="image/png,image/jpeg,image/webp" onChange={upload} /></label>
+      <label>Add a product photo<input disabled={disabled} type="file" accept={chatPhotoAccept} onChange={upload} /></label>
+      {uploading && <p role="status">Uploading your photo…</p>}
       {photos.map((photo, i) => <label key={photo.url}>Product name
         <input value={photo.name} onChange={event => setPhotos(values => values.map((row, index) => index === i ? { ...row, name: event.target.value } : row))} />
         <button type="button" className={s.back} onClick={() => setPhotos(values => values.filter(row => row.url !== photo.url))}>Remove photo</button>
@@ -121,6 +149,7 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
         onClick={() => save({ action: 'photos', photos })}>{photos.length ? 'Save product photos' : 'Skip photos'}</button>
     </>}
     {current === 'look' && <>
+      {pickerStatus && <p role="status">{pickerStatus}</p>}
       {!!picks.length && <div>{picks.map(pick => <button key={pick.pinUrl} className={s.back} aria-pressed={selected.some(item => item.pinUrl === pick.pinUrl)}
         onClick={() => setSelected(values => values.some(item => item.pinUrl === pick.pinUrl)
           ? values.filter(item => item.pinUrl !== pick.pinUrl) : [...values, pick])}>
@@ -129,11 +158,14 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
         <img src={pick.imageUrl} alt={pick.title} width={96} height={96} loading="lazy" />{pick.look}
       </button>)}</div>}
       {setsLeft > 0 && <button className={s.back} disabled={disabled} onClick={() => void loadPicks(picks.length > 0)}>
-        {picks.length ? 'Find more pictures' : 'Find pictures'}
+        {pickerRetried ? 'Try Pinterest again' : picks.length ? 'Find more pictures' : 'Find pictures'}
       </button>}
       {!!selected.length && <button className={s.primary} disabled={disabled || selected.length < 3} onClick={confirmPicks}>Use {selected.length} pictures</button>}
       <button className={s.back} disabled={disabled} onClick={() => save({ action: 'look', choice: 'skip' })}>Skip look picks</button>
     </>}
+    {current === 'brand_kit' && !kit?.readyAt && !setup.lookPicks?.length && !setup.monthSession
+      && (kit || setup.failedStep === 'kit') &&
+      <button type="button" className={s.back} disabled={disabled} onClick={() => save({ action: 'reopen_look' })}>Choose look pictures</button>}
     {current === 'brand_kit' && !kit && setup.failedStep === 'kit' &&
       <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'retry_kit' })}>Try the Brand Kit again</button>}
     {current === 'brand_kit' && kit && <>

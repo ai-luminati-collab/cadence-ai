@@ -1,5 +1,6 @@
 'use client'
 
+import { uploadChatPhoto } from '@/lib/media-upload'
 import Image from 'next/image'
 import Link from 'next/link'
 import { ArrowRight, Compass, Send } from 'lucide-react'
@@ -354,15 +355,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     requestAnimationFrame(() => input.current?.focus())
   }
 
-  async function uploadPhoto(file: File) {
-    const form = new FormData()
-    form.set('brandId', brand)
-    form.set('file', file)
-    const response = await fetch('/api/media/upload', { method: 'POST', body: form })
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error || 'I couldn’t upload that picture.')
-    return result.url as string
-  }
+  const uploadPhoto = (file: File) => uploadChatPhoto(file, brand)
 
   const act = (action: string, data: object = {}) => request(api + '?action=' + action, { brandId: brand, ...data })
 

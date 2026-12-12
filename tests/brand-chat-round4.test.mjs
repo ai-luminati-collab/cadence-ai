@@ -254,3 +254,40 @@ test('a brand can resume each owner checkpoint from a website through Brand Kit 
     assert.ok((await chat.read(brandId)).setup.brandKit.readyAt)
   } finally { await chat.db.close() }
 })
+
+
+test('Pinterest pin summaries keep valid size-keyed pictures and reject duplicate and video results', async () => {
+  const { pictureCandidates } = await import('../src/lib/onboarding/pictures.server.ts')
+  const image = 'https://i.pinimg.com/236x/ab/cd/ef/roast.jpg'
+  const rows = [
+    { id: 'e1_sample', grid_title: 'Roastery window', aggregated_pin_data: { id: '123456' }, images: { '236x': { url: image } } },
+    { id: '123457', title: 'Duplicate', imageUrl: image.replace('236x', '736x') },
+    { id: '123458', is_video: true, imageUrl: 'https://i.pinimg.com/236x/video.jpg' },
+    { id: '123459', images: { '474x': { url: 'https://i.pinimg.com/474x/beans.jpg' } } },
+    { id: '123460', title: 'Unknown host', imageUrl: 'https://example.com/photo.jpg' },
+  ]
+  assert.deepEqual(pictureCandidates(rows, new Set()), [
+    { imageUrl: image, pinUrl: 'https://www.pinterest.com/pin/123456/', title: 'Roastery window' },
+    { imageUrl: 'https://i.pinimg.com/474x/beans.jpg', pinUrl: 'https://www.pinterest.com/pin/123459/', title: 'Pinterest style reference' },
+  ])
+})
+
+test('revisiting a skipped look step adds sourced picks without losing Brand Kit reviews', async () => {
+  const { updateSetup } = await import('../src/lib/brand-chat/setup-actions.ts')
+  const draft = { version: 'draft', draftedAt: now.toISOString(), sections: kitSections.map(name => ({ name, items: [] })),
+    evidence: [], reviewQueue: ['fact'], reviewed: ['fact'], edits: [] }
+  const brand = { chatOnboarding: { onboardingStep: 'brand_kit', brandKit: draft, lookPicks: [] } }
+  const reopened = updateSetup(brand, { action: 'reopen_look' }, () => false)
+  assert.equal(reopened.setup.onboardingStep, 'look')
+  const picks = [1, 2, 3].map(id => ({ id: 'pin-' + id, name: 'Coffee at the counter', look: 'Natural light',
+    pinUrl: 'https://www.pinterest.com/pin/' + id + '/', dataUrl: 'https://i.pinimg.com/236x/' + id + '.jpg', source: 'pinterest' }))
+  const saved = updateSetup({ ...brand, chatOnboarding: reopened.setup, visualKit: { styleScreenshots: picks } },
+    { action: 'look', choice: 'use' }, () => false, now.toISOString())
+  assert.equal(saved.setup.onboardingStep, 'brand_kit')
+  assert.equal(saved.setup.brandKit.evidence.length, 3)
+  assert.equal(saved.setup.brandKit.sections.find(section => section.name === 'Look').items[0].detail, 'Natural light')
+  assert.deepEqual(saved.setup.brandKit.reviewed, ['fact'])
+  assert.equal(saved.job, undefined)
+  assert.throws(() => updateSetup({ chatOnboarding: { ...brand.chatOnboarding, brandKit: { ...draft, readyAt: now.toISOString() } } },
+    { action: 'reopen_look' }, () => false), /Finish the current/)
+})

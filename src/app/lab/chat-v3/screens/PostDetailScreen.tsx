@@ -1,5 +1,6 @@
 'use client'
 
+import { chatPhotoAccept } from '@/lib/media-upload'
 import Image from 'next/image'
 import { useState, type FormEvent } from 'react'
 import {
@@ -713,7 +714,7 @@ export default function PostDetailScreen({
 
               <div className={s.field}>
                 <label htmlFor="post-upload-label">Upload a photo</label>
-                {live ? <input id="post-upload-label" type="file" accept="image/png,image/jpeg,image/webp"
+                {live ? <input id="post-upload-label" type="file" accept={chatPhotoAccept}
                   onChange={event => setOwnerFile(event.currentTarget.files?.[0])} /> : <input id="post-upload-label"
                   className={s.input} value={customPhotoLabel} onChange={event => setCustomPhotoLabel(event.target.value)}
                   placeholder="Short name for your photo" />}

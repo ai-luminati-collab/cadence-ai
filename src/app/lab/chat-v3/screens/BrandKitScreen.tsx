@@ -1,5 +1,6 @@
 'use client'
 
+import { chatPhotoAccept } from '@/lib/media-upload'
 import Image from 'next/image'
 import { useRef, useState, type FormEvent } from 'react'
 import {
@@ -762,7 +763,7 @@ export default function BrandKitScreen({
                   />
                 </div>
                 <div className={s.actionRow}>
-                  {onUploadPhoto && <label>Product photo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => setProductFile(event.currentTarget.files?.[0])} /></label>}
+                  {onUploadPhoto && <label>Product photo<input type="file" accept={chatPhotoAccept} onChange={event => setProductFile(event.currentTarget.files?.[0])} /></label>}
                   <button type="submit" className={s.primaryBtn}>Save product</button>
                   <button type="button" className={s.secondaryBtn} onClick={() => setAddingProduct(false)}>Cancel</button>
                 </div>
@@ -849,7 +850,7 @@ export default function BrandKitScreen({
                         Rename
                       </button>
                       {onUploadPhoto ? <label className={s.linkBtn}>Replace photo
-                        <input type="file" accept="image/png,image/jpeg,image/webp" className={s.visuallyHidden} onChange={async event => {
+                        <input type="file" accept={chatPhotoAccept} className={s.visuallyHidden} onChange={async event => {
                           const file = event.currentTarget.files?.[0]
                           if (!file) return
                           setProductError('')

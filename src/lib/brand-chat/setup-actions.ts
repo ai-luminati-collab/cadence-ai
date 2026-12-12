@@ -1,7 +1,7 @@
 import type { BrandAsset, BrandData } from '@/stores/brand'
 import { newOffer } from '@/lib/offers/catalog'
 import { z } from 'zod'
-import { editBrandKit, markKitReady } from './brand-kit-document'
+import { editBrandKit, includeKitLookPicks, markKitReady } from './brand-kit-document'
 import { kitSections } from './kit-check'
 import { instagramHandle } from './business-link'
 import type { ChatSetup } from './workflow'
@@ -14,6 +14,7 @@ const action = z.discriminatedUnion('action', [
     index: z.number().int().min(0).max(100), choice: z.enum(['keep', 'fix', 'remove']), value: detail.optional(),
   })).max(50), additions: z.array(z.object({ type: z.enum(['Account', 'Product', 'Competitor', 'Location']), value: detail })).max(15).optional() }),
   z.object({ action: z.literal('photos'), photos: z.array(z.object({ name: title, url: link })).max(18) }),
+  z.object({ action: z.literal('reopen_look') }),
   z.object({ action: z.literal('look'), choice: z.enum(['use', 'skip']) }),
   z.object({ action: z.literal('retry_kit') }),
   z.object({ action: z.literal('retry_month') }),
@@ -90,12 +91,22 @@ export function updateSetup(brand: BrandData, change: z.infer<typeof action>, ow
       message: 'Next, pick a few pictures that feel like your business, or skip to the Brand Kit.',
     }
   }
+  if (change.action === 'reopen_look') {
+    requireStep('brand_kit')
+    if (setup.brandKit?.readyAt || setup.monthSession || (!setup.brandKit && setup.failedStep !== 'kit')) {
+      throw new Error('Finish the current Brand Kit step first.')
+    }
+    return { setup: { ...setup, onboardingStep: 'look', failedStep: undefined } }
+  }
   if (change.action === 'look') {
     requireStep('look')
     const picks = brand.visualKit?.styleScreenshots.filter(pick => pick.source === 'pinterest') || []
     if (change.choice === 'use' && picks.length < 3) throw new Error('Save at least three pictures in the look picker first.')
-    return { setup: { ...setup, lookPicks: change.choice === 'use' ? picks : [], onboardingStep: 'brand_kit', failedStep: undefined },
-      message: 'I’ll put your Brand Kit together now.', job: 'onboarding_kit' }
+    const next = { ...setup, lookPicks: change.choice === 'use' ? picks : setup.lookPicks ?? [],
+      onboardingStep: 'brand_kit' as const, failedStep: undefined }
+    if (setup.brandKit) return { setup: { ...next, brandKit: includeKitLookPicks(setup.brandKit, next, now) },
+      message: change.choice === 'use' ? 'I’ve added your pictures to the Brand Kit.' : undefined }
+    return { setup: next, message: 'I’ll put your Brand Kit together now.', job: 'onboarding_kit' }
   }
   if (change.action === 'retry_kit') {
     requireStep('brand_kit')

@@ -13,6 +13,7 @@ import { ChatSpendLimit } from './spend'
 import { chatWeek } from './delivery'
 import { monthSlots, planMonth, seededMonthPost, writeMonthPost, type MonthPlan } from './month'
 import { isProofMapPreview } from './preview'
+import { logChatFailure } from './chat-failure'
 
 const postRows = async (db: SupabaseClient, brandId: string, session: MonthPlan) => {
   if (!session.postIds.length) return []
@@ -73,6 +74,7 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
     })
     await chatRpc(db)('commit_chat_month_plan', { p_brand: brandId, p_lease: lease.id, p_session: session, p_posts: rows })
   } catch (error) {
+    logChatFailure('month_plan', error, { brandId, id: lease.id, attempt: 1 })
     await updateBrandDocumentVersioned(brandId, doc => {
       const live = doc.chatOnboarding
       if (!live || live.monthPlanLease?.id !== lease.id) return null

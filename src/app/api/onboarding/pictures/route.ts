@@ -1,5 +1,6 @@
 import { after } from 'next/server'
 import { z } from 'zod'
+import { ApifyHttpError, reconcileChatApifyCharges } from '@/lib/brand-chat/apify-run'
 import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
 import { access } from '@/lib/plan/server'
 import { getOrRunPictureSet, savePicturePicks } from '@/lib/onboarding/pictures.server'
@@ -44,6 +45,7 @@ export async function POST(req: Request) {
       return Response.json({ error: 'You do not have access to this brand.' }, { status: 403 })
     }
 
+    after(() => reconcileChatApifyCharges(admin, brandId).then(() => undefined).catch(() => undefined))
     if (start) {
       after(async () => {
         try {
@@ -64,9 +66,11 @@ export async function POST(req: Request) {
     })
     return Response.json(result)
   } catch (e) {
-    console.error('[onboarding/pictures] POST failed', e instanceof Error ? e.message.slice(0, 240) : e)
+    console.error('[onboarding/pictures] POST failed', e instanceof ApifyHttpError ? { status: e.status, reason: e.reason }
+      : e instanceof Error && /^(Pinterest search|Not enough Pinterest|Not enough strong|Could not verify capped|The picture search)/.test(e.message)
+        ? e.message : { kind: e instanceof Error ? e.name : 'unknown' })
     return Response.json(
-      { error: 'Could not find style pictures right now. Please try again.' },
+      { error: 'I couldn’t load the Pinterest pictures. You can try again.' },
       { status: 500 },
     )
   }

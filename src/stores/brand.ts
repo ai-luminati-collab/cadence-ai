@@ -605,7 +605,7 @@ export interface BrandData {
   /** Set once this brand's posts live in per-row `public.posts`; prevents `brand_documents` calendar writes. */
   postsMigratedAt?: string
   /** Number of onboarding style picture sets generated. */
-  onboardingPictures?: { setsUsed: number; active?: { id: string; started: number } }
+  onboardingPictures?: { setsUsed: number; attempts?: number; active?: { id: string; started: number } }
 }
 
 // Stored version of EditEvent (matches lib/edit-pattern-detector.ts but avoids circular import)

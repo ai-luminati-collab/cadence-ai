@@ -150,6 +150,18 @@ export function editBrandKit(kit: ChatBrandKit, change: KitChange, now = new Dat
   return withVersion({ ...kit, sections, evidence, reviewed, edits })
 }
 
+export function includeKitLookPicks(kit: ChatBrandKit, setup: ChatSetup, now: string): ChatBrandKit {
+  const evidence = collectKitEvidence(setup).filter(item => item.id.startsWith('look:')).map(item => ({ ...item, date: now }))
+  if (!evidence.length) return kit
+  const item = { id: 'owner-look-picks', title: 'Pictures you picked',
+    detail: [...new Set(evidence.map(row => row.quote))].join(', ').slice(0, 440),
+    evidence: evidence.map(row => row.id), review: false }
+  const sections = kit.sections.map(section => section.name === 'Look'
+    ? { ...section, question: undefined, items: [...section.items.filter(row => row.id !== item.id), item] } : section)
+  const kept = kit.evidence.filter(row => !item.evidence.includes(row.id))
+  return withVersion({ ...kit, sections, evidence: [...kept, ...evidence] })
+}
+
 export function markKitReady(kit: ChatBrandKit, now = new Date().toISOString()) {
   if (kit.reviewQueue.some(key => !kit.reviewed.includes(key))) throw new Error('Finish checking the highlighted items first.')
   return kit.readyAt ? kit : withVersion({ ...kit, readyAt: now })
