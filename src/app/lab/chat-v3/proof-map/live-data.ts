@@ -182,7 +182,9 @@ export function postData(home: ChatHome, row: PostSnapshot, dashboard?: LiveDash
     whyThisPost: { goal: home.setup?.goal || '', observedNumbers: home.setup?.goalSignal ? metricNames[home.setup.goalSignal.metric] : '',
       kitFactsUsed: (post.chatMonth?.evidence || []).flatMap(id => {
         const source = sources.find(entry => entry.id === id)
-        return source ? [{ id, label: source.quote, source: source.url || source.source }] : []
+        if (source) return [{ id, label: source.quote, source: source.url || source.source }]
+        const ownerFact = /^owner-answer:\d+$/.test(id) ? post.ownerFacts?.[Number(id.split(':')[1])] : undefined
+        return ownerFact ? [{ id, label: ownerFact.text, source: 'Owner answer' }] : []
       }), missingProof: post.chatMonth?.held?.question },
     exceptionFlag: reviewFlags(row).find(flag => flag.status !== 'confirmed'),
     alternatives: [], productPhotos: uploaded.filter(item => item.photo).map(item => ({

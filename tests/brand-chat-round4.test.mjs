@@ -346,3 +346,27 @@ test('the blanc-chat Preview round uses the approved shared owner cap without a 
     }
   }
 })
+
+
+test('Month copy uses short citations and saves the exact Kit and owner fact IDs', async () => {
+  const { writeMonthPost } = await import('../src/lib/brand-chat/month.ts')
+  const kit = { version: 'kit', sections: [{ name: 'Facts', items: [{ id: 'item', title: 'Coffee', detail: 'YB-04', evidence: ['kit-proof'] }] }],
+    evidence: [{ id: 'kit-proof', quote: 'YB-04, Ratnagiri Estate', source: 'website' }] }
+  const post = { id: 'draft', date: '2026-12-17', platform: 'Instagram', format: 'Static', topic: 'Older topic',
+    chatMonth: { sessionId: 'month', evidence: [], reviewFlags: [], creativeDirection: 'Use the confirmed tasting notes.' },
+    ownerFacts: [{ text: 'Rose, lychee and peach.', source: 'answer', createdAt: now.toISOString() }] }
+  let calls = 0
+  const saved = await writeMonthPost(post, kit, async (_, input) => {
+    const request = JSON.parse(input)
+    if (++calls === 1) {
+      assert.deepEqual(request.citations.map(row => row.ref), ['E1', 'E2'])
+      assert.equal(request.topic, undefined)
+      return JSON.stringify({ topic: 'Coffee notes', concept: 'A sourced coffee spotlight', headline: 'YB-04',
+        body: 'Rose, lychee, peach', caption: 'Which note would you look for?', carousel: [], evidence: ['E1', 'E2'],
+        flags: [], missingQuestion: null })
+    }
+    assert.deepEqual(request.citations.map(row => row.id), ['kit-proof', 'owner-answer:0'])
+    return JSON.stringify({ passed: true, reason: 'Sourced', missingQuestion: null, flags: [] })
+  })
+  assert.deepEqual(saved.chatMonth.evidence, ['kit-proof', 'owner-answer:0'])
+})

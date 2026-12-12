@@ -67,3 +67,5 @@
 - The retry controls re-queued all four posts after the spend fix. The full suite passed 499 tests and TypeScript passed at `fd7d426`. The batch approval now also closes old fact questions for the specific posts it has approved, so Home doesn’t ask about discarded angles.
 
 - The approved cap let another two designs finish. The YB-04 post asked for its exact tasting notes. The official product page confirms rose, lychee and peach. Post Detail showed the question but had no way to resolve it during Month review, so it now accepts the answer and refreshes the draft. The revised writer uses the new direction without the superseded topic, and the API rejects answers to questions an edit has made obsolete.
+
+- The last two copy failures were exact citation errors. Claude repeatedly returned an unsupported citation ID even when the facts were present. Month copy now receives short citation codes enforced by its output schema. BLANC maps those codes back to the specific Brand Kit entries or confirmed owner answer. The full versioned Brand Kit still goes to Claude and is cached.
