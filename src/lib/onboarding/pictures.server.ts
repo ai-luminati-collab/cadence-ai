@@ -326,7 +326,7 @@ export async function getOrRunPictureSet(brandId: string, db: SupabaseClient, op
 }
 
 export async function savePicturePicks(brandId: string, requested: PicturePick[], db: SupabaseClient, opts: { seenLooks?: string[] }) {
-  await chatBrand(db, brandId)
+  const brand = await chatBrand(db, brandId)
   const cache = await styleCache(db, brandId).read()
   const available = new Map(cache.sets.flat().map(pick => [pick.pinUrl, pick]))
   const picks = [...new Set(requested.map(pick => pick.pinUrl))].flatMap(pin => available.get(pin) ?? [])
@@ -334,6 +334,12 @@ export async function savePicturePicks(brandId: string, requested: PicturePick[]
   const chosen = new Set(picks.map(pick => pick.look))
   const known = new Set([...available.values()].map(pick => pick.look))
   const notUs = [...new Set(opts.seenLooks ?? [])].filter(look => known.has(look) && !chosen.has(look))
+  const previous = brand.visualKit
+  const previousPins = previous?.styleScreenshots.filter(ref => ref.source === 'pinterest').map(ref => ref.pinUrl)
+  if (previous?.lookSummary && previousPins?.length === picks.length && picks.every(pick => previousPins.includes(pick.pinUrl))
+    && (previous.lookNotUs || '') === notUs.join(', ')) {
+    return { picks, lookSummary: previous.lookSummary, visualKit: previous }
+  }
   const { claude, scaleway } = pictureProviders(db, brandId)
   const prompt = 'Summarize the recurring visual qualities in one line of plain English. Write JSON only: {"summary":"..."}.'
   const input = JSON.stringify([...chosen])

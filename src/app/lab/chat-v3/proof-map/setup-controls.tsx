@@ -34,6 +34,7 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
   const [uploading, setUploading] = useState(false)
   const [pickerStatus, setPickerStatus] = useState('')
   const [pickerRetried, setPickerRetried] = useState(false)
+  const [savedSelection, setSavedSelection] = useState('')
   const [error, setError] = useState('')
   const setup = home.setup
   if (!setup || !home.editable || !home.setupVersion) return null
@@ -95,11 +96,23 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
   }
   function confirmPicks() {
     void handle(async () => {
-      await json(await fetch('/api/onboarding/pictures', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brandId: home.brandId, picks: selected, seenLooks: picks.map(pick => pick.look) }),
-      }))
-      await onSave({ action: 'look', choice: 'use' })
+      const selection = selected.map(pick => pick.pinUrl).sort().join(' ')
+      try {
+        if (savedSelection !== selection) {
+          await json(await fetch('/api/onboarding/pictures', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ brandId: home.brandId, picks: selected, seenLooks: picks.map(pick => pick.look) }),
+            signal: AbortSignal.timeout(40_000),
+          }))
+          setSavedSelection(selection)
+        }
+        await onSave({ action: 'look', choice: 'use' })
+      } catch (issue) {
+        if (issue instanceof TypeError || issue instanceof DOMException) {
+          throw new Error('The connection dropped. Your choices are still here. Try saving again.')
+        }
+        throw issue
+      }
     })
   }
 

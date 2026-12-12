@@ -293,3 +293,28 @@ test('revisiting a skipped look step adds sourced picks without losing Brand Kit
   assert.throws(() => updateSetup({ chatOnboarding: { ...brand.chatOnboarding, brandKit: { ...draft, readyAt: now.toISOString() } } },
     { action: 'reopen_look' }, () => false), /Finish the current/)
 })
+
+
+test('chat photo upload keeps the original bytes and asks for a hosted brand photo', async () => {
+  const { uploadChatPhoto } = await import('../src/lib/media-upload.ts')
+  const original = globalThis.fetch
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])
+  const url = 'https://storage.example/storage/v1/object/public/brand-media/user/brand_chat_abc/coffee.png'
+  try {
+    globalThis.fetch = async (target, options) => {
+      assert.equal(target, '/api/media/upload')
+      assert.equal(options.method, 'POST')
+      assert.equal(options.body.get('brandId'), 'brand_chat_abc')
+      assert.equal(options.body.get('kind'), 'chat-photo')
+      const photo = options.body.get('file')
+      assert.equal(photo.type, 'image/png')
+      assert.deepEqual(new Uint8Array(await photo.arrayBuffer()), bytes)
+      return Response.json({ url })
+    }
+    assert.equal(await uploadChatPhoto(new File([bytes], 'coffee.png', { type: 'application/octet-stream' }), 'brand_chat_abc'), url)
+    globalThis.fetch = async () => Response.json({ error: 'The saved photo is unavailable.' }, { status: 503 })
+    await assert.rejects(uploadChatPhoto(new File([bytes], 'coffee.png', { type: 'image/png' }), 'brand_chat_abc'), /saved photo is unavailable/)
+  } finally {
+    globalThis.fetch = original
+  }
+})
