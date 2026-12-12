@@ -22,7 +22,7 @@ export type MonthPlan = {
 export type MonthPost = {
   sessionId: string; evidence: string[]; reviewFlags: Array<'face' | 'product' | 'price' | 'claim'>;
   held?: { question: string; discoveredAt: string }; timelyUntil?: string;
-  shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; replacedPostId?: string;
+  shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; sharedAt?: string; sharedLink?: string; replacedPostId?: string;
   recoveryId?: string; continuityUsedAt?: string; extra?: boolean; creativeDirection?: string; rethinkSample?: boolean; omitHeldClaim?: boolean;
 }
 

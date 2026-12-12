@@ -29,7 +29,7 @@ async function request<T>(url: string, data?: object): Promise<T> {
 
 function SafeLinks({ message }: { message: ChatMessage }) {
   return message.payload.references?.map(ref => {
-    if (ref.href.startsWith('/studio?') || ref.href.startsWith('/lab/chat-v3/proof-map?')) return <Link key={ref.href} href={ref.href} className={s.refLink}>{ref.label} <ArrowRight size={14} /></Link>
+    if (ref.href.startsWith('/studio?') || ref.href.startsWith('/brand-chat?') || ref.href.startsWith('/lab/chat-v3/proof-map?')) return <Link key={ref.href} href={ref.href} className={s.refLink}>{ref.label} <ArrowRight size={14} /></Link>
     if (/^https:\/\/(?:www\.)?instagram\.com\//.test(ref.href)) return <a key={ref.href} href={ref.href} className={s.refLink} target="_blank" rel="noreferrer">{ref.label} <ArrowRight size={14} /></a>
     return null
   })
@@ -250,6 +250,10 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   }, [brand])
 
   function move(next: Tab) {
+    const url = new URL(location.href)
+    url.searchParams.set('tab', next.toLowerCase().replaceAll(' ', '-'))
+    url.searchParams.delete('postId')
+    window.history.replaceState(null, '', url)
     setTab(next)
     plot.current?.scrollTo(0, 0)
   }
@@ -380,7 +384,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           ...home, messages, recommendationTasks: (home.recommendationTasks || []).map(row => row.id === resolvedTask?.id ? resolvedTask : row),
         }, dashboard)}
           onAskAbout={() => undefined}
-          onOpenPost={postId => openStudio('calendar', postId)}
+          onOpenPost={postId => openStudio('chat', postId)}
           onOpenWeek={() => move('Week')}
           onOpenConnectors={() => openStudio('connectors')}
           onDoneTask={(id, answer) => resolveLiveTask(id, 'done', answer)}
@@ -422,7 +426,12 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {weekly.length ? weekly.map(message => <Turn key={message.id} message={message} />) : <p>Your weekly notes will appear here after the first team run.</p>}
         </div>}
         {home && !settingUp && tab === 'Month' && <div className={s.livePane}><h1>Month</h1><p>Your monthly plan will appear here once it’s ready.</p></div>}
-        {home && !settingUp && tab === BRAND_KIT_NAME && <BrandKit setup={home.setup} />}
+        {home && !settingUp && tab === BRAND_KIT_NAME && <>
+          {home.setup?.brandKit && <Link className={s.refLink} href={'/lab/brand-brain?' + new URLSearchParams({ brandId: brand })}>
+            Explore the Brand Kit <ArrowRight size={14} />
+          </Link>}
+          <BrandKit setup={home.setup} />
+        </>}
       </main>
     </div>
     {home?.editable && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}><form onSubmit={send}>

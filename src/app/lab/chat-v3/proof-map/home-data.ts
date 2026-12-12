@@ -6,7 +6,7 @@ import type { HomeScreenProps, PerformancePostSummary, PlatformId, SchedulePostI
 
 export type LiveDashboard = {
   category: string; location: string; logoUrl?: string;
-  posts: { post: CalendarPost; slot: string | null; approvedAt: string | null; ready: boolean; version: number }[];
+  posts: { post: CalendarPost; slot: string | null; approvedAt: string | null; publishedAt: string | null; publishedUrl: string | null; ready: boolean; version: number }[];
   questions: { id: string; prompt: string; postId?: string | null; expiresAt?: string | null }[];
   connectors: HomeScreenProps['connectors'];
   competitor?: HomeScreenProps['competitor'];
@@ -28,7 +28,7 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
   const zone = setup.timeZone
   const timeline = data.posts
     .filter(row => row.slot && Date.parse(row.slot) >= now.getTime() - 86_400_000 && Date.parse(row.slot) < now.getTime() + 7 * 86_400_000)
-    .map(({ post, slot, approvedAt, ready }): SchedulePostItem => {
+    .map(({ post, slot, approvedAt, publishedAt, publishedUrl, ready }): SchedulePostItem => {
       const platform = known[post.platform.toLowerCase()] ?? 'website'
       const shared = post.chatMonth?.shareState === 'shared'
       const manual = !data.connectors.some(connector => connector.platform === platform && connector.postStatus === 'direct')
@@ -36,13 +36,14 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
         id: post.id, deliveryId: post.id, dayLabel: time(slot!, zone, { weekday: 'short' }), dateLabel: time(slot!, zone, { day: 'numeric', month: 'short' }),
         localTime: time(slot!, zone, { timeStyle: 'short' }), title: post.topic, platform, platformLabel: post.platform, format: post.format,
         deliveryMode: manual ? 'ready_to_share' : 'auto_publish',
-        status: post.publishedAt ? 'sent_confirmed' : shared ? 'sent_manual'
+        status: publishedAt ? 'sent_confirmed' : shared ? 'sent_manual'
           : post.chatMonth?.shareState === 'shelved' || post.chatMonth?.shareState === 'not_shared' ? 'shelved'
           : setup.pause || post.chatMonth?.held ? 'held' : post.productionStatus === 'failed' ? 'failed'
             : !ready ? 'preparing' : !approvedAt ? 'needs_review' : manual ? 'ready_to_share' : 'scheduled',
         thumbnail: post.finishedPictures?.urls[0] || post.reel?.coverUrl || '',
-        thumbnailAlt: post.topic, liveUrl: post.publishedUrl,
+        thumbnailAlt: post.topic, liveUrl: publishedUrl || undefined,
         holdReason: post.chatMonth?.held?.question, failureReason: post.pictureError,
+        ...(shared && post.chatMonth?.sharedLink ? { liveUrl: post.chatMonth.sharedLink } : {}),
       }
     })
   const next = timeline.find(post => !['sent_confirmed', 'sent_manual', 'shelved'].includes(post.status))
@@ -64,15 +65,26 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
     id: '', postId: '', title: 'Waiting for post results', publishedAt: '', platformLabel: '', thumbnail: '', thumbnailAlt: '',
     metricLabel: '', metricValue: '', comparisonNote: '', reason: 'I’ll show what worked once there are comparable results.', source: '', insufficientData: true,
   }
-  const measuredPosts = data.posts.flatMap(({ post }) => {
+  type MeasuredPost = { post: CalendarPost; value: number; publishedAt: string; publishedUrl: string | null }
+  const comparisonGroups = new Map<string, MeasuredPost[]>()
+  for (const { post, publishedAt, publishedUrl } of data.posts) {
     const signals = post.performanceMetrics
-    return post.publishedAt && signals?.availableMetrics?.includes('views') ? [{ post, value: signals.views }] : []
-  }).sort((a, b) => b.value - a.value)
-  const summary = (row?: (typeof measuredPosts)[number]): PerformancePostSummary => row ? ({
-    id: row.post.id, postId: row.post.id, title: row.post.topic, publishedAt: time(row.post.publishedAt!, zone),
+    if (!publishedAt || !signals?.availableMetrics?.includes('views') || !Number.isFinite(signals.views)
+      || Date.parse(publishedAt) < now.getTime() - 30 * 86_400_000) continue
+    const key = post.platform + ':' + post.format
+    const group = comparisonGroups.get(key) || []
+    group.push({ post, value: signals.views, publishedAt, publishedUrl })
+    comparisonGroups.set(key, group)
+  }
+  const group = [...comparisonGroups.values()].filter(rows => rows.length >= 2)
+    .sort((a, b) => b.length - a.length)[0]
+  const measuredPosts = group?.sort((a, b) => b.value - a.value) || []
+  const summary = (row?: MeasuredPost): PerformancePostSummary => row ? ({
+    id: row.post.id, postId: row.post.id, title: row.post.topic, publishedAt: time(row.publishedAt, zone),
     platformLabel: row.post.platform, thumbnail: row.post.finishedPictures?.urls[0] || row.post.reel?.coverUrl || '', thumbnailAlt: row.post.topic,
-    metricLabel: 'Views', metricValue: row.value.toLocaleString(), comparisonNote: 'Recorded views',
-    reason: '', source: row.post.publishedUrl || '', insufficientData: false,
+    metricLabel: 'Views', metricValue: row.value.toLocaleString(),
+    comparisonNote: `Among ${measuredPosts.length} ${row.post.format.toLowerCase()} posts on ${row.post.platform} in the last 30 days`,
+    reason: '', source: row.publishedUrl || '', insufficientData: false,
   }) : noPost
   return {
     brand: { id: home.brandId, slug: null, name: home.name, category: data.category, location: data.location,

@@ -113,6 +113,16 @@ test('setup, Month approval and daily delivery are versioned, tenant scoped and 
     assert.equal(notes.length, 1)
     assert.match(notes[0].payload.references[0].href, new RegExp(slot.id))
     assert.equal(notes[0].payload.references[0].role, 'Designer')
+    assert.equal((await chat.read(brandId)).messages.filter(message => message.payload.loopKind === 'week').length, 0)
+    const teamInput = { ...input, weeklyOnly: true, brand: { ...input.brand, chatTeam: {
+      weekly: { date: '2026-12-07', startedAt: now.toISOString(), finishedAt: now.toISOString() },
+    } } }
+    await sendOwnerLoops(chat.rpc, teamInput)
+    await sendOwnerLoops(chat.rpc, teamInput)
+    const weekly = (await chat.read(brandId)).messages.filter(message => message.payload.loopKind === 'week')
+    assert.equal(weekly.length, 1)
+    assert.match(weekly[0].payload.emailPreview.subject, /^No posts went out/)
+    assert.match(weekly[0].payload.references[0].href, /tab=week/)
   } finally { await chat.db.close() }
 })
 
@@ -175,5 +185,67 @@ test('a single timely approval changes its evergreen replacement atomically', as
     const after = await chat.db.query("select id,scheduled_for,approved_at from posts where brand_id=$1 order by id", [brandId])
     assert.ok(after.rows[0].approved_at)
     assert.equal(after.rows[1].scheduled_for.toISOString(), relocated)
+  } finally { await chat.db.close() }
+})
+
+test('a brand can resume each owner checkpoint from a website through Brand Kit ready', async () => {
+  const { updateSetup } = await import('../src/lib/brand-chat/setup-actions.ts')
+  const chat = await localChat({ overrideWork: {
+    read: async () => ({
+      facts: [
+        { type: 'Name', value: 'Bluebird Bakery', source: 'https://bluebird.example.com' },
+        { type: 'Account', platform: 'instagram', value: 'https://www.instagram.com/bluebird/', source: 'https://bluebird.example.com' },
+        { type: 'Product', value: 'House loaf', source: 'https://bluebird.example.com/bread', image: 'https://bluebird.example.com/bread.jpg' },
+      ],
+      reviewFindings: true, instagram: 'bluebird', reelsAvailable: false,
+      baseline: { source: 'https://www.instagram.com/bluebird/', date: now.toISOString(), type: 'public', sample: 4,
+        followers: 90, postsPerWeek: 1, likes: 10, comments: 2, views: null, strongestFormat: 'Static',
+        rating: null, reviewCount: null, sampleLinks: [] },
+    }),
+    recommend: async () => ({ stage: 'new', ownerTask: null, plans: [{
+      channel: 'instagram', action: 'prepare_posts', focus: 'show_the_work', evidence: 'comments',
+      cadence: { postsPerWeek: 1, split: { static: 1, carousel: 0, reel: 0, text: 0 } },
+      job: 'On Instagram, I’ll show a loaf and how to order one.',
+      reason: 'Recent posts averaged {number}, so I’d give people one clear question to answer.',
+    }] }),
+    synthesizeKit: async (_, setup) => synthesizeBrandKit(setup, async () => JSON.stringify({
+      sections: kitSections.map(name => ({ name, items: name === 'Facts' ? [
+        { title: 'House loaf', detail: 'The bakery lists a house loaf.', evidence: [collectKitEvidence(setup).find(row => row.quote === 'House loaf').id], needsOwner: true },
+      ] : [] })),
+    })),
+    verifyKit: async () => ({ version: 'separate-check', checkedAt: now.toISOString(), ready: false }),
+  } })
+  try {
+    const { brandId } = await start(chat)
+    const change = async action => {
+      const found = await chat.db.query('select data, version from brand_documents where brand_id=$1', [brandId])
+      const { data, version } = found.rows[0]
+      const next = updateSetup({ ...data, id: brandId }, action, () => false, now.toISOString())
+      return chat.rpc('save_chat_setup_checkpoint', {
+        p_brand: brandId, p_actor: owner, p_version: version, p_request: randomUUID(), p_setup: next.setup,
+        p_info: next.info ?? null, p_body: next.message ?? null, p_job: next.job ?? null,
+      })
+    }
+    assert.equal((await chat.read(brandId)).setup.stage, 'reading')
+    assert.equal(await chat.step(brandId), true)
+    assert.equal((await chat.read(brandId)).setup.onboardingStep, 'findings')
+    assert.equal((await change({ action: 'findings', changes: [{ index: 2, choice: 'keep' }] })).setup.onboardingStep, 'goal')
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Get more repair bookings. Track comments.' })
+    assert.equal(await chat.step(brandId), true)
+    assert.equal(await chat.step(brandId), true)
+    await chat.say({ brandId, requestId: randomUUID(), body: 'Yes.' })
+    assert.equal(await chat.step(brandId), true)
+    assert.equal((await chat.read(brandId)).setup.onboardingStep, 'photos')
+    assert.equal((await change({ action: 'photos', photos: [{ name: 'House loaf', url: 'https://bluebird.example.com/bread.jpg' }] })).setup.onboardingStep, 'look')
+    await change({ action: 'look', choice: 'skip' })
+    assert.equal(await chat.step(brandId), true)
+    const current = (await chat.read(brandId)).setup
+    assert.equal(current.brandKit.sections.length, 10)
+    await assert.rejects(change({ action: 'ready_kit' }), /highlighted items/)
+    await change({ action: 'edit_kit', section: 'Facts', choice: 'keep', itemId: current.brandKit.reviewQueue[0] })
+    assert.ok((await change({ action: 'ready_kit' })).setup.brandKit.readyAt)
+    assert.equal((await change({ action: 'connect', choice: 'share' })).setup.onboardingStep, 'prepare_month')
+    assert.equal(await chat.step(brandId), true)
+    assert.ok((await chat.read(brandId)).setup.brandKit.readyAt)
   } finally { await chat.db.close() }
 })

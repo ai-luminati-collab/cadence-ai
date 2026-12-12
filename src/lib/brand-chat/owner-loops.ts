@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import type { AgentItem } from '@/lib/agents/state'
 import type { ChatReference, ChatRpc, ChatSetup } from './workflow'
@@ -6,24 +5,24 @@ import { metricNames } from './goal-signal'
 import { chatJobs } from './workflow'
 import { chatWeek } from './delivery'
 import { localSlot } from './month'
+import { channelLabels } from './posting-scope'
 
 const day = 86_400_000
 const dateZone = (value: Date, zone: string) => chatWeek(value, zone).date
-const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const href = (brandId: string, tab: string, more = {}) =>
-  '/lab/chat-v3/proof-map?' + new URLSearchParams({ brandId, tab, ...more })
+  '/brand-chat?' + new URLSearchParams({ brandId, tab, ...more })
 
 export type DayPost = { post: CalendarPost; version: number; slot: string | null; ready: boolean; approvedAt: string | null; publishedAt?: string | null }
 
 export async function sendOwnerLoops(service: ChatRpc, input: {
-  brand: BrandData; now: Date; posts: DayPost[]; items: AgentItem[];
+  brand: BrandData; now: Date; posts: DayPost[]; items: AgentItem[]; weeklyOnly?: boolean;
 }) {
-  const { brand, now, posts, items } = input
+  const { brand, now, posts, items, weeklyOnly = false } = input
   const setup = brand.chatOnboarding
   if (!setup) return []
   const { timeZone: zone, monthSession: month } = setup
   const local = dateZone(now, zone)
-  if (now.getTime() < Date.parse(localSlot(local, zone))) return []
+  if (!weeklyOnly && now.getTime() < Date.parse(localSlot(local, zone))) return []
   const week = chatWeek(now, zone)
   const result: string[] = []
   const emit = async (category: 'daily' | 'extra' | 'urgent' | 'week' | 'reminder', key: string, body: string,
@@ -34,7 +33,7 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
     }))
   }
   const monthRef = { label: 'Open the month', href: href(brand.id, 'month'), role: 'Strategist' as const }
-  if (month?.status === 'review' && month.readyAt) {
+  if (!weeklyOnly && month?.status === 'review' && month.readyAt) {
     const elapsed = (Date.parse(local) - Date.parse(dateZone(new Date(month.readyAt), zone))) / day
     if (!month.renewalMonth) for (const delay of [1, 3]) {
       if (elapsed < delay || delay === 1 && elapsed >= 3) continue
@@ -55,11 +54,11 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
   const due = posts.filter(row => row.slot && dateZone(new Date(row.slot), zone) === local && row.ready && !row.publishedAt)
   const finished = due[0] || posts.find(row => row.ready && row.slot && dateZone(new Date(row.slot), zone) > local && !row.publishedAt)
   const latest = items.filter(item => !item.undoneAt && !item.acceptedAt && Date.parse(item.createdAt) <= now.getTime()
-    && dateZone(new Date(item.createdAt), zone) >= week.monday)
+    && dateZone(new Date(item.createdAt), zone) === local)
   const competitor = latest.find(item => item.agent === 'competitors' && item.competitor?.angle && (item.competitor?.ratio ?? 0) >= 2)
   const trend = latest.flatMap(item => (item.momentMenu?.cards || []).map(card => ({ item, card })))
     .find(({ card }) => card.date && card.date >= local && card.score.angle)
-  if (finished || trend) {
+  if (!weeklyOnly && (finished || trend || competitor?.competitor)) {
     const lines: string[] = []
     const references: ChatReference[] = []
     if (finished) {
@@ -74,25 +73,24 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
       references.push({ label: 'Open the festival plan', href: '/studio?' + new URLSearchParams({ brandId: brand.id, tab: 'today', fyiItem: trend.item.id }), role: 'Trend scout' })
     }
     if (competitor) {
-      lines.push(competitor.summary)
+      lines.push(competitor.competitor?.angle ? competitor.summary + '\n\nI’ve drafted a response: ' + competitor.competitor.angle : competitor.summary)
       references.push({ label: 'See the competitor finding', href: '/studio?' + new URLSearchParams({ brandId: brand.id, tab: 'today', fyiItem: competitor.id }), role: 'Competitor watch' })
     }
-    await emit('daily', local, lines.join('\n\n'), references, finished ? 'Designer' : 'Trend scout')
-  }
-  if (competitor?.competitor && !finished && !trend) {
-    await emit('extra', hash(competitor.id), `${competitor.summary}\n\nI’d try this response: ${competitor.competitor.angle}`,
-      [{ label: 'Open the finding', href: '/studio?' + new URLSearchParams({ brandId: brand.id, tab: 'today', fyiItem: competitor.id }), role: 'Competitor watch' }],
-      'Competitor watch')
+    await emit('daily', local, lines.join('\n\n'), references, finished ? 'Designer' : trend ? 'Trend scout' : 'Competitor watch')
   }
   const weekDate = new Date(week.monday + 'T00:00Z')
-  if (local >= week.monday) {
+  if (brand.chatTeam?.weekly?.date === week.monday && brand.chatTeam.weekly.finishedAt) {
     const prior = dateZone(new Date(weekDate.getTime() - 7 * day + 12 * 3_600_000), 'UTC')
     const published = posts.filter(row => row.publishedAt && dateZone(new Date(row.publishedAt), zone) >= prior
       && dateZone(new Date(row.publishedAt), zone) < week.monday)
     const unshared = posts.filter(row => row.slot && dateZone(new Date(row.slot), zone) >= prior
       && dateZone(new Date(row.slot), zone) < week.monday && row.post.chatMonth?.shareState === 'not_shared')
+    const shared = posts.filter(row => row.post.chatMonth?.sharedAt
+      && dateZone(new Date(row.post.chatMonth.sharedAt), zone) >= prior
+      && dateZone(new Date(row.post.chatMonth.sharedAt), zone) < week.monday)
     const lines = [published.length ? `${published.length} ${published.length === 1 ? 'post went' : 'posts went'} out last week.`
       : 'No posts went out through BLANC last week.']
+    if (shared.length) lines.push(`You shared ${shared.length} ${shared.length === 1 ? 'post' : 'posts'} yourself.`)
     if (unshared.length) lines.push(`${unshared.length} ${unshared.length === 1 ? 'post was' : 'posts were'} ready to share and didn’t go out.`)
     const signal = setup.goalSignal
     const reading = brand.chatTeam?.weekly?.current
@@ -110,6 +108,7 @@ export async function sendOwnerLoops(service: ChatRpc, input: {
     })
     await emit('week', week.monday, lines.join(' '), references, 'Analyst', true)
   }
+  if (weeklyOnly) return result
   for (const row of posts) {
     if (!row.publishedAt || !row.post.chatMonth?.continuityUsedAt) continue
     await emit('reminder', 'continuity:' + row.post.id,
@@ -138,10 +137,14 @@ export function recoverPausedPosts(setup: ChatSetup, rows: RecoveryRow[], now: D
   const from = dateZone(new Date(started), setup.timeZone)
   const today = dateZone(now, setup.timeZone)
   const actions: RecoveryAction[] = []
-  const occupied = new Set(rows.filter(row => row.slot && Date.parse(row.slot) > now.getTime())
-    .map(row => [row.post.platform, dateZone(new Date(row.slot!), setup.timeZone)].join(':')))
+  const terminalShare = (post: CalendarPost) => ['shelved', 'not_shared', 'shared'].includes(post.chatMonth?.shareState || '')
+  const occupied = new Set(rows.flatMap(row => {
+    const delivered = row.publishedAt || row.post.chatMonth?.sharedAt
+    const time = delivered || (row.approvedAt && !terminalShare(row.post) && row.slot && Date.parse(row.slot) > now.getTime() ? row.slot : null)
+    return time ? [[row.post.platform, dateZone(new Date(time), setup.timeZone)].join(':')] : []
+  }))
   const thisWeek = (value: string) => chatWeek(new Date(localSlot(value, setup.timeZone)), setup.timeZone).monday
-  for (const row of rows.filter(row => row.approvedAt && !row.publishedAt && row.slot && Date.parse(row.slot) <= now.getTime()
+  for (const row of rows.filter(row => row.approvedAt && !row.publishedAt && !terminalShare(row.post) && row.slot && Date.parse(row.slot) <= now.getTime()
     && dateZone(new Date(row.slot), setup.timeZone) >= from).sort((a, b) =>
     (a.post.chatMonth?.timelyUntil ?? cutoff).localeCompare(b.post.chatMonth?.timelyUntil ?? cutoff))) {
     const timely = row.post.chatMonth?.timelyUntil
@@ -152,7 +155,7 @@ export function recoverPausedPosts(setup: ChatSetup, rows: RecoveryRow[], now: D
     if (price || row.post.offerAvailableAt) {
       actions.push({ id: row.id, version: row.version, state: 'review', next: null }); continue
     }
-    const max = setup.postingScope?.channels.find(item => item.channel === row.post.platform.toLowerCase())?.postsPerWeek ?? 0
+    const max = setup.postingScope?.channels.find(item => channelLabels[item.channel] === row.post.platform)?.postsPerWeek ?? 0
     let next: string | null = null
     for (let ms = Date.parse(today); ms <= Date.parse(timely && timely < cutoff ? timely : cutoff); ms += day) {
       const date = new Date(ms).toISOString().slice(0, 10)

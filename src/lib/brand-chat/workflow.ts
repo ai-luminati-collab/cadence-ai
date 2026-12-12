@@ -286,7 +286,7 @@ export async function runChatWork(service: ChatRpc, work: Work, brandId?: string
           }
           try {
             const post = await work.timelyPost(run, turn)
-            reference = { label: 'Open the draft', href: '/lab/chat-v3/proof-map?' + new URLSearchParams({
+            reference = { label: 'Open the draft', href: '/brand-chat?' + new URLSearchParams({
               brandId: run.brandId, tab: 'month', postId: post.id,
             }), role: 'Writer' }
             kind = 'action'

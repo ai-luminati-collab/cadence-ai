@@ -50,7 +50,7 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
       || setup.monthSession || setup.monthPlanFailure
       || setup.monthPlanLease && now.getTime() - Date.parse(setup.monthPlanLease.at) < 4 * 60_000) return null
     claimed = true
-    return { ...doc, chatOnboarding: { ...setup, monthPlanLease: lease } }
+    return { ...doc, postsMigratedAt: doc.postsMigratedAt || lease.at, chatOnboarding: { ...setup, monthPlanLease: lease } }
   }, db)
   const setup = snapshot.data?.chatOnboarding
   if (!snapshot.ok || !claimed || !setup?.brandKit || !setup.postingScope) return
@@ -89,12 +89,30 @@ export async function readChatMonth(db: SupabaseClient, brand: BrandData) {
   const samples = session.rethink?.sampleIds.length ? await postRows(db, brand.id, {
     ...session, postIds: session.rethink.sampleIds,
   }) : []
-  return { session: { ...session, kitSnapshot: undefined },
-    rethinkSamples: samples.map(row => ({ post: calendarPostFromRow(row), ready: monthPostReady(brand, calendarPostFromRow(row)) })),
-    posts: rows.map(row => {
-    const post = calendarPostFromRow(row)
-    return { post, version: row.version, slot: row.scheduled_for, approvedAt: row.approved_at, ready: monthPostReady(brand, post) }
-  }).sort((a, b) => (a.slot || '').localeCompare(b.slot || '')) }
+  return {
+    session: { ...session, kitSnapshot: undefined },
+    rethinkSamples: samples.map(row => monthPostSummary(brand, row)),
+    posts: rows.map(row => monthPostSummary(brand, row)).sort((a, b) => (a.slot || '').localeCompare(b.slot || '')),
+  }
+}
+
+function monthPostSummary(brand: BrandData, row: PostRow) {
+  const post = calendarPostFromRow(row)
+  return { post, version: row.version, slot: row.scheduled_for, approvedAt: row.approved_at,
+    publishedAt: row.published_at, publishedUrl: row.published_url, ready: monthPostReady(brand, post) }
+}
+
+export async function readChatHomePosts(db: SupabaseClient, brand: BrandData, now = new Date()) {
+  const day = 86_400_000
+  const since = new Date(now.getTime() - day).toISOString()
+  const until = new Date(now.getTime() + 7 * day).toISOString()
+  const pastMonth = new Date(now.getTime() - 30 * day).toISOString()
+  const { data, error } = await db.from('posts').select('*').eq('brand_id', brand.id).like('plan_slot', 'chat:%')
+    .not('plan_slot', 'like', 'chat:rethink:%')
+    .or(`and(scheduled_for.gte.${since},scheduled_for.lt.${until}),published_at.gte.${pastMonth}`)
+    .order('scheduled_for')
+  if (error) throw error
+  return ((data || []) as PostRow[]).map(row => monthPostSummary(brand, row))
 }
 
 export function nextChatMonth(setup: NonNullable<BrandData['chatOnboarding']>, now: Date) {

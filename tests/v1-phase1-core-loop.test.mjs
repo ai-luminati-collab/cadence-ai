@@ -223,7 +223,7 @@ test('D: postState computes ScreenState strictly from facts and ignores stale fl
   assert.equal(posted.state, 'posted')
 })
 
-test('F: all four formats normalize cleanly (slide 1 never blank, varied carousel layouts, reel shoot sheet, LinkedIn text_only)', () => {
+test('F: all four formats normalize cleanly (slide 1 never blank, no template design, reel shoot sheet, LinkedIn text_only)', () => {
   const carousel = posts.normalizeProducedPostForFormat({
     id: 'p_car',
     date: '2026-12-20',
@@ -239,9 +239,8 @@ test('F: all four formats normalize cleanly (slide 1 never blank, varied carouse
     ],
   })
   assert.ok(carousel.carouselSlides[0].headline.trim().length > 0, 'slide 1 must never be blank')
-  assert.equal(carousel.designPlan?.length, 4)
-  const uniqueLayouts = new Set(carousel.designPlan.map((p) => p.layout))
-  assert.ok(uniqueLayouts.size >= 2, 'carousel slides must vary through the layout picker')
+  assert.equal(carousel.carouselSlides.length, 4)
+  assert.equal(carousel.designPlan, undefined, 'normalizing copy must not author a carousel design')
 
   const staticPost = posts.normalizeProducedPostForFormat({
     id: 'p_static',
@@ -251,7 +250,7 @@ test('F: all four formats normalize cleanly (slide 1 never blank, varied carouse
     pillar: 'Product',
     topic: 'Weekend butter croissants',
   })
-  assert.equal(staticPost.designPlan?.length, 1)
+  assert.equal(staticPost.designPlan, undefined, 'normalizing copy must not author a static design')
   assert.ok(staticPost.innerCopyHeadline)
 
   const reelPost = posts.normalizeProducedPostForFormat({

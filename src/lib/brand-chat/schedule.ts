@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BrandData } from '@/stores/brand'
-import { calendarPostFromRow } from '@/lib/posts/types'
+import { calendarPostFromRow, type PostRow } from '@/lib/posts/types'
 import { resumeTimedChatPause, settleChatDeliverySlots } from './slot-recovery'
 import { monthPostReady } from './month-runtime'
 import { runChatTeam } from './weekly-team'
@@ -8,6 +8,7 @@ import { sendOwnerLoops } from './owner-loops'
 import type { AgentItem } from '@/lib/agents/state'
 import { deliverBrandChat } from './delivery'
 import { chatRpc, productionChatWork } from './production'
+import { readBrandDocument } from '@/lib/server/brand-document'
 import { runChatWork, type ChatSetup } from './workflow'
 
 export async function drainBrandChat(db: SupabaseClient, brandId?: string) {
@@ -38,23 +39,9 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
       if (Date.now() >= deadline) break
       const doc = (Array.isArray(brand.brand_documents) ? brand.brand_documents[0] : brand.brand_documents)?.data as
         { chatOnboarding?: ChatSetup; agentItems?: AgentItem[] } | undefined
-      if (doc?.chatOnboarding?.monthSession) {
+      if (doc?.chatOnboarding?.monthSession || doc?.chatOnboarding?.firstMonthApprovedAt) {
         const brandDoc = { ...doc, id: brand.id } as BrandData
-        const session = doc.chatOnboarding.monthSession
-        if (doc.chatOnboarding.pause?.until) await resumeTimedChatPause(db, brandDoc, now).catch(() => undefined)
-        if (session.status === 'approved') await rpc('expire_chat_shares', { p_brand: brand.id, p_now: now.toISOString() }).catch(() => undefined)
-        const selected = await db.from('posts').select('*').eq('brand_id', brand.id)
-          .or('scheduled_for.gte.' + since + ',published_at.gte.' + since)
-          .order('scheduled_for').limit(120)
-        if (selected.error) continue
-        const states = await sendOwnerLoops(rpc, {
-          brand: brandDoc, now, items: doc.agentItems ?? [], posts: selected.data.map(row => {
-            const post = calendarPostFromRow(row)
-            return { post, version: row.version, slot: row.scheduled_for,
-              approvedAt: row.approved_at, publishedAt: row.published_at, ready: monthPostReady(brandDoc, post) }
-          }),
-        }).catch(() => [])
-        await settleChatDeliverySlots(db, brandDoc, selected.data, now).catch(() => undefined)
+        const states = await deliverChatBrandLoops(db, brandDoc, now).catch(() => [])
         delivered += states.filter(state => state === 'sent').length
         continue
       }
@@ -77,6 +64,37 @@ export async function deliverDueBrandChats(db: SupabaseClient, now: Date) {
     afterId = data[data.length - 1].id
   }
   return delivered
+}
+
+async function deliverChatBrandLoops(db: SupabaseClient, original: BrandData, now: Date, weeklyOnly = false) {
+  const rpc = chatRpc(db)
+  const resumed = await resumeTimedChatPause(db, original, now)
+  const brand = resumed ? (await readBrandDocument(original.id, db))?.data || original : original
+  if (!weeklyOnly && !brand.chatOnboarding?.pause && brand.chatOnboarding?.monthSession?.status === 'approved') {
+    await rpc('expire_chat_shares', { p_brand: brand.id, p_now: now.toISOString() })
+  }
+  const since = new Date(now.getTime() - 8 * 86_400_000).toISOString()
+  const { data, error } = await db.from('posts').select('*').eq('brand_id', brand.id)
+    .like('plan_slot', 'chat:%').not('plan_slot', 'like', 'chat:rethink:%')
+    .or('scheduled_for.gte.' + since + ',published_at.gte.' + since)
+    .order('scheduled_for').limit(120)
+  if (error) throw error
+  const rows = data as PostRow[]
+  const states = await sendOwnerLoops(rpc, {
+    brand, now, weeklyOnly, items: brand.agentItems ?? [], posts: rows.map(row => {
+      const post = calendarPostFromRow(row)
+      return { post, version: row.version, slot: row.scheduled_for,
+        approvedAt: row.approved_at, publishedAt: row.published_at, ready: monthPostReady(brand, post) }
+    }),
+  })
+  if (!weeklyOnly) await settleChatDeliverySlots(db, brand, rows, now)
+  return states
+}
+
+export async function runBrandChatTeamNow(db: SupabaseClient, brandId: string, now: Date) {
+  if (!await runChatTeam(db, brandId, now, true)) return
+  const brand = await readBrandDocument(brandId, db)
+  if (brand) await deliverChatBrandLoops(db, brand.data, new Date(), true)
 }
 
 export async function runDueChatTeams(db: SupabaseClient, now: Date) {

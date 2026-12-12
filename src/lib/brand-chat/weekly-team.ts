@@ -139,7 +139,12 @@ export async function runChatTeam(db: SupabaseClient, brandId: string, now: Date
     : undefined
   const updated = await updateBrandDocumentVersioned(brandId, live => {
     if (live.chatTeam?.weekly?.startedAt !== startedAt) return null
-    const items = [...new Map([...(live.agentItems || []), ...opportunities].map(item => [item.id, item])).values()].slice(-80)
+    const earlier = new Map((live.agentItems || []).map(item => [item.id, item]))
+    for (const item of opportunities) {
+      const previous = earlier.get(item.id)
+      if (!previous) earlier.set(item.id, item)
+    }
+    const items = [...earlier.values()].slice(-80)
     return { ...live, agentItems: items, chatTeam: { ...live.chatTeam,
       competitorAccounts: rival?.accounts ?? live.chatTeam.competitorAccounts,
       weekly: { ...live.chatTeam.weekly, finishedAt: new Date().toISOString(), failures, current, items: opportunities },

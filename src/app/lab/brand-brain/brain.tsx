@@ -18,6 +18,7 @@ const orbit = [[43, 12], [60, 11], [77, 20], [88, 37], [86, 57], [73, 74], [55, 
 const rank = (index: number) => String(index + 1).padStart(2, '0')
 
 function MarkImage({ brand, className }: { brand: Mark; className?: string }) {
+  if (!brand.image) return <span className={s.unmarked}>{brand.name}</span>
   return <Image className={className} src={brand.image} alt={brand.name + ' wordmark'} width={470} height={156} loading="eager" unoptimized />
 }
 
@@ -91,7 +92,7 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
           {view === 'imprint' && <>
             <div className={s.imprint}>
               <MarkImage brand={brand} className={s.mark} />
-              {paint && effects && <Particles key={brand.image} url={brand.image} checked={checked} />}
+              {paint && effects && brand.image && <Particles key={brand.image} url={brand.image} checked={checked} />}
             </div>
             <div className={s.keys}>{brand.chapters.map((item, i) => chapterButton(item, i, s.key))}</div>
           </>}

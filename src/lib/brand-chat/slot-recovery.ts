@@ -18,7 +18,7 @@ export async function settleChatDeliverySlots(db: SupabaseClient, brand: BrandDa
   if (!setup?.firstMonthApprovedAt || setup.pause) return
   const soon = now.getTime() + 86_400_000
   const rpc = chatRpc(db)
-  const link = (id: string) => '/lab/chat-v3/proof-map?' + new URLSearchParams({ brandId: brand.id, tab: 'week', postId: id })
+  const link = (id: string) => '/brand-chat?' + new URLSearchParams({ brandId: brand.id, tab: 'week', postId: id })
   for (const row of rows) {
     if (!row.scheduled_for || row.published_at || Date.parse(row.scheduled_for) > soon) continue
     const post = calendarPostFromRow(row)

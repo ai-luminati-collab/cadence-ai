@@ -4,7 +4,7 @@ import { AuthError, requireUser } from '@/lib/auth/session'
 import { withWorkspaceLimit } from '@/lib/billing/limits'
 import { chatRpc, onboardingParameters } from '@/lib/brand-chat/production'
 import { chatOnboardingOpen } from '@/lib/brand-chat/preview'
-import { drainBrandChat } from '@/lib/brand-chat/schedule'
+import { drainBrandChat, runBrandChatTeamNow } from '@/lib/brand-chat/schedule'
 import type { RecommendationTask } from '@/lib/brand-chat/recommendation'
 import type { ChatHome, ShowBrand } from '@/lib/brand-chat/workflow'
 import { setupActionSchema, updateSetup } from '@/lib/brand-chat/setup-actions'
@@ -13,8 +13,7 @@ import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/br
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { acceptMonthRethink, beginMonthRethink, replacementFor, requestTimelyPost } from '@/lib/brand-chat/month-exceptions'
 import { channelSchema } from '@/lib/brand-chat/posting-scope'
-import { runChatTeam } from '@/lib/brand-chat/weekly-team'
-import { advanceChatMonth, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
+import { advanceChatMonth, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
 import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { getConnection } from '@/lib/server/connections'
 import { scheduleHash } from '@/lib/server/scheduler'
@@ -22,6 +21,9 @@ import { channelArtworkUrls } from '@/lib/post-design'
 import { answerOwnerQuestion, listOpenOwnerQuestions, skipOwnerQuestion } from '@/lib/posts/questions'
 import { runPostJob } from '@/lib/posts/runner'
 import type { LiveDashboard } from '@/app/lab/chat-v3/proof-map/home-data'
+import { calendarPostFromRow } from '@/lib/posts/types'
+import { updatePostRowVersioned } from '@/lib/posts/store'
+import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getAdmin } from '@/lib/server/admin'
 
 export const maxDuration = 300
@@ -89,8 +91,8 @@ export async function GET(request: Request) {
       const doc = admin && await readBrandDocument(brand.data, admin)
       if (!admin || !doc || !home.setup?.firstMonthApprovedAt) return Response.json({ dashboard: null })
       const scope = home.setup.postingScope?.channels || []
-      const [month, questions, meta, linkedin] = await Promise.all([
-        readChatMonth(admin, doc.data), listOpenOwnerQuestions(brand.data, admin),
+      const [posts, questions, meta, linkedin] = await Promise.all([
+        readChatHomePosts(admin, doc.data), listOpenOwnerQuestions(brand.data, admin),
         getConnection(brand.data, 'meta'), getConnection(brand.data, 'linkedin'),
       ])
       const connectors: LiveDashboard['connectors'] = []
@@ -115,7 +117,7 @@ export async function GET(request: Request) {
         category: doc.data.brandInfo?.industry || 'Your business',
         location: home.setup.facts?.find(fact => fact.type === 'Location')?.value || '',
         logoUrl: doc.data.visualKit?.logoDataUrl || home.setup.facts?.find(fact => fact.type === 'Logo')?.image,
-        posts: month?.posts || [],
+        posts,
         questions: questions.map(({ id, prompt, postId, expiresAt }) => ({ id, prompt, postId, expiresAt })),
         connectors,
         team: {
@@ -216,7 +218,7 @@ export async function POST(request: Request) {
       try {
         if (action === 'run-team') {
           if (!isProofMapPreview() && process.env.BLANC_CHAT_ONBOARDING !== '1') return failed(null)
-          after(() => runChatTeam(admin, target, new Date(), true).then(() => undefined).catch(() => undefined))
+          after(() => runBrandChatTeamNow(admin, target, new Date()).catch(() => undefined))
           return Response.json({ started: true })
         }
         if (!base.data.requestId) return Response.json({ error: 'Try opening the task again.' }, { status: 422 })
@@ -269,6 +271,36 @@ export async function POST(request: Request) {
         p_brand: brandId, p_actor: user.id, p_session: session, p_posts: selected,
       })
       return Response.json(result)
+    }
+    if (action === 'mark-shared') {
+      const input = z.object({ brandId, postId: z.string().min(1).max(90), liveUrl: z.url({ protocol: /^https$/ }).max(1000).optional() }).safeParse(raw)
+      if (!input.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const { brandId: target, postId, liveUrl } = input.data
+      const access = await checkBrandAccess(target, 'publish')
+      if (!access.ok || access.userId !== user.id || !target.startsWith('brand_chat_')) return failed({ code: '42501' })
+      let accepted = false
+      const updated = await updatePostRowVersioned(target, postId, row => {
+        accepted = false
+        const post = calendarPostFromRow(row)
+        const month = post.chatMonth
+        if (!month || !row.approved_at || month.shareState === 'shelved') return null
+        if (liveUrl) {
+          const address = new URL(liveUrl)
+          const domains: Record<string, string[]> = {
+            instagram: ['instagram.com'], facebook: ['facebook.com', 'fb.watch'], linkedin: ['linkedin.com'],
+            x: ['x.com', 'twitter.com'], youtube: ['youtube.com', 'youtu.be'], tiktok: ['tiktok.com'],
+            pinterest: ['pinterest.com', 'pin.it'], google_business_profile: ['google.com', 'share.google', 'goo.gl'],
+          }
+          const allowed = domains[normalizePublishPlatformKey(post.platform)] || []
+          if (address.username || address.password || !allowed.some(host => address.hostname === host || address.hostname.endsWith('.' + host))) return null
+        }
+        if (row.published_at) { accepted = true; return null }
+        if (month.shareState === 'shared' && month.sharedLink === liveUrl) { accepted = true; return null }
+        accepted = true
+        return { content: { ...row.content, chatMonth: { ...month, shareState: 'shared', sharedAt: new Date().toISOString(), sharedLink: liveUrl } } }
+      }, admin)
+      if (!updated.ok || !accepted) return Response.json({ error: 'Open an approved post and paste its link from the right channel.' }, { status: 409 })
+      return Response.json({ saved: true })
     }
     if (action === 'team-setting') {
       const input = z.object({ brandId, job: z.enum(['moments', 'competitors', 'refresh-metrics']), enabled: z.boolean() }).safeParse(raw)

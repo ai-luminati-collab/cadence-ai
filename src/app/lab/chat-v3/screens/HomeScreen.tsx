@@ -211,7 +211,8 @@ export default function HomeScreen({
     setAttachedSubject(null)
   }
 
-  const visibleTasks = tasks.slice(0, 3).filter((t) => !resolvedTasks[t.id])
+  const visibleTasks = tasks.filter(t => !resolvedTasks[t.id]).slice(0, 3)
+  const openPoints = chat.openPoints.filter(point => visibleTasks.some(task => task.id === point.id && task.kind === 'answer'))
   const visibleMetrics = last30Days.metrics.filter((m) => {
     if (metricView === 'All channels') return true
     if (metricView === 'Instagram') return m.label.toLowerCase().includes('instagram') || m.label.toLowerCase().includes('save') || m.label.toLowerCase().includes('click')
@@ -431,7 +432,7 @@ export default function HomeScreen({
                       {copiedTask === task.id ? 'Copied' : 'Copy'}
                     </button>
                   </div>}
-                  {live && task.kind === 'answer' && <label>Your answer<input className={s.input} value={taskInputs[task.id] || ''}
+                  {live && task.kind === 'answer' && <label>Your answer<input id={`answer-${task.id}`} className={s.input} value={taskInputs[task.id] || ''}
                     onChange={event => setTaskInputs(current => ({ ...current, [task.id]: event.target.value }))} /></label>}
                   {task.deadline && (
                     <p className={s.meta}>
@@ -749,7 +750,7 @@ export default function HomeScreen({
               <p style={{ margin: '6px 0 4px', fontWeight: 700 }}>
                 {topPost.metricValue} <span className={s.meta}>· {topPost.comparisonNote}</span>
               </p>
-              <p style={{ margin: '4px 0' }}><strong>Likely reason:</strong> {topPost.reason}</p>
+              {topPost.reason && <p style={{ margin: '4px 0' }}><strong>Likely reason:</strong> {topPost.reason}</p>}
               <span className={s.meta}>{topPost.source}</span>
 
               {topPost.insufficientData ? (
@@ -821,7 +822,7 @@ export default function HomeScreen({
               <p style={{ margin: '6px 0 4px', fontWeight: 700 }}>
                 {quietestPost.metricValue} <span className={s.meta}>· {quietestPost.comparisonNote}</span>
               </p>
-              <p style={{ margin: '4px 0' }}><strong>Likely reason:</strong> {quietestPost.reason}</p>
+              {quietestPost.reason && <p style={{ margin: '4px 0' }}><strong>Likely reason:</strong> {quietestPost.reason}</p>}
               <span className={s.meta}>{quietestPost.source}</span>
 
               {quietestPost.insufficientData ? (
@@ -886,6 +887,15 @@ export default function HomeScreen({
             </button>
           </div>
 
+          {live && openPoints.length > 0 && <ul className={s.dividerList} aria-label="Questions to answer">
+            {openPoints.map(point => <li key={point.id}>
+              <button type="button" className={s.linkBtn} onClick={() => document.getElementById(`answer-${point.id}`)?.focus()}>
+                {point.prompt}
+              </button>
+              <span className={s.meta}> {point.role}</span>
+            </li>)}
+          </ul>}
+
           <div className={s.chatLog} role="log" aria-label="Conversation with Blanc">
             {(live ? chat.turns : chatTurns).map((turn) => (
               <div key={turn.id} className={s.chatTurn} data-owner={turn.actor === 'owner'}>
@@ -902,7 +912,7 @@ export default function HomeScreen({
                   </span>
                 )}
                 <p style={{ margin: '4px 0 0', whiteSpace: 'pre-line' }}>{turn.body}</p>
-                {turn.links?.filter(ref => ref.href.startsWith('/studio?') || ref.href.startsWith('/lab/chat-v3/proof-map?') ||
+                {turn.links?.filter(ref => ref.href.startsWith('/studio?') || ref.href.startsWith('/brand-chat?') || ref.href.startsWith('/lab/chat-v3/proof-map?') ||
                   /^https:\/\/(?:www\.)?instagram\.com\//.test(ref.href)).map(ref =>
                   <a key={ref.href} className={s.linkBtn} href={ref.href}>{ref.label} · {ref.role}</a>)}
                 {turn.emailPreview && <details><summary>Email preview</summary><strong>{turn.emailPreview.subject}</strong>
