@@ -28,7 +28,17 @@ export function chatFailureDetails(error: unknown) {
     : 'unexpected_step_failure'
   const providerRequestId = typeof details.requestID === 'string' && /^req_[a-z0-9_-]{5,100}$/i.test(details.requestID)
     ? details.requestID : undefined
-  return { reason, ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
+  // Code bugs carry code-made messages, never provider or owner text, so they are safe to log and say what broke.
+  const codeBug = error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError
+  const errorName = reason === 'unexpected_step_failure' ? name || typeof error : ''
+  const errorMessage = errorName && codeBug ? message.slice(0, 200) : ''
+  // Field paths and check codes only: which part of a reply failed, never what it said.
+  const zodIssues = (details as { issues?: unknown }).issues
+  const issues = name === 'ZodError' && Array.isArray(zodIssues) ? zodIssues.slice(0, 5).map(issue => {
+    const row = issue as { path?: unknown; code?: unknown }
+    return (Array.isArray(row.path) ? row.path.join('.') : '') + ':' + (typeof row.code === 'string' ? row.code : '')
+  }).join(' ') : ''
+  return { reason, ...(errorName ? { errorName } : {}), ...(errorMessage ? { errorMessage } : {}), ...(issues ? { issues } : {}), ...(status ? { httpStatus: status } : {}), ...(code ? { code } : {}), ...(providerRequestId ? { providerRequestId } : {}) }
 }
 
 export function logChatFailure(step: string, error: unknown, run?: Pick<ChatRun, 'id' | 'brandId' | 'attempt'>) {

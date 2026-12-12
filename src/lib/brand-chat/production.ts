@@ -11,7 +11,7 @@ import { chatProviders, ClaudeUnavailable } from './providers'
 import { isProofMapPreview } from './preview'
 import { fallbackRecommendation, makeRecommendation } from './recommendation'
 import { summarizeAccount, type Baseline, type ChatRpc, type ChatSetup, type Research, type Work } from './workflow'
-import { parseOwnerTurn, turnContext, turnInstructions, turnOutput } from './turn'
+import { parseOwnerTurn, turnContext, turnInstructions, turnOutput, turnProblem } from './turn'
 import { businessLink, instagramHandle } from './business-link'
 import { kitForAgent, synthesizeBrandKit } from './brand-kit-document'
 import { verifyBrandKit } from './kit-check'
@@ -150,7 +150,15 @@ export function providerChatWork(
       const input = JSON.stringify(turnContext(run, brand?.context))
       try {
         const raw = await claude(turnInstructions, input, brand?.kit || undefined, 1500, turnOutput)
-        return parseOwnerTurn(raw)
+        try {
+          return parseOwnerTurn(raw)
+        } catch (error) {
+          // Repeating the same request repeats the same mistake. Ask once more, naming what failed the check.
+          const problem = turnProblem(error)
+          if (!problem) throw error
+          const retry = JSON.stringify({ ...turnContext(run, brand?.context), yourLastReply: raw, whyItFailed: problem })
+          return parseOwnerTurn(await claude(turnInstructions, retry, brand?.kit || undefined, 1500, turnOutput))
+        }
       } catch (error) {
         if (!(error instanceof ClaudeUnavailable)) throw error
         const compact = JSON.stringify({ ...turnContext(run), brandKit: brand?.kit.slice(0, 4000) })

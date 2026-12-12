@@ -57,9 +57,8 @@ function Turn({ message, children }: { message: ChatMessage; children?: React.Re
 }
 
 const REPLY_IDEAS: Record<string, string[]> = {
-  findings: ['Looks right', 'Some details are wrong'],
   goal: ['More people finding us', 'More enquiries or sales', 'More website visits or app installs', 'More followers who trust us'],
-  scope: ['Looks good, go ahead', 'Fewer posts per week', 'More reels'],
+  scope: ['Looks good, go ahead', 'Fewer posts per week'],
   brand_kit: ['Looks right to me', 'The voice doesn’t sound like us'],
 }
 

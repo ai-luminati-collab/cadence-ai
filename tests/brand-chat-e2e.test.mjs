@@ -6,7 +6,7 @@ import { chatProviders } from '../src/lib/brand-chat/providers.ts'
 import { chatFailureDetails } from '../src/lib/brand-chat/chat-failure.ts'
 import { apifyCharge } from '../src/lib/brand-chat/apify-run.ts'
 import { chatWeek } from '../src/lib/brand-chat/delivery.ts'
-import { isGreeting, parseOwnerTurn, turnContext, turnOutput } from '../src/lib/brand-chat/turn.ts'
+import { isGreeting, parseOwnerTurn, turnContext, turnOutput, turnProblem } from '../src/lib/brand-chat/turn.ts'
 import { pageFacts } from '../src/lib/plan/reader.ts'
 import { BRAND_KIT_NAME, monthWaitCopy, onboardingSteps, setupProgressFor } from '../src/lib/brand-chat/setup-progress.ts'
 import { verifyBrandKit } from '../src/lib/brand-chat/kit-check.ts'
@@ -539,4 +539,18 @@ test('scheduled deliveries link saved work and cap ordinary alerts by brand-loca
     assert.equal(chatWeek(new Date('2026-11-06T17:00:00Z'), 'America/Los_Angeles').weeklyDue, true)
     assert.equal(chatWeek(new Date('2026-12-06T19:00:00Z'), 'Asia/Kolkata').monday, '2026-12-07')
   } finally { await chat.db.close() }
+})
+
+test('a reply that fails the check names the field and the allowed values, so one retry can fix it', () => {
+  const wrong = JSON.stringify({ turnJson: JSON.stringify({ action: 'change_scope', changes: {
+    channels: [{ action: 'set', channel: 'whatsapp', postsPerWeek: 2, split: null }],
+    competitors: null, promote: null, avoid: null, autopilot: null, evergreenContinuity: null,
+  } }) })
+  let problem = null
+  try { parseOwnerTurn(wrong) } catch (error) { problem = turnProblem(error) }
+  assert.match(problem, /changes\.channels\.0\.channel/)
+  assert.match(problem, /whatsapp_status/)
+  assert.equal(turnProblem(new Error('Credit balance is too low')), null)
+  const goal = parseOwnerTurn(JSON.stringify({ turnJson: JSON.stringify({ action: 'set_goal', goal: 'More app installs', metric: 'installs', proxyFor: 'traffic' }) }))
+  assert.deepEqual(goal, { action: 'set_goal', goal: 'More app installs', metric: null, proxyFor: null })
 })
