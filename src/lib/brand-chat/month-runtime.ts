@@ -96,7 +96,7 @@ export async function readChatMonth(db: SupabaseClient, brand: BrandData) {
   }
 }
 
-function monthPostSummary(brand: BrandData, row: PostRow) {
+export function monthPostSummary(brand: BrandData, row: PostRow) {
   const post = calendarPostFromRow(row)
   return { post, version: row.version, slot: row.scheduled_for, approvedAt: row.approved_at,
     publishedAt: row.published_at, publishedUrl: row.published_url, ready: monthPostReady(brand, post) }

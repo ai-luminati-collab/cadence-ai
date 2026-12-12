@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -47,6 +47,7 @@ function statusLabel(status: PostStatus): string {
 export default function HomeScreen({
   brand,
   live = false,
+  initialDraft,
   whatsNext,
   schedule,
   last30Days,
@@ -76,12 +77,10 @@ export default function HomeScreen({
   onPause,
   onResume,
   onShareNow,
-  onMovePost,
 }: HomeScreenProps) {
   // Interactive local states mirroring committed done states + Undo
   const [whatsNextDone, setWhatsNextDone] = useState<string | null>(null)
   const [scheduleRetried, setScheduleRetried] = useState(false)
-  const [movedPosts, setMovedPosts] = useState<Record<string, string>>({})
   const [sharedPosts, setSharedPosts] = useState<Record<string, boolean>>({})
   const [metricView, setMetricView] = useState(last30Days.activeView)
   const [expandedMetricId, setExpandedMetricId] = useState<string | null>(null)
@@ -92,7 +91,6 @@ export default function HomeScreen({
   const [taskInputs, setTaskInputs] = useState<Record<string, string>>({})
   const [copiedTask, setCopiedTask] = useState<string>()
   const [resolvedTasks, setResolvedTasks] = useState<Record<string, { action: 'done' | 'skip'; note: string; receiptId: string }>>({})
-  const [connectorReceipts, setConnectorReceipts] = useState<Record<string, string>>({})
   const [competitorDecision, setCompetitorDecision] = useState<'make_ours' | 'not_for_us' | null>(null)
   const [retriedJobs, setRetriedJobs] = useState<Record<string, boolean>>({})
   const [agentStates, setAgentStates] = useState<Record<string, boolean>>(
@@ -103,14 +101,17 @@ export default function HomeScreen({
   const [localPause, setIsPaused] = useState(pauseState.isPaused)
   const isPaused = live ? pauseState.isPaused : localPause
   const [pauseUntilInput, setPauseUntilInput] = useState(pauseState.pausedUntil ?? (live ? '' : '2026-12-22'))
-  const [pauseReceipt, setPauseReceipt] = useState<string | null>(null)
 
   const [chatTurns, setChatTurns] = useState<ChatTurn[]>(chat.turns)
   const [attachedSubject, setAttachedSubject] = useState<AskSubject | null>(null)
-  const [chatDraft, setChatDraft] = useState('')
+  const [chatDraft, setChatDraft] = useState(initialDraft || '')
   const [chatError, setChatError] = useState<string | null>(null)
   const [undoneReceipts, setUndoneReceipts] = useState<Record<string, boolean>>({})
   const chatInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (initialDraft) chatInputRef.current?.focus()
+  }, [initialDraft])
 
   function askAboutSection(subject: AskSubject) {
     setAttachedSubject(subject)
@@ -211,7 +212,7 @@ export default function HomeScreen({
     setAttachedSubject(null)
   }
 
-  const visibleTasks = tasks.filter(t => !resolvedTasks[t.id]).slice(0, 3)
+  const visibleTasks = tasks.filter(t => !resolvedTasks[t.id] && !(t.kind === 'share' && (t.targetId === whatsNext.postId || t.title.includes(whatsNext.title)))).slice(0, 3)
   const openPoints = chat.openPoints.filter(point => visibleTasks.some(task => task.id === point.id && task.kind === 'answer'))
   const visibleMetrics = last30Days.metrics.filter((m) => {
     if (metricView === 'All channels') return true
@@ -226,9 +227,9 @@ export default function HomeScreen({
         <div className={s.nameplate}>
           <span className={s.eyebrow}>
             <span className={s.node} data-tone={isPaused ? 'sun' : whatsNext.mode === 'failed' ? 'red' : undefined} aria-hidden="true" />
-            {brand.category} · {brand.timeZone.replace('_', ' ')}
+            {brand.category}
           </span>
-          <h1 className={s.h1}>Good morning, {brand.name}</h1>
+          <h1 className={s.h1}>Good morning{brand.ownerFirstName ? ', ' + brand.ownerFirstName : ''}</h1>
           <p className={s.lead}>
             {isPaused
               ? `Delivery is paused${pauseState.pausedUntil ? ` until ${pauseState.pausedUntil}` : ''}. Nothing goes out until you resume.`
@@ -241,166 +242,37 @@ export default function HomeScreen({
           <button type="button" className={s.secondaryBtn} onClick={onOpenWeek}>
             <Calendar size={16} aria-hidden="true" /> Open full week
           </button>
-          <button type="button" className={s.secondaryBtn} onClick={() => onOpenConnectors()}>
-            Manage connectors <ArrowRight size={16} aria-hidden="true" />
-          </button>
+          {isPaused ? <button type="button" className={s.secondaryBtn} onClick={() => {
+            if (!live) setIsPaused(false)
+            onResume()
+          }}><PlayCircle size={16} aria-hidden="true" /> Resume posting</button> : <details className={s.pauseMenu}>
+            <summary className={s.secondaryBtn}><PauseCircle size={16} aria-hidden="true" /> Pause</summary>
+            <form className={s.pauseForm} onSubmit={event => {
+              event.preventDefault()
+              if (!live) setIsPaused(true)
+              onPause('until_date', pauseUntilInput)
+            }}>
+              <label htmlFor="home-pause-date">Pause until</label>
+              <input id="home-pause-date" type="date" required value={pauseUntilInput}
+                onChange={event => setPauseUntilInput(event.target.value)} className={s.input} />
+              <button type="submit" className={s.secondaryBtn}>Pause until this date</button>
+              <button type="button" className={s.linkBtn} onClick={() => {
+                if (!live) setIsPaused(true)
+                onPause('manual')
+              }}>Pause until I resume</button>
+            </form>
+          </details>}
         </div>
       </div>
 
       <div className={s.homeGrid}>
-        {/* H01 What's next */}
-        <section
-          className={`${s.section} ${s.span7} ${s.orderPriority1}`}
-          data-tone={whatsNext.mode === 'failed' ? 'alert' : whatsNext.mode === 'held' || isPaused ? 'vanilla' : 'softBlue'}
-          aria-labelledby="home-whats-next"
-        >
-          <div className={s.sectionHeader}>
-            <div className={s.sectionTitleGroup}>
-              <span className={s.node} data-tone={whatsNext.mode === 'failed' ? 'red' : whatsNext.mode === 'held' || isPaused ? 'sun' : undefined} aria-hidden="true" />
-              <div>
-                <h2 id="home-whats-next" className={s.h2}>What’s next</h2>
-                <span className={s.meta}>{whatsNext.dateTime} · {whatsNext.channelLabel}</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className={s.askButton}
-              aria-label="Ask about this: What’s next"
-              onClick={() => askAboutSection({ section: 'What’s next', itemId: whatsNext.postId ?? 'whats_next', label: whatsNext.title })}
-            >
-              <MessageCircle size={14} aria-hidden="true" /> Ask about this
-            </button>
-          </div>
-
-          <div className={s.mediaSplit}>
-            {whatsNext.thumbnail && (
-              <Image
-                src={whatsNext.thumbnail}
-                alt={whatsNext.thumbnailAlt ?? whatsNext.title}
-                width={320}
-                height={240}
-                className={s.mediaThumb}
-                unoptimized
-              />
-            )}
-            <div>
-              <span className={s.badge} data-status={isPaused ? 'paused' : whatsNext.mode === 'failed' ? 'failed' : whatsNext.mode === 'held' ? 'held' : 'ready_to_share'}>
-                {isPaused ? 'Paused' : whatsNext.deliveryModeLabel}
-              </span>
-              <h3 className={s.h3} style={{ marginTop: 8 }}>{whatsNext.title}</h3>
-              <p style={{ margin: '6px 0' }}>{whatsNext.detail}</p>
-              {whatsNext.holdOrFailureReason && (
-                <p className={s.meta} role="note">
-                  <AlertTriangle size={13} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px' }} />{' '}
-                  {whatsNext.holdOrFailureReason}
-                </p>
-              )}
-
-              <div className={s.actionRow}>
-                {isPaused ? (
-                  <button
-                    type="button"
-                    className={s.primaryBtn}
-                    onClick={() => {
-                      setIsPaused(false)
-                      setPauseReceipt(pauseState.resumePreview)
-                      setWhatsNextDone('Posting resumed. Next eligible post is back in the queue.')
-                      onResume()
-                    }}
-                  >
-                    <PlayCircle size={16} aria-hidden="true" /> Resume posting
-                  </button>
-                ) : whatsNext.mode === 'failed' ? (
-                  <>
-                    <button
-                      type="button"
-                      className={s.primaryBtn}
-                      onClick={() => {
-                        setWhatsNextDone('Opened reconnect flow for Google Business Profile. No duplicate will send.')
-                        onConnectorAction('conn_gbp', 'fix')
-                      }}
-                    >
-                      {whatsNext.actionLabel}
-                    </button>
-                    <button
-                      type="button"
-                      className={s.secondaryBtn}
-                      onClick={() => {
-                        if (whatsNext.postId) onShareNow(whatsNext.postId)
-                        if (!live) setWhatsNextDone('Marked as shared manually. We’ll check results at the next refresh.')
-                      }}
-                    >
-                      <Share2 size={15} aria-hidden="true" /> {whatsNext.secondaryActionLabel}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={s.primaryBtn}
-                      onClick={() => {
-                        if (whatsNext.postId) {
-                          if (whatsNext.actionLabel.toLowerCase().includes('share')) {
-                            onShareNow(whatsNext.postId)
-                            if (!live) {
-                              setSharedPosts((p) => ({ ...p, [whatsNext.postId!]: true }))
-                              setWhatsNextDone('Marked as shared. BLANC will check engagement on the next daily refresh.')
-                            }
-                          } else {
-                            onOpenPost(whatsNext.postId)
-                            setWhatsNextDone(`Opened “${whatsNext.title}” for your review.`)
-                          }
-                        }
-                      }}
-                    >
-                      {whatsNext.actionLabel}
-                    </button>
-                    {whatsNext.secondaryActionLabel && whatsNext.postId && (
-                      <button
-                        type="button"
-                        className={s.secondaryBtn}
-                        onClick={() => {
-                          onOpenPost(whatsNext.postId!)
-                          setWhatsNextDone(`Inspecting “${whatsNext.title}”.`)
-                        }}
-                      >
-                        {whatsNext.secondaryActionLabel}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {whatsNextDone && (
-                <div className={s.receipt} role="status">
-                  <div className={s.receiptText}>
-                    <strong>Done</strong>
-                    <span>{whatsNextDone}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={s.linkBtn}
-                    onClick={() => {
-                      setWhatsNextDone(null)
-                      onUndo('whats_next')
-                    }}
-                  >
-                    <Undo2 size={14} aria-hidden="true" /> Undo
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-
         {/* H06 Tasks (at most 3) */}
-        <section className={`${s.section} ${s.span5} ${s.orderPriority2}`} aria-labelledby="home-tasks">
+        <section className={`${s.section} ${s.span4}`} aria-labelledby="home-tasks">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} data-tone={visibleTasks.length ? 'sun' : 'green'} aria-hidden="true" />
               <div>
                 <h2 id="home-tasks" className={s.h2}>Tasks</h2>
-                <span className={s.meta}>At most 3 · each unlocks specific work</span>
               </div>
             </div>
             <button
@@ -435,7 +307,7 @@ export default function HomeScreen({
                       {copiedTask === task.id ? 'Copied' : 'Copy'}
                     </button>
                   </div>}
-                  {live && task.kind === 'answer' && <label>Your answer<input id={`answer-${task.id}`} className={s.input} value={taskInputs[task.id] || ''}
+                  {live && task.kind === 'answer' && !task.quickAnswers?.length && <label>Your answer<input id={`answer-${task.id}`} className={s.input} value={taskInputs[task.id] || ''}
                     onChange={event => setTaskInputs(current => ({ ...current, [task.id]: event.target.value }))} /></label>}
                   {task.deadline && (
                     <p className={s.meta}>
@@ -458,15 +330,15 @@ export default function HomeScreen({
                     </div>
                   )}
                   <div className={s.actionRow}>
-                    <button
+                    {!task.quickAnswers?.length && <button
                       type="button"
                       className={s.primaryBtn}
                       aria-label={`Done: ${task.title}`}
                       disabled={live && task.kind === 'answer' && !taskInputs[task.id]?.trim()}
                       onClick={() => handleTaskAction(task.id, 'done', taskInputs[task.id])}
                     >
-                      <Check size={15} aria-hidden="true" /> Done
-                    </button>
+                      <Check size={15} aria-hidden="true" /> {task.kind === 'answer' ? 'Send answer' : 'Done'}
+                    </button>}
                     {task.canSkip && (
                       <button
                         type="button"
@@ -512,126 +384,8 @@ export default function HomeScreen({
           )}
         </section>
 
-        {/* H02 This week's schedule */}
-        <section className={`${s.section} ${s.span12} ${s.orderPriority3}`} aria-labelledby="home-schedule">
-          <div className={s.sectionHeader}>
-            <div className={s.sectionTitleGroup}>
-              <span className={s.node} aria-hidden="true" />
-              <div>
-                <h2 id="home-schedule" className={s.h2}>This week’s schedule</h2>
-                <span className={s.meta}>{schedule.weekRange} · {schedule.lastChecked}</span>
-              </div>
-            </div>
-            <div className={s.actionRow} style={{ marginTop: 0 }}>
-              <button type="button" className={s.linkBtn} onClick={onOpenWeek}>
-                Full week view <ArrowRight size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className={s.askButton}
-                aria-label="Ask about this: This week’s schedule"
-                onClick={() => askAboutSection({ section: 'This week’s schedule', itemId: 'home_schedule', label: `Schedule for ${schedule.weekRange}` })}
-              >
-                <MessageCircle size={14} aria-hidden="true" /> Ask about this
-              </button>
-            </div>
-          </div>
-
-          {schedule.failedToRefresh && !scheduleRetried && (
-            <div className={s.receipt} data-tone="alert" role="alert" style={{ marginBottom: 14 }}>
-              <div className={s.receiptText}>
-                <strong>Schedule refresh paused on Google Business Profile</strong>
-                <span>Showing your last confirmed week. Retry once you reconnect, or share Tuesday’s post manually.</span>
-              </div>
-              <button
-                type="button"
-                className={s.secondaryBtn}
-                onClick={() => {
-                  setScheduleRetried(true)
-                  onRetryJob('schedule_refresh')
-                }}
-              >
-                <RefreshCw size={14} aria-hidden="true" /> Retry check
-              </button>
-            </div>
-          )}
-          {scheduleRetried && (
-            <div className={s.receipt} role="status" style={{ marginBottom: 14 }}>
-              <div className={s.receiptText}>
-                <strong>Recheck queued</strong>
-                <span>Schedule refreshed for Instagram and WhatsApp; Google Business Profile waits on reconnect.</span>
-              </div>
-            </div>
-          )}
-
-          <div className={s.weekStrip}>
-            {live && !schedule.posts.length && <p>Your next approved posts will appear here.</p>}
-            {schedule.posts.map((post) => {
-              const movedTo = movedPosts[post.id]
-              const effectiveStatus: PostStatus = live ? post.status : sharedPosts[post.id] ? 'sent_manual' : isPaused && post.status !== 'sent_confirmed' ? 'held' : post.status
-              return (
-                <article
-                  key={post.id}
-                  className={s.daySlot}
-                  data-active={effectiveStatus === 'ready_to_share' || effectiveStatus === 'scheduled'}
-                  data-status={effectiveStatus}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                    <strong style={{ fontSize: 13 }}>{post.dayLabel} {post.dateLabel}</strong>
-                    <span className={s.meta}>{movedTo ? 'Moved' : post.localTime}</span>
-                  </div>
-                  <div className={s.thumbWrap}>
-                    {post.thumbnail && <Image src={post.thumbnail} alt={post.thumbnailAlt} width={220} height={165} unoptimized />}
-                  </div>
-                  <span className={s.badge} data-status={effectiveStatus}>{statusLabel(effectiveStatus)}</span>
-                  <button
-                    type="button"
-                    className={s.slotTitleBtn}
-                    onClick={() => onOpenPost(post.id)}
-                  >
-                    {post.title}
-                  </button>
-                  <span className={s.meta}>{post.platformLabel} · {post.format}</span>
-                  {movedTo && <span className={s.meta} role="status">Moved to {movedTo}</span>}
-                  {post.holdReason && <span className={s.meta}>{post.holdReason}</span>}
-                  {post.failureReason && <span className={s.meta}>{post.failureReason}</span>}
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                    {effectiveStatus === 'ready_to_share' && (
-                      <button
-                        type="button"
-                        className={s.linkBtn}
-                        aria-label={`Share now: ${post.title}`}
-                        onClick={() => {
-                          if (!live) setSharedPosts((prev) => ({ ...prev, [post.id]: true }))
-                          onShareNow(post.id)
-                        }}
-                      >
-                        Share now
-                      </button>
-                    )}
-                    {post.canMove && post.nextAvailableSlot && !movedTo && !isPaused && (
-                      <button
-                        type="button"
-                        className={s.linkBtn}
-                        aria-label={`Move post: ${post.title}`}
-                        onClick={() => {
-                          setMovedPosts((prev) => ({ ...prev, [post.id]: post.nextAvailableSlot! }))
-                          onMovePost(post.id, post.nextAvailableSlot!)
-                        }}
-                      >
-                        Move
-                      </button>
-                    )}
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        </section>
-
         {/* H03 The last 30 days */}
-        <section className={`${s.section} ${s.span12} ${s.orderPriority6}`} aria-labelledby="home-metrics">
+        <section className={`${s.section} ${s.span8}`} aria-labelledby="home-metrics">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} data-tone="green" aria-hidden="true" />
@@ -729,7 +483,7 @@ export default function HomeScreen({
         </section>
 
         {/* H04 Top post */}
-        <section className={`${s.section} ${s.span6} ${s.orderPriority8}`} data-tone="mint" aria-labelledby="home-top-post">
+        <section className={`${s.section} ${s.span6}`} data-tone="mint" aria-labelledby="home-top-post">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} data-tone="green" aria-hidden="true" />
@@ -801,7 +555,7 @@ export default function HomeScreen({
         </section>
 
         {/* H05 Quietest post */}
-        <section className={`${s.section} ${s.span6} ${s.orderPriority8}`} data-tone="vanilla" aria-labelledby="home-quietest-post">
+        <section className={`${s.section} ${s.span6}`} data-tone="vanilla" aria-labelledby="home-quietest-post">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} data-tone="sun" aria-hidden="true" />
@@ -872,8 +626,228 @@ export default function HomeScreen({
           </div>
         </section>
 
+        {/* H01 What's next */}
+        <section
+          className={`${s.section} ${s.span7}`}
+          data-tone={whatsNext.mode === 'failed' ? 'alert' : whatsNext.mode === 'held' || isPaused ? 'vanilla' : 'softBlue'}
+          aria-labelledby="home-whats-next"
+        >
+          <div className={s.sectionHeader}>
+            <div className={s.sectionTitleGroup}>
+              <span className={s.node} data-tone={whatsNext.mode === 'failed' ? 'red' : whatsNext.mode === 'held' || isPaused ? 'sun' : undefined} aria-hidden="true" />
+              <div>
+                <h2 id="home-whats-next" className={s.h2}>What’s next</h2>
+                <span className={s.meta}>{whatsNext.dateTime} · {whatsNext.channelLabel}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={s.askButton}
+              aria-label="Ask about this: What’s next"
+              onClick={() => askAboutSection({ section: 'What’s next', itemId: whatsNext.postId ?? 'whats_next', label: whatsNext.title })}
+            >
+              <MessageCircle size={14} aria-hidden="true" /> Ask about this
+            </button>
+          </div>
+
+          <div className={s.mediaSplit}>
+            {whatsNext.thumbnail && (
+              <Image
+                src={whatsNext.thumbnail}
+                alt={whatsNext.thumbnailAlt ?? whatsNext.title}
+                width={320}
+                height={240}
+                className={s.mediaThumb}
+                unoptimized
+              />
+            )}
+            <div>
+              <span className={s.badge} data-status={isPaused ? 'paused' : whatsNext.mode === 'failed' ? 'failed' : whatsNext.mode === 'held' ? 'held' : 'ready_to_share'}>
+                {isPaused ? 'Paused' : whatsNext.deliveryModeLabel}
+              </span>
+              <h3 className={s.h3} style={{ marginTop: 8 }}>{whatsNext.title}</h3>
+              <p style={{ margin: '6px 0' }}>{whatsNext.detail}</p>
+              {whatsNext.holdOrFailureReason && (
+                <p className={s.meta} role="note">
+                  <AlertTriangle size={13} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px' }} />{' '}
+                  {whatsNext.holdOrFailureReason}
+                </p>
+              )}
+
+              <div className={s.actionRow}>
+                {isPaused ? null : whatsNext.mode === 'failed' ? (
+                  <>
+                    <button
+                      type="button"
+                      className={s.primaryBtn}
+                      onClick={() => {
+                        setWhatsNextDone('Opened reconnect flow for Google Business Profile. No duplicate will send.')
+                        onConnectorAction('conn_gbp', 'fix')
+                      }}
+                    >
+                      {whatsNext.actionLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className={s.secondaryBtn}
+                      onClick={() => {
+                        if (whatsNext.postId) onShareNow(whatsNext.postId)
+                        if (!live) setWhatsNextDone('Marked as shared manually. We’ll check results at the next refresh.')
+                      }}
+                    >
+                      <Share2 size={15} aria-hidden="true" /> {whatsNext.secondaryActionLabel}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={s.primaryBtn}
+                      onClick={() => {
+                        if (whatsNext.postId) {
+                          if (whatsNext.actionLabel.toLowerCase().includes('share')) {
+                            onShareNow(whatsNext.postId)
+                            if (!live) {
+                              setSharedPosts((p) => ({ ...p, [whatsNext.postId!]: true }))
+                              setWhatsNextDone('Marked as shared. BLANC will check engagement on the next daily refresh.')
+                            }
+                          } else {
+                            onOpenPost(whatsNext.postId)
+                            setWhatsNextDone(`Opened “${whatsNext.title}” for your review.`)
+                          }
+                        }
+                      }}
+                    >
+                      {whatsNext.actionLabel}
+                    </button>
+                    {whatsNext.secondaryActionLabel && whatsNext.postId && (
+                      <button
+                        type="button"
+                        className={s.secondaryBtn}
+                        onClick={() => {
+                          onOpenPost(whatsNext.postId!)
+                          setWhatsNextDone(`Inspecting “${whatsNext.title}”.`)
+                        }}
+                      >
+                        {whatsNext.secondaryActionLabel}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {whatsNextDone && (
+                <div className={s.receipt} role="status">
+                  <div className={s.receiptText}>
+                    <strong>Done</strong>
+                    <span>{whatsNextDone}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={s.linkBtn}
+                    onClick={() => {
+                      setWhatsNextDone(null)
+                      onUndo('whats_next')
+                    }}
+                  >
+                    <Undo2 size={14} aria-hidden="true" /> Undo
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* H02 This week's schedule */}
+        <section className={`${s.section} ${s.span12}`} aria-labelledby="home-schedule">
+          <div className={s.sectionHeader}>
+            <div className={s.sectionTitleGroup}>
+              <span className={s.node} aria-hidden="true" />
+              <div>
+                <h2 id="home-schedule" className={s.h2}>This week’s schedule</h2>
+                <span className={s.meta}>{schedule.weekRange} · {schedule.lastChecked}</span>
+              </div>
+            </div>
+            <div className={s.actionRow} style={{ marginTop: 0 }}>
+              <button type="button" className={s.linkBtn} onClick={onOpenWeek}>
+                Full week view <ArrowRight size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={s.askButton}
+                aria-label="Ask about this: This week’s schedule"
+                onClick={() => askAboutSection({ section: 'This week’s schedule', itemId: 'home_schedule', label: `Schedule for ${schedule.weekRange}` })}
+              >
+                <MessageCircle size={14} aria-hidden="true" /> Ask about this
+              </button>
+            </div>
+          </div>
+
+          {schedule.failedToRefresh && !scheduleRetried && (
+            <div className={s.receipt} data-tone="alert" role="alert" style={{ marginBottom: 14 }}>
+              <div className={s.receiptText}>
+                <strong>Schedule refresh paused on Google Business Profile</strong>
+                <span>Showing your last confirmed week. Retry once you reconnect, or share Tuesday’s post manually.</span>
+              </div>
+              <button
+                type="button"
+                className={s.secondaryBtn}
+                onClick={() => {
+                  setScheduleRetried(true)
+                  onRetryJob('schedule_refresh')
+                }}
+              >
+                <RefreshCw size={14} aria-hidden="true" /> Retry check
+              </button>
+            </div>
+          )}
+          {scheduleRetried && (
+            <div className={s.receipt} role="status" style={{ marginBottom: 14 }}>
+              <div className={s.receiptText}>
+                <strong>Recheck queued</strong>
+                <span>Schedule refreshed for Instagram and WhatsApp; Google Business Profile waits on reconnect.</span>
+              </div>
+            </div>
+          )}
+
+          <div className={s.weekStrip}>
+            {live && !schedule.posts.length && <p>Your next approved posts will appear here.</p>}
+            {schedule.posts.map((post) => {
+              const effectiveStatus: PostStatus = live ? post.status : sharedPosts[post.id] ? 'sent_manual' : isPaused && post.status !== 'sent_confirmed' ? 'held' : post.status
+              return (
+                <article
+                  key={post.id}
+                  className={s.daySlot}
+                  data-active={effectiveStatus === 'ready_to_share' || effectiveStatus === 'scheduled'}
+                  data-status={effectiveStatus}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                    <strong style={{ fontSize: 13 }}>{post.dayLabel} {post.dateLabel}</strong>
+                    <span className={s.meta}>{post.localTime}</span>
+                  </div>
+                  <div className={s.thumbWrap}>
+                    {post.thumbnail && <Image src={post.thumbnail} alt={post.thumbnailAlt} width={220} height={165} unoptimized />}
+                  </div>
+                  <span className={s.badge} data-status={effectiveStatus}>{statusLabel(effectiveStatus)}</span>
+                  <button
+                    type="button"
+                    className={s.slotTitleBtn}
+                    onClick={() => onOpenPost(post.id)}
+                  >
+                    {post.title}
+                  </button>
+                  <span className={s.meta}>{post.platformLabel} · {post.format}</span>
+                  {post.holdReason && <span className={s.meta}>{post.holdReason}</span>}
+                  {post.failureReason && <span className={s.meta}>{post.failureReason}</span>}
+
+                </article>
+              )
+            })}
+          </div>
+        </section>
+
         {/* H10 Chat */}
-        <section className={`${s.section} ${s.span7} ${s.orderPriority4}`} aria-labelledby="home-chat">
+        <section className={`${s.section} ${s.span7}`} aria-labelledby="home-chat">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} aria-hidden="true" />
@@ -998,222 +972,23 @@ export default function HomeScreen({
           </form>
         </section>
 
-        {/* H11 Pause and resume */}
-        <section
-          className={`${s.section} ${s.span5} ${s.orderPriority5}`}
-          data-tone={isPaused ? 'vanilla' : undefined}
-          aria-labelledby="home-pause"
-        >
+        <section className={`${s.section} ${s.span5}`} aria-labelledby="home-connectors">
           <div className={s.sectionHeader}>
-            <div className={s.sectionTitleGroup}>
-              <span className={s.node} data-tone={isPaused ? 'sun' : 'green'} aria-hidden="true" />
-              <div>
-                <h2 id="home-pause" className={s.h2}>Pause and resume</h2>
-                <span className={s.meta}>Last confirmed {pauseState.lastConfirmedAt}</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className={s.askButton}
-              aria-label="Ask about this: Pause and resume"
-              onClick={() => askAboutSection({ section: 'Pause and resume', itemId: 'pause_control', label: isPaused ? 'Paused delivery' : 'Running schedule' })}
-            >
-              <MessageCircle size={14} aria-hidden="true" /> Ask about this
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <span className={s.badge} data-status={isPaused ? 'paused' : 'scheduled'}>
-              {isPaused ? `Paused${pauseUntilInput ? ` until ${pauseUntilInput}` : ' manually'}` : 'Running normally'}
-            </span>
-            {isPaused && <span className={s.meta}>{pauseState.heldCount || 5} posts held</span>}
-          </div>
-
-          {isPaused ? (
-            <>
-              <p style={{ margin: '6px 0' }}>
-                Pending deliveries are held before any send. Already-published posts stay live.
-              </p>
-              <p className={s.meta}><strong>If you resume now:</strong> {pauseState.resumePreview}</p>
-              <div className={s.actionRow}>
-                <button
-                  type="button"
-                  className={s.primaryBtn}
-                  onClick={() => {
-                    setIsPaused(false)
-                    setPauseReceipt(pauseState.resumePreview)
-                    onResume()
-                  }}
-                >
-                  <PlayCircle size={16} aria-hidden="true" /> Resume posting
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p style={{ margin: '6px 0' }}>
-                Going away or busy with a festival rush? Pause pending sends without losing your approved month.
-              </p>
-              <div className={s.field} style={{ marginTop: 8 }}>
-                <label htmlFor="home-pause-date">Pause until date</label>
-                <input
-                  id="home-pause-date"
-                  type="date"
-                  className={s.input}
-                  value={pauseUntilInput}
-                  onChange={(e) => setPauseUntilInput(e.target.value)}
-                />
-              </div>
-              <div className={s.actionRow}>
-                <button
-                  type="button"
-                  className={s.secondaryBtn}
-                  onClick={() => {
-                    setIsPaused(true)
-                    setPauseReceipt(`Paused until ${pauseUntilInput}. All pending sends are held safely.`)
-                    onPause('until_date', pauseUntilInput)
-                  }}
-                >
-                  <PauseCircle size={16} aria-hidden="true" /> Pause until date
-                </button>
-                <button
-                  type="button"
-                  className={s.secondaryBtn}
-                  onClick={() => {
-                    setIsPaused(true)
-                    setPauseReceipt('Paused manually. Nothing will publish until you tap Resume.')
-                    onPause('manual')
-                  }}
-                >
-                  Pause until I resume
-                </button>
-              </div>
-            </>
-          )}
-
-          {pauseReceipt && (
-            <div className={s.receipt} role="status">
-              <div className={s.receiptText}>
-                <strong>{isPaused ? 'Paused' : 'Resumed'}</strong>
-                <span>{pauseReceipt}</span>
-              </div>
-              <button
-                type="button"
-                className={s.linkBtn}
-                onClick={() => {
-                  const prevPaused = !isPaused
-                  setIsPaused(prevPaused)
-                  setPauseReceipt(null)
-                  onUndo('pause_state')
-                }}
-              >
-                <Undo2 size={14} aria-hidden="true" /> Undo
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* H07 Connectors */}
-        <section className={`${s.section} ${s.span6} ${s.orderPriority7}`} aria-labelledby="home-connectors">
-          <div className={s.sectionHeader}>
-            <div className={s.sectionTitleGroup}>
-              <span className={s.node} aria-hidden="true" />
-              <div>
-                <h2 id="home-connectors" className={s.h2}>Connectors</h2>
-                <span className={s.meta}>Honest read, posting, and sharing status</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              className={s.askButton}
-              aria-label="Ask about this: Connectors"
-              onClick={() => askAboutSection({ section: 'Connectors', itemId: 'home_connectors', label: 'Channel access and sharing' })}
-            >
-              <MessageCircle size={14} aria-hidden="true" /> Ask about this
-            </button>
-          </div>
-
-          <ul className={s.dividerList}>
-            {connectors.map((conn) => (
-              <li key={conn.id}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <div>
-                    <strong>{conn.label}</strong> <span className={s.meta}>{conn.handle}</span>
-                  </div>
-                  <span className={s.badge} data-status={conn.postStatus}>
-                    {conn.postStatus === 'direct'
-                      ? 'Direct posting'
-                      : conn.postStatus === 'share_only'
-                        ? 'Ready to share'
-                        : conn.postStatus === 'needs_fix'
-                          ? 'Needs fix'
-                          : conn.postStatus === 'private_only'
-                            ? 'Private upload'
-                            : 'Not connected'}
-                  </span>
-                </div>
-                <p style={{ margin: '4px 0', fontSize: 13 }} className={s.meta}>
-                  Read: {conn.readDetail}
-                </p>
-                <p style={{ margin: '2px 0', fontSize: 13 }}>{conn.postDetail}</p>
-                <div className={s.actionRow}>
-                  {conn.postStatus === 'needs_fix' && (
-                    <button
-                      type="button"
-                      className={s.primaryBtn}
-                      aria-label={`Fix ${conn.label}`}
-                      onClick={() => {
-                        setConnectorReceipts((p) => ({ ...p, [conn.id]: `${conn.label} reconnect started. Affected posts stay safe.` }))
-                        onConnectorAction(conn.id, 'fix')
-                      }}
-                    >
-                      Fix connection
-                    </button>
-                  )}
-                  {conn.canConnect && conn.postStatus !== 'needs_fix' && (
-                    <button
-                      type="button"
-                      className={s.secondaryBtn}
-                      aria-label={`Connect ${conn.label}`}
-                      onClick={() => {
-                        setConnectorReceipts((p) => ({ ...p, [conn.id]: `${conn.label} connected. Next sync queued.` }))
-                        onConnectorAction(conn.id, 'connect')
-                      }}
-                    >
-                      Connect
-                    </button>
-                  )}
-                  {(conn.postStatus === 'share_only' || conn.postStatus === 'needs_fix') && (
-                    <button
-                      type="button"
-                      className={s.linkBtn}
-                      aria-label={`Share via ${conn.label}`}
-                      onClick={() => {
-                        setConnectorReceipts((p) => ({ ...p, [conn.id]: `Opened sharing handoff for ${conn.label}.` }))
-                        onConnectorAction(conn.id, 'share')
-                      }}
-                    >
-                      Share handoff
-                    </button>
-                  )}
-                </div>
-                {connectorReceipts[conn.id] && (
-                  <p className={s.meta} role="status" style={{ marginTop: 6, color: 'var(--green)', fontWeight: 600 }}>
-                    Done · {connectorReceipts[conn.id]}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
-          <div className={s.actionRow}>
+            <h2 id="home-connectors" className={s.h2}>Connectors</h2>
             <button type="button" className={s.linkBtn} onClick={() => onOpenConnectors()}>
-              Open all connectors & permissions <ArrowRight size={14} aria-hidden="true" />
+              Manage <ArrowRight size={14} aria-hidden="true" />
             </button>
           </div>
+          {connectors.length ? <ul className={s.dividerList}>
+            {connectors.map(connector => <li className={s.connectorLine} key={connector.id}>
+              <strong>{connector.label}</strong>
+              <span className={s.meta}>{[connector.readDetail, connector.postStatus === 'direct' ? 'Auto-post' : connector.postStatus === 'share_only' ? 'Share only' : ''].filter(Boolean).join(' · ')}</span>
+            </li>)}
+          </ul> : <p className={s.meta}>Your planned channels will appear here.</p>}
         </section>
 
         {/* H08 Competitors this week */}
-        <section className={`${s.section} ${s.span6} ${s.orderPriority9}`} aria-labelledby="home-competitors">
+        <section className={`${s.section} ${s.span6}`} aria-labelledby="home-competitors">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} data-tone={competitor.isQuiet ? 'green' : 'sun'} aria-hidden="true" />
@@ -1305,7 +1080,7 @@ export default function HomeScreen({
         </section>
 
         {/* H09 Team this week + H12 Agents */}
-        <section className={`${s.section} ${s.span12} ${s.orderPriority10}`} aria-labelledby="home-team">
+        <section className={`${s.section} ${s.span12}`} aria-labelledby="home-team">
           <div className={s.sectionHeader}>
             <div className={s.sectionTitleGroup}>
               <span className={s.node} aria-hidden="true" />

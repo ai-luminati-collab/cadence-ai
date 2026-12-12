@@ -1294,3 +1294,21 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.pauseMenu { position: relative; }
+.pauseMenu > summary { list-style: none; cursor: pointer; }
+.pauseMenu > summary::-webkit-details-marker { display: none; }
+.pauseForm {
+  display: grid;
+  gap: 8px;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 4;
+  width: min(256px, 80vw);
+  padding: 16px;
+  background: var(--paper, #fffaf5);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.connectorLine { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

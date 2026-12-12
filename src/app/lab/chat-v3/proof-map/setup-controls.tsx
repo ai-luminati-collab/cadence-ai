@@ -15,7 +15,9 @@ async function json<T>(response: Response) {
   return data as T
 }
 
-export function SetupControls({ home, onSave }: { home: ChatHome; onSave: (change: Change) => Promise<void> }) {
+export function SetupControls({ home, onSave, onOpenConnectors }: {
+  home: ChatHome; onSave: (change: Change) => Promise<void>; onOpenConnectors?: () => void
+}) {
   const [actions, setActions] = useState<Record<number, 'keep' | 'fix' | 'remove'>>({})
   const [additionalType, setAdditionalType] = useState<'Account' | 'Product' | 'Competitor' | 'Location'>('Account')
   const [additionalValue, setAdditionalValue] = useState('')
@@ -157,7 +159,7 @@ export function SetupControls({ home, onSave }: { home: ChatHome; onSave: (chang
       <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'retry_month' })}>Try the month again</button>
     </>}
     {current === 'connect' && <>
-      <a className={s.back} href={'/studio?' + new URLSearchParams({ brandId: home.brandId, tab: 'connectors' })} target="_blank" rel="noreferrer">Open account connections</a>
+      {onOpenConnectors && <button className={s.back} type="button" onClick={onOpenConnectors}>Open account connections</button>}
       <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'done' })}>Accounts are connected</button>
       <button className={s.back} disabled={disabled} onClick={() => save({ action: 'connect', choice: 'share' })}>I’ll share the posts myself</button>
     </>}

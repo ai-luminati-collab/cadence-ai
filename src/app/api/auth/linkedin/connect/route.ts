@@ -1,3 +1,4 @@
+import { isProofMapPreview } from '@/lib/brand-chat/preview'
 import { withApiTelemetry } from '@/lib/monitoring/telemetry'
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -12,6 +13,9 @@ export const GET = withApiTelemetry("api/auth/linkedin/connect", async function 
   const clientId = process.env.LINKEDIN_CLIENT_ID?.trim()
   const origin = req.nextUrl.origin
   const brandId = (req.nextUrl.searchParams.get('brandId') || '').trim()
+  if (brandId.startsWith('brand_chat_') && isProofMapPreview()) {
+    return NextResponse.json({ error: 'Preview uses public metrics and share-only delivery.' }, { status: 403 })
+  }
   const popup = req.nextUrl.searchParams.get('popup') === '1'
 
   if (!clientId) {

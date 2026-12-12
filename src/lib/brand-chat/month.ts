@@ -23,6 +23,7 @@ export type MonthPost = {
   sessionId: string; evidence: string[]; reviewFlags: Array<'face' | 'product' | 'price' | 'claim'>;
   held?: { question: string; discoveredAt: string }; timelyUntil?: string;
   shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; sharedAt?: string; sharedLink?: string; replacedPostId?: string;
+  confirmedFlags?: MonthPost['reviewFlags'];
   recoveryId?: string; continuityUsedAt?: string; extra?: boolean; creativeDirection?: string; rethinkSample?: boolean; omitHeldClaim?: boolean;
 }
 
@@ -132,4 +133,20 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
     ...post.chatMonth!, held: { question, discoveredAt: new Date().toISOString() },
   } }
   throw new Error('The post failed its Brand Kit checks.')
+}
+
+export async function checkMonthCaption(post: CalendarPost, caption: string, kit: ChatBrandKit, claude: KitClaude): Promise<CalendarPost> {
+  const edited = { ...post, outerCaption: caption }
+  const checked = grade.parse(kitJson(await claude(
+    'Check this exact owner-edited caption and the existing visual copy against the Brand Kit. Check the names, prices, evidence for all claims, voice and permissions. Do not rewrite it. Flag any price, claim, face or new product. Fail when a claim cannot be supported.',
+    JSON.stringify({ caption, headline: post.innerCopyHeadline, body: post.innerCopySubcopy, slides: post.carouselSlides, platform: post.platform }),
+    kitForAgent(kit), 700, zodOutputFormat(grade),
+  )))
+  if (!checked.passed || checked.missingQuestion) throw new Error(checked.missingQuestion || checked.reason || 'I couldn’t verify the edited caption.')
+  return { ...edited, verificationReport: {
+    status: 'passed', passed: true, factualPassed: true, guardrailPassed: true, formatPassed: true,
+    checkedAt: new Date().toISOString(), modelUsed: 'claude-opus-5-5', checkedTextHash: computePostTextFingerprint(edited), issues: [],
+  }, chatMonth: { ...post.chatMonth!, reviewFlags: [...new Set([...post.chatMonth!.reviewFlags, ...checked.flags])],
+    confirmedFlags: post.chatMonth?.confirmedFlags?.filter(flag => flag !== 'claim' && flag !== 'price' && !checked.flags.includes(flag)),
+  } }
 }

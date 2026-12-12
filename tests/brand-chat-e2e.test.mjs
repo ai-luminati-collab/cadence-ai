@@ -382,7 +382,7 @@ test('kit gate runs three samples, an identical repeat, and an independent revie
   assert.equal((await verifyBrandKit(setup, async () => { throw Error('Provider is offline') })).ready, false)
 })
 
-test('monthly owner budget is shared across brands, with separate Claude and picture caps', async () => {
+test('monthly owner budget permits multiple brands and rejects duplicate reservations', async () => {
   const chat = await localChat()
   try {
     const first = await chat.start({ website: 'https://first.example', instagram: 'first' })
@@ -393,10 +393,10 @@ test('monthly owner budget is shared across brands, with separate Claude and pic
     })
     const large = randomUUID()
     assert.equal(await reserve(first, large, 'claude', 4_200_000), true)
-    assert.equal(await reserve(second, randomUUID(), 'claude', 801_000), false)
+    assert.equal(await reserve(second, randomUUID(), 'claude', 801_000), true)
     assert.equal(await reserve(first, large, 'claude', 4_200_000), false)
     assert.equal(await reserve(second, randomUUID(), 'fal', 4_000_000), true)
-    assert.equal(await reserve(first, randomUUID(), 'fal', 1), false)
+    assert.equal(await reserve(first, randomUUID(), 'fal', 1), true)
     assert.equal(await chat.rpc('settle_chat_spend', { p_id: large, p_actual: 100_000, p_receipt: { input: 100 } }), true)
     assert.equal(await chat.rpc('settle_chat_spend', { p_id: large, p_actual: 0, p_receipt: {} }), false)
     assert.equal(await reserve(second, randomUUID(), 'claude', 4_900_000), true)

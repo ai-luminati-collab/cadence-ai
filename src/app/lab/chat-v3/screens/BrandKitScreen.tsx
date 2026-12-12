@@ -13,6 +13,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
+import { BrandBrain } from '../../brand-brain/brain'
 import { BrandLogoMark } from './BrandLogoMark'
 import type { BrandKitScreenProps, KitItem, KitSection, KitSectionKey } from './types'
 import s from './screens.module.css'
@@ -32,6 +33,7 @@ export default function BrandKitScreen({
   onFinishReview,
   onUndoRule,
   onProductAction,
+  onUploadPhoto,
   onAskAbout,
 }: BrandKitScreenProps) {
   const [sections, setSections] = useState<KitSection[]>(initialSections)
@@ -54,6 +56,8 @@ export default function BrandKitScreen({
   const [addingProduct, setAddingProduct] = useState(false)
   const [newProdName, setNewProdName] = useState('')
   const [newProdPrice, setNewProdPrice] = useState('')
+  const [productFile, setProductFile] = useState<File>()
+  const [productError, setProductError] = useState('')
   const [renamingProdId, setRenamingProdId] = useState<string | null>(null)
   const [renameProdValue, setRenameProdValue] = useState('')
   const [prodReceipt, setProdReceipt] = useState<string | null>(null)
@@ -230,14 +234,20 @@ export default function BrandKitScreen({
     )
   }
 
-  function handleAddProduct(event: FormEvent<HTMLFormElement>) {
+  async function handleAddProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!newProdName.trim()) return
+    if (onUploadPhoto && !productFile) { setProductError('Choose a product photo first.'); return }
+    setProductError('')
+    let uploaded: string | undefined
+    try { if (productFile && onUploadPhoto) uploaded = await onUploadPhoto(productFile) } catch (issue) {
+      setProductError(issue instanceof Error ? issue.message : 'I couldn’t upload that picture.'); return
+    }
     const created = {
       id: `prod_custom_${Date.now()}`,
       name: newProdName.trim(),
       priceFormatted: newProdPrice.trim() || 'Price on request',
-      photo: products[0]?.photo ?? '/sample/marlow/roast.jpg',
+      photo: uploaded || products[0]?.photo || '/sample/marlow/roast.jpg',
       photoAlt: `${newProdName.trim()} product photo`,
       isCurrent: true,
       confirmed: true,
@@ -248,6 +258,7 @@ export default function BrandKitScreen({
     onProductAction(created.id, 'add', { name: created.name, price: created.priceFormatted, photo: created.photo })
     setNewProdName('')
     setNewProdPrice('')
+    setProductFile(undefined)
     setAddingProduct(false)
     setProdReceipt(`Added “${created.name}” to your product library.`)
   }
@@ -258,7 +269,7 @@ export default function BrandKitScreen({
         <div className={s.nameplate}>
           <span className={s.eyebrow}>
             <span className={s.node} data-tone={isReady ? 'green' : 'sun'} aria-hidden="true" />
-            Brand Kit · {kitStatus.version}
+            Brand Kit
           </span>
           <h1 className={s.h1}>{brand.name}</h1>
           <p className={s.lead}>
@@ -276,59 +287,19 @@ export default function BrandKitScreen({
         </div>
       </div>
 
-      {/* K11 Marked space reserved for the 3D Brand Brain, with logo + live links to all 10 sections */}
-      <section
-        ref={brainAnchorRef}
-        className={s.brainZone}
-        data-slot="brand-brain-3d-reserved"
-        aria-labelledby="kit-brain-heading"
-      >
-        <div className={s.brainCanvasReserve}>
-          <BrandLogoMark brand={brand} size={52} />
-          <div>
-            <strong id="kit-brain-heading" style={{ display: 'block', fontSize: 14 }}>
-              Brand brain space
-            </strong>
-            <span className={s.meta}>
-              Interactive 3D map plugs in here later · {reviewedCount} of {kitStatus.totalReviewCount} checked
-            </span>
-          </div>
-          <span className={s.badge} data-status={isReady ? 'ready' : 'needs_review'}>
-            {isReady ? 'Brand Kit Ready' : `${reviewedCount} of ${kitStatus.totalReviewCount} checked`}
-          </span>
-        </div>
-
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 15 }}>Jump to any of the ten sections</strong>
-            <span className={s.meta}>Active section stays in sync · Last updated {kitStatus.lastUpdated}</span>
-          </div>
-          <nav aria-label="Ten Brand Kit sections" className={s.sectionIndexGrid}>
-            {sections.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                className={s.sectionIndexBtn}
-                aria-current={activeId === sec.id ? 'true' : undefined}
-                onClick={() => {
-                  selectSection(sec.id)
-                  sectionHeadingRef.current?.focus()
-                }}
-              >
-                <span style={{ fontWeight: 700, fontSize: 13 }}>
-                  {sec.number}. {sec.title}
-                </span>
-                <small style={{ fontSize: 11, color: activeId === sec.id ? '#fff' : 'var(--quiet)' }}>
-                  {sec.items.length === 0
-                    ? 'Not known yet'
-                    : sec.status === 'needs_review'
-                      ? 'Needs 1 check'
-                      : `${sec.items.length} ${sec.items.length === 1 ? 'item' : 'items'} · Ready`}
-                </small>
-              </button>
-            ))}
-          </nav>
-        </div>
+      <section ref={brainAnchorRef} className={s.brainZone} aria-label="Brand Kit map">
+        <BrandBrain embedded initial="orbit" activeChapter={sections.findIndex(section => section.id === activeId)}
+          examples={[{ name: brand.name, image: brand.logoUrl || '', chapters: sections.map(section => ({
+            title: section.title, detail: section.summary, state: section.status === 'ready' ? 'checked' : section.status === 'empty' ? 'empty' : 'draft',
+          })) }]}
+          onChapter={index => { selectSection(sections[index].id); sectionHeadingRef.current?.focus() }}
+          fallback={<nav aria-label="Brand Kit map" className={s.sectionIndexGrid}>{sections.map(section => (
+            <button key={section.id} type="button" className={s.sectionIndexBtn}
+              aria-current={section.id === activeId ? 'true' : undefined}
+              onClick={() => { selectSection(section.id); sectionHeadingRef.current?.focus() }}>
+              {section.title}
+            </button>
+          ))}</nav>} />
       </section>
 
       {/* K14 Review and status banner */}
@@ -791,12 +762,14 @@ export default function BrandKitScreen({
                   />
                 </div>
                 <div className={s.actionRow}>
+                  {onUploadPhoto && <label>Product photo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => setProductFile(event.currentTarget.files?.[0])} /></label>}
                   <button type="submit" className={s.primaryBtn}>Save product</button>
                   <button type="button" className={s.secondaryBtn} onClick={() => setAddingProduct(false)}>Cancel</button>
                 </div>
               </form>
             )}
 
+            {productError && <p role="alert">{productError}</p>}
             {prodReceipt && (
               <div className={s.receipt} role="status" style={{ marginBottom: 10 }}>
                 <div className={s.receiptText}>
@@ -810,7 +783,7 @@ export default function BrandKitScreen({
             <div className={s.productGrid}>
               {products.map((prod) => (
                 <article key={prod.id} className={s.productSlot}>
-                  <Image src={prod.photo} alt={prod.photoAlt} width={320} height={240} unoptimized />
+                  {prod.photo && <Image src={prod.photo} alt={prod.photoAlt} width={320} height={240} unoptimized />}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
                     <strong>{prod.name}</strong>
                     <span style={{ fontWeight: 700, color: 'var(--blue)' }}>{prod.priceFormatted}</span>
@@ -875,7 +848,20 @@ export default function BrandKitScreen({
                       >
                         Rename
                       </button>
-                      <button
+                      {onUploadPhoto ? <label className={s.linkBtn}>Replace photo
+                        <input type="file" accept="image/png,image/jpeg,image/webp" className={s.visuallyHidden} onChange={async event => {
+                          const file = event.currentTarget.files?.[0]
+                          if (!file) return
+                          setProductError('')
+                          try {
+                            const photo = await onUploadPhoto(file)
+                            onProductAction(prod.id, 'replace', { photo })
+                            setProducts(previous => previous.map(product => product.id === prod.id ? { ...product, photo } : product))
+                          } catch (issue) {
+                            setProductError(issue instanceof Error ? issue.message : 'I couldn’t upload that picture.')
+                          }
+                        }} />
+                      </label> :                       <button
                         type="button"
                         className={s.secondaryBtn}
                         style={{ minHeight: 36, padding: '4px 10px', fontSize: 13 }}
@@ -887,6 +873,7 @@ export default function BrandKitScreen({
                       >
                         <Sparkles size={13} aria-hidden="true" /> Replace photo
                       </button>
+}
                       <button
                         type="button"
                         className={s.linkBtn}

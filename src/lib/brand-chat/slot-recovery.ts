@@ -41,6 +41,7 @@ export async function settleChatDeliverySlots(db: SupabaseClient, brand: BrandDa
       || !monthPostReady(brand, post) || setup.sharePreference !== 'done') continue
     // Only the reviewed connector paths are scheduled. Instagram remains ready to share.
     const platform = row.platform
+    if (setup.shareOnlyChannels?.includes(platform)) continue
     if (platform !== 'facebook' && platform !== 'linkedin') continue
     const connection = await getConnection(brand.id, platform === 'facebook' ? 'meta' : 'linkedin')
     if (!(platform === 'facebook' ? connection?.pageId : connection?.personUrn)) continue

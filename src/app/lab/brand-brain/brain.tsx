@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import Image from 'next/image'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowDownRight, ArrowRight, Check, Minus } from 'lucide-react'
 import { marks, type Chapter, type Mark } from './brain-data'
 import s from './brain.module.css'
@@ -22,10 +22,13 @@ function MarkImage({ brand, className }: { brand: Mark; className?: string }) {
   return <Image className={className} src={brand.image} alt={brand.name + ' wordmark'} width={470} height={156} loading="eager" unoptimized />
 }
 
-export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?: Mark[]; initial?: View }) {
+export function BrandBrain({ examples = marks, initial = 'orbit', embedded = false, activeChapter, onChapter, fallback }: {
+  examples?: Mark[]; initial?: View; embedded?: boolean; activeChapter?: number; onChapter?: (index: number) => void; fallback?: ReactNode
+}) {
   const [view, setView] = useState<View>(initial)
   const [activeBrand, selectBrand] = useState(0)
-  const [selected, choose] = useState(0)
+  const [selection, choose] = useState(0)
+  const selected = activeChapter ?? selection
   const [effects, setEffects] = useState(false)
   const [paint, setPaint] = useState(false)
   const brand = examples[activeBrand]
@@ -37,7 +40,7 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
     const constrained = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string }; deviceMemory?: number })
     const update = () => {
-      const canAnimate = !(motion.matches || constrained.connection?.saveData || /2g$/.test(constrained.connection?.effectiveType || '') ||
+      const canAnimate = CSS.supports('transform-style', 'preserve-3d') && !(motion.matches || constrained.connection?.saveData || /2g$/.test(constrained.connection?.effectiveType || '') ||
         constrained.deviceMemory !== undefined && constrained.deviceMemory < 4)
       setEffects(canAnimate)
     }
@@ -48,7 +51,8 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
 
   function pickChapter(index: number, fromVisual = false) {
     choose(index)
-    if (fromVisual && matchMedia('(max-width: 650px)').matches) {
+    onChapter?.(index)
+    if (!embedded && fromVisual && matchMedia('(max-width: 650px)').matches) {
       requestAnimationFrame(() => document.getElementById('brain-section-detail')?.scrollIntoView({ block: 'nearest' }))
     }
   }
@@ -61,8 +65,9 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
     </button>
   )
 
-  return <div className={s.root}>
-    <header className={s.head}>
+  if (embedded && paint && !effects) return <>{fallback}</>
+  return <div className={embedded ? s.compact : s.root}>
+    {!embedded && <><header className={s.head}>
       <div>
         <span className={s.eyebrow}>Brand Kit preview</span>
         <h1>What Blanc knows</h1>
@@ -77,7 +82,8 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
     <div className={s.views} aria-label="Brand Kit views">
       {views.map(tab => <button key={tab.id} type="button" aria-pressed={view === tab.id} onClick={() => setView(tab.id)}>{tab.name}</button>)}
     </div>
-    <div className={s.workspace}>
+    </>}
+    <div className={embedded ? undefined : s.workspace}>
       <section className={s.board} aria-label={views.find(tab => tab.id === view)?.name + ' Brand Kit visualization'}>
         <div className={s.boardMeta}>
           <span>{brand.name}</span>
@@ -109,7 +115,7 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
           <span><Minus aria-hidden size={14} /> Not started</span>
         </div>
       </section>
-      <aside className={s.aside} aria-label="Brand Kit sections">
+      {!embedded && <aside className={s.aside} aria-label="Brand Kit sections">
         <nav className={s.chapters} aria-label="Select a section">
           {brand.chapters.map((item, i) => <button type="button" key={item.title} aria-pressed={selected === i} onClick={() => choose(i)}>
             <span className={s.itemNumber}>{rank(i)}</span><span>{item.title}</span>
@@ -123,7 +129,7 @@ export function BrandBrain({ examples = marks, initial = 'orbit' }: { examples?:
           <p>{chapter.detail}</p>
           {chapter.source && <a href={chapter.source} target="_blank" rel="noreferrer">Open source <ArrowRight aria-hidden size={15} /></a>}
         </section>
-      </aside>
+      </aside>}
     </div>
   </div>
 }

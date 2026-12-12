@@ -164,3 +164,6 @@
 @media (prefers-reduced-motion: reduce) {
   .stage *, .stage *::before, .stage *::after { transition: none !important; animation: none !important; }
 }
+
+.compact > section { min-height: 0; }
+.compact .stage { min-height: 0; height: clamp(230px, 34vw, 320px); }

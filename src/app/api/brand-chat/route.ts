@@ -13,8 +13,11 @@ import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/br
 import { checkBrandAccess } from '@/lib/server/brand-access'
 import { acceptMonthRethink, beginMonthRethink, replacementFor, requestTimelyPost } from '@/lib/brand-chat/month-exceptions'
 import { channelSchema } from '@/lib/brand-chat/posting-scope'
-import { advanceChatMonth, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
+import { advanceChatMonth, monthPostSummary, readChatHomePosts, readChatMonth, retryChatMonthPost } from '@/lib/brand-chat/month-runtime'
 import { isProofMapPreview } from '@/lib/brand-chat/preview'
+import { profileLink } from '@/lib/competitors/data'
+import { newOffer } from '@/lib/offers/catalog'
+import { editChatPost, isOwnerPhoto, postEditSchema } from '@/lib/brand-chat/post-edit'
 import { getConnection } from '@/lib/server/connections'
 import { scheduleHash } from '@/lib/server/scheduler'
 import { channelArtworkUrls } from '@/lib/post-design'
@@ -22,7 +25,7 @@ import { answerOwnerQuestion, listOpenOwnerQuestions, skipOwnerQuestion } from '
 import { runPostJob } from '@/lib/posts/runner'
 import type { LiveDashboard } from '@/app/lab/chat-v3/proof-map/home-data'
 import { calendarPostFromRow } from '@/lib/posts/types'
-import { updatePostRowVersioned } from '@/lib/posts/store'
+import { getPostRow, updatePostRowVersioned } from '@/lib/posts/store'
 import { normalizePublishPlatformKey } from '@/lib/publish-contract'
 import { getAdmin } from '@/lib/server/admin'
 
@@ -82,6 +85,9 @@ export async function GET(request: Request) {
       p_brand_id: brand.data, p_before: cursor,
     })
     if (cursor === null) {
+      const displayName = user.user_metadata?.first_name || user.user_metadata?.full_name || user.user_metadata?.name
+      const firstName = typeof displayName === 'string' ? displayName.trim().split(/\s+/, 1)[0] : ''
+      if (/^[\p{L}\p{M}’'-]{1,40}$/u.test(firstName)) home.ownerFirstName = firstName
       home.recommendationTasks = await rpc<RecommendationTask[]>('read_chat_recommendation_tasks', { p_brand_id: brand.data })
     }
     if (home.setup?.monthSession) home.setup.monthSession.kitSnapshot = undefined
@@ -89,7 +95,7 @@ export async function GET(request: Request) {
     if (query.get('action') === 'dashboard' && cursor === null) {
       const admin = getAdmin()
       const doc = admin && await readBrandDocument(brand.data, admin)
-      if (!admin || !doc || !home.setup?.firstMonthApprovedAt) return Response.json({ dashboard: null })
+      if (!admin || !doc || !home.setup) return Response.json({ dashboard: null })
       const scope = home.setup.postingScope?.channels || []
       const [posts, questions, meta, linkedin] = await Promise.all([
         readChatHomePosts(admin, doc.data), listOpenOwnerQuestions(brand.data, admin),
@@ -102,7 +108,7 @@ export async function GET(request: Request) {
         const connected = Boolean(kind === 'instagram' && meta?.igUserId || kind === 'facebook' && meta?.pageId || kind === 'linkedin' && linkedin?.personUrn)
         const baseline = home.setup.channelBaselines?.[channel.channel] ?? (kind === 'instagram' ? home.setup.baseline : null)
         const publicOnly = baseline?.type === 'public'
-        const direct = connected && kind !== 'instagram' && !isProofMapPreview() && home.setup.sharePreference === 'done'
+        const direct = connected && kind !== 'instagram' && !isProofMapPreview() && home.setup.sharePreference === 'done' && !home.setup.shareOnlyChannels?.includes(kind)
         const label = kind === 'instagram' ? 'Instagram' : kind === 'linkedin' ? 'LinkedIn' : kind === 'facebook' ? 'Facebook'
           : kind === 'whatsapp' ? 'WhatsApp Status' : kind === 'google_business' ? 'Google Business Profile'
             : kind === 'tiktok' ? 'TikTok' : kind === 'youtube' ? 'YouTube Shorts' : 'Pinterest'
@@ -110,7 +116,7 @@ export async function GET(request: Request) {
           readStatus: connected ? 'connected' : publicOnly ? 'public_only' : 'disconnected',
           readDetail: connected ? 'Connected' : publicOnly ? 'Public numbers' : 'No connected account',
           postStatus: direct ? 'direct' : 'share_only', postDetail: direct ? 'BLANC can schedule approved posts.' : 'Share the finished post yourself.',
-          lastChecked: baseline?.date || '', canConnect: !connected, canDisconnect: false, isShareOnly: !direct,
+          lastChecked: baseline?.date || '', canConnect: !isProofMapPreview() && !connected && ['instagram', 'facebook', 'linkedin'].includes(kind), canDisconnect: connected, isShareOnly: !direct,
         })
       }
       const snapshot: LiveDashboard = {
@@ -118,7 +124,12 @@ export async function GET(request: Request) {
         location: home.setup.facts?.find(fact => fact.type === 'Location')?.value || '',
         logoUrl: doc.data.visualKit?.logoDataUrl || home.setup.facts?.find(fact => fact.type === 'Logo')?.image,
         posts,
-        questions: questions.map(({ id, prompt, postId, expiresAt }) => ({ id, prompt, postId, expiresAt })),
+        products: (doc.data.brandInfo?.productImages || []).map(asset => ({
+          id: asset.id, name: asset.linkedProductName || asset.name, priceFormatted: '', photo: asset.url || '',
+          photoAlt: asset.name, isCurrent: true, confirmed: Boolean(asset.linkedProductName), usedInPostsCount: 0, updatedAt: asset.addedAt || '',
+        })),
+        questions: questions.map(({ id, prompt, postId, expiresAt, answers }) => ({ id, prompt, postId, expiresAt,
+          choices: answers.map(answer => answer.label) })),
         connectors,
         team: {
           checkedAt: doc.data.chatTeam?.weekly?.finishedAt,
@@ -129,6 +140,14 @@ export async function GET(request: Request) {
         },
       }
       return Response.json({ dashboard: snapshot })
+    }
+    if (query.get('action') === 'post' && cursor === null) {
+      const admin = getAdmin()
+      const id = z.string().regex(/^post_chat_[a-f\d]+$/).safeParse(query.get('postId'))
+      const doc = admin && await readBrandDocument(brand.data, admin)
+      const found = id.success && admin && doc ? await getPostRow(brand.data, id.data, admin) : null
+      if (!doc || !found?.row) return Response.json({ error: 'I couldn’t find that post.' }, { status: 404 })
+      return Response.json({ post: monthPostSummary(doc.data, found.row) })
     }
     if (query.get('action') === 'month' && cursor === null) {
       const admin = getAdmin()
@@ -245,6 +264,107 @@ export async function POST(request: Request) {
         return Response.json({ error: problem instanceof Error ? problem.message : 'Could not save the change.' }, { status: 422 })
       }
     }
+    if (action === 'kit-product' || action === 'connector-profile' || action === 'share-only') {
+      const parsed = brandId.safeParse(raw?.brandId)
+      if (!parsed.success || !parsed.data.startsWith('brand_chat_') || !admin || !chatOnboardingOpen()) return failed(null)
+      const brand = parsed.data
+      const permission = await checkBrandAccess(brand, action === 'share-only' ? 'publish' : 'edit')
+      if (!permission.ok || permission.userId !== user.id) return failed({ code: '42501' })
+      try {
+        if (action === 'kit-product') {
+          const change = z.object({ id: z.string().max(96), operation: z.enum(['add', 'replace', 'rename', 'confirm', 'remove']),
+            name: z.string().trim().min(1).max(100).optional(), photo: z.url({ protocol: /^https$/ }).optional() }).parse(raw)
+          if ((change.operation === 'add' || change.operation === 'replace') && (!change.photo || !isOwnerPhoto(change.photo, user.id, brand))) {
+            throw new Error('Upload the product picture first.')
+          }
+          const saved = await updateBrandDocumentVersioned(brand, doc => {
+            if (!doc.brandInfo || !doc.chatOnboarding?.brandKit) return null
+            const assets = doc.brandInfo.productImages || []
+            const previous = assets.find(asset => asset.id === change.id)
+            if (change.operation !== 'add' && !previous) throw new Error('That photo is no longer in your Brand Kit.')
+            const id = previous?.id || crypto.randomUUID()
+            const name = change.name || previous?.linkedProductName || previous?.name
+            const url = change.photo || previous?.url
+            if (!name || !url) throw new Error('Give the product a name and a photo.')
+            const next = { ...previous, id, name, url, type: 'image' as const, linkedProductName: name, addedAt: new Date().toISOString() }
+            const addingPhoto = change.operation !== 'remove'
+            const photos = addingPhoto ? [{ id, url, role: 'main' as const, ownPhoto: true, grade: 'use_as_is' as const }] : []
+            const offers = (doc.brandInfo.offers || []).map(offer => ({
+              ...offer, photos: offer.photos.filter(photo => photo.id !== id),
+            }))
+            if (photos.length) {
+              const offer = offers.find(item => item.name.toLowerCase() === name.toLowerCase())
+              if (offer) offer.photos.push(...photos)
+              else offers.push({ ...newOffer(crypto.randomUUID(), name, 'product'), confirmedAt: next.addedAt, photos })
+            }
+            return { ...doc, brandInfo: { ...doc.brandInfo, offers,
+              productImages: [...assets.filter(asset => asset.id !== id), ...(addingPhoto ? [next] : [])] } }
+          }, admin)
+          if (!saved.ok) throw new Error('I couldn’t save the product photo.')
+          return Response.json({ saved: true })
+        }
+        const channel = z.enum(['instagram','facebook','linkedin']).parse(raw?.channel)
+        if (action === 'share-only') {
+          const held = await admin.from('scheduled_posts').update({ status: 'needs_attention', note: 'Switched to manual sharing.' })
+            .eq('brand_id', brand).eq('platform', channel).eq('status', 'scheduled')
+          if (held.error) throw new Error('I couldn’t update this channel’s scheduled posts.')
+          const saved = await updateBrandDocumentVersioned(brand, doc => doc.chatOnboarding ? {
+            ...doc, chatOnboarding: { ...doc.chatOnboarding, shareOnlyChannels: [...new Set([...(doc.chatOnboarding.shareOnlyChannels || []), channel])] },
+          } : null, admin)
+          if (!saved.ok) throw new Error('I couldn’t update this channel.')
+          return Response.json({ saved: true })
+        }
+        const url = profileLink(channel, z.string().trim().min(1).max(300).parse(raw?.handle))
+        if (!url) throw new Error('Enter the full public profile link.')
+        const saved = await updateBrandDocumentVersioned(brand, doc => {
+          const setup = doc.chatOnboarding
+          if (!setup) return null
+          const facts = (setup.facts || []).filter(fact => fact.type !== 'Account' || fact.platform !== channel)
+          return { ...doc, chatOnboarding: { ...setup,
+            ...(channel === 'instagram' ? { instagram: new URL(url).pathname.replaceAll('/', ''), baseline: undefined } : {}),
+            channelBaselines: { ...setup.channelBaselines, [channel]: undefined },
+            facts: [...facts, { type: 'Account', value: url, source: url, platform: channel, review: 'fixed' }] } }
+        }, admin)
+        if (!saved.ok) throw new Error('I couldn’t update the profile.')
+        return Response.json({ saved: true })
+      } catch (issue) {
+        return Response.json({ error: issue instanceof z.ZodError ? 'Check your choices and try again.' : issue instanceof Error ? issue.message : 'Could not save.' }, { status: 422 })
+      }
+    }
+    if (action === 'post-edit') {
+      const input = postEditSchema.safeParse(raw)
+      if (!input.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const permission = await checkBrandAccess(input.data.brandId, 'edit')
+      if (!permission.ok || permission.userId !== user.id) return failed({ code: '42501' })
+      try {
+        const result = await editChatPost(admin, input.data, user.id)
+        if (result.job) after(() => runPostJob(result.job!, { db: admin }).then(() => undefined))
+        return Response.json(result)
+      } catch (issue) {
+        return Response.json({ error: issue instanceof Error ? issue.message : 'I couldn’t save the post.' }, { status: 422 })
+      }
+    }
+    if (action === 'review-flag') {
+      const input = z.object({ brandId, postId: z.string().regex(/^post_chat_[a-f\d]+$/), version: z.number().int().positive(),
+        flag: z.enum(['price', 'face', 'product', 'claim']), decision: z.enum(['confirm', 'leave_held']) }).safeParse(raw)
+      if (!input.success || !admin || !chatOnboardingOpen()) return failed(null)
+      const { brandId: brand, postId, version, flag, decision } = input.data
+      const permission = await checkBrandAccess(brand, 'edit')
+      if (!permission.ok || permission.userId !== user.id) return failed({ code: '42501' })
+      let applied = false
+      const saved = await updatePostRowVersioned(brand, postId, row => {
+        applied = false
+        const month = row.content.chatMonth
+        if (row.version !== version || row.approved_at || !month?.reviewFlags.includes(flag)) return null
+        applied = true
+        return { content: { ...row.content, chatMonth: { ...month,
+          ...(decision === 'confirm' ? { confirmedFlags: [...new Set([...(month.confirmedFlags || []), flag])] }
+            : { held: { question: 'You left this post on hold during Month review.', discoveredAt: new Date().toISOString() } }),
+        } } }
+      }, admin)
+      if (!saved.ok || !applied) return failed({ code: '40001' })
+      return Response.json({ saved: true })
+    }
     if (action === 'approve-month') {
       const input = approvalInput.safeParse(raw)
       if (!input.success) return Response.json({ error: 'Choose the finished posts to approve.' }, { status: 400 })
@@ -259,10 +379,12 @@ export async function POST(request: Request) {
       const [linkedin, meta] = deliver ? await Promise.all([getConnection(brandId, 'linkedin'), getConnection(brandId, 'meta')]) : [null, null]
       const selected = posts.map(wanted => {
         const row = current.posts.find(item => item.post.id === wanted.id)
-        if (!row?.ready || !row.approvedAt && wanted.version !== row.version) return null
+        if (!row?.ready || !row.approvedAt && (wanted.version !== row.version ||
+          row.post.chatMonth?.reviewFlags.some(flag => !row.post.chatMonth!.confirmedFlags?.includes(flag)))) return null
         const post = row.post
         const platform = post.platform.toLowerCase()
-        const schedule = Boolean(platform === 'linkedin' && linkedin?.personUrn || platform === 'facebook' && meta?.pageId)
+        const schedule = !brand?.data.chatOnboarding?.shareOnlyChannels?.includes(platform)
+          && Boolean(platform === 'linkedin' && linkedin?.personUrn || platform === 'facebook' && meta?.pageId)
         const urls = post.format === 'Reel' ? [] : channelArtworkUrls(post.finishedPictures?.urls || [], platform)
         const replacement = !row.approvedAt && replacementFor(row, current.posts, brand?.data.chatOnboarding)
         return { id: wanted.id, version: wanted.version, schedule, hash: scheduleHash(post, platform), urls, ...(replacement || {}) }
@@ -355,7 +477,8 @@ export async function POST(request: Request) {
       if (!row?.postId) return failed({ code: '40001' })
       if (choice === 'answer' && !answer) return Response.json({ error: 'Enter the detail first.' }, { status: 422 })
       if (choice === 'answer') {
-        const result = await answerOwnerQuestion(id, { text: answer }, user.id, admin)
+        const selected = row.answers.find(option => option.label === answer)
+        const result = await answerOwnerQuestion(id, selected ? { values: [selected.value] } : { text: answer }, user.id, admin)
         if (!result.ok) return Response.json({ error: 'Could not save the answer.' }, { status: 409 })
       } else if (!await skipOwnerQuestion(id, user.id, admin)) return failed({ code: '40001' })
       const next = await retryChatMonthPost(admin, targetBrandId, row.postId, { skip: choice === 'skip' })

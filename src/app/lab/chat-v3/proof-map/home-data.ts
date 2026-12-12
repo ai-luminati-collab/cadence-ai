@@ -8,7 +8,8 @@ import type { HomeScreenProps, PerformancePostSummary, PlatformId, SchedulePostI
 export type LiveDashboard = {
   category: string; location: string; logoUrl?: string;
   posts: { post: CalendarPost; slot: string | null; approvedAt: string | null; publishedAt: string | null; publishedUrl: string | null; ready: boolean; version: number }[];
-  questions: { id: string; prompt: string; postId?: string | null; expiresAt?: string | null }[];
+  questions: { id: string; prompt: string; postId?: string | null; expiresAt?: string | null; choices?: string[] }[];
+  products?: import('../screens/types').ProductLibraryItem[];
   connectors: HomeScreenProps['connectors'];
   competitor?: HomeScreenProps['competitor'];
   team?: { checkedAt?: string; pausedJobs: string[]; failedJobs: string[]; currentSignal?: number | null; readings?: ChatSetup['channelBaselines'] };
@@ -84,7 +85,7 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
     })),
     ...data.questions.map(task => ({
       id: task.id, priority: 1, title: task.prompt, unlocks: 'I can finish the held post once I have this detail.',
-      kind: 'answer' as const, role: 'Writer' as const, targetId: task.postId || task.id,
+      kind: 'answer' as const, role: 'Writer' as const, targetId: task.postId || task.id, quickAnswers: task.choices,
       deadline: task.expiresAt ? time(task.expiresAt, zone) : undefined, canSkip: true, safeDefault: 'I’ll remove the detail and rewrite the post.', doneLabel: 'Saved',
     })),
   ].sort((a, b) => a.priority - b.priority)
@@ -114,7 +115,7 @@ export function homeData(home: ChatHome, data: LiveDashboard, now = new Date()) 
     reason: '', source: row.publishedUrl || '', insufficientData: false,
   }) : noPost
   return {
-    brand: { id: home.brandId, slug: null, name: home.name, category: data.category, location: data.location,
+    brand: { id: home.brandId, slug: null, name: home.name, ownerFirstName: home.ownerFirstName, category: data.category, location: data.location,
       locale: 'en', currency: '', timeZone: zone, website: setup.website, handle: setup.instagram, logoMark: null,
       logoUrl: data.logoUrl, brandColors: { primary: '#343df6', accent: '#ffc9d9', surface: '#fcfaf6' } },
     whatsNext: {

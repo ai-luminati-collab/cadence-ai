@@ -38,6 +38,7 @@ function statusLabel(status: PostStatus): string {
 
 export default function PostDetailScreen({
   brand,
+  live = false,
   post,
   onBack,
   onApproveException,
@@ -46,6 +47,7 @@ export default function PostDetailScreen({
   onRequestChange,
   onSwapPicture,
   onUseMyPhoto,
+  onUploadPhoto,
   onMoveSlot,
   onRemovePost,
   onRestorePost,
@@ -72,8 +74,11 @@ export default function PostDetailScreen({
   const [selectedImage, setSelectedImage] = useState(activeVariant.image)
   const [selectedAlt, setSelectedAlt] = useState(activeVariant.imageAlt)
   const [selectedAltId, setSelectedAltId] = useState(post.alternatives[0]?.id ?? 'alt_1')
-  const [photoConsent, setPhotoConsent] = useState(true)
+  const [photoConsent, setPhotoConsent] = useState(!live)
   const [customPhotoLabel, setCustomPhotoLabel] = useState('')
+  const [ownerFile, setOwnerFile] = useState<File>()
+  const [actionError, setActionError] = useState('')
+  const [actionPending, setActionPending] = useState(false)
   const [photoReceipt, setPhotoReceipt] = useState<string | null>(null)
 
   // P07 Move & P08 Remove
@@ -100,14 +105,21 @@ export default function PostDetailScreen({
     setSelectedAlt(next.imageAlt)
   }
 
-  function handleSaveCaption(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveCaption(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const trimmed = captionDraft.trim()
     if (!trimmed) return
-    setSavedCaptions((prev) => ({ ...prev, [activeVariant.platform]: trimmed }))
-    setRevision('Rev 3 · Owner caption edit')
-    onSaveCaption(post.id, trimmed)
-    setCaptionReceipt('Caption saved as Rev 3 and queued as a weekly learning candidate.')
+    setActionPending(true)
+    setActionError('')
+    try {
+      await onSaveCaption(post.id, trimmed)
+      setSavedCaptions(previous => ({ ...previous, [activeVariant.platform]: trimmed }))
+      setCaptionReceipt('Caption checked and saved. I’ve kept the edit for your weekly review.')
+    } catch (issue) {
+      setActionError(issue instanceof Error ? issue.message : 'I couldn’t save your caption.')
+    } finally {
+      setActionPending(false)
+    }
   }
 
   function handleRequestChange(event: FormEvent<HTMLFormElement>) {
@@ -132,6 +144,7 @@ export default function PostDetailScreen({
 
   return (
     <div>
+      {actionError && <p role="alert">{actionError}</p>}
       <div className={s.pageHeader}>
         <div className={s.nameplate}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4, flexWrap: 'wrap' }}>
@@ -289,11 +302,11 @@ export default function PostDetailScreen({
                   <span className={s.meta}>{activeVariant.platformLabel}</span>
                 </div>
                 <div className={s.nativeMedia}>
-                  <Image src={selectedImage} alt={selectedAlt} width={540} height={675} unoptimized />
-                  <div className={s.previewOverlay}>
+                  {selectedImage ? <Image src={selectedImage} alt={selectedAlt} width={540} height={675} unoptimized /> : <p>Artwork will appear here when it’s ready.</p>}
+                  {!live && <div className={s.previewOverlay}>
                     <span className={s.previewHeadline}>{activeVariant.headline}</span>
                     <span className={s.previewSubline}>{brand.name}</span>
-                  </div>
+                  </div>}
                 </div>
                 <figcaption style={{ padding: 12, fontSize: 14 }}>
                   <strong>{brand.handle}</strong> {currentCaption}
@@ -302,8 +315,12 @@ export default function PostDetailScreen({
             </div>
           </section>
 
+          {live && (activeVariant.images?.length || 0) > 1 && <div className={s.actionRow} aria-label="Carousel slides">
+            {activeVariant.images?.map((image, i) => <button type="button" className={s.secondaryBtn} key={image} aria-pressed={selectedImage === image}
+              onClick={() => { setSelectedImage(image); setSelectedAlt(`Slide ${i + 1}`) }}>Slide {i + 1}</button>)}
+          </div>}
           {/* P09 Share now */}
-          <section className={s.section} data-tone="softBlue" aria-labelledby="post-share-heading">
+          {(!live || status === 'ready_to_share' || status === 'sent_manual') && <section className={s.section} data-tone="softBlue" aria-labelledby="post-share-heading">
             <div className={s.sectionHeader}>
               <div>
                 <h2 id="post-share-heading" className={s.h2}>Share now</h2>
@@ -332,7 +349,22 @@ export default function PostDetailScreen({
               <button
                 type="button"
                 className={s.secondaryBtn}
-                onClick={() => setDownloadNote(true)}
+                disabled={live && !selectedImage}
+                onClick={async () => {
+                  if (!live) { setDownloadNote(true); return }
+                  setActionError('')
+                  try {
+                    const response = await fetch(selectedImage)
+                    if (!response.ok) throw new Error()
+                    const objectUrl = URL.createObjectURL(await response.blob())
+                    const link = document.createElement('a')
+                    link.href = objectUrl
+                    link.download = post.shareHandoff.assetFilename
+                    link.click()
+                    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000)
+                    setDownloadNote(true)
+                  } catch { setActionError('I couldn’t download the picture. Open it and try again.') }
+                }}
               >
                 <Download size={14} aria-hidden="true" /> Download image ({post.shareHandoff.assetFilename})
               </button>
@@ -365,7 +397,7 @@ export default function PostDetailScreen({
                 <div className={s.receiptText}>
                   <strong>Shared by you (confirmed)</strong>
                   <span>
-                    Recorded once so Blanc stops reminding you. Next engagement check runs tomorrow at 08:30 IST.
+                    Recorded as shared. I’ll stop reminding you about this post.
                   </span>
                 </div>
                 <button
@@ -385,17 +417,26 @@ export default function PostDetailScreen({
                 <button
                   type="button"
                   className={s.primaryBtn}
-                  onClick={() => {
-                    setSharedConfirmed(true)
-                    setStatus('sent_manual')
-                    onShareNow(post.id, liveLinkInput.trim() || undefined)
+                  disabled={actionPending}
+                  onClick={async () => {
+                    setActionError('')
+                    setActionPending(true)
+                    try {
+                      await onShareNow(post.id, liveLinkInput.trim() || undefined)
+                      setSharedConfirmed(true)
+                      setStatus('sent_manual')
+                    } catch (issue) {
+                      setActionError(issue instanceof Error ? issue.message : 'I couldn’t record the share.')
+                    } finally {
+                      setActionPending(false)
+                    }
                   }}
                 >
                   <Check size={15} aria-hidden="true" /> Mark as shared
                 </button>
               </div>
             )}
-          </section>
+          </section>}
 
           {/* P10 Published result */}
           {post.publishedResult && (
@@ -652,6 +693,11 @@ export default function PostDetailScreen({
                     className={s.altThumbBtn}
                     aria-pressed={selectedAltId === prod.id}
                     onClick={() => {
+                      if (live) {
+                        if (photoConsent) onUseMyPhoto(post.id, { label: prod.label, src: prod.src, hasConsent: true })
+                        else setActionError('Confirm you have permission to use this photo first.')
+                        return
+                      }
                       setSelectedAltId(prod.id)
                       setSelectedImage(prod.src)
                       setSelectedAlt(prod.alt)
@@ -666,14 +712,11 @@ export default function PostDetailScreen({
               </div>
 
               <div className={s.field}>
-                <label htmlFor="post-upload-label">Upload a new photo from your phone or computer</label>
-                <input
-                  id="post-upload-label"
-                  className={s.input}
-                  value={customPhotoLabel}
-                  onChange={(e) => setCustomPhotoLabel(e.target.value)}
-                  placeholder="Short name (e.g. Fresh Tuesday counter shot)"
-                />
+                <label htmlFor="post-upload-label">Upload a photo</label>
+                {live ? <input id="post-upload-label" type="file" accept="image/png,image/jpeg,image/webp"
+                  onChange={event => setOwnerFile(event.currentTarget.files?.[0])} /> : <input id="post-upload-label"
+                  className={s.input} value={customPhotoLabel} onChange={event => setCustomPhotoLabel(event.target.value)}
+                  placeholder="Short name for your photo" />}
               </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                 <input
@@ -687,13 +730,26 @@ export default function PostDetailScreen({
                 <button
                   type="button"
                   className={s.secondaryBtn}
-                  onClick={() => {
-                    const label = customPhotoLabel.trim() || 'Owner uploaded counter photo'
-                    const fallbackSrc = post.productPhotos[0]?.src ?? activeVariant.image
-                    setSelectedImage(fallbackSrc)
+                  disabled={live && (!ownerFile || !photoConsent || actionPending)}
+                  onClick={async () => {
+                    if (live) {
+                      if (!ownerFile || !onUploadPhoto) return
+                      setActionError('')
+                      setActionPending(true)
+                      try {
+                        const src = await onUploadPhoto(ownerFile)
+                        onUseMyPhoto(post.id, { label: ownerFile.name, src, hasConsent: photoConsent })
+                      } catch (issue) {
+                        setActionError(issue instanceof Error ? issue.message : 'I couldn’t upload the photo.')
+                      } finally { setActionPending(false) }
+                      return
+                    }
+                    const label = customPhotoLabel.trim() || 'Owner uploaded photo'
+                    const src = post.productPhotos[0]?.src ?? activeVariant.image
+                    setSelectedImage(src)
                     setSelectedAlt(label)
-                    onUseMyPhoto(post.id, { label, src: fallbackSrc, hasConsent: photoConsent })
-                    setPhotoReceipt(`Attached “${label}” (consent ${photoConsent ? 'confirmed' : 'not confirmed — post will stay held if a face appears'}).`)
+                    onUseMyPhoto(post.id, { label, src, hasConsent: photoConsent })
+                    setPhotoReceipt(`Attached “${label}”.`)
                     setCustomPhotoLabel('')
                   }}
                 >

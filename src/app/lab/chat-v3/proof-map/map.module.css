@@ -80,3 +80,5 @@
 .bookingLink{display:flex;gap:8px;width:100%;max-width:500px}
 .bookingLink input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:5px;background:var(--paper);font:inherit}
 .bookingLink button{min-width:48px;min-height:44px}
+
+.liveWorkspace{max-width:1488px;width:100%}

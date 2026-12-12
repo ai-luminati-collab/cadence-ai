@@ -45,6 +45,7 @@ export type AgentRole =
   | 'Analyst'
 
 export interface BrandIdentity {
+  ownerFirstName?: string
   id: string
   slug: BusinessSlug | null
   name: string
@@ -254,6 +255,7 @@ export interface WhatsNextData {
 }
 
 export interface HomeScreenProps {
+  initialDraft?: string
   live?: boolean
   brand: BrandIdentity
   whatsNext: WhatsNextData
@@ -372,6 +374,7 @@ export interface ProductLibraryItem {
 }
 
 export interface BrandKitScreenProps {
+  onUploadPhoto?: (file: File) => Promise<string>
   brand: BrandIdentity
   kitStatus: {
     ready: boolean
@@ -463,6 +466,7 @@ export interface GoalTargetProgress {
 }
 
 export interface WeekScreenProps {
+  onRunTeam?: () => void
   brand: BrandIdentity
   weekRange: string
   isPaused?: boolean
@@ -547,6 +551,7 @@ export interface RethinkProposal {
 }
 
 export interface MonthScreenProps {
+  live?: boolean
   brand: BrandIdentity
   monthLabel: string
   planSummary: {
@@ -579,7 +584,7 @@ export interface MonthScreenProps {
     readyToOpen?: boolean
   }
   ideas: MonthBriefIdea[]
-  onApproveBatch: (postIds: string[]) => void
+  onApproveBatch: (postIds: string[]) => void | Promise<void>
   onUndoApproveBatch: () => void
   onResolveFlag: (flagId: string, action: 'confirm' | 'fix' | 'leave_held', note?: string) => void
   onOpenPost: (postId: string) => void
@@ -600,6 +605,7 @@ export interface NativePlatformVariant {
   unsupportedReason?: string
   fallbackExportLabel?: string
   image: string
+  images?: string[]
   imageAlt: string
   headline: string
   caption: string
@@ -615,6 +621,7 @@ export interface PictureAlternative {
 }
 
 export interface PostDetailScreenProps {
+  live?: boolean
   brand: BrandIdentity
   post: {
     id: string
@@ -658,14 +665,15 @@ export interface PostDetailScreenProps {
   onBack: () => void
   onApproveException: (postId: string) => void
   onOpenMonthApproval: () => void
-  onSaveCaption: (postId: string, caption: string) => void
+  onSaveCaption: (postId: string, caption: string) => void | Promise<void>
   onRequestChange: (postId: string, requestText: string) => void
   onSwapPicture: (postId: string, alternativeId: string) => void
   onUseMyPhoto: (postId: string, payload: { label: string; src: string; hasConsent: boolean }) => void
+  onUploadPhoto?: (file: File) => Promise<string>
   onMoveSlot: (postId: string, slotId: string) => void
   onRemovePost: (postId: string) => void
   onRestorePost: (postId: string) => void
-  onShareNow: (postId: string, liveUrl?: string) => void
+  onShareNow: (postId: string, liveUrl?: string) => void | Promise<void>
   onCarryLessonForward: (postId: string) => void
   onUndo: (actionId: string) => void
   onAskAbout: (subject: AskSubject) => void

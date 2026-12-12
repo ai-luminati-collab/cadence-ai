@@ -66,6 +66,7 @@ export async function runScheduledPost(row: DueRow, deps: SchedulerDeps): Promis
   if (row.note === continuityNote && !permitsEvergreenContinuity({ ...brand, id: row.brand_id }, post))
     return stop('The evergreen backup is no longer in your approved delivery settings.')
   if (brand.chatOnboarding?.pause) return stop('Paused in BLANC. This post is held.')
+  if (brand.chatOnboarding?.shareOnlyChannels?.includes(row.platform)) return stop('This channel is set to manual sharing.')
   if (isMomentSchedulePaused(brand, row.id)) return stop(pauseNote)
   if (pausePromotion(brand, post)) return stop('Sales and offers are paused while a service problem is open.')
   if (needsServiceRecheck(brand, post)) return stop('There is a new service alert. Check this draft again before scheduling.')

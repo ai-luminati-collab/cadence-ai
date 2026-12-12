@@ -47,6 +47,7 @@ export default function WeekScreen({
   onSkipLessonsBatch,
   onUndoLesson,
   onReviseGoal,
+  onRunTeam,
   onAskAbout,
 }: WeekScreenProps) {
   const [noteRead, setNoteRead] = useState(weeklyNote.read)
@@ -86,10 +87,11 @@ export default function WeekScreen({
   return (
     <div>
       <div className={s.pageHeader}>
+        {onRunTeam && <button type="button" className={s.secondaryBtn} onClick={onRunTeam}>Run the team now</button>}
         <div className={s.nameplate}>
           <span className={s.eyebrow}>
             <span className={s.node} data-tone={isPaused ? 'sun' : undefined} aria-hidden="true" />
-            Week · {weekRange} · {brand.timeZone.replace('_', ' ')}
+            Week · {weekRange}
           </span>
           <h1 className={s.h1}>This week for {brand.name}</h1>
           <p className={s.lead}>

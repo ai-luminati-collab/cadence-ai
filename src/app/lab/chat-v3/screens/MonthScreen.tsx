@@ -43,6 +43,7 @@ function flagLabelTone(type: ReviewFlagItem['type']): string {
 
 export default function MonthScreen({
   brand,
+  live = false,
   monthLabel,
   planSummary,
   posts: initialPosts,
@@ -61,7 +62,10 @@ export default function MonthScreen({
   onOpenNextMonth,
   onAskAbout,
 }: MonthScreenProps) {
-  const [batchApproved, setBatchApproved] = useState(batchApproval.approved)
+  const [approvedLocally, setBatchApproved] = useState(batchApproval.approved)
+  const batchApproved = live ? batchApproval.approved : approvedLocally
+  const [approvalPending, setApprovalPending] = useState(false)
+  const [approvalError, setApprovalError] = useState('')
   const [flagStatuses, setFlagStatuses] = useState<Record<string, ReviewFlagItem['status']>>({})
   const [fixingFlagId, setFixingFlagId] = useState<string | null>(null)
   const [fixNote, setFixNote] = useState('')
@@ -227,7 +231,7 @@ export default function MonthScreen({
                 <strong>{batchApproval.readyCount} posts approved for {monthLabel}</strong>
                 <span>First up: {batchApproval.firstPostSummary}</span>
               </div>
-              <button
+{!live &&               <button
                 type="button"
                 className={s.linkBtn}
                 onClick={() => {
@@ -237,21 +241,32 @@ export default function MonthScreen({
               >
                 <Undo2 size={14} aria-hidden="true" /> Undo approval
               </button>
+}
             </div>
           ) : (
             <div>
+              {approvalError && <p role="alert">{approvalError}</p>}
               <p className={s.meta} style={{ marginBottom: 10 }}>
                 First scheduled slot after approval: <strong>{batchApproval.firstPostSummary}</strong>
               </p>
               <button
                 type="button"
                 className={s.primaryBtn}
-                onClick={() => {
-                  setBatchApproved(true)
-                  onApproveBatch(initialPosts.map((p) => p.id))
+                disabled={approvalPending || batchApproval.readyCount === 0}
+                onClick={async () => {
+                  setApprovalPending(true)
+                  setApprovalError('')
+                  try {
+                    await onApproveBatch(initialPosts.map(post => post.id))
+                    if (!live) setBatchApproved(true)
+                  } catch (issue) {
+                    setApprovalError(issue instanceof Error ? issue.message : 'I couldn’t save the approval.')
+                  } finally {
+                    setApprovalPending(false)
+                  }
                 }}
               >
-                <Check size={16} aria-hidden="true" /> Approve all {batchApproval.readyCount} ready posts
+                <Check size={16} aria-hidden="true" /> {approvalPending ? 'Saving approval…' : `Approve all ${batchApproval.readyCount} ready posts`}
               </button>
             </div>
           )}
@@ -516,11 +531,11 @@ export default function MonthScreen({
 
                   {/* Finished designed visual preview (real photo + laid-out headline & subline) */}
                   <div className={s.finishedPreview}>
-                    <Image src={post.thumbnail} alt={post.thumbnailAlt} width={440} height={330} unoptimized />
-                    <div className={s.previewOverlay} data-style={post.layoutStyle}>
+                    {post.thumbnail && <Image src={post.thumbnail} alt={post.thumbnailAlt} width={440} height={330} unoptimized />}
+                    {!live && <div className={s.previewOverlay} data-style={post.layoutStyle}>
                       <span className={s.previewHeadline}>{post.headline}</span>
                       <span className={s.previewSubline}>{post.subline}</span>
-                    </div>
+                    </div>}
                   </div>
 
                   <div>
@@ -585,7 +600,7 @@ export default function MonthScreen({
             <ul className={s.dividerList}>
               {initialHeld.map((post) => (
                 <li key={post.id} className={s.mediaSplit}>
-                  <Image src={post.thumbnail} alt={post.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />
+                  {post.thumbnail && <Image src={post.thumbnail} alt={post.thumbnailAlt} width={280} height={210} className={s.mediaThumb} unoptimized />}
                   <div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className={s.badge} data-status="held">

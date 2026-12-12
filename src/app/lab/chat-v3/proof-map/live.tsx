@@ -12,6 +12,15 @@ import s from './map.module.css'
 import HomeScreen from '../screens/HomeScreen'
 import { homeData, type LiveDashboard } from './home-data'
 import { SetupControls } from './setup-controls'
+import type { z } from 'zod'
+import type { setupActionSchema } from '@/lib/brand-chat/setup-actions'
+import type { AskSubject, KitSectionKey } from '../screens/types'
+import { connectorData, kitData, monthData, postData, weekData, type MonthSnapshot, type PostSnapshot } from './live-data'
+import BrandKitScreen from '../screens/BrandKitScreen'
+import MonthScreen from '../screens/MonthScreen'
+import WeekScreen from '../screens/WeekScreen'
+import ConnectorsScreen from '../screens/ConnectorsScreen'
+import PostDetailScreen from '../screens/PostDetailScreen'
 
 const tabs = ['Home', 'Week', 'Month', BRAND_KIT_NAME] as const
 type Tab = typeof tabs[number]
@@ -140,65 +149,25 @@ function OneTimeTask({ task, editable, busy, onChoice }: {
   </div>
 }
 
-function BrandKit({ setup }: { setup: ChatSetup | null }) {
-  const baseline = setup?.baseline
-  const facts = setup?.facts ?? []
-  const factsBy = (types: string[]) => facts.filter(fact => types.includes(fact.type))
-  const look = factsBy(['Colour', 'Font', 'Logo', 'Photo'])
-  const factsList = (rows: typeof facts) => rows.map((fact, index) => <li key={index}>
-    {fact.type === 'Photo' && fact.image ? <a href={fact.image}>Photo of {fact.value}</a> : fact.value}
-    {' · '}<a href={fact.source}>Source</a>
-    {baseline && <small> · {baseline.date.slice(0, 10)} · Awaiting confirmation</small>}
-  </li>)
-  const sections = [
-    { title: 'Facts', value: factsBy(['Name', 'Industry', 'Product', 'Account']), ask: 'What should I know about what you sell, where and when?' },
-    { title: 'Customers', ask: 'Who comes to you most often, and what brings them in?' },
-    { title: 'Why us', ask: 'What do customers tell you made them choose you?' },
-    { title: 'Voice', value: factsBy(['Voice', 'Caption']), ask: 'Which line sounds most like your business?' },
-    { title: 'Look', value: look, ask: 'Which photos and visual details best represent your brand?' },
-    { title: 'Gold examples', ask: 'Which existing post would you be happy for Blanc to use as a reference?' },
-    { title: 'Post archetypes', ask: 'What’s one story about the business you’d like to share regularly?' },
-    { title: 'Calendar', ask: 'What dates should Blanc plan around this month?' },
-    { title: 'Guardrails', ask: 'What should Blanc always leave out of your marketing?' },
-    { title: 'Learned from your edits', ask: 'What should Blanc remember from your first edit?' },
-  ]
-  const metrics = baseline ? [
-    ['Instagram followers', baseline.followers], ['Posts per week', baseline.postsPerWeek],
-    ['Average likes', baseline.likes], ['Average comments', baseline.comments], ['Average views', baseline.views],
-    ['Strongest measured format', baseline.strongestFormat], ['Google rating', baseline.rating], ['Google reviews', baseline.reviewCount],
-  ] as const : []
-  return <div className={s.livePane}>
-    <h1>{BRAND_KIT_NAME}</h1>
-    {setup?.kitCheck && <p><b>{setup.kitCheck.ready ? 'Brand Kit checked' : 'Brand Kit still needs a check'}</b>
-      {' · '}{setup.kitCheck.checkedAt.slice(0, 10)}
-      {!setup.kitCheck.ready && <span> · {setup.kitCheck.question ? 'I’m waiting on one answer.' : 'I couldn’t finish the review.'}</span>}
-    </p>}
-    {setup?.goal && <p><b>Owner goal</b> · {setup.goal} <small>· {setup.goalDate?.slice(0, 10)} · Owner said it</small></p>}
-    {baseline && <section className={s.liveSection}>
-      <h2>Where we stand</h2>
-      <p>{baseline.sample} posts in the 28-day sample · {baseline.date.slice(0, 10)} · <a href={baseline.source}>Instagram profile</a></p>
-      {baseline.ownerQuote && <p>The follower count was shared in chat. <q>{baseline.ownerQuote.replace(/^[.\s]+/, '')}</q></p>}
-      <dl>{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? 'Unavailable'}</dd></div>)}</dl>
-    </section>}
-    {sections.map(section => <section className={s.liveSection} key={section.title}>
-      <h2>{section.title}</h2>
-      {section.value?.length ? <ul>{factsList(section.value)}</ul> : <p>Not known yet. {section.ask}</p>}
-    </section>)}
-  </div>
-}
-
 export default function LiveProofMap({ initialBrand }: { initialBrand: string }) {
   const [brand, setBrand] = useState(initialBrand)
   const [tab, setTab] = useState<Tab>('Home')
+  const [postId, setPostId] = useState('')
+  const [post, setPost] = useState<PostSnapshot | null>(null)
+  const [month, setMonth] = useState<MonthSnapshot | null>(null)
+  const [connectorsOpen, setConnectorsOpen] = useState(false)
   useEffect(() => {
     const key = new URLSearchParams(location.search).get('tab')
     const selected = tabs.find(item => item.toLowerCase().replaceAll(' ', '-') === key)
     if (selected) setTab(selected)
+    setPostId(new URLSearchParams(location.search).get('postId') || '')
+    setConnectorsOpen(key === 'connectors')
   }, [])
   const [home, setHome] = useState<ChatHome | null>(null)
   const [dashboard, setDashboard] = useState<LiveDashboard | null>(null)
   const [dashboardRevision, refreshDashboard] = useState(0)
-  const activeDashboard = home?.setup?.firstMonthApprovedAt
+  const activeDashboard = Boolean(home?.setup?.brandKit || home?.setup?.firstMonthApprovedAt || connectorsOpen)
+  const activeMonth = home?.setup?.monthSession?.id
   useEffect(() => {
     if (!brand || !activeDashboard) return
     let active = true
@@ -209,6 +178,25 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     const timer = setInterval(() => { if (!document.hidden) void load() }, 15_000)
     return () => { active = false; clearInterval(timer) }
   }, [brand, activeDashboard, dashboardRevision])
+  useEffect(() => {
+    if (!brand || !activeMonth) return
+    let active = true
+    const load = () => request<{ month: MonthSnapshot | null }>(api + '?' + new URLSearchParams({ brandId: brand, action: 'month' }))
+      .then(response => { if (active) setMonth(response.month) }).catch(() => undefined)
+    void load()
+    const timer = setInterval(() => { if (!document.hidden) void load() }, 4500)
+    return () => { active = false; clearInterval(timer) }
+  }, [brand, activeMonth, dashboardRevision])
+  useEffect(() => {
+    if (!brand || !postId) return
+    let active = true
+    const load = () => request<{ post: PostSnapshot }>(api + '?' + new URLSearchParams({ brandId: brand, action: 'post', postId }))
+      .then(response => { if (active) setPost(response.post) })
+      .catch(issue => { if (active) setError(issue.message) })
+    void load()
+    const timer = setInterval(() => { if (!document.hidden) void load() }, 4500)
+    return () => { active = false; clearInterval(timer) }
+  }, [brand, postId, dashboardRevision])
   const [older, setOlder] = useState<ChatMessage[]>([])
   const [olderBefore, setOlderBefore] = useState<number | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -255,6 +243,9 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     url.searchParams.delete('postId')
     window.history.replaceState(null, '', url)
     setTab(next)
+    setPostId('')
+    setPost(null)
+    setConnectorsOpen(false)
     plot.current?.scrollTo(0, 0)
   }
 
@@ -336,6 +327,84 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
     window.location.assign('/studio?' + new URLSearchParams({ brandId: brand, tab: target, ...(postId ? { postId } : {}) }))
   }
 
+  function openPost(id: string) {
+    if (!id) return
+    const url = new URL(location.href)
+    url.searchParams.set('postId', id)
+    window.history.replaceState(null, '', url)
+    setPost(null)
+    setPostId(id)
+    setConnectorsOpen(false)
+    plot.current?.scrollTo(0, 0)
+  }
+
+  function openConnectors() {
+    const url = new URL(location.href)
+    url.searchParams.set('tab', 'connectors')
+    url.searchParams.delete('postId')
+    window.history.replaceState(null, '', url)
+    setPostId('')
+    setConnectorsOpen(true)
+    plot.current?.scrollTo(0, 0)
+  }
+
+  function askAbout(subject: AskSubject) {
+    setDraft('About ' + subject.label + ': ')
+    move('Home')
+    requestAnimationFrame(() => input.current?.focus())
+  }
+
+  async function uploadPhoto(file: File) {
+    const form = new FormData()
+    form.set('brandId', brand)
+    form.set('file', file)
+    const response = await fetch('/api/media/upload', { method: 'POST', body: form })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'I couldn’t upload that picture.')
+    return result.url as string
+  }
+
+  const act = (action: string, data: object = {}) => request(api + '?action=' + action, { brandId: brand, ...data })
+
+  async function saveSetup(change: z.infer<typeof setupActionSchema>['change']) {
+    const query = new URLSearchParams({ brandId: brand })
+    const latest = await request<ChatHome>(api + '?' + query)
+    await act('setup', { version: latest.setupVersion, requestId: crypto.randomUUID(), change })
+    setHome(await request<ChatHome>(api + '?' + query))
+    refreshDashboard(value => value + 1)
+  }
+
+  async function approve(ids: string[]) {
+    if (!month) throw new Error('Your month is still loading.')
+    const ready = month.posts.filter(row => ids.includes(row.post.id) && row.ready && !row.approvedAt
+      && !row.post.chatMonth?.reviewFlags.some(flag => !row.post.chatMonth?.confirmedFlags?.includes(flag)))
+    if (!ready.length) throw new Error('Finish the checks on a post before approving it.')
+    await act('approve-month', { session: month.session.id, posts: ready.map(({ post, version }) => ({ id: post.id, version })) })
+    refreshDashboard(value => value + 1)
+  }
+
+  function kitEdit(section: KitSectionKey, choice: 'keep' | 'fix' | 'remove' | 'add', itemId?: string, fields?: { title: string; guidance: string }) {
+    const position = homeKit?.sections.findIndex(item => item.id === section) ?? -1
+    const name = home?.setup?.brandKit?.sections[position]?.name
+    if (name) reportAction(saveSetup({ action: 'edit_kit', section: name, choice, itemId, title: fields?.title, detail: fields?.guidance }))
+  }
+
+  function flagAction(id: string, decision: 'confirm' | 'fix' | 'leave_held', note?: string) {
+    const [target, flag] = id.split(':')
+    const row = month?.posts.find(item => item.post.id === target) || (post?.post.id === target ? post : null)
+    if (!row) return
+    if (decision === 'fix') {
+      if (note?.trim()) reportAction(act('post-edit', { postId: target, version: row.version, operation: 'direction', instruction: note }))
+      else openPost(target)
+      return
+    }
+    reportAction(act('review-flag', { postId: target, version: row.version, flag, decision }))
+  }
+
+  function lessonAction(choice: 'apply' | 'skip' | 'undo', ids: string[]) {
+    if (home?.setup?.brandKit && ids.length) reportAction(act('kit-lessons', { kitVersion: home.setup.brandKit.version, ids, choice }))
+  }
+
   function reportAction(action: Promise<unknown>) {
     setError('')
     void action.then(() => refreshDashboard(value => value + 1)).catch(issue => setError(issue.message || 'Try again.'))
@@ -353,7 +422,10 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   const task = firstTask && firstTask.id === resolvedTask?.id ? resolvedTask : firstTask
   const taskControl = task && <OneTimeTask task={task} editable={Boolean(home?.editable)} busy={resolvingTask}
     onChoice={choice => resolveTask(task, choice)} />
-  const weekly = messages.filter(message => message.kind === 'digest' && message.payload.role === 'Analyst')
+  const homeKit = home && kitData(home, dashboard)
+  const sessionVisible = Boolean(month && month.session.id === activeMonth)
+  const subpage = Boolean(postId || connectorsOpen)
+  const currentPost = post?.post.id === postId ? post : null
   const settingUp = home?.setup && !home.setup.firstMonthApprovedAt
 
   return <div className={`blancV3 ${s.shell}`}>
@@ -361,7 +433,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
       <div><Compass size={20} aria-hidden /> {home?.name ?? 'Your brand'}</div>
     </header>
     <div className={s.plot} ref={plot}>
-      <main className={s.content}>
+      <main className={`${s.content} ${s.liveWorkspace}`}>
         {brand && <div className={`${s.mapTop} ${s.liveNav}`}><nav aria-label="Brand workspace">{tabs.map(item =>
           <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => move(item)}>{item}</button>)}</nav></div>}
         {error && <p className={s.notice} role="alert">{error}</p>}
@@ -380,36 +452,33 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {legacy && <p>This website is already in your workspace. <Link href={'/studio?' + new URLSearchParams({ brandId: legacy })}>Open the existing brand</Link></p>}
         </div>}
         {brand && !home && !error && <p role="status" className={s.livePane}>Opening your conversation…</p>}
-        {home && tab === 'Home' && !settingUp && dashboard && <HomeScreen live {...homeData({
+        {home && !subpage && tab === 'Home' && !settingUp && dashboard && <HomeScreen live initialDraft={draft} {...homeData({
           ...home, messages, recommendationTasks: (home.recommendationTasks || []).map(row => row.id === resolvedTask?.id ? resolvedTask : row),
         }, dashboard)}
           onAskAbout={() => undefined}
-          onOpenPost={postId => openStudio('chat', postId)}
+          onOpenPost={openPost}
           onOpenWeek={() => move('Week')}
-          onOpenConnectors={() => openStudio('connectors')}
+          onOpenConnectors={openConnectors}
           onDoneTask={(id, answer) => resolveLiveTask(id, 'done', answer)}
           onSkipTask={id => resolveLiveTask(id, 'skip')}
           onUndo={id => reportAction(request(api + '?action=undo-pause', { brandId: brand, undoId: id }))}
           onMakeMoreLikeThis={id => reportAction(sendFromHome('Plan more posts like ' + id + '.'))}
           onAddExperiment={id => reportAction(sendFromHome('Suggest an experiment based on ' + id + '.'))}
           onCompetitorAction={(id, action) => reportAction(sendFromHome(action === 'make_ours' ? 'Make our own version of ' + id : 'Skip ' + id))}
-          onConnectorAction={() => openStudio('connectors')}
+          onConnectorAction={openConnectors}
           onRetryJob={() => reportAction(request(api + '?' + new URLSearchParams({ brandId: brand, resume: '1' })))}
           onToggleAgent={(job, enabled) => reportAction(request(api + '?action=team-setting', { brandId: brand, job, enabled }))}
           onSendMessage={(body, subject) => sendFromHome(subject ? `About ${subject.label}: ${body}` : body)}
           onPause={(mode, date) => reportAction(sendFromHome(mode === 'until_date' ? `Pause delivery until ${date}.` : 'Pause delivery.'))}
           onResume={() => reportAction(sendFromHome('Resume delivery.'))}
-          onShareNow={id => openStudio('calendar', id)}
-          onMovePost={id => openStudio('calendar', id)}
+          onShareNow={openPost}
+          onMovePost={openPost}
         />}
-        {home && tab === 'Home' && (settingUp || !dashboard) && <div className={s.livePane}>
+        {home && !subpage && tab === 'Home' && (settingUp || !dashboard) && <div className={s.livePane}>
           {settingUp && <SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />}
-          {settingUp && <SetupControls home={home} onSave={async change => {
-            const query = new URLSearchParams({ brandId: brand })
-            const latest = await request<ChatHome>(api + '?' + query)
-            await request(api + '?action=setup', { brandId: brand, version: latest.setupVersion, requestId: crypto.randomUUID(), change })
-            setHome(await request<ChatHome>(api + '?' + query))
-          }} />}
+          {settingUp && <SetupControls home={home} onSave={saveSetup} onOpenConnectors={openConnectors} />}
+          {home.setup?.brandKit && home.setup.onboardingStep === 'brand_kit' && <button className={s.back} onClick={() => move(BRAND_KIT_NAME)}>Open Brand Kit</button>}
+          {home.setup?.monthSession?.status === 'review' && <button className={s.primary} onClick={() => move('Month')}>Review your finished month</button>}
           {(older.length ? olderBefore : home.before) && <button className={s.back} onClick={loadOlder}>Show earlier messages</button>}
           <div role="log" aria-label="Conversation with Blanc" className={s.liveLog}>
             {messages.map(message => <Turn key={message.id} message={message}>
@@ -419,22 +488,61 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {!settingUp && !latestTaskMessage && task?.status === 'open' && taskControl}
           {!settingUp && home.pending && <p className={s.liveProgress} role="status">I’m working on your last message.</p>}
         </div>}
-        {home && settingUp && tab !== 'Home' && <div className={s.livePane}>
+        {home && !subpage && settingUp && tab !== 'Home' && !(tab === 'Month' && sessionVisible && month!.session.status !== 'building')
+          && !(tab === BRAND_KIT_NAME && homeKit) && <div className={s.livePane}>
           <h1>{tab}</h1><SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />
         </div>}
-        {home && !settingUp && tab === 'Week' && <div className={s.livePane}><h1>Week</h1>
-          {weekly.length ? weekly.map(message => <Turn key={message.id} message={message} />) : <p>Your weekly notes will appear here after the first team run.</p>}
-        </div>}
-        {home && !settingUp && tab === 'Month' && <div className={s.livePane}><h1>Month</h1><p>Your monthly plan will appear here once it’s ready.</p></div>}
-        {home && !settingUp && tab === BRAND_KIT_NAME && <>
-          {home.setup?.brandKit && <Link className={s.refLink} href={'/lab/brand-brain?' + new URLSearchParams({ brandId: brand })}>
-            Explore the Brand Kit <ArrowRight size={14} />
-          </Link>}
-          <BrandKit setup={home.setup} />
-        </>}
+        {home && !subpage && !settingUp && tab === 'Week' && dashboard && <WeekScreen {...weekData(home, dashboard)}
+          onOpenPost={openPost} onSharePost={openPost} onMovePost={openPost} onRunTeam={() => reportAction(act('run-team'))}
+          onMarkNoteRead={() => undefined} onDecisionAction={(_, action, note) => reportAction(sendFromHome(note || 'I’ll ' + action + ' the weekly idea.'))}
+          onApplyLessonsBatch={ids => lessonAction('apply', ids)} onSkipLessonsBatch={ids => lessonAction('skip', ids)}
+          onUndoLesson={id => lessonAction('undo', [id])} onReviseGoal={goal => reportAction(sendFromHome(goal))} onAskAbout={askAbout} />}
+        {home && !subpage && tab === 'Month' && sessionVisible && month && month.session.status !== 'building' && <MonthScreen
+          key={month.session.id} {...monthData(home, month, dashboard)} live onApproveBatch={ids => approve(ids)}
+          onUndoApproveBatch={() => undefined} onResolveFlag={flagAction} onOpenPost={openPost}
+          onRethinkSubmit={reason => reportAction(act('rethink-month', { reason, requestId: crypto.randomUUID() }))}
+          onRethinkDecision={decision => { if (decision === 'use_direction' && month.session.rethink) reportAction(act('use-rethink', { requestId: month.session.rethink.requestId })) }}
+          onIdeaAction={() => undefined} onOpenNextMonth={() => undefined} onAskAbout={askAbout} />}
+        {home && !subpage && !settingUp && tab === 'Month' && (!sessionVisible || month?.session.status === 'building') &&
+          <div className={s.livePane}><h1>Month</h1><p role="status">I’ll let you know when the finished designs are ready to review.</p></div>}
+        {home && !subpage && tab === BRAND_KIT_NAME && homeKit && <BrandKitScreen
+          key={homeKit.kitStatus.version} {...homeKit} onUploadPhoto={uploadPhoto} onSelectSection={() => undefined}
+          onAddItem={(section, fields) => kitEdit(section, 'add', undefined, fields)}
+          onEditItem={(section, id, fields) => kitEdit(section, 'fix', id, fields)}
+          onRemoveItem={(section, id) => kitEdit(section, 'remove', id)}
+          onReviewDecision={(section, id, decision) => { if (decision !== 'fix') kitEdit(section, decision, id) }}
+          onFinishReview={() => reportAction(saveSetup({ action: 'ready_kit' }))}
+          onUndoRule={id => lessonAction('undo', [id])}
+          onProductAction={(id, action, payload) => reportAction(act('kit-product', { id, operation: action, ...payload }))}
+          onAskAbout={askAbout} />}
+        {home && connectorsOpen && dashboard && <ConnectorsScreen {...connectorData(home, dashboard)}
+          onConnect={() => openStudio('connectors')} onSkipConnect={() => reportAction(saveSetup({ action: 'connect', choice: 'share' }))}
+          onFix={(channel, resolution) => { if (resolution !== 'switch_to_share') openStudio('connectors'); else reportAction(act('share-only', { channel })) }}
+          onUpdateHandle={(channel, handle) => reportAction(act('connector-profile', { channel, handle }))}
+          onShareHandoff={channel => { const row = dashboard.posts.find(item => item.approvedAt && !item.publishedAt && item.post.platform.toLowerCase() === channel); if (row) openPost(row.post.id) }}
+          onDisconnect={channel => reportAction((async () => {
+            const provider = channel === 'linkedin' ? 'linkedin' : 'meta'
+            const response = await fetch('/api/auth/' + provider + '/status?' + new URLSearchParams({ brandId: brand }), { method: 'DELETE' })
+            const result = await response.json()
+            if (!response.ok) throw new Error(result.error || 'I couldn’t disconnect this channel.')
+          })())} onDeleteBrand={() => undefined} onAskAbout={askAbout} />}
+        {home && postId && !currentPost && !error && <p className={s.livePane} role="status">Loading your post…</p>}
+        {home && currentPost && <PostDetailScreen key={currentPost.post.id + ':' + currentPost.version} {...postData(home, currentPost, dashboard)} live
+          onBack={() => move(tab)} onUploadPhoto={uploadPhoto} onOpenMonthApproval={() => move('Month')}
+          onApproveException={id => reportAction(approve([id]))}
+          onSaveCaption={(id, caption) => act('post-edit', { postId: id, version: currentPost.version, operation: 'caption', caption }).then(() => { refreshDashboard(value => value + 1) })}
+          onRequestChange={(id, instruction) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'direction', instruction }))}
+          onSwapPicture={() => undefined}
+          onUseMyPhoto={(id, payload) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'photo', ...payload }))}
+          onMoveSlot={(id, slotId) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'move', slotId }))}
+          onRemovePost={id => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'hold' }))}
+          onRestorePost={id => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'restore' }))}
+          onShareNow={(id, liveUrl) => act('mark-shared', { postId: id, liveUrl }).then(() => { refreshDashboard(value => value + 1) })}
+          onCarryLessonForward={id => reportAction(sendFromHome('Save what worked in post ' + id + '.'))}
+          onUndo={() => undefined} onAskAbout={askAbout} />}
       </main>
     </div>
-    {home?.editable && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}><form onSubmit={send}>
+    {home?.editable && !subpage && tab === 'Home' && (settingUp || !dashboard) && <div className={s.command}><form onSubmit={send}>
       <label htmlFor="live-message">Message Blanc</label>
       <input id="live-message" ref={input} value={draft} onChange={event => setDraft(event.target.value)}
         maxLength={4000} placeholder="Pick up the conversation…" />

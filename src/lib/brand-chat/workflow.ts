@@ -17,7 +17,7 @@ export { chatJobs, type Role } from './roles'
 export type ChatReference = { label: string; href: string; role: Role; revision?: number }
 export type ChatMessage = {
   id: string; seq: number; actor: 'owner' | 'blanc' | 'system'; kind: string; body: string;
-  payload: { role?: Role; job?: string; references?: ChatReference[]; recommendationTask?: boolean; pauseUndo?: string; emailPreview?: { subject: string; body: string } }; created_at: string;
+  payload: { role?: Role; job?: string; references?: ChatReference[]; recommendationTask?: boolean; pauseUndo?: string; loopKind?: string; emailPreview?: { subject: string; body: string } }; created_at: string;
 }
 export type Baseline = {
   source: string; date: string; type: 'connected' | 'public' | 'owner' | 'unavailable'; sample: number;
@@ -25,6 +25,7 @@ export type Baseline = {
   strongestFormat: string | null; rating: number | null; reviewCount: number | null; sampleLinks: string[]; ownerQuote?: string; ownerFollowersAt?: string; googleReviewSource?: string; bioLink?: string | null;
 }
 export type ChatSetup = {
+  shareOnlyChannels?: string[];
   domain: string; website: string; instagram: string; timeZone: string;
   stage: 'reading' | 'goal' | 'kit_review' | 'ready'; facts?: Fact[]; baseline?: Baseline; goal?: string; goalDate?: string;
   recommendation?: Recommendation; kitCheck?: KitCheck; goalSignal?: GoalSignal; pendingGoalSignal?: PendingGoalSignal;
@@ -45,6 +46,7 @@ export type ChatSetup = {
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
 export type ChatHome = {
+  ownerFirstName?: string;
   brandId: string; name: string; setup: ChatSetup | null; setupVersion?: number; messages: ChatMessage[];
   before: number | null; pending: boolean; editable: boolean; recommendationTasks?: RecommendationTask[];
 }
