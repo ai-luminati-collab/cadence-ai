@@ -74,14 +74,16 @@ export default function DashboardPage() {
 
   const handleCreateBrand = () => {
     clearActiveBrand()
-    router.push('/onboarding/v2?new=1')
+    router.push('/brand-chat')
   }
 
   const handleSelectBrand = (id: string) => {
     setActiveBrand(id)
     const selected = brands[id]
     const needsResume = Boolean(selected?.brandInfo?.onboarding && !isOnboardingComplete(selected))
-    const targetUrl = needsResume
+    const targetUrl = id.startsWith('brand_chat_')
+      ? `/brand-chat?brandId=${encodeURIComponent(id)}`
+      : needsResume
       ? `/onboarding/v2?brandId=${encodeURIComponent(id)}`
       : `/studio?brandId=${encodeURIComponent(id)}`
     // Always use direct native navigation so Click #1 NEVER gets swallowed by in-flight Next.js sync Server Actions
