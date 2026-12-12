@@ -329,3 +329,20 @@ test('Fal receipts settle only provider-reported discounted amounts by request I
     { request_id: 'request-three', cost_total: 'unknown' },
   ]), new Map([['request-one', 32050], ['request-two', 0]]))
 })
+
+
+test('the blanc-chat Preview round uses the approved shared owner cap without a duplicate workspace debit', async () => {
+  const prev = [process.env.VERCEL_ENV, process.env.VERCEL_GIT_COMMIT_REF]
+  const { reserveBrandChatWorkspace } = await import('../src/lib/brand-chat/production.ts')
+  const unused = { from: () => assert.fail('Preview must not debit the workspace estimate again') }
+  try {
+    process.env.VERCEL_ENV = 'preview'
+    process.env.VERCEL_GIT_COMMIT_REF = 'blanc-chat'
+    await assert.doesNotReject(reserveBrandChatWorkspace(unused, 'brand_chat_test', 0.5))
+  } finally {
+    for (const [idx, key] of ['VERCEL_ENV', 'VERCEL_GIT_COMMIT_REF'].entries()) {
+      if (prev[idx] === undefined) delete process.env[key]
+      else process.env[key] = prev[idx]
+    }
+  }
+})
