@@ -96,6 +96,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   const valid = new Set(kit.evidence.map(item => item.id))
   let revise = ''
   let question: string | null = null
+  let lastCheck = 'evidence'
   const stable = kitForAgent(kit)
   for (let attempt = 0; attempt < 2; attempt++) {
     const draft = draftSchema.parse(kitJson(await claude(
@@ -105,14 +106,22 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
       stable, 2600, zodOutputFormat(draftSchema),
     )))
     if (draft.evidence.some(key => !valid.has(key)) || post.format === 'Carousel' && draft.carousel.length < 2) {
-      revise = 'Use only valid evidence IDs from the Brand Kit and supply the full carousel when requested.'
+      lastCheck = draft.evidence.some(key => !valid.has(key)) ? 'invalid_evidence_id' : 'incomplete_carousel'
+      revise = 'Choose evidence ids verbatim from the Brand Kit included with the request. Each id is the exact string in the id field. Do not write your own id. Supply the full carousel when requested.'
       continue
     }
     const check = grade.parse(kitJson(await claude(
       'Check the actual post against the Brand Kit. Grade the product names and prices, supported claims, voice, banned words, customer moment and any need for consent. Reject unsupported details. Flag faces, new products, prices and claims. Ask the owner one short question only when the post must rely on a specific missing fact that cannot simply be removed.',
       JSON.stringify({ draft, channel: post.platform, format: post.format, ownerAnswers: post.ownerFacts || [] }), stable, 700, zodOutputFormat(grade),
     )))
-    question = check.missingQuestion ?? draft.missingQuestion
+    // The independent check is the final decision about what this rewritten post needs.
+    // The writer can report an uncertainty it already avoided in the actual caption.
+    question = check.missingQuestion
+    const checkReason = check.reason.toLowerCase()
+    lastCheck = question ? 'missing_fact'
+      : /voice|tone|brand language/.test(checkReason) ? 'voice'
+        : /unverified|claim|evidence|source|assert|unsupported/.test(checkReason) ? 'unsupported_detail'
+          : /price|availability|menu|hours/.test(checkReason) ? 'unconfirmed_fact' : 'editorial'
     if (check.passed && !question) {
       const verified: CalendarPost = {
       ...post, topic: draft.topic, conceptSummary: draft.concept, innerCopyHeadline: draft.headline, innerCopySubcopy: draft.body,
@@ -132,7 +141,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   if (question) return { ...post, productionStatus: 'ready' as const, chatMonth: {
     ...post.chatMonth!, held: { question, discoveredAt: new Date().toISOString() },
   } }
-  throw new Error('The post failed its Brand Kit checks.')
+  throw new Error('The post failed its Brand Kit checks: ' + lastCheck + '.')
 }
 
 export async function checkMonthCaption(post: CalendarPost, caption: string, kit: ChatBrandKit, claude: KitClaude): Promise<CalendarPost> {

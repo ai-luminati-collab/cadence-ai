@@ -30,7 +30,7 @@ export function falActualCharges(events: FalBillingEvent[]) {
 }
 
 export async function reconcileChatFalCharges(db: SupabaseClient, brandId?: string) {
-  const key = (process.env.FAL_BILLING_KEY || process.env.FAL_KEY || process.env.FAL_API_KEY || '').trim()
+  const key = process.env.FAL_BILLING_KEY?.trim()
   if (!key) return 0
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString()
   const pending = db.from('chat_provider_usage').select('id,receipt,created_at')

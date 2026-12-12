@@ -13,6 +13,7 @@ export function chatFailureDetails(error: unknown) {
     : /(?:output_config|output_format|response_format)\b|json schema|structured outputs|\badditionalProperties\b/i.test(message) ? 'invalid_output_format'
     : /model.{0,60}(?:not supported|not available|not found|unavailable)|not have access to.{0,35}model/i.test(message) ? 'model_unavailable'
     : /max_tokens|maximum tokens|context length|context window|too many tokens/i.test(message) ? 'token_limit'
+    : /failed its brand kit checks: (?:invalid_evidence_id|incomplete_carousel|voice|unsupported_detail|unconfirmed_fact|editorial)\./i.test(message) ? 'brand_kit_' + message.match(/checks: ([a-z_]+)\./i)![1]
     : /could not read the latest brand context/i.test(message) ? 'brand_context_unavailable'
     : status === 401 || status === 403 ? 'provider_authorization'
     : status === 429 ? 'provider_rate_limit'

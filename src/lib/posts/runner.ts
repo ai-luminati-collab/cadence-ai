@@ -116,10 +116,15 @@ export async function runPostJob(
     const inChat = claimed.brand_id.startsWith('brand_chat_')
     if (inChat) logChatFailure('post_' + claimed.kind, error, { id: claimed.id, brandId: claimed.brand_id, attempt: claimed.attempt })
     const failed = await failPostJob(claimed.id, error, db)
-    if (inChat && failed?.status === 'failed' && (claimed.kind === 'picture' || claimed.kind === 'slides')) {
-      await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
-        row.content.finishedPictures || row.approved_at ? null : { content: { ...row.content, pictureStatus: undefined,
-          pictureError: 'I couldn’t finish this design. You can ask me to try again.' } }, db)
+    if (inChat && failed?.status === 'failed') {
+      if (claimed.kind === 'copy') await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
+        !row.content.chatMonth || row.content.stage2Ready || row.approved_at ? null
+          : { content: { ...row.content, productionStatus: 'failed' } }, db)
+      if (claimed.kind === 'picture' || claimed.kind === 'slides') {
+        await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
+          row.content.finishedPictures || row.approved_at ? null : { content: { ...row.content, pictureStatus: undefined,
+            pictureError: 'I couldn’t finish this design. You can ask me to try again.' } }, db)
+      }
     }
     return {
       ok: false,
