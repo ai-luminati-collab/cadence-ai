@@ -523,3 +523,42 @@ test('copy and design inputs cannot cite a removed item from revision history', 
   assert.deepEqual(activeEvidence(kit).map(row => row.id), ['a'])
   assert.doesNotMatch(kitForAgent(kit), /expired/)
 })
+
+test('Gist review refuses over-limit, concurrent and duplicate requests even across fresh runs', async () => {
+  const { reviewBudget } = await import('../src/lib/brand-chat/review-budget.ts')
+  const { reserveChatSpend } = await import('../src/lib/brand-chat/spend.ts')
+  const original = { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_GIT_COMMIT_REF: process.env.VERCEL_GIT_COMMIT_REF }
+  const saved = new Set()
+  const rpc = async (name, { p_id }) => {
+    if (name === 'settle_chat_spend') return true
+    if (saved.has(p_id)) return false
+    saved.add(p_id)
+    return true
+  }
+  const charge = ceiling => reserveChatSpend(rpc, 'brand_chat_abc', null, { provider: 'claude', model: 'test', currency: 'USD', ceiling })
+  try {
+    process.env.VERCEL_ENV = 'preview'
+    process.env.VERCEL_GIT_COMMIT_REF = 'review/gist-journey'
+    assert.throws(() => reviewBudget(9, async () => {}))
+    await assert.rejects(charge(1))
+    for (let step = 0; step <= 8; step++) {
+      await reviewBudget(step, async usage => {
+        const first = charge(1_000_000)
+        await assert.rejects(charge(1))
+        const settle = await first
+        await settle(10, {})
+        await charge(500_000)
+        await assert.rejects(charge(1))
+        assert.equal(usage.open, 500_000)
+        assert.equal(usage.settled, 10)
+      })
+      await assert.rejects(reviewBudget(step, async () => charge(1)))
+    }
+    assert.equal(saved.size, 18)
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+})

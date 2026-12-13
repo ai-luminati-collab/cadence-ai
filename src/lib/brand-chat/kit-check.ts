@@ -58,7 +58,7 @@ export async function verifyBrandKit(setup: ChatSetup, claude: KitClaude): Promi
   const evidence = createKitEvidence(setup)
   const goal = { goal: setup.goal, suppliedBy: 'owner chat', observedAt: setup.goalDate }
   const kit = JSON.stringify({ sections: setup.brandKit?.sections || kitSections, evidence, goal, baseline: setup.baseline,
-    ownerAnswers: setup.kitAnswers ?? [],
+    ownerAnswers: setup.brandKit ? [] : setup.kitAnswers ?? [],
     guardrails: ['No invented prices, claims or approvals.', 'Use only supplied evidence.', 'No unconfirmed urgency.'],
   })
   const version = setup.brandKit?.version || createHash('sha256').update(kit).digest('hex').slice(0, 16)

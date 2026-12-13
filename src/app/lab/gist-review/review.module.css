@@ -1,0 +1,11 @@
+.page{max-width:64rem;margin:auto;padding:clamp(1rem,5vw,4rem);color:#19222b;background:#fafaf7;font:1rem/1.5 system-ui;overflow-wrap:anywhere}
+.page :is(h1,h2){line-height:1.15;letter-spacing:-.03em;margin:.5rem 0}
+.page h1{font-size:clamp(1.75rem,4vw,3rem)}
+.page h2{font-size:1.35rem}
+.page p{white-space:pre-line;margin:.75rem 0}
+.page small{display:block;color:#455761}
+.page button,.page a{display:inline-block;min-height:44px;background:#22337a;color:white;padding:.7rem 1.2rem;border-radius:6px;margin:.8rem 0;cursor:pointer}
+.page button:disabled{opacity:.7;cursor:wait}
+.page section{display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr));margin-top:1.5rem}
+.page article{border-top:1px solid #b9c1c3;padding-top:1rem;min-width:0}
+.page img{width:100%;height:auto;display:block}
