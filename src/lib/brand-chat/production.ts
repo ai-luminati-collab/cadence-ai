@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { brandMayRun } from '@/lib/billing/entitlements'
 import { workspaceAiFor } from '@/lib/billing/ai-usage'
-import type { CompetitorPost } from '@/lib/competitors/data'
+import { profileLink, type CompetitorPost } from '@/lib/competitors/data'
 import { readSite, shortFetch } from '@/lib/plan/reader'
 import { getConnection } from '@/lib/server/connections'
 import { formatBrandKitForAgent } from '@/lib/brand-kit'
@@ -95,13 +95,23 @@ export function providerChatWork(
       }
       const timeZone = country && knownZone[country] || run.setup.timeZone
       const fromSite = instagramHandle(basics.find(fact => fact.type === 'Account' && fact.platform === 'instagram')?.value)
+      const offering = basics.find(row => row.type === 'Industry') || products.find(row => row.type === 'Industry')
+        || basics.find(row => row.type === 'Voice')
+      const category = offering?.value.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 7).join(' ')
+      const competitorQuery = category ? [category, location, 'site:instagram.com', '-"' + named + '"'].filter(Boolean).join(' ') : ''
       const search = await optional(providers(run).search([
         ...(!fromSite && !run.setup.instagram ? [`"${named}" site:instagram.com`] : []),
         ...((location || link.kind === 'listing') ? [`"${named}" ${location ?? ''} business reviews`] : []),
+        competitorQuery,
       ].filter(Boolean)), [])
       const normalized = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-      const identified = search.find(row => instagramHandle(row.url) && normalized(row.title).includes(normalized(named)))
+      const identified = search.find(row => row.query !== competitorQuery && instagramHandle(row.url) && normalized(row.title).includes(normalized(named)))
       const instagram = run.setup.instagram || fromSite || instagramHandle(identified?.url)
+      const competitorSuggestions = [...new Set(search.flatMap(row => {
+        if (!competitorQuery || row.query !== competitorQuery || normalized(row.title).includes(normalized(named))) return []
+        const candidate = profileLink('instagram', row.url)
+        return candidate && instagramHandle(candidate) !== instagram ? [candidate] : []
+      }))].slice(0, 3)
       const profile = instagram ? `https://www.instagram.com/${instagram}/` : website
       const [[current, publicProfile], channelBaselines] = await Promise.all([
         (async () => {
@@ -132,7 +142,7 @@ export function providerChatWork(
       const facts = [...new Map([...basics, ...products, ...feed, ...profileFacts, ...captions]
         .map(fact => [fact.type + ':' + fact.value, fact])).values()].slice(0, 48)
       return {
-        facts, instagram, timeZone, reviewFindings: true, channelBaselines, reelsAvailable: false,
+        facts, instagram, timeZone, competitorSuggestions, reviewFindings: true, channelBaselines, reelsAvailable: false,
         baseline: current ?? {
           ...summarizeAccount(profile, publicProfile ? 'public' : 'unavailable', now, publicProfile?.posts ?? [],
             publicProfile?.followers ?? null),

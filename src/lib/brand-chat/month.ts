@@ -1,3 +1,5 @@
+import { activeEvidence } from './active-evidence'
+import { purposes, type Purpose } from './post-purpose'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
@@ -20,6 +22,7 @@ export type MonthPlan = {
   readyAt?: string; approvedAt?: string; rethinks?: number; reviewDeadline?: string;
 }
 export type MonthPost = {
+  purpose?: Purpose; rationale?: string;
   sessionId: string; evidence: string[]; reviewFlags: Array<'face' | 'product' | 'price' | 'claim'>;
   held?: { question: string; discoveredAt: string }; timelyUntil?: string;
   shareState?: 'ready' | 'shared' | 'not_shared' | 'shelved'; sharedAt?: string; sharedLink?: string; replacedPostId?: string;
@@ -75,17 +78,18 @@ const draftSchema = z.object({
   missingQuestion: z.string().trim().max(180).nullable(),
 }).strict()
 const conceptSchema = z.object({ slots: z.array(z.object({
+  purpose: z.enum(purposes), rationale: z.string().trim().min(2).max(190),
   slot: z.string(), idea: z.string().trim().min(2).max(170), moment: z.string().trim().min(2).max(170),
 }).strict()).min(1).max(200) }).strict()
 const grade = z.object({ passed: z.boolean(), reason: z.string().trim().max(240), missingQuestion: z.string().trim().max(180).nullable(),
   flags: z.array(z.enum(['face', 'product', 'price', 'claim'])).max(4) }).strict()
 
-export async function planMonth(slots: MonthSlot[], kit: ChatBrandKit, setup: ChatSetup, claude: KitClaude) {
-  const prompt = JSON.stringify({ goal: setup.goal, signal: setup.goalSignal, postingScope: setup.postingScope, advice: setup.recommendation,
+export async function planMonth(slots: MonthSlot[], kit: ChatBrandKit, setup: ChatSetup, claude: KitClaude, comparisons: { profile: string; sample: number; tests: string[] }[] = []) {
+  const prompt = JSON.stringify({ goal: setup.goal, comparisons, accountTests: setup.baseline?.tryThis, signal: setup.goalSignal, postingScope: setup.postingScope, advice: setup.recommendation,
     slots: slots.map(slot => ({ slot: slot.id, date: slot.date, channel: slot.channel, format: slot.format })) })
   const answer = conceptSchema.parse(kitJson(await claude(
-    'Plan one distinct customer-facing idea for every given slot. Respect the confirmed work, available facts and claims, language mix, dates, cadence and channel jobs. Start from verified visit reasons and clear reasons to reply. Vary the intent and the call to action across the month. Do not imply a named product is served at a location, a booking is open, an offer is current or holiday hours are confirmed unless the supplied evidence says so. Use a detail that is known, an informative graphic or an honest question in its place. Concepts are internal; the owner reviews finished designs once. Do not invent offers, facts, feedback, competitor claims or deadlines. Return each supplied slot ID exactly once.',
-    prompt, kitForAgent(kit), Math.max(1400, slots.length * 110), zodOutputFormat(conceptSchema),
+    'Plan one distinct customer-facing idea for every given slot. Respect the confirmed work, available facts and claims, language mix, dates, cadence and channel jobs. Choose a purpose for each slot based on the actual goal. Describe the moment that makes this relevant to one customer and give the owner a short rationale for the angle. Vary the problem, proof and next action. Prefer a demonstration over an unearned promise. Treat observed patterns as tests. Never copy competitor text or claim that interactions prove sales. Do not force a quota for any purpose. Do not imply a named product is served at a location, a booking is open, an offer is current or holiday hours are confirmed unless the supplied evidence says so. Use a detail that is known, an informative graphic or an honest question in its place. Concepts are internal; the owner reviews finished designs once. Do not invent offers, facts, feedback, competitor claims or deadlines. Return each supplied slot ID exactly once.',
+    prompt, kitForAgent(kit), Math.max(1400, slots.length * 185), zodOutputFormat(conceptSchema),
   )))
   const mapped = new Map(answer.slots.map(item => [item.slot, item]))
   if (answer.slots.length !== slots.length || mapped.size !== slots.length || slots.some(slot => !mapped.has(slot.id))) {
@@ -94,15 +98,15 @@ export async function planMonth(slots: MonthSlot[], kit: ChatBrandKit, setup: Ch
   return mapped
 }
 
-export function seededMonthPost(slot: MonthSlot, session: MonthPlan, idea: string, moment: string): CalendarPost {
+export function seededMonthPost(slot: MonthSlot, session: MonthPlan, idea: string, moment: string, intent?: { purpose: Purpose; rationale: string }): CalendarPost {
   return { id: slot.id, date: slot.date, platform: channelLabels[slot.channel], format: label[slot.format],
     topic: idea, conceptSummary: moment, pillar: 'Monthly plan', kitVersion: session.kitVersion,
-    productionStatus: 'queued', chatMonth: { sessionId: session.id, evidence: [], reviewFlags: [] } }
+    productionStatus: 'queued', chatMonth: { purpose: intent?.purpose, rationale: intent?.rationale, sessionId: session.id, evidence: [], reviewFlags: [] } }
 }
 
 export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, claude: KitClaude): Promise<CalendarPost> {
   const citations = [
-    ...kit.evidence.map(item => ({ id: item.id, quote: item.quote, source: item.url ?? item.source })),
+    ...activeEvidence(kit).map(item => ({ id: item.id, quote: item.quote, source: item.url ?? item.source })),
     ...(post.ownerFacts ?? []).map((item, index) => ({ id: 'owner-answer:' + index, quote: item.text, source: 'owner' })),
   ].map((item, index) => ({ ...item, ref: 'E' + (index + 1) }))
   if (!citations.length) throw new Error('The Brand Kit has no evidence for this post.')
@@ -114,8 +118,8 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
   const stable = kitForAgent(kit)
   for (let attempt = 0; attempt < 2; attempt++) {
     const written = await claude(
-      'Write one finished post. In evidence cite short ref codes from the supplied citations list, never the longer Brand Kit ids or URLs. Use the brand’s language mix and the real customer moment. Give people a specific reason to act or a question worth answering. When creativeDirection is present, follow it over the previous topic or customer moment. If it asks for a question or graphic without factual claims, cite the brand identity or voice as supporting evidence. Prefer a rewrite without any uncertain detail over asking the owner. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Keep emoji out of on-image copy so the brand font can render it. Captions still follow the Brand Kit emoji rules. Supply content only; a designer will plan the picture separately.',
-      JSON.stringify({ slotDate: post.date, ...(post.chatMonth?.creativeDirection ? { creativeDirection: post.chatMonth.creativeDirection }
+      'Write one finished post. In evidence cite short ref codes from the supplied citations list, never the longer Brand Kit ids or URLs. Use the brand’s language mix and the real customer moment. Open on something the reader sees, needs to do or is struggling with. Make the detail distinctive enough that another brand could not reuse the caption unchanged. Avoid generic questions, motivational filler, invented quotes and engagement bait. Let the image demonstrate one thing and the caption add something useful. When creativeDirection is present, follow it over the previous topic or customer moment. If it asks for a question or graphic without factual claims, cite the brand identity or voice as supporting evidence. Prefer a rewrite without any uncertain detail over asking the owner. Use only sourced prices, facts and claims. Never mention named customers or use a face without permission. If information is missing, make the post work without the detail whenever possible. Set missingQuestion only if this post truly cannot work without a fact. When omitUnconfirmedDetail is true, the owner skipped the question. Write a safe alternative angle without that fact and ask nothing. Provide every carousel slide and short on-image copy for stills. Keep emoji out of on-image copy so the brand font can render it. Captions still follow the Brand Kit emoji rules. Supply content only; a designer will plan the picture separately.',
+      JSON.stringify({ slotDate: post.date, purpose: post.chatMonth?.purpose, rationale: post.chatMonth?.rationale, ...(post.chatMonth?.creativeDirection ? { creativeDirection: post.chatMonth.creativeDirection }
           : { topic: post.topic, customerMoment: post.conceptSummary }), channel: post.platform, format: post.format, correction: revise,
         citations: citations.map(({ ref, quote, source }) => ({ ref, quote, source })),
         omitUnconfirmedDetail: post.chatMonth?.omitHeldClaim || false }),
@@ -152,7 +156,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
       const verified: CalendarPost = {
       ...post, topic: draft.topic, conceptSummary: draft.concept, innerCopyHeadline: draft.headline, innerCopySubcopy: draft.body,
       outerCaption: draft.caption, carouselSlides: draft.carousel.map((slide, index) => ({ ...slide, slideNum: index + 1, visualNote: '' })),
-      stage2Ready: true, productionStatus: 'ready' as const,
+      stage2Ready: true, productionStatus: 'ready' as const, productionError: undefined,
       deliverableMode: post.format === 'Text' ? 'text_only' as const : post.deliverableMode,
       chatMonth: { ...post.chatMonth!, held: undefined, evidence, reviewFlags: [...new Set([...post.chatMonth?.reviewFlags || [], ...draft.flags, ...check.flags])] },
     }
@@ -162,7 +166,7 @@ export async function writeMonthPost(post: CalendarPost, kit: ChatBrandKit, clau
         checkedTextHash: computePostTextFingerprint(verified), issues: [],
       } }
     }
-    revise = (check.reason || '') + ' Remove the disputed claim entirely. Use a known location or fact only if it fits, or write an authentic question or a thank-you with only verified brand voice and identity. Do not carry over the earlier angle if creativeDirection requests a new one.'
+    revise = (check.reason || '') + ' Remove the disputed claim entirely. Use a known location or fact only if it fits, or demonstrate one specific use that the sources support. Do not carry over the earlier angle if creativeDirection requests a new one.'
   }
   if (question) return { ...post, productionStatus: 'ready' as const, chatMonth: {
     ...post.chatMonth!, held: { question, discoveredAt: new Date().toISOString() },

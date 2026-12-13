@@ -64,7 +64,7 @@ export function updateSetup(brand: BrandData, change: z.infer<typeof action>, ow
     const keepInstagram = instagram === setup.instagram
     const reviewedFacts = [...new Map(facts.map(fact => [fact.type + ':' + fact.value.trim().toLowerCase(), fact])).values()]
     const knownCompetitors = reviewedFacts.filter(fact => fact.type === 'Competitor').map(fact => fact.value)
-    return { setup: { ...setup, facts: reviewedFacts, instagram, knownCompetitors,
+    return { setup: { ...setup, facts: reviewedFacts, instagram, knownCompetitors, competitorSuggestions: undefined,
       kitAnswers: [...setup.kitAnswers ?? [], ...answers], findingsReviewedAt: now, onboardingStep: 'goal',
       ...(keepInstagram ? {} : { baseline: undefined, channelBaselines: { ...setup.channelBaselines, instagram: undefined } }),
     }, message: 'Thanks, I’ve saved those details. What would make this month a win for you?' }

@@ -1,3 +1,4 @@
+import { judgeAccount } from '@/lib/competitors/audit'
 import type { Fact } from '@/lib/plan/reader'
 import type { CompetitorPost } from '@/lib/competitors/data'
 import type { MonthPlan } from './month'
@@ -23,7 +24,7 @@ export type ChatMessage = {
 export type Baseline = {
   source: string; date: string; type: 'connected' | 'public' | 'owner' | 'unavailable'; sample: number;
   followers: number | null; postsPerWeek: number | null; likes: number | null; comments: number | null; views: number | null;
-  strongestFormat: string | null; rating: number | null; reviewCount: number | null; sampleLinks: string[]; ownerQuote?: string; ownerFollowersAt?: string; googleReviewSource?: string; bioLink?: string | null;
+  tryThis?: string[]; strongestFormat: string | null; rating: number | null; reviewCount: number | null; sampleLinks: string[]; ownerQuote?: string; ownerFollowersAt?: string; googleReviewSource?: string; bioLink?: string | null;
 }
 export type ChatSetup = {
   shareOnlyChannels?: string[];
@@ -42,7 +43,7 @@ export type ChatSetup = {
   lookPicks?: BrandVisualKit['styleScreenshots'];
   onboardingStep?: OnboardingStep; approvedChannels?: RecommendationChannel[];
   channelBaselines?: Partial<Record<RecommendationChannel, Baseline>>;
-  reelsAvailable?: boolean; knownCompetitors?: string[];
+  reelsAvailable?: boolean; knownCompetitors?: string[]; competitorSuggestions?: string[];
   scopeProposal?: PostingScope; pendingPostingScope?: PostingScope; postingScope?: PostingScope;
   kitAnswers?: { answer: string; question: string; date: string; section?: (typeof kitSections)[number] }[];
 }
@@ -57,7 +58,7 @@ export type ChatRun = {
   setup: ChatSetup | null; body: string; history: Pick<ChatMessage, 'actor' | 'body' | 'kind'>[];
 }
 export type ChatRpc = <T>(name: string, parameters: Record<string, unknown>) => Promise<T>
-export type Research = { facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines']; reelsAvailable?: boolean; reviewFindings?: boolean; instagram?: string; timeZone?: string }
+export type Research = { competitorSuggestions?: string[]; facts: Fact[]; baseline: Baseline; channelBaselines?: ChatSetup['channelBaselines']; reelsAvailable?: boolean; reviewFindings?: boolean; instagram?: string; timeZone?: string }
 export type Work = {
   read: (run: ChatRun) => Promise<Research>;
   understand: (run: ChatRun) => Promise<OwnerTurn>;
@@ -88,6 +89,7 @@ export function summarizeAccount(
   }
   const comparable = [...formats].filter(([, values]) => values.length >= 3)
   comparable.sort((a, b) => (average(b[1]) ?? 0) - (average(a[1]) ?? 0))
+  const audit = judgeAccount({ side: 'brand', name: 'Your account', platform }, posts, now)
   const coversWindow = posts.some(post => Date.parse(post.date) <= exactWindow)
   return {
     source, type, date: now.toISOString(), sample: recent.length, followers,
@@ -96,7 +98,8 @@ export function summarizeAccount(
     views: average(recent
       .filter(post => post.format.toLowerCase() === 'reel' || (platform !== 'instagram' && post.format.toLowerCase() === 'video'))
       .map(post => post.views)),
-    strongestFormat: comparable.length >= 2 ? comparable[0][0] : null,
+    ...(audit.tryThis.length ? { tryThis: audit.tryThis } : {}),
+    strongestFormat: comparable.length >= 2 && average(comparable[0][1]) !== average(comparable[1][1]) ? comparable[0][0] : null,
     rating: null, reviewCount: null, sampleLinks: recent.map(post => post.link),
   }
 }

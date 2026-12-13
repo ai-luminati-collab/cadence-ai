@@ -78,6 +78,7 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
   })
   const postContext = {
     platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption,
+    purpose: post.chatMonth?.purpose, rationale: post.chatMonth?.rationale,
     concept: post.conceptSummary, direction: direction || post.chatMonth?.creativeDirection, aspect: plan.aspect, slides: words,
     products: products.map(({ id, name, photos }) => ({ id, name, hasPhotos: validRefs(photos).length > 0 })),
     selectedProductId: selection?.offer.id,

@@ -505,3 +505,21 @@ test('reviewed facts, corrections and Brain answers travel together into the kit
   assert.equal(explicitGoalTurn({ setup: scope, body: acceptScope }).action, 'accept_scope')
   assert.equal(explicitGoalTurn({ setup: scope, body: 'Looks good, except Friday' }), null)
 })
+
+test('a calendar filter cannot approve hidden, checked-out or flagged posts', async () => {
+  const { postsForReview } = await import('../src/lib/brand-chat/post-purpose.ts')
+  const rows = ['Discovery', 'Action', 'Action', 'Action'].map((purpose, i) => ({
+    id: i, purpose, status: i === 2 ? 'preparing' : 'needs_review', flags: i === 3 ? [{ status: 'needs_check' }] : [],
+  }))
+  assert.deepEqual(postsForReview(rows, 'Action').ready.map(post => post.id), [1])
+  assert.deepEqual(postsForReview(rows, '').ready.map(post => post.id), [0, 1])
+})
+
+test('copy and design inputs cannot cite a removed item from revision history', async () => {
+  const { activeEvidence } = await import('../src/lib/brand-chat/active-evidence.ts')
+  const { kitForAgent } = await import('../src/lib/brand-chat/brand-kit-document.ts')
+  const kit = { sections: [{ name: 'Facts', items: [{ id: 'new', evidence: ['a'] }] }],
+    evidence: [{ id: 'a', quote: 'current' }, { id: 'b', quote: 'expired' }] }
+  assert.deepEqual(activeEvidence(kit).map(row => row.id), ['a'])
+  assert.doesNotMatch(kitForAgent(kit), /expired/)
+})

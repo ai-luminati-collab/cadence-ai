@@ -1,3 +1,4 @@
+import { activeEvidence } from './active-evidence'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
@@ -38,7 +39,7 @@ export function kitJson(raw: string) {
 
 export function createKitEvidence(setup: ChatSetup) {
   const observedAt = setup.baseline?.date ?? setup.goalDate ?? new Date().toISOString()
-  if (setup.brandKit) return setup.brandKit.evidence.map(item => ({
+  if (setup.brandKit) return activeEvidence(setup.brandKit).map(item => ({
     ...item, observedAt: item.date, ownerConfirmed: item.confirmed, confidence: item.confidence === 'high' ? 1 : item.confidence === 'medium' ? 0.8 : 0.5,
   }))
   const sourced = (setup.facts ?? []).filter(fact => /^https:\/\//.test(fact.source)).map((fact, index) => ({

@@ -510,6 +510,9 @@ export interface MonthPlanRationale {
 }
 
 export interface MonthPostPreview {
+  purpose?: string
+  rationale?: string
+  failureReason?: string
   id: string
   deliveryId: string
   dateLabel: string

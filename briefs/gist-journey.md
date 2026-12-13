@@ -13,3 +13,9 @@ Exclude chat brands from the old planner and skip orphaned legacy work before it
 The Mac disconnected after 49 targeted checks and the type check passed on an earlier local revision. This branch was reconstructed from main. Reconcile the local changes through f12a7f7 and Claude’s 28d3ae9 by feature, preserving uncommitted changes. Do not blindly merge duplicate changes. Run type checks, lint, test:v2, test:db and a production build again on the combined revision.
 
 Preview shares live data. Use an isolated Gist draft, with no publishing, scheduling, cap increase, production merge or changes to existing setup. The aggregate provider ceiling is $15. Inspect one finished design before generating the remaining posts. Record receipts and failures here.
+
+## Owner experience
+
+The protected review branch separates findings by topic and keeps earlier messages accessible. Brain answers travel through the findings save into the kit. Suggested goals, tracking choices and a clear acceptance of the current proposal skip language interpretation. Alternative competitor profiles require the owner to add them. Planning can use patterns from at most three confirmed profiles. The calendar stays in date order. A purpose filter limits the approval action to eligible visible posts.
+
+Initial reliability and onboarding checkpoints both built on Vercel. Extracted decision functions passed 10,965 checks including 10,922 month-state assertions. These are isolated logic checks. The browser, full database save, generated copy, image render and founder review still require a real run.

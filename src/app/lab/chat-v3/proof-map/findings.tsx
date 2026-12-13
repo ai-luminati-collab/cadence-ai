@@ -124,6 +124,16 @@ export function Findings({ home, disabled, save }: {
       {baseline.followers != null && baseline.followers.toLocaleString('en-IN') + ' Instagram followers · '}
       {baseline.sample} posts checked{baseline.strongestFormat ? ' · Strongest format is ' + baseline.strongestFormat : ''}
     </p>}
+    {type === 'Account' && baseline?.tryThis?.[0] && <p>Worth testing · {baseline.tryThis[0]}</p>}
+    {type === 'Competitor' && !!setup.competitorSuggestions?.length && <>
+      <p>Possible matches. I’ll compare only the profiles you add.</p>
+      {setup.competitorSuggestions.filter(url => !extra.some(item => item.value === url) && !rows.some(row => row.value === url))
+        .map(url => <div className={s.oneQRow} key={url}>
+          <a href={url} target="_blank" rel="noreferrer">{url.split('/')[3]}</a>
+          <button type="button" className={s.back} disabled={disabled || additions.length >= 15}
+            onClick={() => add([...additions, { type: 'Competitor', value: url }])}>Add competitor</button>
+        </div>)}
+    </>}
     {rows.map(({ index, value }) => {
       const choice = changes[index]?.choice
       return <div key={index} className={s.oneQRow}>

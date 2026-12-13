@@ -7,6 +7,9 @@ import { computeJobInputHash, enqueuePostJob } from '@/lib/posts/jobs'
 import { runPostJob } from '@/lib/posts/runner'
 import { calendarPostFromRow, rowFieldsFromCalendarPost, type PostRow } from '@/lib/posts/types'
 import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
+import { AUDIT_PLATFORMS, runAudit } from '@/lib/competitors/audit'
+import { profileLink } from '@/lib/competitors/data'
+import { instagramHandle } from './business-link'
 import { chatProviders } from './providers'
 import { chatRpc, reserveBrandChatWorkspace } from './production'
 import { monthReadiness } from './job-state'
@@ -42,6 +45,26 @@ export async function writeChatMonthPost(db: SupabaseClient, brand: BrandData, p
   return writeMonthPost(post, kit, claude)
 }
 
+async function compareProfiles(links: string[], providers: ReturnType<typeof chatProviders>, now: Date) {
+  const profiles = new Map<string, typeof AUDIT_PLATFORMS[number]>()
+  for (const link of links) {
+    for (const platform of AUDIT_PLATFORMS) {
+      const url = profileLink(platform, link)
+      if (url) profiles.set(url, platform)
+    }
+    if (profiles.size >= 3) break
+  }
+  if (!profiles.size) return []
+  const targets = [...profiles].map(([name, platform]) => ({ side: 'competitor' as const, name, handles: { [platform]: name } }))
+  const audit = await runAudit(targets, async (platform, url) => {
+    if (platform !== 'instagram') return { posts: await providers.publicPosts(platform, url) }
+    const handle = instagramHandle(url)
+    return handle ? providers.instagram(handle) : null
+  }, now)
+  return audit.accounts.filter(row => row.enoughData && row.tryThis.length)
+    .map(row => ({ profile: row.name, sample: row.postsRead, tests: row.tryThis }))
+}
+
 async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
   const lease = { id: crypto.randomUUID(), at: now.toISOString() }
   let claimed = false
@@ -65,11 +88,12 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
       id: crypto.randomUUID(), status: 'building', cutoff, startedAt: start, postIds: slots.map(slot => slot.id),
       kitVersion: setup.brandKit.version, kitSnapshot: setup.brandKit, renewalMonth: setup.renewal?.reviewBy,
     }
-    const { claude } = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
-    const ideas = await planMonth(slots, setup.brandKit, setup, claude)
+    const providers = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
+    const comparisons = await compareProfiles(setup.postingScope.competitors, providers, now)
+    const ideas = await planMonth(slots, setup.brandKit, setup, providers.claude, comparisons)
     const rows = slots.map(slot => {
       const idea = ideas.get(slot.id)!
-      const post = seededMonthPost(slot, session, idea.idea, idea.moment)
+      const post = seededMonthPost(slot, session, idea.idea, idea.moment, idea)
       const row = rowFieldsFromCalendarPost(brandId, post, { source: 'plan', planSlot: 'chat:' + slot.id, scheduledFor: slot.scheduledFor })
       return { ...row, platform: slot.channel }
     })

@@ -96,13 +96,14 @@ export function monthData(home: ChatHome, month: MonthSnapshot, snapshot?: LiveD
   Pick<MonthScreenProps, 'brand' | 'monthLabel' | 'planSummary' | 'posts' | 'heldPosts' | 'batchApproval' | 'rethink' | 'nextMonth' | 'ideas'> {
   const zone = home.setup!.timeZone
   const datedPosts = month.posts.map((row): MonthPostPreview => ({
-    ...scheduleItem(row, home, snapshot), weekNumber: Math.max(1, Math.min(5,
+    ...scheduleItem(row, home, snapshot), purpose: row.post.chatMonth?.purpose, rationale: row.post.chatMonth?.rationale,
+    weekNumber: Math.max(1, Math.min(5,
       Math.floor((Date.parse(row.post.date) - Date.parse(month.session.startedAt.slice(0,10))) / 604800000) + 1)),
     headline: row.post.innerCopyHeadline || '', subline: row.post.innerCopySubcopy || '',
     caption: row.post.outerCaption || '', flags: reviewFlags(row), layoutStyle: 'editorial',
     isRedo: Boolean(row.post.chatMonth?.creativeDirection), holdFallback: row.post.chatMonth?.held ? 'I’ll rework the post if I can remove the detail.' : undefined,
   }))
-  const ready = datedPosts.filter(item => item.status === 'needs_review')
+  const ready = datedPosts.filter(item => item.status === 'needs_review' && item.flags.every(flag => flag.status === 'confirmed'))
   const heldPosts = datedPosts.filter(item => item.status === 'held' || item.status === 'failed')
   const monthLabel = displayedDate(month.session.startedAt, zone, { month: 'long', year: 'numeric' }) || 'Your month'
   const channels = home.setup?.postingScope?.channels || []
@@ -120,9 +121,9 @@ export function monthData(home: ChatHome, month: MonthSnapshot, snapshot?: LiveD
         weekTheme: channelLabels[item.channel],
       })) },
     posts: datedPosts.filter(row => row.status !== 'held' && row.status !== 'failed'), heldPosts,
-    batchApproval: { readyCount: month.session.status === 'approved' && !ready.length ? month.posts.filter(row => row.approvedAt).length : ready.filter(post => !post.flags.some(flag => flag.status === 'needs_check')).length, heldCount: heldPosts.length, redoCount: datedPosts.filter(row => row.isRedo && row.status === 'preparing').length,
+    batchApproval: { readyCount: ready.length, heldCount: heldPosts.length, redoCount: datedPosts.filter(row => row.isRedo && row.status === 'preparing').length,
       deliverySummary: 'Approved posts go into your calendar. Share-only posts stay in BLANC until you share them.',
-      approved: month.session.status === 'approved' && !ready.length, isFirstMonth: !home.setup?.firstMonthApprovedAt,
+      approved: month.posts.length > 0 && month.posts.every(row => !!row.approvedAt), isFirstMonth: !home.setup?.firstMonthApprovedAt,
       firstPostSummary: [ready[0]?.dateLabel, ready[0]?.localTime].filter(Boolean).join(' · ') },
     rethink: { remainingThisMonth: month.session.rethink ? 0 : 1,
       proposedDirection: month.session.rethink?.reason || '',
