@@ -82,3 +82,17 @@
 .bookingLink button{min-width:48px;min-height:44px}
 
 .liveWorkspace{max-width:1488px;width:100%}
+
+.liveSetup[data-step="findings"]{max-width:100%;grid-template-columns:minmax(0,1fr);margin-top:0}
+.oneQ{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:12px;min-width:0}
+.oneQ h2{font-size:24px;line-height:1.2}
+.oneQRow,.oneQNav{display:flex;align-items:center;gap:12px;min-height:48px}
+.oneQRow{border-bottom:1px solid var(--line);padding-block:6px}
+.oneQRow>:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.oneQNav{flex-wrap:wrap;margin-top:8px}
+.oneQ input,.oneQ textarea,.oneQ select{width:100%;min-width:0;font:inherit}
+.oneQ textarea{padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:5px;resize:vertical}
+.interview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:center}
+.history{margin-top:20px;overflow-wrap:anywhere}
+.history summary{cursor:pointer;color:var(--blue);padding-block:10px}
+@media(max-width:760px),(prefers-reduced-motion:reduce){.brainMap{display:none}.interview{display:block}}

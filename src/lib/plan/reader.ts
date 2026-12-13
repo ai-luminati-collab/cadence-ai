@@ -39,14 +39,23 @@ function safe(raw: string | undefined, page: URL) {
 }
 function items(offers: Offer[], source?: string) {
   const facts: Fact[] = []
-  for (const o of offers.filter((o) => o.stock !== 'out').slice(0, 6)) {
+  // Shops list each size or colour as its own offer: keep one per product name.
+  const seen = new Set<string>()
+  const products = offers.filter((o) => {
+    const key = (o.name ?? '').trim().toLowerCase()
+    if (o.stock === 'out' || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  for (const o of products.slice(0, 6)) {
     const url = source || o.link
     if (!url) continue
     const image = safe(o.photos?.[0]?.url, new URL(url))
     facts.push({
       type: 'Product',
       source: url,
-      value: [o.name, o.price].filter(Boolean).join(' · ').slice(0, 300),
+      // A zero price means the shop has no price for it, never that it is free.
+      value: [o.name, Number(String(o.price ?? '').replace(/[^0-9.]/g, '')) > 0 ? o.price : null].filter(Boolean).join(' · ').slice(0, 300),
       image,
       productId: o.id,
     })

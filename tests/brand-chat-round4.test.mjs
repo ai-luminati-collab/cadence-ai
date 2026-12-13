@@ -479,3 +479,29 @@ test('stop retrying permanent failures and surface unconfirmed settlements', asy
     { provider: 'claude', currency: 'USD', model: 'test', ceiling: 100 })
   await assert.rejects(settle(99, {}), /reconciled/)
 })
+
+test('reviewed facts, corrections and Brain answers travel together into the kit', async () => {
+  const { setupActionSchema, updateSetup } = await import('../src/lib/brand-chat/setup-actions.ts')
+  const { explicitGoalTurn } = await import('../src/lib/brand-chat/turn.ts')
+  const { goals, acceptScope } = await import('../src/lib/brand-chat/brain-questions.ts')
+  const website = 'https://example.com'
+  const brand = { chatOnboarding: { website, onboardingStep: 'findings', facts: [
+    { type: 'Product', value: 'Original', source: website },
+    { type: 'Location', value: 'Remove me', source: website },
+  ] } }
+  const change = { action: 'findings', changes: [{ index: 0, choice: 'fix', value: 'Desktop app' }, { index: 1, choice: 'remove' }],
+    notes: { Customers: 'People reading long reports', Guardrails: 'No prices' },
+    additions: [{ type: 'Competitor', value: 'Example' }] }
+  const input = setupActionSchema.parse({ brandId: 'brand_chat_aabbcc', requestId: randomUUID(), version: 1, change })
+  const { setup } = updateSetup(brand, input.change, () => false)
+  assert.equal(setup.onboardingStep, 'goal')
+  assert.deepEqual(setup.knownCompetitors, ['Example'])
+  const quotes = collectKitEvidence(setup).map(row => row.quote)
+  assert.ok(quotes.includes('People reading long reports') && quotes.includes('No prices') && quotes.includes('Desktop app'))
+  assert.ok(!quotes.includes('Remove me') && !quotes.includes('Original'))
+  for (const body of goals) assert.equal(explicitGoalTurn({ body, setup }).action, 'set_goal')
+  assert.equal(explicitGoalTurn({ body: acceptScope, setup }), null)
+  const scope = { ...setup, onboardingStep: 'scope', recommendation: {}, scopeProposal: {} }
+  assert.equal(explicitGoalTurn({ setup: scope, body: acceptScope }).action, 'accept_scope')
+  assert.equal(explicitGoalTurn({ setup: scope, body: 'Looks good, except Friday' }), null)
+})

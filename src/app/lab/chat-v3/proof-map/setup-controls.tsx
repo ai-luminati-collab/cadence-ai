@@ -5,6 +5,7 @@ import { useState, type ChangeEvent } from 'react'
 import type { z } from 'zod'
 import type { setupActionSchema } from '@/lib/brand-chat/setup-actions'
 import type { ChatHome } from '@/lib/brand-chat/workflow'
+import { Findings } from './findings'
 import s from './map.module.css'
 
 type Change = z.infer<typeof setupActionSchema>['change']
@@ -19,11 +20,6 @@ async function json<T>(response: Response) {
 export function SetupControls({ home, onSave, onOpenConnectors }: {
   home: ChatHome; onSave: (change: Change) => Promise<void>; onOpenConnectors?: () => void
 }) {
-  const [actions, setActions] = useState<Record<number, 'keep' | 'fix' | 'remove'>>({})
-  const [additionalType, setAdditionalType] = useState<'Account' | 'Product' | 'Competitor' | 'Location'>('Account')
-  const [additionalValue, setAdditionalValue] = useState('')
-  const [additions, setAdditions] = useState<{ type: typeof additionalType; value: string }[]>([])
-  const [corrections, setCorrections] = useState<Record<number, string>>({})
   const [photos, setPhotos] = useState<{ name: string; url: string }[]>([])
   const [picks, setPicks] = useState<Pick[]>([])
   const [selected, setSelected] = useState<Pick[]>([])
@@ -116,36 +112,9 @@ export function SetupControls({ home, onSave, onOpenConnectors }: {
     })
   }
 
-  return <div className={s.liveSetup}>
+  return <div className={s.liveSetup} data-step={current}>
     {error && <p role="alert">{error}</p>}
-    {current === 'findings' && <>
-      {setup.baseline?.followers !== null && setup.baseline?.followers !== undefined && <p>{setup.baseline.followers.toLocaleString()} Instagram followers</p>}
-      {records.map(record => <div key={record.index}>
-        <strong>{record.type}</strong><p>{record.value}</p>
-        <label>For the Brand Kit<select value={actions[record.index] || 'keep'} onChange={event => {
-          const choice = event.target.value as 'keep' | 'fix' | 'remove'
-          setActions(values => ({ ...values, [record.index]: choice }))
-        }}><option value="keep">Keep</option><option value="fix">Fix</option><option value="remove">Remove</option></select></label>
-        {actions[record.index] === 'fix' && <label>Correction<input value={corrections[record.index] ?? ''}
-          onChange={event => setCorrections(values => ({ ...values, [record.index]: event.target.value }))} /></label>}
-      </div>)}
-      <details><summary>Add another detail</summary>
-        <label>What are you adding?<select value={additionalType} onChange={event => setAdditionalType(event.target.value as typeof additionalType)}>
-          <option value="Account">Social account</option><option value="Product">Product</option>
-          <option value="Competitor">Competitor</option><option value="Location">Location</option>
-        </select></label>
-        <label>{additionalType === 'Account' ? 'Profile link' : 'Detail'}<input value={additionalValue} onChange={event => setAdditionalValue(event.target.value)} /></label>
-        <button type="button" className={s.back} disabled={disabled || !additionalValue.trim()} onClick={() => {
-          setAdditions(rows => [...rows, { type: additionalType, value: additionalValue.trim() }]); setAdditionalValue('')
-        }}>Add detail</button>
-      </details>
-      {additions.map((addition, i) => <div key={addition.type + i}><span>{addition.value}</span>
-        <button className={s.back} type="button" onClick={() => setAdditions(rows => rows.filter((_, index) => index !== i))}>Remove</button>
-      </div>)}
-      <button className={s.primary} disabled={disabled} onClick={() => save({ action: 'findings', additions, changes: records.map(({ index }) => ({
-        index, choice: actions[index] ?? 'keep', value: corrections[index],
-      })) })}>Save findings</button>
-    </>}
+    {current === 'findings' && <Findings home={home} disabled={disabled} save={save} />}
     {current === 'photos' && <>
       {records.filter(record => record.type === 'Product' && record.image).map(record => <button key={record.index} type="button" className={s.back}
         disabled={disabled || photos.some(photo => photo.url === record.image)}
