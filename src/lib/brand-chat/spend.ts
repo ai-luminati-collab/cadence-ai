@@ -7,7 +7,7 @@ type Charge = {
   provider: Provider; model: string; currency: 'USD' | 'EUR'; ceiling: number;
 }
 
-export class ChatSpendLimit extends Error {}
+export class ChatSpendLimit extends Error { readonly name = 'ChatSpendLimit' }
 
 export async function reserveChatSpend(rpc: ChatRpc, brandId: string, runId: string | null, charge: Charge) {
   const id = randomUUID()
@@ -20,7 +20,8 @@ export async function reserveChatSpend(rpc: ChatRpc, brandId: string, runId: str
     : 'I can’t make another paid request for this brand right now. Your work is saved.')
   return Object.assign(
     async (actual: number, receipt: Receipt) => {
-      await rpc<boolean>('settle_chat_spend', { p_id: id, p_actual: actual, p_receipt: receipt })
+      const saved = await rpc<boolean>('settle_chat_spend', { p_id: id, p_actual: actual, p_receipt: receipt })
+      if (!saved) throw Error('Provider spend could not be reconciled.')
     },
     {
       noteRun: async (requestId: string) => {

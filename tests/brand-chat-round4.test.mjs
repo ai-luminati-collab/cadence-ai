@@ -454,3 +454,28 @@ test('queued and direct chat sends stop after authentication, before credentials
   }
   assert.equal(await queueYouTube({ from: unexpected }, 'brand_chat_test', {}, 'owner', 'approval'), false)
 })
+
+test('chat brands never fall through to interactive copy and need a reviewable draft', async () => {
+  const { chatJobDecision, monthReadiness } = await import('../src/lib/brand-chat/job-state.ts')
+  assert.equal(chatJobDecision('brand_chat_abc', {}), 'skip')
+  assert.equal(chatJobDecision('brand_chat_abc', { chatMonth: { sessionId: 'month' } }), 'chat')
+  assert.equal(chatJobDecision('brand_abc', {}), 'legacy')
+  assert.equal(monthReadiness(0, []), 'blocked')
+  assert.equal(monthReadiness(3, ['failed', 'failed', 'failed']), 'blocked')
+  assert.equal(monthReadiness(2, ['failed', 'held']), 'blocked')
+  assert.equal(monthReadiness(2, ['ready']), 'building')
+  assert.equal(monthReadiness(2, ['ready', 'pending']), 'building')
+  assert.equal(monthReadiness(2, ['failed', 'ready']), 'review')
+})
+
+test('stop retrying permanent failures and surface unconfirmed settlements', async () => {
+  const { terminalChatFailure } = await import('../src/lib/brand-chat/chat-failure.ts')
+  const { ChatSpendLimit, reserveChatSpend } = await import('../src/lib/brand-chat/spend.ts')
+  assert.equal(terminalChatFailure(Error('Your session has expired. Please sign in again.')), true)
+  assert.equal(terminalChatFailure(new ChatSpendLimit()), true)
+  assert.equal(terminalChatFailure({ status: 429 }), false)
+  assert.equal(terminalChatFailure({ status: 503 }), false)
+  const settle = await reserveChatSpend(async name => name === 'reserve_chat_spend', 'brand_chat_abc', null,
+    { provider: 'claude', currency: 'USD', model: 'test', ceiling: 100 })
+  await assert.rejects(settle(99, {}), /reconciled/)
+})

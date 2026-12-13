@@ -15,7 +15,7 @@ const profileActor = 'apify~instagram-profile-scraper'
 const profileCeiling = 150_000
 
 type ChargeWorkspace = (amount: number) => Promise<void>
-export class ClaudeUnavailable extends Error {}
+export class ClaudeUnavailable extends Error { readonly name = 'ClaudeUnavailable' }
 
 async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null

@@ -224,13 +224,8 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
   useEffect(() => {
     let active = true
     if (brand) {
-      let lastResume = 0
       const load = async () => {
         const query = new URLSearchParams({ brandId: brand })
-        if (Date.now() - lastResume >= 8000) {
-          lastResume = Date.now()
-          query.set('resume', '1')
-        }
         const response = await request<ChatHome>(api + '?' + query)
         if (active) setHome(current => current && current.messages.at(-1) && response.messages.at(-1) &&
           current.messages.at(-1)!.seq > response.messages.at(-1)!.seq ? current : response)
@@ -470,7 +465,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onAddExperiment={id => reportAction(sendFromHome('Suggest an experiment based on ' + id + '.'))}
           onCompetitorAction={(id, action) => reportAction(sendFromHome(action === 'make_ours' ? 'Make our own version of ' + id : 'Skip ' + id))}
           onConnectorAction={openConnectors}
-          onRetryJob={() => reportAction(request(api + '?' + new URLSearchParams({ brandId: brand, resume: '1' })))}
+          onRetryJob={() => reportAction(act('resume'))}
           onToggleAgent={(job, enabled) => reportAction(request(api + '?action=team-setting', { brandId: brand, job, enabled }))}
           onSendMessage={(body, subject) => sendFromHome(subject ? `About ${subject.label}: ${body}` : body)}
           onPause={(mode, date) => reportAction(sendFromHome(mode === 'until_date' ? `Pause delivery until ${date}.` : 'Pause delivery.'))}
@@ -482,7 +477,9 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {settingUp && <SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />}
           {settingUp && <SetupControls home={home} onSave={saveSetup} onOpenConnectors={openConnectors} />}
           {home.setup?.brandKit && home.setup.onboardingStep === 'brand_kit' && <button className={s.back} onClick={() => move(BRAND_KIT_NAME)}>Open Brand Kit</button>}
-          {home.setup?.monthSession?.status === 'review' && <button className={s.primary} onClick={() => move('Month')}>Review your finished month</button>}
+          {home.setup?.monthSession && <button className={s.primary} onClick={() => move('Month')}>
+            {home.setup.monthSession.status === 'building' ? 'See progress by post' : 'Review your month'}
+          </button>}
           {(older.length ? olderBefore : home.before) && <button className={s.back} onClick={loadOlder}>Show earlier messages</button>}
           <div role="log" aria-label="Conversation with Blanc" className={s.liveLog}>
             {messages.map(message => <Turn key={message.id} message={message}>
@@ -492,7 +489,7 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           {!settingUp && !latestTaskMessage && task?.status === 'open' && taskControl}
           {!settingUp && home.pending && <p className={s.liveProgress} role="status">I’m working on your last message.</p>}
         </div>}
-        {home && !subpage && settingUp && tab !== 'Home' && !(tab === 'Month' && sessionVisible && month!.session.status !== 'building')
+        {home && !subpage && settingUp && tab !== 'Home' && !(tab === 'Month' && sessionVisible)
           && !(tab === BRAND_KIT_NAME && homeKit) && <div className={s.livePane}>
           <h1>{tab}</h1><SetupProgress setup={home.setup} tab={tab} pending={home.pending} onChat={() => move('Home')} />
         </div>}
@@ -501,13 +498,28 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
           onMarkNoteRead={() => undefined} onDecisionAction={(_, action, note) => reportAction(sendFromHome(note || 'I’ll ' + action + ' the weekly idea.'))}
           onApplyLessonsBatch={ids => lessonAction('apply', ids)} onSkipLessonsBatch={ids => lessonAction('skip', ids)}
           onUndoLesson={id => lessonAction('undo', [id])} onReviseGoal={goal => reportAction(sendFromHome(goal))} onAskAbout={askAbout} />}
+        {home && !subpage && tab === 'Month' && sessionVisible && month && month.session.status === 'building' &&
+          <div className={s.livePane}>
+            <h1>Month</h1>
+            <p role="status">{month.posts.filter(row => row.ready).length} of {month.session.postIds.length} posts ready</p>
+            {month.posts.map(({ post, ready, slot }) => <button type="button" className={s.back} key={post.id} onClick={() => openPost(post.id)}>
+              {slot ? new Date(slot).toLocaleDateString('en-IN', { timeZone: home.setup?.timeZone }) + ' · ' : ''}
+              {post.topic} · {ready ? 'Ready' : post.chatMonth?.held?.question || post.productionError || post.pictureError ||
+                (post.productionStatus === 'failed' ? 'Caption failed' : post.stage2Ready ? 'Design in progress' : 'Writing')}
+            </button>)}
+            {home.editable && <button type="button" className={s.primary} disabled={busy} onClick={async () => {
+              setBusy(true)
+              try { await act('resume') } catch (e) { setError(e instanceof Error ? e.message : 'Try again in a moment.') }
+              finally { setBusy(false) }
+            }}>Continue queued drafts</button>}
+          </div>}
         {home && !subpage && tab === 'Month' && sessionVisible && month && month.session.status !== 'building' && <MonthScreen
           key={month.session.id} {...monthData(home, month, dashboard)} live onApproveBatch={ids => approve(ids)}
           onUndoApproveBatch={() => undefined} onResolveFlag={flagAction} onOpenPost={openPost}
           onRethinkSubmit={reason => reportAction(act('rethink-month', { reason, requestId: crypto.randomUUID() }))}
           onRethinkDecision={decision => { if (decision === 'use_direction' && month.session.rethink) reportAction(act('use-rethink', { requestId: month.session.rethink.requestId })) }}
           onIdeaAction={() => undefined} onOpenNextMonth={() => undefined} onAskAbout={askAbout} />}
-        {home && !subpage && !settingUp && tab === 'Month' && (!sessionVisible || month?.session.status === 'building') &&
+        {home && !subpage && !settingUp && tab === 'Month' && !sessionVisible &&
           <div className={s.livePane}><h1>Month</h1><p role="status">I’ll let you know when the finished designs are ready to review.</p></div>}
         {home && !subpage && tab === BRAND_KIT_NAME && homeKit && <BrandKitScreen
           key={homeKit.kitStatus.version} {...homeKit} onUploadPhoto={uploadPhoto} onSelectSection={() => undefined}
@@ -544,6 +556,10 @@ export default function LiveProofMap({ initialBrand }: { initialBrand: string })
             act('held-question', { id: openPostQuestion.id, choice: answer ? 'answer' : 'skip', answer })
               .then(() => { refreshDashboard(value => value + 1) }) : undefined}
           onSaveCaption={(id, caption) => act('post-edit', { postId: id, version: currentPost.version, operation: 'caption', caption }).then(() => { refreshDashboard(value => value + 1) })}
+          onRetryCopy={home.editable ? async id => {
+            await act('post-edit', { postId: id, version: currentPost.version, operation: 'retry_copy' })
+            refreshDashboard(value => value + 1)
+          } : undefined}
           onRetryPicture={id => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'retry_picture' }))}
           onRequestChange={(id, instruction) => reportAction(act('post-edit', { postId: id, version: currentPost.version, operation: 'direction', instruction }))}
           onSwapPicture={() => undefined}

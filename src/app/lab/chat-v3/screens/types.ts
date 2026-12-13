@@ -660,6 +660,7 @@ export interface PostDetailScreenProps {
       delayedNote?: string
     }
     failureNote?: string
+    copyFailed?: boolean
     pictureFailed?: boolean
   }
   onBack: () => void
@@ -667,6 +668,7 @@ export interface PostDetailScreenProps {
   onOpenMonthApproval: () => void
   onSaveCaption: (postId: string, caption: string) => void | Promise<void>
   onRequestChange: (postId: string, requestText: string) => void
+  onRetryCopy?: (postId: string) => Promise<void>
   onRetryPicture?: (postId: string) => void
   onResolveQuestion?: (answer?: string) => Promise<void>
   onSwapPicture: (postId: string, alternativeId: string) => void

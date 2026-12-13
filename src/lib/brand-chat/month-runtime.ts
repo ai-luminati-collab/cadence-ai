@@ -9,6 +9,7 @@ import { calendarPostFromRow, rowFieldsFromCalendarPost, type PostRow } from '@/
 import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
 import { chatProviders } from './providers'
 import { chatRpc, reserveBrandChatWorkspace } from './production'
+import { monthReadiness } from './job-state'
 import { ChatSpendLimit } from './spend'
 import { chatWeek } from './delivery'
 import { monthSlots, planMonth, seededMonthPost, writeMonthPost, type MonthPlan } from './month'
@@ -184,8 +185,18 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
   for (const { post } of states) if (post.format === 'Reel' && existing.data.some(job => job.post_id === post.id && job.kind === 'reel' && job.status === 'done') && !post.reel?.url) {
     terminal.add(post.id)
   }
-  if (rows.length === session.postIds.length && states.every(({ post }) =>
-    post.chatMonth?.held || monthPostReady(brand, post) || post.productionStatus === 'failed' || terminal.has(post.id))) {
+  const readiness = monthReadiness(session.postIds.length, states.map(({ post }) =>
+    post.chatMonth?.held ? 'held' : monthPostReady(brand, post) ? 'ready'
+      : post.productionStatus === 'failed' || terminal.has(post.id) ? 'failed' : 'pending'))
+  if (readiness === 'blocked') {
+    await chatRpc(db)('send_chat_blanc_message', {
+      p_brand_id: brandId, p_event_key: 'month-blocked:' + session.id, p_kind: 'job_update',
+      p_body: 'No posts are ready yet. Open Month to see what each draft needs.',
+      p_payload: { version: 1, role: 'Designer', job: 'art_director' },
+    })
+    return
+  }
+  if (readiness === 'review') {
     await chatRpc(db)('open_chat_month_review', {
       p_brand: brandId, p_session: session.id, p_ready: new Date().toISOString(),
       p_measured: isProofMapPreview() && !brand.chatOnboarding?.trialWeeks && states.every(({ post }) => monthPostReady(brand, post)),
@@ -214,14 +225,17 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
 }
 
 export async function progressDueChatMonths(db: SupabaseClient) {
-  const candidates = await db.from('brands').select('id,brand_documents(data)').eq('chat_enabled', true).is('archived_at', null).limit(150)
+  const candidates = await db.from('brands').select('id,brand_documents(data)').eq('chat_enabled', true).is('archived_at', null).order('id').limit(150)
   if (candidates.error) throw candidates.error
   const ongoing = candidates.data.filter(({ brand_documents: doc }) => {
     const brand = (Array.isArray(doc) ? doc[0] : doc)?.data as BrandData | undefined
     const setup = brand?.chatOnboarding
     return setup?.onboardingStep === 'prepare_month' || setup?.monthSession?.status === 'building' || setup?.monthSession?.status === 'review' || Boolean(setup && nextChatMonth(setup, new Date()))
-  }).slice(0, 4)
-  await Promise.allSettled(ongoing.map(brand => advanceChatMonth(db, brand.id)))
+  })
+  // Rotate the first batch so four stalled brands cannot starve other months.
+  const start = Math.floor(Date.now() / 60_000) % Math.max(1, ongoing.length)
+  const batch = [...ongoing.slice(start), ...ongoing.slice(0, start)].slice(0, 4)
+  await Promise.allSettled(batch.map(brand => advanceChatMonth(db, brand.id)))
 }
 
 export async function retryChatMonthPost(db: SupabaseClient, brandId: string, postId: string, options: { skip?: boolean } = {}) {

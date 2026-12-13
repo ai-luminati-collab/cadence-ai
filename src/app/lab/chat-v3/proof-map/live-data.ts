@@ -78,7 +78,7 @@ export function scheduleItem(row: PostSnapshot, home: ChatHome, data?: LiveDashb
       : home.setup?.pause || post.chatMonth?.held ? 'held' : (post.productionStatus === 'failed' || post.pictureError && !ready) ? 'failed' : !ready ? 'preparing'
         : !approvedAt ? 'needs_review' : deliveryMode === 'auto_publish' ? 'scheduled' : 'ready_to_share',
     deliveryMode, thumbnail: post.finishedPictures?.urls[0] || post.reel?.coverUrl || '', thumbnailAlt: post.topic,
-    liveUrl: publishedUrl || post.chatMonth?.sharedLink, holdReason: post.chatMonth?.held?.question, failureReason: post.pictureError,
+    liveUrl: publishedUrl || post.chatMonth?.sharedLink, holdReason: post.chatMonth?.held?.question, failureReason: post.productionError || post.pictureError,
   }
 }
 
@@ -200,7 +200,8 @@ export function postData(home: ChatHome, row: PostSnapshot, dashboard?: LiveDash
         return typeof value === 'number' ? [{ label: key, value: value.toLocaleString(), source: post.platform }] : []
       }),
     } : undefined,
-    failureNote: post.pictureError, pictureFailed: Boolean(post.pictureError && !row.ready),
+    failureNote: post.productionStatus === 'failed' && !post.stage2Ready ? post.productionError || 'This caption needs another try.' : post.pictureError,
+    copyFailed: post.productionStatus === 'failed' && !post.stage2Ready, pictureFailed: Boolean(post.pictureError && !row.ready),
   } }
 }
 
