@@ -2,9 +2,11 @@
 -- A hold is written before each paid request and settled after it. When a request is cut off before
 -- settlement (a timeout or a stopped function), the hold used to count at its full ceiling for the rest
 -- of the month, so a few cut-off calls could exhaust the budget while nothing was being spent.
--- No Claude request runs longer than 170 seconds, so a Claude or Scaleway hold that is still unsettled
--- after 15 minutes belongs to a request that ended. Fal and Apify holds keep counting until their
--- receipts are reconciled, because those jobs settle later by design.
+-- No Claude request runs longer than 150 seconds, so a Claude or Scaleway hold that is still unsettled
+-- after 15 minutes belongs to a request that ended. Trade-off: a request cut off after the provider
+-- billed it (a client timeout or a stopped function) also stops counting, so real spend can be slightly
+-- under-counted. Fal and Apify holds keep counting until their receipts are reconciled, because those
+-- jobs settle later by design.
 begin;
 
 create or replace function public.reserve_chat_spend(p_brand text, p_id uuid, p_run uuid, p_provider text,

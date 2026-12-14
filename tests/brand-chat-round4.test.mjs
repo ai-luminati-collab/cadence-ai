@@ -524,8 +524,8 @@ test('copy and design inputs cannot cite a removed item from revision history', 
   assert.doesNotMatch(kitForAgent(kit), /expired/)
 })
 
-test('Gist review refuses over-limit, concurrent and duplicate requests even across fresh runs', async () => {
-  const { reviewBudget } = await import('../src/lib/brand-chat/review-budget.ts')
+test('Gist review caps each part and the whole review, and runs each attempt of a part once', async () => {
+  const { reviewBudget, reviewCaps, reviewTotal } = await import('../src/lib/brand-chat/review-budget.ts')
   const { reserveChatSpend } = await import('../src/lib/brand-chat/spend.ts')
   const original = { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_GIT_COMMIT_REF: process.env.VERCEL_GIT_COMMIT_REF }
   const saved = new Set()
@@ -535,31 +535,56 @@ test('Gist review refuses over-limit, concurrent and duplicate requests even acr
     saved.add(p_id)
     return true
   }
-  const charge = ceiling => reserveChatSpend(rpc, 'brand_chat_abc', null, { provider: 'claude', model: 'test', currency: 'USD', ceiling })
+  const charge = (ceiling, provider = 'claude') => reserveChatSpend(rpc, 'brand_chat_abc', null, { provider, model: 'test', currency: 'USD', ceiling })
+  const job = (step, stage, attempt = 0, prior = 0, run = 'a'.repeat(32)) => ({ step, stage, run, attempt, prior })
   try {
     process.env.VERCEL_ENV = 'preview'
-    process.env.VERCEL_GIT_COMMIT_REF = 'review/gist-journey'
-    assert.throws(() => reviewBudget(9, 'caption', async () => {}))
-    assert.throws(() => reviewBudget(1, undefined, async () => {}))
-    assert.throws(() => reviewBudget(0, 'picture', async () => {}))
+    process.env.VERCEL_GIT_COMMIT_REF = 'claude/blanc-build'
+    assert.throws(() => reviewBudget(job(9, 'caption'), async () => {}))
+    assert.throws(() => reviewBudget(job(1, undefined), async () => {}))
+    assert.throws(() => reviewBudget(job(0, 'picture'), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 2), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 0, -1), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 0, 0, 'short'), async () => {}))
     await assert.rejects(charge(1))
-    const parts = [[0, undefined, 1_500_000], ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap(step => [[step, 'caption', 800_000], [step, 'picture', 700_000]])]
-    for (const [step, stage, cap] of parts) {
-      await reviewBudget(step, stage, async usage => {
-        const first = charge(cap)
-        await assert.rejects(charge(1))
-        const settle = await first
-        // A settled call counts at its real cost, so the unused reservation is free again, never more than the cap.
-        await settle(10, {})
-        await charge(cap - 10)
-        await assert.rejects(charge(1))
-        assert.equal(usage.open, cap - 10)
-        assert.equal(usage.settled, 10)
-      })
-      await assert.rejects(reviewBudget(step, stage, async () => charge(1)))
-    }
-    assert.equal(saved.size, 34)
-    assert.equal(parts.reduce((sum, [, , cap]) => sum + cap, 0), 13_500_000)
+    assert.equal(reviewTotal, 13_500_000)
+    // A photo post: the photo hold stays open (fal bills later) while the design call is held, and a redesign still fits.
+    await reviewBudget(job(1, 'picture'), async usage => {
+      await (await charge(300_000))(80_000, {})
+      await charge(485_000, 'fal')
+      await (await charge(230_000))(20_000, {})
+      await (await charge(400_000))(100_000, {})
+      await charge(400_000)
+      assert.equal(usage.photo, true)
+      assert.equal(usage.settled + usage.open, 1_085_000)
+      await assert.rejects(charge(reviewCaps.picture - 1_085_000 + 1))
+    })
+    // Each attempt of a part runs once. A retry or a new run gets fresh IDs.
+    await assert.rejects(reviewBudget(job(1, 'picture'), async () => charge(1)))
+    await reviewBudget(job(1, 'picture', 1), async () => { await (await charge(1))(1, {}) })
+    await reviewBudget(job(1, 'picture', 0, 0, 'b'.repeat(32)), async () => { await (await charge(1))(1, {}) })
+    // Concurrent reservations in one request are refused until the first is accepted.
+    await reviewBudget(job(2, 'caption'), async usage => {
+      const first = charge(reviewCaps.caption - 1)
+      await assert.rejects(charge(1))
+      const settle = await first
+      await settle(10, {})
+      await charge(reviewCaps.caption - 10)
+      await assert.rejects(charge(1))
+      assert.equal(usage.open, reviewCaps.caption - 10)
+    })
+    // The whole review stops at the total, counting what the ledger already holds from earlier parts.
+    await reviewBudget(job(3, 'caption', 0, reviewTotal - 500_000), async usage => {
+      await assert.rejects(charge(500_001))
+      await (await charge(500_000))(100_000, {})
+      await charge(400_000)
+      await assert.rejects(charge(1))
+      assert.equal(usage.settled + usage.open, 500_000)
+    })
+    await reviewBudget(job(0, undefined), async () => {
+      await charge(reviewCaps.plan)
+      await assert.rejects(charge(1))
+    })
   } finally {
     for (const [key, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[key]
