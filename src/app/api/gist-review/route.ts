@@ -11,6 +11,7 @@ import { chatFailureDetails } from '@/lib/brand-chat/chat-failure'
 import { synthesizeBrandKit, type ChatBrandKit } from '@/lib/brand-chat/brand-kit-document'
 import { monthSlots, planMonth, seededMonthPost, writeMonthPost, type MonthPlan } from '@/lib/brand-chat/month'
 import { gistPreview, reviewBudget } from '@/lib/brand-chat/review-budget'
+import { chatMarkets, monthMoments } from '@/lib/brand-chat/month-moments'
 import { makeFinishedPostPictures } from '@/lib/server/post-picture-pipeline'
 import type { CalendarPost } from '@/stores/brand'
 
@@ -19,9 +20,13 @@ export const maxDuration = 300
 const input = z.object({
   brandId: z.string().regex(/^brand_chat_[a-f0-9]{32}$/),
   step: z.number().int().min(0).max(8),
+  // Each post is two requests, as in production: the caption job, then the picture job.
+  stage: z.enum(['caption', 'picture']).optional(),
   packet: z.string().max(500000).optional(),
   signature: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-})
+  draft: z.string().max(200000).optional(),
+  draftSignature: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).refine(body => body.step === 0 ? !body.stage : !!body.stage)
 type Plan = { kit: ChatBrandKit; posts: CalendarPost[]; version: number; expires: number }
 const send = (body: object, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
@@ -33,7 +38,7 @@ export async function POST(request: Request) {
   }
   const parsed = input.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return send({ error: 'Open the review from the Gist brand.' }, 400)
-  const { brandId, step, packet, signature } = parsed.data
+  const { brandId, step, stage, packet, signature, draft, draftSignature } = parsed.data
   const permission = await checkBrandAccess(brandId, 'edit')
   if (!permission.ok || !permission.userId || !permission.workspaceId) return send({ error: 'Sign in as the workspace owner.' }, 403)
   const db = getAdmin()
@@ -52,7 +57,7 @@ export async function POST(request: Request) {
   const key = Buffer.from(hkdfSync('sha256', secret, permission.userId, 'blanc/gist-review/v1/' + brandId, 32))
   const sign = (text: string) => createHmac('sha256', key).update(text).digest()
   const { claude } = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
-  return reviewBudget(step, async usage => {
+  return reviewBudget(step, stage, async usage => {
     const totals = () => ({ settled: usage.settled, open: usage.open, photo: usage.photo })
     let phase = 'website'
     try {
@@ -68,29 +73,38 @@ export async function POST(request: Request) {
         phase = 'Brand Kit'
         const kit = await synthesizeBrandKit(draft, claude)
         phase = 'calendar'
-        const ideas = await planMonth(slots, kit, draft, claude)
+        const plan = await planMonth(slots, kit, draft, claude, [], monthMoments(chatMarkets(draft), slots[0].date, slots[7].date))
         const session: MonthPlan = { id: crypto.randomUUID(), kitVersion: kit.version, status: 'building',
-          startedAt: now.toISOString(), cutoff: slots[7].date, postIds: slots.map(slot => slot.id) }
+          startedAt: now.toISOString(), cutoff: slots[7].date, postIds: slots.map(slot => slot.id), strategy: plan.strategy }
         const posts = slots.map(slot => {
-          const idea = ideas.get(slot.id)!
+          const idea = plan.slots.get(slot.id)!
           return seededMonthPost(slot, session, idea.idea, idea.moment, idea)
         })
         const text = JSON.stringify({ version, kit, posts, expires: Date.now() + 86_400_000 } satisfies Plan)
-        return send({ packet: text, signature: sign(text).toString('hex'), goal, ...totals() })
+        return send({ packet: text, signature: sign(text).toString('hex'), goal, strategy: plan.strategy, ...totals() })
       }
       if (!packet || !signature || !timingSafeEqual(sign(packet), Buffer.from(signature, 'hex'))) return send({ error: 'Invalid review plan.' }, 400)
       const plan = JSON.parse(packet) as Plan
       if (plan.expires < Date.now() || plan.version !== version) return send({ error: 'The review expired or the saved brand changed.' }, 409)
       const { kit, posts } = plan
-      phase = 'caption'
-      const post = await writeMonthPost(posts[step - 1], kit, claude)
-      if (post.chatMonth?.held || !post.stage2Ready || !post.outerCaption) return send({ error: post.chatMonth?.held?.question || 'Caption incomplete.', ...totals() }, 422)
+      const seeded = posts[step - 1]
+      if (stage === 'caption') {
+        phase = 'caption'
+        const written = await writeMonthPost(seeded, kit, claude)
+        if (written.chatMonth?.held || !written.stage2Ready || !written.outerCaption) return send({ error: written.chatMonth?.held?.question || 'Caption incomplete.', ...totals() }, 422)
+        // The picture request may only design this exact, checked caption.
+        const text = JSON.stringify(written)
+        return send({ caption: written.outerCaption, headline: written.innerCopyHeadline, brief: written.chatMonth?.brief,
+          draft: text, draftSignature: sign('draft:' + signature + ':' + step + ':' + text).toString('hex'), checks: written.chatMonth?.reviewFlags ?? [], ...totals() })
+      }
+      if (!draft || !draftSignature || !timingSafeEqual(sign('draft:' + signature + ':' + step + ':' + draft), Buffer.from(draftSignature, 'hex'))) return send({ error: 'Invalid caption.' }, 400)
+      const post = JSON.parse(draft) as CalendarPost
+      if (post.id !== seeded.id || !post.stage2Ready || !post.outerCaption) return send({ error: 'Invalid caption.' }, 400)
       phase = 'design'
       const brand = { ...snapshot.data, chatOnboarding: { ...setup, brandKit: kit } }
       const batch = await makeFinishedPostPictures({ brand, post })
       if (batch.kitVersion !== kit.version || batch.slides.length !== 1 || !batch.slides[0].png.length) throw Error('Incomplete picture.')
-      return send({ caption: post.outerCaption, png: batch.slides[0].png.toString('base64'),
-        checks: [...new Set([...post.chatMonth?.reviewFlags ?? [], ...(batch.faceVisible ? ['face'] : [])])], ...totals() })
+      return send({ png: batch.slides[0].png.toString('base64'), checks: batch.faceVisible ? ['face'] : [], ...totals() })
     } catch (issue) {
       return send({ error: phase + ' stopped (' + chatFailureDetails(issue).reason + '). Check the ledger before another attempt.', ...totals() }, 422)
     }

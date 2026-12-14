@@ -6,7 +6,8 @@ import { sanitizePlainError } from './state'
 import type { PostJobKind, PostJobRow, PostJobStatus } from './types'
 
 export const JOB_DEADLINE_MS: Record<PostJobKind, number> = {
-  copy: 180_000,
+  // A post may take up to three drafts and two reviews at medium effort (see writeMonthPost).
+  copy: 300_000,
   picture: 250_000,
   slides: 250_000,
   reel: 240_000,

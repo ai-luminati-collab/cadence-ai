@@ -368,7 +368,7 @@ test('Month copy uses short citations and saves the exact Kit and owner fact IDs
     assert.deepEqual(request.citations.map(row => row.id), ['kit-proof', 'owner-answer:0'])
     assert.equal(request.draft.headline, 'YB-04')
     assert.equal(request.draft.caption, 'Which note would you look for? ☕️')
-    return JSON.stringify({ passed: true, reason: 'Sourced', missingQuestion: null, flags: [] })
+    return JSON.stringify({ compliance: { passed: true, reason: 'Sourced', missingQuestion: null, flags: [] }, craft: { passed: true, note: '' } })
   })
   assert.deepEqual(saved.chatMonth.evidence, ['kit-proof', 'owner-answer:0'])
 })
@@ -539,22 +539,27 @@ test('Gist review refuses over-limit, concurrent and duplicate requests even acr
   try {
     process.env.VERCEL_ENV = 'preview'
     process.env.VERCEL_GIT_COMMIT_REF = 'review/gist-journey'
-    assert.throws(() => reviewBudget(9, async () => {}))
+    assert.throws(() => reviewBudget(9, 'caption', async () => {}))
+    assert.throws(() => reviewBudget(1, undefined, async () => {}))
+    assert.throws(() => reviewBudget(0, 'picture', async () => {}))
     await assert.rejects(charge(1))
-    for (let step = 0; step <= 8; step++) {
-      await reviewBudget(step, async usage => {
-        const first = charge(1_000_000)
+    const parts = [[0, undefined, 1_500_000], ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap(step => [[step, 'caption', 800_000], [step, 'picture', 700_000]])]
+    for (const [step, stage, cap] of parts) {
+      await reviewBudget(step, stage, async usage => {
+        const first = charge(cap)
         await assert.rejects(charge(1))
         const settle = await first
+        // A settled call counts at its real cost, so the unused reservation is free again, never more than the cap.
         await settle(10, {})
-        await charge(500_000)
+        await charge(cap - 10)
         await assert.rejects(charge(1))
-        assert.equal(usage.open, 500_000)
+        assert.equal(usage.open, cap - 10)
         assert.equal(usage.settled, 10)
       })
-      await assert.rejects(reviewBudget(step, async () => charge(1)))
+      await assert.rejects(reviewBudget(step, stage, async () => charge(1)))
     }
-    assert.equal(saved.size, 18)
+    assert.equal(saved.size, 34)
+    assert.equal(parts.reduce((sum, [, , cap]) => sum + cap, 0), 13_500_000)
   } finally {
     for (const [key, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[key]

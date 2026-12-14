@@ -79,6 +79,9 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
   const postContext = {
     platform: post.platform, format: post.format, topic: post.topic, caption: post.outerCaption,
     purpose: post.chatMonth?.purpose, rationale: post.chatMonth?.rationale,
+    // The same brief the writer used, so the picture and the caption carry one idea.
+    brief: post.chatMonth?.brief && { pillar: post.chatMonth.brief.pillar, audience: post.chatMonth.brief.audience,
+      hook: post.chatMonth.brief.hook, visual: post.chatMonth.brief.visual },
     concept: post.conceptSummary, direction: direction || post.chatMonth?.creativeDirection, aspect: plan.aspect, slides: words,
     products: products.map(({ id, name, photos }) => ({ id, name, hasPhotos: validRefs(photos).length > 0 })),
     selectedProductId: selection?.offer.id,

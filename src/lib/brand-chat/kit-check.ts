@@ -31,7 +31,12 @@ export type KitCheck = {
   version: string; checkedAt: string; ready: boolean; section?: (typeof kitSections)[number]; question?: string;
   grades?: z.infer<typeof grades>; samples?: z.infer<typeof samples>['posts']; repeat?: z.infer<typeof draft>[];
 }
-export type KitClaude = (system: string, user: string, stableKit?: string, max?: number, format?: OutputConfig['format']) => Promise<string>
+/**
+ * Per-call settings. Effort trades thinking depth for time and cost (thinking is always on for
+ * Opus 5.5, and its tokens count toward max). Step names the call in the cost log.
+ */
+export type ClaudeCall = { effort?: 'low' | 'medium' | 'high'; step?: string; timeoutMs?: number }
+export type KitClaude = (system: string, user: string, stableKit?: string, max?: number, format?: OutputConfig['format'], call?: ClaudeCall) => Promise<string>
 
 export function kitJson(raw: string) {
   return JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))

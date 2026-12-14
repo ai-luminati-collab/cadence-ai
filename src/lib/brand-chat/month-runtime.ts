@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { chatMarkets, monthMoments } from './month-moments'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { getVerificationStatus } from '@/lib/verification-status'
 import { checkedArtwork } from '@/lib/post-artwork'
@@ -90,9 +91,12 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
     }
     const providers = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
     const comparisons = await compareProfiles(setup.postingScope.competitors, providers, now)
-    const ideas = await planMonth(slots, setup.brandKit, setup, providers.claude, comparisons)
+    // Festivals and other dated moments are options for the plan, chosen for where the brand's customers are.
+    const moments = monthMoments(chatMarkets(setup), slots[0].date, cutoff)
+    const plan = await planMonth(slots, setup.brandKit, setup, providers.claude, comparisons, moments)
+    session.strategy = plan.strategy
     const rows = slots.map(slot => {
-      const idea = ideas.get(slot.id)!
+      const idea = plan.slots.get(slot.id)!
       const post = seededMonthPost(slot, session, idea.idea, idea.moment, idea)
       const row = rowFieldsFromCalendarPost(brandId, post, { source: 'plan', planSlot: 'chat:' + slot.id, scheduledFor: slot.scheduledFor })
       return { ...row, platform: slot.channel }
