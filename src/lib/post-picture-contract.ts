@@ -48,6 +48,9 @@ const mark = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('logo'), ...box }).strict(),
 ])
 export const designSchema = z.object({ background: hex, marks: z.array(mark).min(1).max(45) }).strict()
+/** Claude's look at the rendered picture, as the brand's creative director would before it is posted. */
+export const lookSchema = z.object({ good: z.boolean(), fixes: z.array(z.string()) })
+
 export const photoCheckSchema = z.object({
   usable: z.boolean(), faceVisible: z.boolean().optional(), reason: z.string().max(320), visibleText: z.array(z.string()),
   matches: z.array(z.object({ index: z.number().int().nonnegative(), observed: z.string(), matches: z.boolean() }).strict()),

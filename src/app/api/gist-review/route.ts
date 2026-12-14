@@ -117,7 +117,8 @@ export async function POST(request: Request) {
         const slots = monthSlots(brandId, postingScope, setup.timeZone, now)
         if (slots.length !== 8) return send({ error: 'The proposed calendar did not produce eight slots.' }, 422)
         phase = 'Brand Kit'
-        const kit = await synthesizeBrandKit(reviewSetup, claude)
+        // The Brand Kit the owner already has, as the live month uses it; a fresh one only when none is ready.
+        const kit = setup.brandKit?.readyAt ? setup.brandKit : await synthesizeBrandKit(reviewSetup, claude)
         phase = 'calendar'
         const month = await planMonth(slots, kit, reviewSetup, claude, [], monthMoments(chatMarkets(reviewSetup), slots[0].date, slots[7].date))
         const session: MonthPlan = { id: crypto.randomUUID(), kitVersion: kit.version, status: 'building',

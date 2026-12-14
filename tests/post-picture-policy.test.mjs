@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { makeFinishedPostPictures, isFinishedPictureBatch } from '../src/lib/server/post-picture-pipeline.ts'
 import { uploadFinishedPictureBatch } from '../src/lib/server/store-post-pictures.ts'
-import { basePhotoPrompt, briefSchema, designSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
+import { basePhotoPrompt, briefSchema, designSchema, lookSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
 import { renderClaudePicture } from '../src/lib/server/post-artwork-renderer.ts'
 import { newOffer } from '../src/lib/offers/catalog.ts'
 
@@ -49,10 +49,60 @@ test('a carousel uses a Claude brief and Claude code for each slide and only edi
       return Buffer.from('fixture')
     },
   })
-  assert.deepEqual(calls, [briefSchema, photoCheckSchema, designSchema, designSchema])
+  // Each slide gets one look at its rendered picture; a look that fails to parse keeps the picture.
+  assert.deepEqual(calls, [briefSchema, photoCheckSchema, designSchema, lookSchema, designSchema, lookSchema])
   assert.equal(batch.slides.length, 2)
   assert.equal(isFinishedPictureBatch(batch), false)
   await assert.rejects(uploadFinishedPictureBatch({}, 'fixture', batch), /Claude must finish/)
+})
+
+test('Claude looks at the rendered picture once and redraws it when a creative director would not post it', async () => {
+  const calls = []
+  const pngs = [Buffer.from('first'), Buffer.from('second')]
+  let rendered = 0
+  const batch = await makeFinishedPostPictures({ brand, post }, {
+    claude: async (_, system, input, __, schema, max, call) => {
+      calls.push([schema, call?.step, call?.effort])
+      if (schema === briefSchema) return plan([graphic])
+      if (schema === lookSchema) {
+        assert.equal(input[1].source.data, pngs[0].toString('base64'))
+        return { good: false, fixes: ['Set the headline larger and higher', ' '] }
+      }
+      if (call?.step === 'picture_look_redesign') {
+        assert.match(system, /Set the headline larger and higher/)
+        assert.match(system, /You drew this picture before as/)
+        assert.equal(max, 12_000)
+      }
+      return graphicDesign
+    },
+    photo: async () => assert.fail('a graphic post needs no photo'),
+    render: async () => pngs[rendered++],
+  })
+  assert.deepEqual(calls, [
+    [briefSchema, 'picture_brief', 'medium'], [designSchema, 'picture_design', 'high'],
+    [lookSchema, 'picture_look', 'medium'], [designSchema, 'picture_look_redesign', 'high'],
+  ])
+  assert.equal(batch.slides[0].png.toString(), 'second')
+})
+
+test('a failed look keeps the checked picture, and a short time budget lowers the thinking effort', async () => {
+  const calls = []
+  const batch = await makeFinishedPostPictures({ brand, post, budgetMs: 70_000 }, {
+    claude: async (_, __, ___, ____, schema, max, call) => {
+      calls.push([schema, call?.effort])
+      assert.ok(call.timeoutMs <= 70_000)
+      if (schema === briefSchema) return plan([graphic])
+      if (schema === lookSchema) throw new Error('look unavailable')
+      return graphicDesign
+    },
+    photo: async () => assert.fail('a graphic post needs no photo'),
+    render: async () => Buffer.from('only'),
+  })
+  assert.deepEqual(calls, [[briefSchema, 'medium'], [designSchema, 'medium'], [lookSchema, 'medium']])
+  assert.equal(batch.slides[0].png.toString(), 'only')
+  await assert.rejects(makeFinishedPostPictures({ brand, post, budgetMs: 5_000 }, {
+    claude: async () => assert.fail('no call starts without time to finish'), photo: async () => assert.fail(), render: async () => assert.fail(),
+  }), /ran out of time/)
 })
 
 test('graphic-only art uses no image model and renders Claude drawing code', async () => {
@@ -71,6 +121,8 @@ test('Claude corrects bad coordinates without another base photo', async () => {
     claude: async (_, prompt, __, ___, schema) => {
       if (schema === briefSchema) return plan([photo])
       if (schema === photoCheckSchema) return verified
+      // A picture the creative director would post goes out without another drawing.
+      if (schema === lookSchema) return { good: true, fixes: [] }
       designs++
       if (designs === 1) return { ...photoDesign, marks: [{ ...photoDesign.marks[0], y: -5 }, ...photoDesign.marks.slice(1)] }
       assert.match(prompt, /first design failed validation at marks\.0\.y/)

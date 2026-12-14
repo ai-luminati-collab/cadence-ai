@@ -14,7 +14,7 @@ type Budget = {
 const scope = new AsyncLocalStorage<Budget>()
 // Runaway limits for one request. Open calls count at their full hold, and a photo's hold stays open until fal bills it,
 // so a photo post needs room for the photo hold and the design call's hold at the same time.
-export const reviewCaps: Record<ReviewPart, number> = { plan: 1_500_000, caption: 1_200_000, picture: 1_500_000 }
+export const reviewCaps: Record<ReviewPart, number> = { plan: 1_500_000, caption: 1_200_000, picture: 2_000_000 }
 // The whole review, every part, retry and run, stays within $13.50 of the $15 allowance. The ledger is the record:
 // all of the brand's spend from reviewSince counts, at real cost once settled and at the full hold while open.
 export const reviewTotal = 13_500_000
