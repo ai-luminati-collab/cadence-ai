@@ -38,6 +38,16 @@ async function imageAsset(url: string, logo: boolean, readAsset: typeof readPubl
   return loadImage(await image.rotate().resize(2200, 2200, { fit: 'inside', withoutEnlargement: true }).png().toBuffer())
 }
 
+/** Whether a saved logo file can be drawn, so a picture never fails on an unreadable logo. */
+export async function canDrawLogo(url: string, readAsset = readPublicArtworkAsset) {
+  try {
+    await imageAsset(url, true, readAsset)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function fontFiles(design: Pick<PostDesign, 'font' | 'fontUrl'>, readAsset: typeof readPublicArtworkAsset) {
   const name = design.font.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 80) || 'Arial'
   if (design.fontUrl) {

@@ -155,7 +155,11 @@ export async function POST(request: Request) {
       return send({ image: 'data:image/' + (jpeg ? 'jpeg' : 'png') + ';base64,' + image.toString('base64'),
         checks: batch.faceVisible ? ['face'] : [], ...totals() })
     } catch (issue) {
-      return send({ error: phase + ' stopped (' + chatFailureDetails(issue).reason + ').', ...totals() }, 422)
+      const reason = chatFailureDetails(issue).reason
+      // Only uncategorised stops log their message: those are BLANC's own checks, not provider or model text.
+      const own = reason === 'unexpected_step_failure' && issue instanceof Error ? issue.message.slice(0, 120) : undefined
+      console.warn('blanc_review_failed ' + JSON.stringify({ brand: brandId, step, stage: stage ?? 'plan', attempt, phase, reason, own }))
+      return send({ error: phase + ' stopped (' + reason + ').', ...totals() }, 422)
     }
   })
 }

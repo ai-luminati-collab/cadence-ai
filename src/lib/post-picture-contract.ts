@@ -41,7 +41,7 @@ const box = { x: unit, y: unit, w: positive, h: positive }
 const mark = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('rect'), ...box, fill: hex, radius: unit, opacity: z.number().min(0).max(1) }).strict(),
   z.object({ kind: z.literal('ellipse'), ...box, fill: hex, opacity: z.number().min(0).max(1) }).strict(),
-  z.object({ kind: z.literal('type'), ...box, word: z.enum(['headline', 'body', 'brand']), color: hex, size: positive,
+  z.object({ kind: z.literal('type'), ...box, word: z.enum(['headline', 'body']), color: hex, size: positive,
     lineHeight: z.number().min(1).max(2), weight: z.union([z.literal(400), z.literal(700)]),
     align: z.enum(['left', 'center', 'right']) }).strict(),
   z.object({ kind: z.literal('photo'), ...box, fit: z.enum(['contain', 'cover']) }).strict(),
@@ -66,4 +66,17 @@ export function checkPictureDesign(design: PictureDesign, input: { hasPhoto: boo
     || input.exactProduct && design.marks.some(mark => mark.kind === 'photo' && mark.fit !== 'contain')) {
     throw new Error('The picture design did not pass its layout checks.')
   }
+  const logo = design.marks.find(mark => mark.kind === 'logo')
+  if (logo && !logoSignsOff(logo, design.marks)) throw new Error('The picture design did not pass its layout checks.')
+}
+
+type Box = { x: number; y: number; w: number; h: number }
+/** The real logo signs the picture off as a designer would: small, in a corner, inside the margin and clear of the words. */
+export function logoSignsOff(logo: Box, marks: (Box & { kind: string })[]) {
+  const inMargin = logo.x >= 30 && logo.y >= 30 && logo.x + logo.w <= 970 && logo.y + logo.h <= 970
+  const small = logo.w >= 30 && logo.w <= 240 && logo.h >= 30 && logo.h <= 160
+  const corner = (logo.x <= 150 || logo.x + logo.w >= 850) && (logo.y <= 150 || logo.y + logo.h >= 850)
+  const clear = marks.every(mark => mark.kind !== 'type' || mark.x >= logo.x + logo.w + 10 || logo.x >= mark.x + mark.w + 10
+    || mark.y >= logo.y + logo.h + 10 || logo.y >= mark.y + mark.h + 10)
+  return inMargin && small && corner && clear
 }

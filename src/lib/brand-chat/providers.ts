@@ -51,6 +51,9 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
       system: [{ type: 'text', text: lead, ...(stableKit ? { cache_control: { type: 'ephemeral' as const } } : {}) }, { type: 'text', text: system }],
       messages: [{ role: 'user', content: user }],
     }).catch(async error => {
+      // A failed call leaves a line too, so a stopped step shows its cause. Never the prompt or the provider's body.
+      console.warn('blanc_claude_failed ' + JSON.stringify({ step: call.step ?? 'unnamed', brand: run.brandId, effort,
+        ms: Date.now() - started, ...chatFailureDetails(error) }))
       if (error instanceof Anthropic.APIConnectionError || (error instanceof Anthropic.APIError
         && (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500))) {
         throw new ClaudeUnavailable('Claude is temporarily unavailable.', { cause: error })

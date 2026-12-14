@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { makeFinishedPostPictures, isFinishedPictureBatch } from '../src/lib/server/post-picture-pipeline.ts'
 import { uploadFinishedPictureBatch } from '../src/lib/server/store-post-pictures.ts'
-import { basePhotoPrompt, briefSchema, designSchema, lookSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
+import { basePhotoPrompt, briefSchema, designSchema, logoSignsOff, lookSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
+import sharp from 'sharp'
 import { renderClaudePicture } from '../src/lib/server/post-artwork-renderer.ts'
 import { newOffer } from '../src/lib/offers/catalog.ts'
 
@@ -191,4 +192,41 @@ test('the open-model provider refuses still brief and design jobs before any req
   for (const job of ['art_director', 'design_to_code']) {
     await assert.rejects(callZdrChat({ job, system: 'test', user: 'test' }), /Claude authors still-picture/)
   }
+})
+
+test('a chat brand signs its pictures with the real logo from its website, small and clear in a corner, never a lettered name', async () => {
+  const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: '#1E44A8' } }).png().toBuffer()
+  const site = 'data:image/png;base64,' + png.toString('base64')
+  const chatBrand = (image) => ({ id: 'fixture', brandInfo: { name: 'Brand', industry: 'Tea shop' },
+    chatOnboarding: { facts: [{ type: 'Logo', value: image, source: 'https://fixture.test', image }] } })
+  const corner = { kind: 'logo', x: 840, y: 40, w: 100, h: 100 }
+  const run = async (image, marks) => {
+    const asked = []
+    const drawn = []
+    const batch = await makeFinishedPostPictures({ brand: chatBrand(image), post }, {
+      claude: async (_, __, input, ___, schema) => {
+        if (schema === briefSchema) return plan([graphic])
+        if (schema === lookSchema) return { good: true, fixes: [] }
+        asked.push(JSON.parse(input).hasLogo)
+        return { ...graphicDesign, marks }
+      },
+      photo: () => assert.fail('graphic requested a photograph'),
+      render: async (code, input) => { drawn.push(input.logo); return renderClaudePicture(code, input) },
+    })
+    return { batch, asked, drawn }
+  }
+  const signed = await run(site, [type, corner])
+  assert.deepEqual(signed.asked, [true])
+  assert.deepEqual(signed.drawn, [site])
+  assert.equal(signed.batch.slides[0].png.subarray(1, 4).toString(), 'PNG')
+  // A logo file that cannot be drawn leaves the picture without a logo instead of failing it.
+  const unreadable = await run('data:image/png;base64,AAAA', [type])
+  assert.deepEqual(unreadable.asked, [false])
+  assert.deepEqual(unreadable.drawn, [undefined])
+  assert.throws(() => designSchema.parse({ background: '#ffffff', marks: [{ ...type, word: 'brand' }] }))
+  assert.equal(logoSignsOff(corner, [type]), true)
+  assert.equal(logoSignsOff({ ...corner, x: 450, y: 450 }, [type]), false, 'centre of the picture')
+  assert.equal(logoSignsOff({ ...corner, w: 400, h: 200 }, [type]), false, 'too large')
+  assert.equal(logoSignsOff({ ...corner, y: 800 }, [type]), false, 'on top of the words')
+  assert.equal(logoSignsOff({ ...corner, x: 900 }, [type]), false, 'past the margin')
 })

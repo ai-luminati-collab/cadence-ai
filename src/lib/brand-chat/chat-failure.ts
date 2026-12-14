@@ -51,7 +51,11 @@ export function copyFailureMessage(error: unknown) {
 }
 
 export function logChatFailure(step: string, error: unknown, run?: Pick<ChatRun, 'id' | 'brandId' | 'attempt'>) {
+  const details = chatFailureDetails(error)
+  // Only uncategorised failures log their message: those are BLANC's own checks or code errors, not provider or model text.
+  const own = details.reason === 'unexpected_step_failure' && error instanceof Error
+    ? { error: error.name + ': ' + error.message.slice(0, 120) } : {}
   console.error('[brand-chat] step failed', {
-    step, ...(run ? { brandId: run.brandId, runId: run.id, attempt: run.attempt } : {}), ...chatFailureDetails(error),
+    step, ...(run ? { brandId: run.brandId, runId: run.id, attempt: run.attempt } : {}), ...details, ...own,
   })
 }

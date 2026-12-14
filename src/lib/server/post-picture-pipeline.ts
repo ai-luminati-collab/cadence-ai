@@ -15,7 +15,7 @@ import type { ClaudeCall } from '@/lib/brand-chat/kit-check'
 import sharp from 'sharp'
 import { designSlides, postDesign, usesPostPicture } from '@/lib/post-design'
 import { loadRecipeLibrary } from '@/lib/recipe-library'
-import { renderClaudePicture } from './post-artwork-renderer'
+import { canDrawLogo, renderClaudePicture } from './post-artwork-renderer'
 
 type Product = { id: string; name: string; photos: string[]; facts?: Offer['detailList'] }
 type Scene = { offer: Offer; variantId?: string }
@@ -30,7 +30,7 @@ function paced(want: keyof typeof pace, step: string, until: number): ClaudeCall
   return { effort, step, timeoutMs: Math.min(pace[effort], room) }
 }
 
-const LOOK = 'You are this brand\u2019s creative director, checking a finished social post picture before it goes out. The image is the rendered picture; the text gives its brief and words. Judge it as a top creative director would: the idea reads in one second, every word is legible and well set, nothing is clipped, overlapping, cramped or stranded, it uses the brand\u2019s look with intent, and it looks designed for this brand rather than like a template. Set good to true only if you would post it unchanged. Otherwise list up to four specific design changes, each naming the element and what to change.'
+const LOOK = 'You are this brand\u2019s creative director, checking a finished social post picture before it goes out. The image is the rendered picture; the text gives its brief and words. Judge it as a top creative director would: the idea reads in one second, every word is legible and well set, nothing is clipped, overlapping, cramped or stranded, it uses the brand\u2019s look with intent, and it looks designed for this brand rather than like a template, and any logo sits small and clear in a corner. Set good to true only if you would post it unchanged. Otherwise list up to four specific design changes, each naming the element and what to change.'
 
 async function pictureImage(png: Buffer): Promise<Exclude<MessageParam['content'], string>[number]> {
   // Large photo pictures go as a JPEG so the image stays under the provider's size limit.
@@ -125,6 +125,9 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
     return { photos, product, prompt: slide.kind === 'graphic' ? '' : basePhotoPrompt(slide, photos.length > 0) }
   })
   const examples = Object.values(loadRecipeLibrary()).slice(0, 5).map(recipeLine)
+  // A chat brand's logo is the one read from its own website. Without a drawable real logo the picture carries none.
+  const siteLogo = plan.logo ? undefined : brand.chatOnboarding?.facts?.find(fact => fact.type === 'Logo')?.image
+  const brandLogo = plan.logo || (siteLogo && await canDrawLogo(siteLogo) ? siteLogo : undefined)
   const slides: FinishedPictureBatch['slides'] = []
   let faceVisible = false
   for (const [index, slide] of brief.slides.entries()) {
@@ -148,7 +151,7 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
       if (!verdict.usable || product?.facts && compareSceneDetails(product.facts, { ...verdict, complete: true })) throw new Error('The photograph did not pass Claude’s product and picture check.')
     }
     const word = { headline: words[index].headline, body: words[index].body || '', brand: plan.brandName }
-    const logo = scene ? undefined : plan.logo
+    const logo = scene ? undefined : brandLogo
     const hasPhoto = Boolean(photo)
     const hasLogo = Boolean(logo)
     const content = JSON.stringify({
@@ -160,7 +163,7 @@ export async function makeFinishedPostPictures(request: PictureRequest, deps = {
       hasHeadline: Boolean(word.headline), hasBody: Boolean(word.body) }
     const instruction = `${DESIGN_JUDGEMENT}
 ${designSkill('05')}
-Write the finished picture as ordered drawing code. You author every layer and its exact coordinates, colours and sizing. The grid is 1000 by 1000 then scaled to the stated aspect. For every mark: x and y are at least 0, width and height are at least 1, x + w is at most 1000, and y + h is at most 1000. This includes decorative shapes. Check the arithmetic before returning your design. Use each non-empty headline and body once, the provided photo once if present, and the real logo exactly once if present. Keep space for wrapped lines. Do not write new text or invent visual claims. The supplied recipes are examples only. A product photo must use contain, with its product unobstructed.`
+Write the finished picture as ordered drawing code. You author every layer and its exact coordinates, colours and sizing. The grid is 1000 by 1000 then scaled to the stated aspect. For every mark: x and y are at least 0, width and height are at least 1, x + w is at most 1000, and y + h is at most 1000. This includes decorative shapes. Check the arithmetic before returning your design. Use each non-empty headline and body once, the provided photo once if present, and the real logo exactly once if present. Place the logo as a small sign-off in one corner: inside a 40-unit margin, about 70 to 110 units for a square mark or up to 220 wide for a wide wordmark, with at least 10 units of clear space from every text box. Never letter the brand name as a stand-in logo. Keep space for wrapped lines. Do not write new text or invent visual claims. The supplied recipes are examples only. A product photo must use contain, with its product unobstructed.`
     const designInput = photo ? [{ type: 'text' as const, text: content }, image(photo)] : content
     const design = async (adjustment: string, step: string) => {
       const call = paced('high', step, slideEnd)
@@ -175,7 +178,7 @@ Write the finished picture as ordered drawing code. You author every layer and i
     } catch (issue) {
       if (!(issue instanceof ZodError) && (!(issue instanceof Error) || issue.message !== 'The picture design did not pass its layout checks.')) throw issue
       const errors = issue instanceof ZodError
-        ? issue.issues.slice(0, 5).map(row => row.path.join('.') + ' (' + row.code + ')').join(', ') : 'mark bounds or required layers'
+        ? issue.issues.slice(0, 5).map(row => row.path.join('.') + ' (' + row.code + ')').join(', ') : 'mark bounds, required layers, or the logo corner, size and clear space'
       code = await design(`\nYour first design failed validation at ${errors}. Return a new, simpler drawing with every required layer and all its bounds on canvas.`, 'picture_redesign')
     }
     const draw = (drawing: typeof code) => deps.render(drawing, { aspect: plan.aspect, font: plan.font, fontUrl: plan.fontUrl, photo, logo, words: word })
