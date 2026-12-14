@@ -77,9 +77,10 @@ export async function POST(request: Request) {
   if (owner?.created_by !== permission.userId) return send({ error: 'Only the workspace owner can start this test.' }, 403)
   const snapshot = await readBrandDocument(brandId, db)
   const setup = snapshot?.data.chatOnboarding
-  if (!snapshot || !setup || !setup.goal || !setup.scopeProposal || setup.monthSession ||
-      businessLink(setup.website).key !== 'readthegist.app') return send({ error: 'This review needs the Gist setup with its pending plan. No charge.' }, 409)
-  const scope = setup.scopeProposal
+  // The review writes nothing, so it can run before or after the owner accepts a plan or starts a month.
+  const scope = setup?.scopeProposal ?? setup?.postingScope
+  if (!snapshot || !setup || !setup.goal || !scope ||
+      businessLink(setup.website).key !== 'readthegist.app') return send({ error: 'This review needs the Gist brand with its goal and posting plan. No charge.' }, 409)
   const goal = setup.goal
   const version = snapshot.version
   // Authenticate the exact server-created plan across requests. The browser cannot supply its own prompts, facts or assets.
