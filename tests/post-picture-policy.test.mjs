@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { makeFinishedPostPictures, isFinishedPictureBatch } from '../src/lib/server/post-picture-pipeline.ts'
 import { uploadFinishedPictureBatch } from '../src/lib/server/store-post-pictures.ts'
-import { basePhotoPrompt, briefSchema, designSchema, logoSignsOff, lookSchema, photoCheckSchema } from '../src/lib/post-picture-contract.ts'
+import { basePhotoPrompt, briefSchema, designSchema, logoSignsOff, lookSchema, photoCheckSchema, settleLogo } from '../src/lib/post-picture-contract.ts'
 import sharp from 'sharp'
 import { renderClaudePicture } from '../src/lib/server/post-artwork-renderer.ts'
 import { newOffer } from '../src/lib/offers/catalog.ts'
@@ -229,4 +229,12 @@ test('a chat brand signs its pictures with the real logo from its website, small
   assert.equal(logoSignsOff({ ...corner, w: 400, h: 200 }, [type]), false, 'too large')
   assert.equal(logoSignsOff({ ...corner, y: 800 }, [type]), false, 'on top of the words')
   assert.equal(logoSignsOff({ ...corner, x: 900 }, [type]), false, 'past the margin')
+  // A badly placed logo is moved to a clear corner by code, or left out when no corner is clear.
+  const centred = { ...corner, x: 450, y: 450 }
+  const moved = settleLogo({ background: '#ffffff', marks: [type, centred] }).marks.find(mark => mark.kind === 'logo')
+  assert.ok(moved && logoSignsOff(moved, [type]))
+  const full = { ...type, x: 40, y: 40, w: 920, h: 920 }
+  assert.deepEqual(settleLogo({ background: '#ffffff', marks: [full, centred] }).marks, [full])
+  const placed = await run(site, [type, centred])
+  assert.deepEqual(placed.drawn, [site])
 })

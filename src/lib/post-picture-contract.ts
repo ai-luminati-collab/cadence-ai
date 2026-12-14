@@ -80,3 +80,17 @@ export function logoSignsOff(logo: Box, marks: (Box & { kind: string })[]) {
     || mark.y >= logo.y + logo.h + 10 || logo.y >= mark.y + mark.h + 10)
   return inMargin && small && corner && clear
 }
+
+/** Keeps Claude's logo when it signs off well; otherwise moves it to the first clear corner, or leaves it out. */
+export function settleLogo(design: PictureDesign): PictureDesign {
+  const index = design.marks.findIndex(mark => mark.kind === 'logo')
+  const logo = design.marks[index]
+  if (!logo || logoSignsOff(logo, design.marks)) return design
+  const w = Math.min(Math.max(logo.w, 60), 200)
+  const h = Math.min(Math.max(logo.h, 60), 110)
+  for (const [x, y] of [[940 - w, 940 - h], [60, 60], [940 - w, 60], [60, 940 - h]]) {
+    const moved = { ...logo, x, y, w, h }
+    if (logoSignsOff(moved, design.marks)) return { ...design, marks: design.marks.map((mark, i) => i === index ? moved : mark) }
+  }
+  return { ...design, marks: design.marks.filter((_, i) => i !== index) }
+}

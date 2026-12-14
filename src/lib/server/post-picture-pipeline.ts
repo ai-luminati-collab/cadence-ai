@@ -10,7 +10,7 @@ import { generateFalVisual } from '@/lib/fal-visual-router'
 import { readOffers, sceneRefs, type Offer } from '@/lib/offers/catalog'
 import { compareSceneDetails } from '@/lib/offers/scene-accuracy'
 import { offerOnPost } from '@/lib/offers/checks'
-import { basePhotoPrompt, briefSchema, checkPictureDesign, designSchema, lookSchema, photoCheckSchema } from '@/lib/post-picture-contract'
+import { basePhotoPrompt, briefSchema, checkPictureDesign, designSchema, lookSchema, photoCheckSchema, settleLogo } from '@/lib/post-picture-contract'
 import type { ClaudeCall } from '@/lib/brand-chat/kit-check'
 import sharp from 'sharp'
 import { designSlides, postDesign, usesPostPicture } from '@/lib/post-design'
@@ -167,9 +167,12 @@ Write the finished picture as ordered drawing code. You author every layer and i
     const designInput = photo ? [{ type: 'text' as const, text: content }, image(photo)] : content
     const design = async (adjustment: string, step: string) => {
       const call = paced('high', step, slideEnd)
-      const code = designSchema.parse(await deps.claude(brand.id, instruction + adjustment, designInput, stableKit, designSchema,
+      const drawn = designSchema.parse(await deps.claude(brand.id, instruction + adjustment, designInput, stableKit, designSchema,
         call.effort === 'low' ? 4000 : 12_000, call))
-      checkPictureDesign(code, layout)
+      // A badly placed logo is moved to a clear corner, or left out, so the logo alone never fails a picture.
+      const code = settleLogo(drawn)
+      const dropped = drawn.marks.length !== code.marks.length
+      checkPictureDesign(code, dropped ? { ...layout, hasLogo: false } : layout)
       return code
     }
     let code
