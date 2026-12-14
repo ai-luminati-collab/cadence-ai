@@ -41,13 +41,16 @@ const box = { x: unit, y: unit, w: positive, h: positive }
 const mark = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('rect'), ...box, fill: hex, radius: unit, opacity: z.number().min(0).max(1) }).strict(),
   z.object({ kind: z.literal('ellipse'), ...box, fill: hex, opacity: z.number().min(0).max(1) }).strict(),
-  z.object({ kind: z.literal('type'), ...box, word: z.enum(['headline', 'body', 'brand']), color: hex, size: positive,
+  z.object({ kind: z.literal('type'), ...box, word: z.enum(['headline', 'body']), color: hex, size: positive,
     lineHeight: z.number().min(1).max(2), weight: z.union([z.literal(400), z.literal(700)]),
     align: z.enum(['left', 'center', 'right']) }).strict(),
   z.object({ kind: z.literal('photo'), ...box, fit: z.enum(['contain', 'cover']) }).strict(),
   z.object({ kind: z.literal('logo'), ...box }).strict(),
 ])
 export const designSchema = z.object({ background: hex, marks: z.array(mark).min(1).max(45) }).strict()
+/** Claude's look at the rendered picture, as the brand's creative director would before it is posted. */
+export const lookSchema = z.object({ good: z.boolean(), fixes: z.array(z.string()) })
+
 export const photoCheckSchema = z.object({
   usable: z.boolean(), faceVisible: z.boolean().optional(), reason: z.string().max(320), visibleText: z.array(z.string()),
   matches: z.array(z.object({ index: z.number().int().nonnegative(), observed: z.string(), matches: z.boolean() }).strict()),
@@ -63,4 +66,31 @@ export function checkPictureDesign(design: PictureDesign, input: { hasPhoto: boo
     || input.exactProduct && design.marks.some(mark => mark.kind === 'photo' && mark.fit !== 'contain')) {
     throw new Error('The picture design did not pass its layout checks.')
   }
+  const logo = design.marks.find(mark => mark.kind === 'logo')
+  if (logo && !logoSignsOff(logo, design.marks)) throw new Error('The picture design did not pass its layout checks.')
+}
+
+type Box = { x: number; y: number; w: number; h: number }
+/** The real logo signs the picture off as a designer would: small, in a corner, inside the margin and clear of the words. */
+export function logoSignsOff(logo: Box, marks: (Box & { kind: string })[]) {
+  const inMargin = logo.x >= 30 && logo.y >= 30 && logo.x + logo.w <= 970 && logo.y + logo.h <= 970
+  const small = logo.w >= 30 && logo.w <= 240 && logo.h >= 30 && logo.h <= 160
+  const corner = (logo.x <= 150 || logo.x + logo.w >= 850) && (logo.y <= 150 || logo.y + logo.h >= 850)
+  const clear = marks.every(mark => mark.kind !== 'type' || mark.x >= logo.x + logo.w + 10 || logo.x >= mark.x + mark.w + 10
+    || mark.y >= logo.y + logo.h + 10 || logo.y >= mark.y + mark.h + 10)
+  return inMargin && small && corner && clear
+}
+
+/** Keeps Claude's logo when it signs off well; otherwise moves it to the first clear corner, or leaves it out. */
+export function settleLogo(design: PictureDesign): PictureDesign {
+  const index = design.marks.findIndex(mark => mark.kind === 'logo')
+  const logo = design.marks[index]
+  if (!logo || logoSignsOff(logo, design.marks)) return design
+  const w = Math.min(Math.max(logo.w, 60), 200)
+  const h = Math.min(Math.max(logo.h, 60), 110)
+  for (const [x, y] of [[940 - w, 940 - h], [60, 60], [940 - w, 60], [60, 940 - h]]) {
+    const moved = { ...logo, x, y, w, h }
+    if (logoSignsOff(moved, design.marks)) return { ...design, marks: design.marks.map((mark, i) => i === index ? moved : mark) }
+  }
+  return { ...design, marks: design.marks.filter((_, i) => i !== index) }
 }

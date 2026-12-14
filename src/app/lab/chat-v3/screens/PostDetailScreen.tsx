@@ -46,6 +46,7 @@ export default function PostDetailScreen({
   onOpenMonthApproval,
   onSaveCaption,
   onRequestChange,
+  onRetryCopy,
   onRetryPicture,
   onResolveQuestion,
   onSwapPicture,
@@ -187,7 +188,19 @@ export default function PostDetailScreen({
       </div>
 
       {/* Failure or Held exception banner (P03 / E02 / E03) */}
-      {post.failureNote && (!live || !post.pictureFailed) && (
+      {live && post.copyFailed && <section className={s.section} role="status">
+        <h2 className={s.h2}>Caption unfinished</h2>
+        <p>{post.failureNote}</p>
+        {actionError && <p role="alert">{actionError}</p>}
+        {onRetryCopy && <button type="button" disabled={actionPending} className={s.primaryBtn} onClick={async () => {
+          setActionPending(true)
+          setActionError('')
+          try { await onRetryCopy(post.id) }
+          catch (error) { setActionError(error instanceof Error ? error.message : 'Try again in a moment.') }
+          finally { setActionPending(false) }
+        }}>Retry caption</button>}
+      </section>}
+      {post.failureNote && (!live || (!post.pictureFailed && !post.copyFailed)) && (
         <section className={s.section} data-tone="alert" style={{ marginBottom: 16 }} aria-labelledby="post-failure-heading">
           <h2 id="post-failure-heading" className={s.h2}>Needs attention before sending</h2>
           <p style={{ margin: '6px 0' }}>{post.failureNote}</p>

@@ -3,6 +3,8 @@ import { newOffer } from '@/lib/offers/catalog'
 import { z } from 'zod'
 import { editBrandKit, includeKitLookPicks, markKitReady } from './brand-kit-document'
 import { kitSections } from './kit-check'
+import { brainPrompts, type BrainSection } from './brain-questions'
+import { accountPlatform } from './account-profile'
 import { instagramHandle } from './business-link'
 import type { ChatSetup } from './workflow'
 
@@ -10,7 +12,8 @@ const title = z.string().trim().min(1).max(100)
 const detail = z.string().trim().min(1).max(800)
 const link = z.url({ protocol: /^https$/ }).max(2200)
 const action = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('findings'), changes: z.array(z.object({
+  z.object({ action: z.literal('findings'),
+    notes: z.partialRecord(z.enum(Object.keys(brainPrompts) as BrainSection[]), z.string().trim().max(440)).optional(), changes: z.array(z.object({
     index: z.number().int().min(0).max(100), choice: z.enum(['keep', 'fix', 'remove']), value: detail.optional(),
   })).max(50), additions: z.array(z.object({ type: z.enum(['Account', 'Product', 'Competitor', 'Location']), value: detail })).max(15).optional() }),
   z.object({ action: z.literal('photos'), photos: z.array(z.object({ name: title, url: link })).max(18) }),
@@ -37,31 +40,32 @@ export function updateSetup(brand: BrandData, change: z.infer<typeof action>, ow
   }
   if (change.action === 'findings') {
     requireStep('findings')
+    const answers = (Object.keys(brainPrompts) as BrainSection[]).flatMap(section => {
+      const answer = change.notes?.[section]?.trim()
+      return answer ? [{ answer, question: brainPrompts[section][0], section, date: now }] : []
+    })
     const reviewed = new Map(change.changes.map(item => [item.index, item]))
     const facts = (setup.facts || []).flatMap((fact, index) => {
       const review = reviewed.get(index)
       if (!review) return [fact]
       if (review.choice === 'remove') return []
       if (review.choice === 'fix' && !review.value) throw new Error('Enter the correction first.')
-      const value = review.value ?? fact.value
-      const platform = fact.type === 'Account' && value !== fact.value && instagramHandle(value) ? 'instagram' : fact.platform
+      const value = review.choice === 'fix' ? review.value! : fact.value
+      const platform = fact.type === 'Account' && value !== fact.value ? accountPlatform(value) : fact.platform
       return [{ ...fact, value, platform, review: review.choice === 'keep' ? 'kept' as const : 'fixed' as const }]
     })
     for (const addition of change.additions || []) {
       const valid = link.safeParse(addition.value)
       if (addition.type === 'Account' && !valid.success) throw new Error('Add the full profile link.')
-      const platform = addition.type === 'Account'
-        ? instagramHandle(addition.value) ? 'instagram'
-          : /facebook\.com\//.test(addition.value) ? 'facebook'
-          : /linkedin\.com\//.test(addition.value) ? 'linkedin'
-          : /(?:twitter|x)\.com\//.test(addition.value) ? 'x' : undefined : undefined
-      if (addition.type === 'Account' && !platform) throw new Error('Choose a supported social profile.')
+      const platform = addition.type === 'Account' ? accountPlatform(addition.value) : undefined
       facts.push({ ...addition, source: valid.success ? valid.data : setup.website, platform, review: 'fixed' })
     }
     const instagram = instagramHandle(facts.find(fact => fact.type === 'Account' && fact.platform === 'instagram')?.value)
     const keepInstagram = instagram === setup.instagram
-    const knownCompetitors = facts.filter(fact => fact.type === 'Competitor').map(fact => fact.value)
-    return { setup: { ...setup, facts, instagram, knownCompetitors, findingsReviewedAt: now, onboardingStep: 'goal',
+    const reviewedFacts = [...new Map(facts.map(fact => [fact.type + ':' + fact.value.trim().toLowerCase(), fact])).values()]
+    const knownCompetitors = reviewedFacts.filter(fact => fact.type === 'Competitor').map(fact => fact.value)
+    return { setup: { ...setup, facts: reviewedFacts, instagram, knownCompetitors, competitorSuggestions: undefined,
+      kitAnswers: [...setup.kitAnswers ?? [], ...answers], findingsReviewedAt: now, onboardingStep: 'goal',
       ...(keepInstagram ? {} : { baseline: undefined, channelBaselines: { ...setup.channelBaselines, instagram: undefined } }),
     }, message: 'Thanks, I’ve saved those details. What would make this month a win for you?' }
   }

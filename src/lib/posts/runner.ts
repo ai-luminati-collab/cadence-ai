@@ -10,7 +10,8 @@ import { getConnection } from '@/lib/server/connections'
 import { claimPublish, finishPublish } from '@/lib/server/ledger'
 import { executePublishRequest } from '@/lib/publish-service'
 import { mergeCalendarPublishResult } from '@/lib/publish-contract'
-import { logChatFailure } from '@/lib/brand-chat/chat-failure'
+import { chatJobDecision } from '@/lib/brand-chat/job-state'
+import { copyFailureMessage, logChatFailure, terminalChatFailure } from '@/lib/brand-chat/chat-failure'
 import { getPublishText } from '@/lib/post-copy'
 import { BUDGETS } from '@/lib/copy-jobs'
 import type { BrandData, CalendarPost } from '@/stores/brand'
@@ -66,36 +67,39 @@ export async function runPostJob(
     if (claimed.kind === 'copy' && claimed.brand_id.startsWith('brand_chat_')) {
       const lookup = await getPostRow(claimed.brand_id, claimed.post_id, db)
       const post = lookup.row && calendarPostFromRow(lookup.row)
-      if (post?.chatMonth) {
-        const brand = await readBrandDocument(claimed.brand_id, db)
-        if (!brand) throw new Error('Brand details are unavailable.')
-        const { writeChatMonthPost } = await import('@/lib/brand-chat/month-runtime')
-        const written = await writeChatMonthPost(db, brand.data, post)
-        const updated = await updatePostRowVersioned(claimed.brand_id, post.id, row => {
-          if (row.version !== lookup.row?.version) return null
-          return { content: written }
-        }, db)
-        if (!updated.ok || updated.version !== (lookup.row?.version ?? 0) + 1) throw new Error('The post changed while its caption was being written.')
-        if (written.chatMonth?.held) {
-          const question = await createOwnerQuestion({
-            brandId: claimed.brand_id, postId: post.id, source: 'post',
-            prompt: written.chatMonth.held.question, why: 'This post needs one fact before I can use it.',
-          }, db)
-          if (!question.ok) throw new Error('Could not save the post’s missing-fact question.')
-        }
-        if (!written.chatMonth?.held && usesPostPicture(written)) {
-          const picture = await enqueuePostJob({
-            postId: post.id, brandId: claimed.brand_id, kind: 'picture', lane: claimed.lane,
-            inputHash: computeJobInputHash(post.id, 'picture', { copyVersion: updated.version }),
-          }, db)
-          if (!picture.ok) throw new Error(picture.error)
-          if (claimed.lane === 'now' && picture.job.status === 'queued') dispatchPostJob(picture.job.id, { db })
-        }
-        await completePostJob(claimed.id, { outcome: written.chatMonth?.held ? 'questions' : 'ready' }, db)
-        return { ok: true, status: 'done' }
+      if (!post) throw Error('Post not found.')
+      if (chatJobDecision(claimed.brand_id, post) === 'skip') {
+        await completePostJob(claimed.id, { skipped: true, reason: 'legacy_plan_for_chat_brand' }, db)
+        return { ok: true, status: 'skipped' }
       }
+      const brand = await readBrandDocument(claimed.brand_id, db)
+      if (!brand) throw new Error('Brand details are unavailable.')
+      const { writeChatMonthPost } = await import('@/lib/brand-chat/month-runtime')
+      const written = await writeChatMonthPost(db, brand.data, post)
+      const updated = await updatePostRowVersioned(claimed.brand_id, post.id, row => {
+        if (row.version !== lookup.row?.version) return null
+        return { content: written }
+      }, db)
+      if (!updated.ok || updated.version !== (lookup.row?.version ?? 0) + 1) throw new Error('The post changed while its caption was being written.')
+      if (written.chatMonth?.held) {
+        const question = await createOwnerQuestion({
+          brandId: claimed.brand_id, postId: post.id, source: 'post',
+          prompt: written.chatMonth.held.question, why: 'This post needs one fact before I can use it.',
+        }, db)
+        if (!question.ok) throw new Error('Could not save the post’s missing-fact question.')
+      }
+      if (!written.chatMonth?.held && usesPostPicture(written)) {
+        const picture = await enqueuePostJob({
+          postId: post.id, brandId: claimed.brand_id, kind: 'picture', lane: claimed.lane,
+          inputHash: computeJobInputHash(post.id, 'picture', { copyVersion: updated.version }),
+        }, db)
+        if (!picture.ok) throw new Error(picture.error)
+        if (claimed.lane === 'now' && picture.job.status === 'queued') dispatchPostJob(picture.job.id, { db })
+      }
+      await completePostJob(claimed.id, { outcome: written.chatMonth?.held ? 'questions' : 'ready' }, db)
+      return { ok: true, status: 'done' }
     }
-      if (claimed.kind === 'copy') {
+    if (claimed.kind === 'copy') {
       await executeCopyJob(claimed, db, deps.produceCopy ?? produceStage2PostAction)
       return { ok: true, status: 'done' }
     }
@@ -116,11 +120,11 @@ export async function runPostJob(
   } catch (error) {
     const inChat = claimed.brand_id.startsWith('brand_chat_')
     if (inChat) logChatFailure('post_' + claimed.kind, error, { id: claimed.id, brandId: claimed.brand_id, attempt: claimed.attempt })
-    const failed = await failPostJob(claimed.id, error, db)
+    const failed = await failPostJob(claimed.id, error, db, { terminal: inChat && terminalChatFailure(error) })
     if (inChat && failed?.status === 'failed') {
       if (claimed.kind === 'copy') await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
         !row.content.chatMonth || row.content.stage2Ready || row.approved_at ? null
-          : { content: { ...row.content, productionStatus: 'failed' } }, db)
+          : { content: { ...row.content, productionStatus: 'failed', productionError: copyFailureMessage(error) } }, db)
       if (claimed.kind === 'picture' || claimed.kind === 'slides') {
         await updatePostRowVersioned(claimed.brand_id, claimed.post_id, row =>
           row.content.finishedPictures || row.approved_at ? null : { content: { ...row.content, pictureStatus: undefined,
@@ -281,6 +285,10 @@ async function executePictureJob(
   if (!postLookup.row) throw new Error('Post not found.')
   if (!brandSnap?.data) throw new Error('Brand details not found.')
   const post = calendarPostFromRow(postLookup.row)
+  if (chatJobDecision(job.brand_id, post) === 'skip') {
+    await completePostJob(job.id, { skipped: true, reason: 'legacy_plan_for_chat_brand' }, db)
+    return
+  }
   const input = job.result?.input as { userFeedback?: string } | undefined
   const result = await runWithTimeout(
     finishPictures(db, { ...brandSnap.data, id: job.brand_id }, post, input?.userFeedback),

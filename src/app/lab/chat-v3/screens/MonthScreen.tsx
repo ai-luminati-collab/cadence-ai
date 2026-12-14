@@ -1,5 +1,6 @@
 'use client'
 
+import { purposes, postsForReview } from '@/lib/brand-chat/post-purpose'
 import Image from 'next/image'
 import { useState, type FormEvent } from 'react'
 import {
@@ -62,6 +63,9 @@ export default function MonthScreen({
   onOpenNextMonth,
   onAskAbout,
 }: MonthScreenProps) {
+  const [purpose, choosePurpose] = useState('')
+  const { visible, ready } = postsForReview(initialPosts, purpose)
+  const readyCount = live ? ready.length : batchApproval.readyCount
   const [approvedLocally, setBatchApproved] = useState(batchApproval.approved)
   const batchApproved = live ? batchApproval.approved : approvedLocally
   const [approvalPending, setApprovalPending] = useState(false)
@@ -124,9 +128,9 @@ export default function MonthScreen({
             <span className={s.node} data-tone={batchApproved ? 'green' : undefined} aria-hidden="true" />
             Month session · {monthLabel} · {brand.name}
           </span>
-          <h1 className={s.h1}>{monthLabel} plan & finished posts</h1>
+          <h1 className={s.h1}>{monthLabel} calendar</h1>
           <p className={s.lead}>
-            Review every finished preview, clear any flagged price, product, claim or face, and approve the ready batch in one tap.
+            {initialPosts.length + initialHeld.length} posts · {batchApproval.readyCount} ready for approval · {initialHeld.length} held
           </p>
         </div>
         <button
@@ -228,7 +232,7 @@ export default function MonthScreen({
           {batchApproved ? (
             <div className={s.receipt} role="status">
               <div className={s.receiptText}>
-                <strong>{batchApproval.readyCount} posts approved for {monthLabel}</strong>
+                <strong>{initialPosts.length} posts approved for {monthLabel}</strong>
                 <span>First up: {batchApproval.firstPostSummary}</span>
               </div>
 {!live &&               <button
@@ -247,17 +251,17 @@ export default function MonthScreen({
             <div>
               {approvalError && <p role="alert">{approvalError}</p>}
               <p className={s.meta} style={{ marginBottom: 10 }}>
-                First scheduled slot after approval: <strong>{batchApproval.firstPostSummary}</strong>
+                {live ? (ready.length ? 'First slot · ' + ready[0].dateLabel + ' ' + ready[0].localTime : 'No posts in this view are ready for approval.') : batchApproval.firstPostSummary}
               </p>
               <button
                 type="button"
                 className={s.primaryBtn}
-                disabled={approvalPending || batchApproval.readyCount === 0}
+                disabled={approvalPending || readyCount === 0}
                 onClick={async () => {
                   setApprovalPending(true)
                   setApprovalError('')
                   try {
-                    await onApproveBatch(initialPosts.map(post => post.id))
+                    await onApproveBatch((live ? ready : initialPosts).map(post => post.id))
                     if (!live) setBatchApproved(true)
                   } catch (issue) {
                     setApprovalError(issue instanceof Error ? issue.message : 'I couldn’t save the approval.')
@@ -266,7 +270,7 @@ export default function MonthScreen({
                   }
                 }}
               >
-                <Check size={16} aria-hidden="true" /> {approvalPending ? 'Saving approval…' : `Approve all ${batchApproval.readyCount} ready posts`}
+                <Check size={16} aria-hidden="true" /> {approvalPending ? 'Saving approval…' : `Approve ${readyCount} ready ${readyCount === 1 ? 'post' : 'posts'}${purpose ? ' · ' + purpose : ''}`}
               </button>
             </div>
           )}
@@ -505,8 +509,15 @@ export default function MonthScreen({
             <div className={s.sectionTitleGroup}>
               <span className={s.node} aria-hidden="true" />
               <div>
-                <h2 id="month-previews-heading" className={s.h2}>Finished post previews ({initialPosts.length})</h2>
-                <span className={s.meta}>Click any post to edit caption, swap picture, use your own photo, or move slot</span>
+                <h2 id="month-previews-heading" className={s.h2}>Posts by date ({visible.length})</h2>
+                {initialPosts.some(post => post.purpose) && <div className={s.actionRow} role="group" aria-label="Filter posts by purpose">
+                  {['', ...purposes].map(value => {
+                    const count = initialPosts.filter(post => !value || post.purpose === value).length
+                    return count > 0 && <button type="button" key={value} aria-pressed={purpose === value}
+                      disabled={approvalPending} className={purpose === value ? s.primaryBtn : s.secondaryBtn}
+                      onClick={() => choosePurpose(value)}>{value || 'All'} · {count}</button>
+                  })}
+                </div>}
               </div>
             </div>
             <button
@@ -520,7 +531,7 @@ export default function MonthScreen({
           </div>
 
           <div className={s.monthPostsGrid}>
-            {initialPosts.map((post) => {
+            {visible.map((post) => {
               const effStatus: PostStatus = batchApproved && post.status === 'needs_review' ? 'scheduled' : post.status
               return (
                 <article key={post.id} className={s.productSlot}>
@@ -540,7 +551,8 @@ export default function MonthScreen({
 
                   <div>
                     <strong>{post.title}</strong>
-                    <div className={s.meta}>{post.platformLabel} · {post.format}</div>
+                    <div className={s.meta}>{post.platformLabel} · {post.format}{post.purpose && ' · ' + post.purpose}</div>
+                    {post.rationale && <details><summary>Why this post?</summary><p>{post.rationale}</p></details>}
                     <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--quiet)' }}>{post.caption}</p>
                   </div>
 
@@ -604,12 +616,12 @@ export default function MonthScreen({
                   <div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className={s.badge} data-status="held">
-                        <ShieldAlert size={12} aria-hidden="true" /> {post.isRedo ? 'Designer redoing' : 'Held'}
+                        <ShieldAlert size={12} aria-hidden="true" /> {post.status === 'failed' ? 'Failed' : post.isRedo ? 'Designer redoing' : 'Held'}
                       </span>
                       <strong>{post.title}</strong>
                       <span className={s.meta}>{post.dayLabel} {post.dateLabel} · {post.platformLabel}</span>
                     </div>
-                    <p style={{ margin: '6px 0 3px' }}>{post.holdReason}</p>
+                    <p style={{ margin: '6px 0 3px' }}>{post.failureReason || post.holdReason}</p>
                     {post.holdDeadline && (
                       <p className={s.meta}>
                         <AlertTriangle size={12} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px' }} />{' '}

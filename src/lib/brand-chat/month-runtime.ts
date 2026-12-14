@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { chatMarkets, monthMoments } from './month-moments'
 import type { BrandData, CalendarPost } from '@/stores/brand'
 import { getVerificationStatus } from '@/lib/verification-status'
 import { checkedArtwork } from '@/lib/post-artwork'
@@ -7,8 +8,12 @@ import { computeJobInputHash, enqueuePostJob } from '@/lib/posts/jobs'
 import { runPostJob } from '@/lib/posts/runner'
 import { calendarPostFromRow, rowFieldsFromCalendarPost, type PostRow } from '@/lib/posts/types'
 import { readBrandDocument, updateBrandDocumentVersioned } from '@/lib/server/brand-document'
+import { AUDIT_PLATFORMS, runAudit } from '@/lib/competitors/audit'
+import { profileLink } from '@/lib/competitors/data'
+import { instagramHandle } from './business-link'
 import { chatProviders } from './providers'
 import { chatRpc, reserveBrandChatWorkspace } from './production'
+import { monthReadiness } from './job-state'
 import { ChatSpendLimit } from './spend'
 import { chatWeek } from './delivery'
 import { monthSlots, planMonth, seededMonthPost, writeMonthPost, type MonthPlan } from './month'
@@ -41,6 +46,26 @@ export async function writeChatMonthPost(db: SupabaseClient, brand: BrandData, p
   return writeMonthPost(post, kit, claude)
 }
 
+async function compareProfiles(links: string[], providers: ReturnType<typeof chatProviders>, now: Date) {
+  const profiles = new Map<string, typeof AUDIT_PLATFORMS[number]>()
+  for (const link of links) {
+    for (const platform of AUDIT_PLATFORMS) {
+      const url = profileLink(platform, link)
+      if (url) profiles.set(url, platform)
+    }
+    if (profiles.size >= 3) break
+  }
+  if (!profiles.size) return []
+  const targets = [...profiles].map(([name, platform]) => ({ side: 'competitor' as const, name, handles: { [platform]: name } }))
+  const audit = await runAudit(targets, async (platform, url) => {
+    if (platform !== 'instagram') return { posts: await providers.publicPosts(platform, url) }
+    const handle = instagramHandle(url)
+    return handle ? providers.instagram(handle) : null
+  }, now)
+  return audit.accounts.filter(row => row.enoughData && row.tryThis.length)
+    .map(row => ({ profile: row.name, sample: row.postsRead, tests: row.tryThis }))
+}
+
 async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
   const lease = { id: crypto.randomUUID(), at: now.toISOString() }
   let claimed = false
@@ -64,11 +89,15 @@ async function planFirstMonth(db: SupabaseClient, brandId: string, now: Date) {
       id: crypto.randomUUID(), status: 'building', cutoff, startedAt: start, postIds: slots.map(slot => slot.id),
       kitVersion: setup.brandKit.version, kitSnapshot: setup.brandKit, renewalMonth: setup.renewal?.reviewBy,
     }
-    const { claude } = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
-    const ideas = await planMonth(slots, setup.brandKit, setup, claude)
+    const providers = chatProviders(chatRpc(db), { brandId, id: null }, amount => reserveBrandChatWorkspace(db, brandId, amount))
+    const comparisons = await compareProfiles(setup.postingScope.competitors, providers, now)
+    // Festivals and other dated moments are options for the plan, chosen for where the brand's customers are.
+    const moments = monthMoments(chatMarkets(setup), slots[0].date, cutoff)
+    const plan = await planMonth(slots, setup.brandKit, setup, providers.claude, comparisons, moments)
+    session.strategy = plan.strategy
     const rows = slots.map(slot => {
-      const idea = ideas.get(slot.id)!
-      const post = seededMonthPost(slot, session, idea.idea, idea.moment)
+      const idea = plan.slots.get(slot.id)!
+      const post = seededMonthPost(slot, session, idea.idea, idea.moment, idea)
       const row = rowFieldsFromCalendarPost(brandId, post, { source: 'plan', planSlot: 'chat:' + slot.id, scheduledFor: slot.scheduledFor })
       return { ...row, platform: slot.channel }
     })
@@ -184,8 +213,18 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
   for (const { post } of states) if (post.format === 'Reel' && existing.data.some(job => job.post_id === post.id && job.kind === 'reel' && job.status === 'done') && !post.reel?.url) {
     terminal.add(post.id)
   }
-  if (rows.length === session.postIds.length && states.every(({ post }) =>
-    post.chatMonth?.held || monthPostReady(brand, post) || post.productionStatus === 'failed' || terminal.has(post.id))) {
+  const readiness = monthReadiness(session.postIds.length, states.map(({ post }) =>
+    post.chatMonth?.held ? 'held' : monthPostReady(brand, post) ? 'ready'
+      : post.productionStatus === 'failed' || terminal.has(post.id) ? 'failed' : 'pending'))
+  if (readiness === 'blocked') {
+    await chatRpc(db)('send_chat_blanc_message', {
+      p_brand_id: brandId, p_event_key: 'month-blocked:' + session.id, p_kind: 'job_update',
+      p_body: 'No posts are ready yet. Open Month to see what each draft needs.',
+      p_payload: { version: 1, role: 'Designer', job: 'art_director' },
+    })
+    return
+  }
+  if (readiness === 'review') {
     await chatRpc(db)('open_chat_month_review', {
       p_brand: brandId, p_session: session.id, p_ready: new Date().toISOString(),
       p_measured: isProofMapPreview() && !brand.chatOnboarding?.trialWeeks && states.every(({ post }) => monthPostReady(brand, post)),
@@ -214,14 +253,17 @@ export async function advanceChatMonth(db: SupabaseClient, brandId: string, now 
 }
 
 export async function progressDueChatMonths(db: SupabaseClient) {
-  const candidates = await db.from('brands').select('id,brand_documents(data)').eq('chat_enabled', true).is('archived_at', null).limit(150)
+  const candidates = await db.from('brands').select('id,brand_documents(data)').eq('chat_enabled', true).is('archived_at', null).order('id').limit(150)
   if (candidates.error) throw candidates.error
   const ongoing = candidates.data.filter(({ brand_documents: doc }) => {
     const brand = (Array.isArray(doc) ? doc[0] : doc)?.data as BrandData | undefined
     const setup = brand?.chatOnboarding
     return setup?.onboardingStep === 'prepare_month' || setup?.monthSession?.status === 'building' || setup?.monthSession?.status === 'review' || Boolean(setup && nextChatMonth(setup, new Date()))
-  }).slice(0, 4)
-  await Promise.allSettled(ongoing.map(brand => advanceChatMonth(db, brand.id)))
+  })
+  // Rotate the first batch so four stalled brands cannot starve other months.
+  const start = Math.floor(Date.now() / 60_000) % Math.max(1, ongoing.length)
+  const batch = [...ongoing.slice(start), ...ongoing.slice(0, start)].slice(0, 4)
+  await Promise.allSettled(batch.map(brand => advanceChatMonth(db, brand.id)))
 }
 
 export async function retryChatMonthPost(db: SupabaseClient, brandId: string, postId: string, options: { skip?: boolean } = {}) {

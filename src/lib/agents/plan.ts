@@ -310,6 +310,7 @@ export async function runPlan(
   admin: SupabaseClient,
   options: { requestPost?: RequestPost } = {},
 ) {
+  if (brand.chatOnboarding || brand.id.startsWith('brand_chat_')) return { summary: 'This brand plans its month in chat.' }
   if (!brand.brandInfo) return { summary: 'Add your brand details before planning next week.' }
 
   const { plan, limits, remainingReelsThisMonth } = await resolveBrandPlanAndLimits(admin, brand, now)

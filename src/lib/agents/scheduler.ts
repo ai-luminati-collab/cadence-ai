@@ -155,7 +155,7 @@ export async function runDueAgents(admin: SupabaseClient, now: Date, timeoutMs =
     if (rows.error) throw new Error("I couldn't read the saved brands.")
     for (const row of rows.data || []) {
       const brand = { ...(row.data as BrandData), id: row.brand_id as string }
-      if (!brand.brandInfo) continue
+      if (!brand.brandInfo || brand.chatOnboarding || brand.id.startsWith('brand_chat_')) continue
       // Read-only billing state: no automatic work, nothing deleted.
       if (
         (await automationPaused(admin, brand.id)) ||

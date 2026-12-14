@@ -124,6 +124,9 @@ export function judgeAccount(
   const ranked = [...eligible].sort((a, b) => interactions(b) - interactions(a) || b.date.localeCompare(a.date))
   const best = ranked.slice(0, SHOW)
   const worst = ranked.slice(-SHOW).reverse()
+  if (interactions(best[best.length - 1]) <= interactions(worst[0])) {
+    return { ...account, note: 'The groups overlap on likes and comments. There’s no clear pattern to test.' }
+  }
   const inBest = new Map<string, number>()
   for (const post of best) for (const trait of new Set(traits(post))) inBest.set(trait, (inBest.get(trait) || 0) + 1)
   const inWorst = new Set(worst.flatMap(traits))

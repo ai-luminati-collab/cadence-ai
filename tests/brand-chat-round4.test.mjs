@@ -368,7 +368,7 @@ test('Month copy uses short citations and saves the exact Kit and owner fact IDs
     assert.deepEqual(request.citations.map(row => row.id), ['kit-proof', 'owner-answer:0'])
     assert.equal(request.draft.headline, 'YB-04')
     assert.equal(request.draft.caption, 'Which note would you look for? ☕️')
-    return JSON.stringify({ passed: true, reason: 'Sourced', missingQuestion: null, flags: [] })
+    return JSON.stringify({ compliance: { passed: true, reason: 'Sourced', missingQuestion: null, flags: [] }, craft: { passed: true, note: '' } })
   })
   assert.deepEqual(saved.chatMonth.evidence, ['kit-proof', 'owner-answer:0'])
 })
@@ -453,4 +453,142 @@ test('queued and direct chat sends stop after authentication, before credentials
     assert.deepEqual(held, [['s', 'needs_attention']])
   }
   assert.equal(await queueYouTube({ from: unexpected }, 'brand_chat_test', {}, 'owner', 'approval'), false)
+})
+
+test('chat brands never fall through to interactive copy and need a reviewable draft', async () => {
+  const { chatJobDecision, monthReadiness } = await import('../src/lib/brand-chat/job-state.ts')
+  assert.equal(chatJobDecision('brand_chat_abc', {}), 'skip')
+  assert.equal(chatJobDecision('brand_chat_abc', { chatMonth: { sessionId: 'month' } }), 'chat')
+  assert.equal(chatJobDecision('brand_abc', {}), 'legacy')
+  assert.equal(monthReadiness(0, []), 'blocked')
+  assert.equal(monthReadiness(3, ['failed', 'failed', 'failed']), 'blocked')
+  assert.equal(monthReadiness(2, ['failed', 'held']), 'blocked')
+  assert.equal(monthReadiness(2, ['ready']), 'building')
+  assert.equal(monthReadiness(2, ['ready', 'pending']), 'building')
+  assert.equal(monthReadiness(2, ['failed', 'ready']), 'review')
+})
+
+test('stop retrying permanent failures and surface unconfirmed settlements', async () => {
+  const { terminalChatFailure } = await import('../src/lib/brand-chat/chat-failure.ts')
+  const { ChatSpendLimit, reserveChatSpend } = await import('../src/lib/brand-chat/spend.ts')
+  assert.equal(terminalChatFailure(Error('Your session has expired. Please sign in again.')), true)
+  assert.equal(terminalChatFailure(new ChatSpendLimit()), true)
+  assert.equal(terminalChatFailure({ status: 429 }), false)
+  assert.equal(terminalChatFailure({ status: 503 }), false)
+  const settle = await reserveChatSpend(async name => name === 'reserve_chat_spend', 'brand_chat_abc', null,
+    { provider: 'claude', currency: 'USD', model: 'test', ceiling: 100 })
+  await assert.rejects(settle(99, {}), /reconciled/)
+})
+
+test('reviewed facts, corrections and Brain answers travel together into the kit', async () => {
+  const { setupActionSchema, updateSetup } = await import('../src/lib/brand-chat/setup-actions.ts')
+  const { explicitGoalTurn } = await import('../src/lib/brand-chat/turn.ts')
+  const { goals, acceptScope } = await import('../src/lib/brand-chat/brain-questions.ts')
+  const website = 'https://example.com'
+  const brand = { chatOnboarding: { website, onboardingStep: 'findings', facts: [
+    { type: 'Product', value: 'Original', source: website },
+    { type: 'Location', value: 'Remove me', source: website },
+  ] } }
+  const change = { action: 'findings', changes: [{ index: 0, choice: 'fix', value: 'Desktop app' }, { index: 1, choice: 'remove' }],
+    notes: { Customers: 'People reading long reports', Guardrails: 'No prices' },
+    additions: [{ type: 'Competitor', value: 'Example' }] }
+  const input = setupActionSchema.parse({ brandId: 'brand_chat_aabbcc', requestId: randomUUID(), version: 1, change })
+  const { setup } = updateSetup(brand, input.change, () => false)
+  assert.equal(setup.onboardingStep, 'goal')
+  assert.deepEqual(setup.knownCompetitors, ['Example'])
+  const quotes = collectKitEvidence(setup).map(row => row.quote)
+  assert.ok(quotes.includes('People reading long reports') && quotes.includes('No prices') && quotes.includes('Desktop app'))
+  assert.ok(!quotes.includes('Remove me') && !quotes.includes('Original'))
+  for (const body of goals) assert.equal(explicitGoalTurn({ body, setup }).action, 'set_goal')
+  assert.equal(explicitGoalTurn({ body: acceptScope, setup }), null)
+  const scope = { ...setup, onboardingStep: 'scope', recommendation: {}, scopeProposal: {} }
+  assert.equal(explicitGoalTurn({ setup: scope, body: acceptScope }).action, 'accept_scope')
+  assert.equal(explicitGoalTurn({ setup: scope, body: 'Looks good, except Friday' }), null)
+})
+
+test('a calendar filter cannot approve hidden, checked-out or flagged posts', async () => {
+  const { postsForReview } = await import('../src/lib/brand-chat/post-purpose.ts')
+  const rows = ['Discovery', 'Action', 'Action', 'Action'].map((purpose, i) => ({
+    id: i, purpose, status: i === 2 ? 'preparing' : 'needs_review', flags: i === 3 ? [{ status: 'needs_check' }] : [],
+  }))
+  assert.deepEqual(postsForReview(rows, 'Action').ready.map(post => post.id), [1])
+  assert.deepEqual(postsForReview(rows, '').ready.map(post => post.id), [0, 1])
+})
+
+test('copy and design inputs cannot cite a removed item from revision history', async () => {
+  const { activeEvidence } = await import('../src/lib/brand-chat/active-evidence.ts')
+  const { kitForAgent } = await import('../src/lib/brand-chat/brand-kit-document.ts')
+  const kit = { sections: [{ name: 'Facts', items: [{ id: 'new', evidence: ['a'] }] }],
+    evidence: [{ id: 'a', quote: 'current' }, { id: 'b', quote: 'expired' }] }
+  assert.deepEqual(activeEvidence(kit).map(row => row.id), ['a'])
+  assert.doesNotMatch(kitForAgent(kit), /expired/)
+})
+
+test('Gist review caps each part and the whole review, and runs each attempt of a part once', async () => {
+  const { reviewBudget, reviewCaps, reviewTotal } = await import('../src/lib/brand-chat/review-budget.ts')
+  const { reserveChatSpend } = await import('../src/lib/brand-chat/spend.ts')
+  const original = { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_GIT_COMMIT_REF: process.env.VERCEL_GIT_COMMIT_REF }
+  const saved = new Set()
+  const rpc = async (name, { p_id }) => {
+    if (name === 'settle_chat_spend') return true
+    if (saved.has(p_id)) return false
+    saved.add(p_id)
+    return true
+  }
+  const charge = (ceiling, provider = 'claude') => reserveChatSpend(rpc, 'brand_chat_abc', null, { provider, model: 'test', currency: 'USD', ceiling })
+  const job = (step, stage, attempt = 0, prior = 0, run = 'a'.repeat(32)) => ({ step, stage, run, attempt, prior })
+  try {
+    process.env.VERCEL_ENV = 'preview'
+    process.env.VERCEL_GIT_COMMIT_REF = 'claude/blanc-build'
+    assert.throws(() => reviewBudget(job(9, 'caption'), async () => {}))
+    assert.throws(() => reviewBudget(job(1, undefined), async () => {}))
+    assert.throws(() => reviewBudget(job(0, 'picture'), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 2), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 0, -1), async () => {}))
+    assert.throws(() => reviewBudget(job(1, 'caption', 0, 0, 'short'), async () => {}))
+    await assert.rejects(charge(1))
+    assert.equal(reviewTotal, 13_500_000)
+    // A photo post: the photo hold stays open (fal bills later) while the design call is held, and a redesign still fits.
+    await reviewBudget(job(1, 'picture'), async usage => {
+      await (await charge(300_000))(80_000, {})
+      await charge(485_000, 'fal')
+      await (await charge(230_000))(20_000, {})
+      await (await charge(400_000))(100_000, {})
+      await charge(400_000)
+      assert.equal(usage.photo, true)
+      assert.equal(usage.settled + usage.open, 1_085_000)
+      await assert.rejects(charge(reviewCaps.picture - 1_085_000 + 1))
+    })
+    // Each attempt of a part runs once. A retry or a new run gets fresh IDs.
+    await assert.rejects(reviewBudget(job(1, 'picture'), async () => charge(1)))
+    await reviewBudget(job(1, 'picture', 1), async () => { await (await charge(1))(1, {}) })
+    await reviewBudget(job(1, 'picture', 0, 0, 'b'.repeat(32)), async () => { await (await charge(1))(1, {}) })
+    // Concurrent reservations in one request are refused until the first is accepted.
+    await reviewBudget(job(2, 'caption'), async usage => {
+      const first = charge(reviewCaps.caption - 1)
+      await assert.rejects(charge(1))
+      const settle = await first
+      await settle(10, {})
+      await charge(reviewCaps.caption - 10)
+      await assert.rejects(charge(1))
+      assert.equal(usage.open, reviewCaps.caption - 10)
+    })
+    // The whole review stops at the total, counting what the ledger already holds from earlier parts.
+    await reviewBudget(job(3, 'caption', 0, reviewTotal - 500_000), async usage => {
+      await assert.rejects(charge(500_001))
+      await (await charge(500_000))(100_000, {})
+      await charge(400_000)
+      await assert.rejects(charge(1))
+      assert.equal(usage.settled + usage.open, 500_000)
+    })
+    await reviewBudget(job(0, undefined), async () => {
+      await charge(reviewCaps.plan)
+      await assert.rejects(charge(1))
+    })
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 })

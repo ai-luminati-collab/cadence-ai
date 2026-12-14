@@ -1,3 +1,4 @@
+import { activeEvidence } from './active-evidence'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
@@ -30,7 +31,12 @@ export type KitCheck = {
   version: string; checkedAt: string; ready: boolean; section?: (typeof kitSections)[number]; question?: string;
   grades?: z.infer<typeof grades>; samples?: z.infer<typeof samples>['posts']; repeat?: z.infer<typeof draft>[];
 }
-export type KitClaude = (system: string, user: string, stableKit?: string, max?: number, format?: OutputConfig['format']) => Promise<string>
+/**
+ * Per-call settings. Effort trades thinking depth for time and cost (thinking is always on for
+ * Opus 5.5, and its tokens count toward max). Step names the call in the cost log.
+ */
+export type ClaudeCall = { effort?: 'low' | 'medium' | 'high'; step?: string; timeoutMs?: number }
+export type KitClaude = (system: string, user: string, stableKit?: string, max?: number, format?: OutputConfig['format'], call?: ClaudeCall) => Promise<string>
 
 export function kitJson(raw: string) {
   return JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, ''))
@@ -38,7 +44,7 @@ export function kitJson(raw: string) {
 
 export function createKitEvidence(setup: ChatSetup) {
   const observedAt = setup.baseline?.date ?? setup.goalDate ?? new Date().toISOString()
-  if (setup.brandKit) return setup.brandKit.evidence.map(item => ({
+  if (setup.brandKit) return activeEvidence(setup.brandKit).map(item => ({
     ...item, observedAt: item.date, ownerConfirmed: item.confirmed, confidence: item.confidence === 'high' ? 1 : item.confidence === 'medium' ? 0.8 : 0.5,
   }))
   const sourced = (setup.facts ?? []).filter(fact => /^https:\/\//.test(fact.source)).map((fact, index) => ({
@@ -57,7 +63,7 @@ export async function verifyBrandKit(setup: ChatSetup, claude: KitClaude): Promi
   const evidence = createKitEvidence(setup)
   const goal = { goal: setup.goal, suppliedBy: 'owner chat', observedAt: setup.goalDate }
   const kit = JSON.stringify({ sections: setup.brandKit?.sections || kitSections, evidence, goal, baseline: setup.baseline,
-    ownerAnswers: setup.kitAnswers ?? [],
+    ownerAnswers: setup.brandKit ? [] : setup.kitAnswers ?? [],
     guardrails: ['No invented prices, claims or approvals.', 'Use only supplied evidence.', 'No unconfirmed urgency.'],
   })
   const version = setup.brandKit?.version || createHash('sha256').update(kit).digest('hex').slice(0, 16)

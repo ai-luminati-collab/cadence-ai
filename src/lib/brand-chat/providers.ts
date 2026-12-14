@@ -6,16 +6,20 @@ import { formatName, postLink, type CompetitorPost } from '@/lib/competitors/dat
 import { getZdrConfig } from '@/lib/zdr-provider'
 import { chatFailureDetails } from './chat-failure'
 import { reserveChatSpend } from './spend'
+import type { ClaudeCall } from './kit-check'
+import { blancPersona } from './persona'
 import type { ChatRpc } from './workflow'
 import { apifyCharge, apifyFinished, apifyId, apifyObject as object, apifyRead } from './apify-run'
 
 const opus = 'claude-opus-5-5'
+// More thinking takes longer. Calls without a step-specific setting keep the old 32 s limit.
+const effortTimeout: Record<NonNullable<ClaudeCall['effort']>, number> = { low: 32_000, medium: 80_000, high: 140_000 }
 const qwen = 'qwen3.5-397b-a17b'
 const profileActor = 'apify~instagram-profile-scraper'
 const profileCeiling = 150_000
 
 type ChargeWorkspace = (amount: number) => Promise<void>
-export class ClaudeUnavailable extends Error {}
+export class ClaudeUnavailable extends Error { readonly name = 'ClaudeUnavailable' }
 
 async function releaseRejected(error: unknown, settle: (actual: number, receipt: Record<string, string | number>) => Promise<void>): Promise<never> {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null
@@ -27,22 +31,29 @@ async function releaseRejected(error: unknown, settle: (actual: number, receipt:
 const knownCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined
 
 export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string | null }, chargeWorkspace: ChargeWorkspace) {
-  async function claude(system: string, user: MessageParam['content'], stableKit?: string, max = 900, format?: OutputConfig['format']) {
+  async function claude(system: string, user: MessageParam['content'], stableKit?: string, max = 900, format?: OutputConfig['format'], call: ClaudeCall = {}) {
     const key = process.env.ANTHROPIC_API_KEY?.trim()
     if (!key) throw new ClaudeUnavailable('Claude is unavailable.')
+    const effort = call.effort ?? 'low'
     const promptContent = typeof user === 'string' ? user : JSON.stringify(user.filter(block => block.type !== 'image'))
     const imageTokens = typeof user === 'string' ? 0 : user.filter(block => block.type === 'image').length * 1600
-    // Reserve conservatively for text, framing and reference thumbnails.
-    const ceiling = (Buffer.byteLength(system + promptContent + (stableKit ?? '') + JSON.stringify(format ?? '')) + 512 + imageTokens) * 5 + max * 20
+    // The persona leads every call; with a kit it shares the kit's cached block.
+    const lead = stableKit ? blancPersona + '\n\n' + stableKit : blancPersona
+    // Reserve conservatively for text, framing and reference thumbnails. Thinking counts toward max.
+    const ceiling = (Buffer.byteLength(system + promptContent + lead + JSON.stringify(format ?? '')) + 512 + imageTokens) * 5 + max * 20
     await chargeWorkspace(ceiling / 1_000_000)
     const settle = await reserveChatSpend(rpc, run.brandId, run.id, { provider: 'claude', model: opus, currency: 'USD', ceiling })
-    const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 32_000 })
+    const started = Date.now()
+    const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: call.timeoutMs ?? effortTimeout[effort] })
     const response = await client.messages.create({
       model: opus, max_tokens: max,
-      output_config: { effort: 'low', ...(format ? { format } : {}) },
-      system: stableKit ? [{ type: 'text', text: stableKit, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system }] : system,
+      output_config: { effort, ...(format ? { format } : {}) },
+      system: [{ type: 'text', text: lead, ...(stableKit ? { cache_control: { type: 'ephemeral' as const } } : {}) }, { type: 'text', text: system }],
       messages: [{ role: 'user', content: user }],
     }).catch(async error => {
+      // A failed call leaves a line too, so a stopped step shows its cause. Never the prompt or the provider's body.
+      console.warn('blanc_claude_failed ' + JSON.stringify({ step: call.step ?? 'unnamed', brand: run.brandId, effort,
+        ms: Date.now() - started, ...chatFailureDetails(error) }))
       if (error instanceof Anthropic.APIConnectionError || (error instanceof Anthropic.APIError
         && (error.status === 408 || error.status === 429 || (error.status ?? 0) >= 500))) {
         throw new ClaudeUnavailable('Claude is temporarily unavailable.', { cause: error })
@@ -53,10 +64,16 @@ export function chatProviders(rpc: ChatRpc, run: { brandId: string; id: string |
       input_tokens: input, output_tokens: output,
       cache_creation_input_tokens: written, cache_read_input_tokens: read,
     } = response.usage
-    await settle(Math.ceil(input * 4 + output * 20 + (written ?? 0) * 5 + (read ?? 0) * 0.2), {
+    const actual = Math.ceil(input * 4 + output * 20 + (written ?? 0) * 5 + (read ?? 0) * 0.2)
+    await settle(actual, {
       requestId: response.id, input, output, cacheWritten: written ?? 0, cacheRead: read ?? 0,
       stopReason: response.stop_reason ?? 'unknown',
     })
+    // One line per call, so a month's time and cost can be read from the logs. Never the prompt.
+    console.info('blanc_claude_call ' + JSON.stringify({
+      step: call.step ?? 'unnamed', brand: run.brandId, effort, ms: Date.now() - started, input, output,
+      cacheRead: read ?? 0, cacheWritten: written ?? 0, reservedMicros: ceiling, settledMicros: actual, stop: response.stop_reason,
+    }))
     if (response.stop_reason === 'max_tokens' || response.stop_reason === 'refusal') throw Error('Claude did not finish the response.')
     return response.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   }

@@ -16,6 +16,7 @@ export const postEditSchema = z.discriminatedUnion('operation', [
   z.object({ ...common, operation: z.literal('direction'), instruction: z.string().trim().min(1).max(800) }),
   z.object({ ...common, operation: z.literal('photo'), src: z.url({ protocol: /^https$/ }).max(2200), hasConsent: z.literal(true) }),
   z.object({ ...common, operation: z.literal('retry_picture') }),
+  z.object({ ...common, operation: z.literal('retry_copy') }),
   z.object({ ...common, operation: z.literal('hold') }),
   z.object({ ...common, operation: z.literal('restore') }),
   z.object({ ...common, operation: z.literal('move'), slotId: z.iso.datetime() }),
@@ -61,6 +62,12 @@ export async function editChatPost(db: SupabaseClient, input: z.infer<typeof pos
     content = { ...existing, uploadedPhotoUrl: input.src, productionStatus: 'queued', pictureStatus: undefined, finishedPictures: undefined,
       chatMonth: { ...month, confirmedFlags: [], creativeDirection: 'Use the owner-supplied photo as the real reference for this post.' } }
     kind = 'picture'
+  } else if (operation === 'retry_copy') {
+    if (!session || row.approved_at || existing.stage2Ready || existing.productionStatus !== 'failed' || month.held) {
+      throw new Error('Open a failed caption first.')
+    }
+    content = { ...existing, productionStatus: 'queued', productionError: undefined }
+    kind = 'copy'
   } else if (operation === 'retry_picture') {
     if (!existing.stage2Ready || existing.finishedPictures || row.approved_at) throw new Error('There’s no failed design to retry.')
     const last = await db.from('post_jobs').select('status').eq('brand_id', brandId).eq('post_id', postId)
